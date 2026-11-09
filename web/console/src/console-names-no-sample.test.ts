@@ -261,6 +261,12 @@ const OWN_WORDS: Record<string, readonly string[]> = {
   // A range preset: the day so far.
   "./lib/observations-time.ts": ["the catalogue today"],
   "./lib/observations.ts": ["the catalogue today"],
+  // A record view's block type, a field of the seeded console package's
+  // recordview, which the messaging sample's kind shares by name.
+  "./lib/record-view.ts": ["a branch on the sample kind conversation"],
+  "./components/record-view/record-views.tsx": [
+    "a branch on the sample kind conversation",
+  ],
 }
 
 describe("the console's source", () => {

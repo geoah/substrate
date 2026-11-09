@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 import type { KindInfo } from "@/lib/api/types"
 import {
   accountFormGroups,
+  ownerCreatesAccounts,
   ungrantedToggles,
   writeToggles,
 } from "./account-form"
@@ -98,6 +99,50 @@ describe("accountFormGroups", () => {
     const names = g.all.map((f) => f.name)
     expect(names).toContain("syncRequestedAt")
     expect(names).toContain("syncPaused")
+  })
+
+  it("leaves out what a button of the page writes instead", () => {
+    const g = accountFormGroups(
+      SHIPPED_UNITS,
+      kind(["accountconfig", "sync"], {
+        ...GOOGLE_LIKE,
+        unlinkRequestedAt: { type: "datetime", writer: "person" },
+      }),
+      new Set(),
+      ["unlinkRequestedAt"]
+    )
+    expect(g.all.map((f) => f.name)).not.toContain("unlinkRequestedAt")
+  })
+})
+
+describe("ownerCreatesAccounts", () => {
+  it("is false where the kind requires what only another hand writes", () => {
+    expect(ownerCreatesAccounts(kind(["accountconfig"], GOOGLE_LIKE))).toBe(
+      true
+    )
+    expect(
+      ownerCreatesAccounts(
+        kind(["accountconfig"], {
+          ...GOOGLE_LIKE,
+          loginId: { type: "string", required: true, writer: ["function", "agent"] },
+        })
+      )
+    ).toBe(false)
+    // A default fills it, and the engine stamps what it manages.
+    expect(
+      ownerCreatesAccounts(
+        kind(["accountconfig"], {
+          loginId: {
+            type: "string",
+            required: true,
+            writer: ["function", "agent"],
+            default: "x",
+          },
+          stamp: { type: "string", required: true, managed: true },
+        })
+      )
+    ).toBe(true)
+    expect(ownerCreatesAccounts(undefined)).toBe(true)
   })
 })
 
