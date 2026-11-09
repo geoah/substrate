@@ -408,6 +408,7 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0246](0246-a-declared-property-a-derived-only-token-shadows-is-spelled-with-a-leading-dot.md) | A declared property a derived-only token shadows is spelled with a leading dot | accepted |
 | [0247](0247-a-status-names-the-open-states-a-record-waits-in-until-its-owner-accepts-it.md) | A status names the open states a record waits in until its owner accepts it | accepted |
 | [0248](0248-a-webhook-trigger-a-publisher-ships-is-enabled-only-with-a-key-or-a-signature.md) | A webhook trigger a publisher ships is enabled only with a key or a signature | accepted |
+| [0249](0249-the-chat-bridge-is-a-separate-agpl-program-in-its-own-module.md) | The chat bridge is a separate AGPL program in its own module | proposed |
 | [0254](0254-an-agents-call-of-a-function-that-declares-approval-waits-for-the-owner-in-chat.md) | An agent's call of a function that declares approval waits for the owner in chat | accepted |
 | [0255](0255-a-providers-writes-ride-toggles-of-their-own-and-a-seeded-secretary-takes-the-providers-tools-by-pattern.md) | A provider's writes ride toggles of their own, and a seeded secretary takes the providers' tools by pattern | accepted |
 | [0256](0256-a-stability-label-sits-on-a-package-and-on-a-feature-and-a-feature-carries-a-revision.md) | A stability label sits on a package and on a feature, and a feature carries a revision | accepted |
