@@ -34,3 +34,6 @@ apps/*/web/dist
 apps/kit/web/*/dist
 apps/**/.env
 apps/**/.env.*
+
+# A chat bridge store run from the tree holds linked sessions; never context.
+cmd/chatbridge/data/
