@@ -105,6 +105,7 @@ const WORDS = new Set([
   "id",
   "immunization",
   "ink",
+  "instance",
   "instruction",
   "interaction",
   "issue",
