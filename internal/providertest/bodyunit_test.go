@@ -2,6 +2,7 @@ package providertest
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -79,12 +80,16 @@ func TestBodyHelpersBeeper(t *testing.T) {
 }
 
 // TestBodyHelpersBeeperSend runs internal/providertest/py/test_beeper_send.py
-// over the shipped sendmessage body: one POST, the read-back that follows it
-// and what each `sendStatus` is reported as, on a clock the cases move.
+// over the shipped sendmessage body and the beeper_api module it sends
+// through: one POST, the read-back that follows it and what each `sendStatus`
+// is reported as, on a clock the cases move.
 func TestBodyHelpersBeeperSend(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	written := writeBodies(t, providersDir+"/beeper/bundle.yaml", dir, func(name string) bool {
+	if written := writeModules(t, beeperDir+"/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d beeper modules, want beeper_api.py alone", written)
+	}
+	written := writeBodies(t, beeperDir+"/bundle.yaml", dir, func(name string) bool {
 		return name == "messagessync" || name == "sendmessage"
 	})
 	if written != 2 {
@@ -123,6 +128,41 @@ func TestBodyHelpersNotion(t *testing.T) {
 		t.Fatalf("wrote %d notion bodies, want notionsync alone", written)
 	}
 	runBodyCases(t, bodyPython(t, dir), "py/test_notion_blocks.py", dir)
+}
+
+// TestBodyHelpersBeeperWrites runs internal/providertest/py/test_beeper_writes.py
+// over the shipped beeper_api module and the seven write bodies: the request
+// each one sends, that its output holds to its declared returns, that the
+// token reaches a private origin alone and never through a redirect, and that
+// Beeper's refusal reaches the caller. Each function's compiled arguments and
+// returns go beside the bodies as schemas.json, as the engine checks a call.
+func TestBodyHelpersBeeperWrites(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if written := writeModules(t, beeperDir+"/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d beeper modules, want beeper_api.py alone", written)
+	}
+	written := writeBodies(t, beeperDir+"/bundle.yaml", dir, func(name string) bool {
+		_, write := beeperWrites[name]
+		return write
+	})
+	if written != len(beeperWrites) {
+		t.Fatalf("wrote %d beeper write bodies, want %d", written, len(beeperWrites))
+	}
+	schemas := map[string]any{}
+	for _, fn := range bundleRegistry(t, beeperDir).Functions() {
+		if _, write := beeperWrites[fn.Name]; write && fn.Package == beeperPackage {
+			schemas[fn.Name] = map[string]any{"arguments": fn.Input, "returns": fn.Output}
+		}
+	}
+	raw, err := json.Marshal(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "schemas.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_beeper_writes.py", dir)
 }
 
 // TestBodyHelpersFirecrawl runs internal/providertest/py/test_firecrawl_api.py
@@ -172,8 +212,11 @@ func TestBodyHelpersProviderOrigins(t *testing.T) {
 	if written := writeModules(t, synciDir+"/bundle.yaml", dir); written != 1 {
 		t.Fatalf("wrote %d synci modules, want 1", written)
 	}
+	if written := writeModules(t, beeperDir+"/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d beeper modules, want 1", written)
+	}
 	targets := map[string][]string{
-		"beeper":    {"messagessync", "sendmessage"},
+		"beeper":    {"messagessync"},
 		"google":    {"synccontacts", "syncgmail", "synccalendar", "syncdrive"},
 		"github":    {"githubsync", "submitreview", "githubfetchurl"},
 		"linear":    {"linearsync", "linearfetchurl"},

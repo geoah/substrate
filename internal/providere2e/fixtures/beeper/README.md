@@ -2,7 +2,9 @@
 
 37 recordings, ~244 KB, cut from the owner's own pull of a 476-chat inbox and
 pseudonymised. `audit.py` proves it is publishable; it must print
-`FINDINGS: 0`, and the commit is gated on that.
+`FINDINGS: 0`, and the commit is gated on that. Beside them, eleven recordings
+answer the bundle's writes; they are written, not pulled
+([the write recordings](#the-write-recordings)).
 
 ```bash
 python3 providers/beeper/fixtures/curate.py --out /tmp/beeper-cut
@@ -82,6 +84,30 @@ nothing else can:
   sync. The same applies to a chat's `preview`, which is one of that chat's own
   messages. The list's spelling wins for a chat, the history page's for a
   message; nothing structural is copied, because the roster genuinely differs.
+
+## The write recordings
+
+A pull of the owner's inbox reads and never writes, so it holds no answer to
+a write. These eleven carry the cut's own values in the shape Beeper 4.3.386
+answers each route with, so they add no identity: all of them name the cut's
+direct Telegram chat `!JSpry6d0eGyvlGnrwGVq:beeper.local`, the owner's message
+`362059` in it (to edit and delete) and the other participant's `362064` (to
+react to). The scenario's sections 14 and 15 drive them.
+
+| Recording | What it answers |
+| --- | --- |
+| `POST_v1_chats_JSpry…_messages.json` | `sendmessage`: the chat and a pending message id |
+| `GET_v1_chats_JSpry…_messages_pending-e2e-0001.json` | `sendmessage`'s read-back: the message under its final id, delivered |
+| `GET_v1_chats_JSpry…_messages_362059.json` and `…_362064.json` | the lookup of the message a write names; the second carries the owner's reaction |
+| `PUT_v1_chats_JSpry…_messages_362059.json` | `editmessage`: the message as it was before the edit |
+| `DELETE_v1_chats_JSpry…_messages_362059__forEveryone-true.json` and `…-false.json` | `deletemessage`: a 204 with no body, one per `forEveryone` |
+| `POST_v1_chats_JSpry…_messages_362064_reactions.json` | `addreaction`: the reaction and a transaction id |
+| `DELETE_v1_chats_JSpry…_messages_362064_reactions.json` | `removereaction`: an emoji key has no spelling in a recording's name, so the name ends at `reactions` and the scenario reads the key off the logged path |
+| `POST_v1_chats_JSpry…_read.json` and `…_unread.json` | `markread` and `markunread`: the chat as it was before the mark, unread mark on and off |
+
+The read-back's message and its two people are made up; the other ten carry
+nothing but values the pulled recordings already hold. `audit.py` reads the
+`GET_` recordings, the read-back and the lookups among them.
 
 ## What this set does NOT cover
 
