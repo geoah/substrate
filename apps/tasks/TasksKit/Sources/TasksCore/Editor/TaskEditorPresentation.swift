@@ -11,6 +11,8 @@ public struct TaskEditorPresentation: Bridged, Equatable, Sendable {
     public var notes: EditorText?
     public var link: EditorText?
     public var list: EditorChoice?
+    /// The task it is a step of: None, or an open task of the list chosen.
+    public var parent: EditorChoice?
     public var due: EditorDue?
     public var priority: EditorChoice?
     public var save: String
@@ -29,6 +31,7 @@ public struct TaskEditorPresentation: Bridged, Equatable, Sendable {
         out[.notes] = notes?.label
         out[.link] = link?.label
         out[.list] = list?.label
+        out[.parent] = parent?.label
         out[.due] = due?.label
         out[.priority] = priority?.label
         return out

@@ -90,4 +90,12 @@ public struct TaskKindDeclaration: Codable, Hashable, Sendable {
         guard type(of: name) == "reference", property(name)?["repeated"]?.bool != true else { return nil }
         return property(name)?["kind"]?.text
     }
+
+    /// The guess at the reference that makes one record of the kind sit
+    /// under another: the one single reference whose target is the kind
+    /// itself; nil where there is none, or more than one.
+    public var selfReference: String? {
+        let named = propertyNames.filter { singleReference($0) == identity }
+        return named.count == 1 ? named[0] : nil
+    }
 }

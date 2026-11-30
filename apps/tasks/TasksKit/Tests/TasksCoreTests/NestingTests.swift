@@ -1,0 +1,362 @@
+import Foundation
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
+import SubstrateScreens
+import SubstrateTesting
+import Testing
+
+@testable import TasksCore
+
+/// Steps under tasks and lists inside lists, as the app draws and writes
+/// them (apps/tasks/contract/README.md, "Nesting"); the readings and the
+/// writes every platform shares are the contract's cases.
+@Suite("Steps and lists inside lists", .timeLimit(.minutes(10)))
+struct NestingTests {
+    func loaded(_ records: [Record], selection: ListSelection? = .inbox) async throws -> (Rig, ControllerHarness<TasksApp>) {
+        let rig = try Rig()
+        let harness = rig.harness(performsEffects: false)
+        await harness.deliver(.records(.loaded(records, cursor: nil, queue: [])))
+        await harness.deliver(.settingsRead(SettingsValues(), usage: []))
+        await harness.deliver(.permission(.on))
+        await harness.deliver(.shown(selection))
+        harness.clearTrace()
+        return (rig, harness)
+    }
+
+    func writes(_ harness: ControllerHarness<TasksApp>) -> [LocalWrite] {
+        harness.effects.compactMap { effect -> LocalWrite? in
+            if case let .records(.enqueue(write)) = effect { return write }
+            return nil
+        }
+    }
+
+    func enqueued(_ harness: ControllerHarness<TasksApp>) -> [OutboxEntry] { writes(harness).flatMap(\.entries) }
+
+    func l(_ id: String) -> String { ListSelection.list(id).listPath }
+
+    /// A trip planned in Home: three steps, one of them done and one with a
+    /// step of its own, beside a task of its own.
+    static var trip: [Record] {
+        [
+            listRecord("home", "Home", position: "1"), listRecord("work", "Work", position: "2"),
+            taskRecord("trip", "Plan the trip", list: "home", position: "1"),
+            taskRecord("flights", "Book flights", list: "home", position: "1", parent: "trip"),
+            taskRecord("compare", "Compare prices", list: "home", position: "1", parent: "flights"),
+            taskRecord("hotel", "Book the hotel", list: "home", position: "2", status: "done", parent: "trip"),
+            taskRecord("pack", "Pack", list: "home", position: "3", dueDay: "2026-11-03", parent: "trip"),
+            taskRecord("plants", "Water the plants", list: "home", position: "2"),
+            taskRecord("desk", "Clear the desk", list: "work", position: "3"),
+        ]
+    }
+
+    @Test func aListDrawsStepsUnderTheirTaskAndHidesThemWhereTheOwnerSaysSo() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        var rows = try #require(await harness.presentation.list?.open.rows)
+        #expect(rows.map(\.title) == ["Plan the trip", "Book flights", "Compare prices", "Pack", "Water the plants"])
+        #expect(rows.map(\.depth) == [0, 1, 2, 1, 0])
+        #expect(rows.map(\.indent) == [0, 1, 2, 1, 0])
+        #expect(rows.map(\.expanded) == [true, true, nil, nil, nil])
+        #expect(rows.map(\.disclosure) == ["Hide steps", "Hide steps", nil, nil, nil])
+        #expect(rows.allSatisfy { $0.steps == nil && $0.context == nil })
+        // A new step anywhere; Indent where a sibling is drawn above, and
+        // Outdent where it is a step.
+        #expect(
+            rows.map { $0.stepActions.map(\.action) } == [
+                [.addStep], [.addStep, .outdent], [.addStep, .outdent], [.addStep, .indent, .outdent], [.addStep, .indent],
+            ])
+        #expect(rows.first?.stepActions.map(\.title) == ["Add Step"])
+        #expect(rows[3].stepActions.map(\.title) == ["Add Step", "Indent Task", "Outdent Task"])
+
+        await harness.send(.setExpanded(t("trip"), false))
+        #expect(harness.effects.contains(.saveCollapsed([t("trip")])))
+        rows = try #require(await harness.presentation.list?.open.rows)
+        #expect(rows.map(\.title) == ["Plan the trip", "Water the plants"])
+        #expect(rows[0].expanded == false)
+        #expect(rows[0].disclosure == "Show steps")
+        // Hidden, its steps say how far they are: one of three, the
+        // suggestion under it aside.
+        #expect(rows[0].steps == "1 of 3")
+        #expect(rows[0].spoken == "Plan the trip, 1 of 3 steps done")
+        await harness.send(.setExpanded(t("trip"), false))
+        #expect(harness.effects.filter { if case .saveCollapsed = $0 { true } else { false } }.count == 1)
+        await harness.send(.setExpanded(t("trip"), true))
+        #expect(await harness.presentation.list?.open.rows.count == 5)
+
+        // The done step is drawn on its own in Done, its task named.
+        await harness.send(.settings(.toggle(row: .app(TasksSettings.showCompleted), on: true)))
+        let closed = try #require(await harness.presentation.list?.closed.rows)
+        #expect(closed.map(\.title) == ["Book the hotel"])
+        #expect(closed[0].context == "in Plan the trip")
+        #expect(closed[0].depth == 0)
+        #expect(closed[0].stepActions.isEmpty)
+    }
+
+    @Test func aDeepTreeIsIndentedNoDeeperThanFourSteps() async throws {
+        let records =
+            [listRecord("home", "Home")]
+            + (0 ..< 7).map { depth in
+                taskRecord("d\(depth)", "Depth \(depth)", list: "home", position: "1", parent: depth == 0 ? nil : "d\(depth - 1)")
+            }
+        let (_, harness) = try await loaded(records, selection: .list("home"))
+        let rows = try #require(await harness.presentation.list?.open.rows)
+        #expect(rows.map(\.depth) == [0, 1, 2, 3, 4, 5, 6])
+        #expect(rows.map(\.indent) == [0, 1, 2, 3, 4, 4, 4])
+    }
+
+    @Test func aStepIsNamedWithItsTaskWhereTheColumnIsNoList() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .needsYou)
+        let row = try #require(await harness.presentation.list?.open.rows.first { $0.title == "Pack" })
+        #expect(row.depth == 0)
+        #expect(row.expanded == nil)
+        #expect(row.context == "in Plan the trip")
+        #expect(row.listName == "Home")
+        #expect(row.stepActions.map(\.action) == [.addStep])
+        #expect(row.spoken.hasSuffix(", in Home, in Plan the trip"))
+    }
+
+    @Test func closingATaskClosesItsOpenStepsInOneWriteUnderOneUndo() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.complete(t("trip")))
+        await harness.send(.undo(t("trip")))
+        #expect(enqueued(harness).isEmpty)
+        await harness.send(.complete(t("trip")))
+        let write = try #require(await harness.state.pending[t("trip")]?.write)
+        #expect(enqueued(harness).isEmpty)
+        await harness.deliver(.records(.wrote(write)))
+        let entries = enqueued(harness)
+        // The task, then each open step depth first; the done one is left.
+        #expect(entries.map(\.recordID) == ["trip", "flights", "compare", "pack"])
+        #expect(entries.allSatisfy { $0.properties == ["status": "done"] && $0.baseVersion == 1 })
+        #expect(writes(harness).count == 1)
+        // Reopening it reopens none of them.
+        await harness.deliver(.records(.changed(t("trip"), taskRecord("trip", "Plan the trip", list: "home", status: "done", version: 2))))
+        await harness.send(.reopen(t("trip")))
+        #expect(enqueued(harness).last?.recordID == "trip")
+        #expect(enqueued(harness).count == 5)
+    }
+
+    @Test func addStepOpensTheEditorUnderTheTaskInItsList() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.addStep(t("trip")))
+        let (key, editor) = try #require(await harness.presentation.editors.first)
+        #expect(editor.title == "New Task")
+        #expect(editor.list?.selected == l("home"))
+        let parent = try #require(editor.parent)
+        #expect(parent.label == "Parent")
+        #expect(parent.selected == t("trip"))
+        // The open tasks of the list, each named with what it is a step of.
+        #expect(
+            parent.options.map(\.title) == [
+                "None", "Plan the trip", "Plan the trip › Book flights", "Plan the trip › Book flights › Compare prices", "Plan the trip › Pack",
+                "Water the plants",
+            ])
+        try await harness.runtime.send(TaskEditor.Command.setName("Renew the passport"), to: [key])
+        try await harness.runtime.send(TaskEditor.Command.save, to: [key])
+        let entry = try #require(enqueued(harness).last)
+        #expect(entry.method == .put)
+        #expect(entry.properties == ["name": "Renew the passport", "list": .string(l("home")), "parent": .string(t("trip")), "position": "4"])
+        // A step of a done task is offered no step of its own.
+        await harness.send(.addStep(t("hotel")))
+        #expect(await harness.presentation.editors.count == 1)
+    }
+
+    @Test func theEditorsParentIsNeverTheTaskOrAStepUnderItAndAnotherListLeavesIt() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.edit(t("flights")))
+        let (key, editor) = try #require(await harness.presentation.editors.first)
+        #expect(editor.parent?.selected == t("trip"))
+        #expect(editor.parent?.options.map(\.title) == ["None", "Plan the trip", "Plan the trip › Pack", "Water the plants"])
+        #expect(editor.labels[.parent] == "Parent")
+        // Moved to another list, it is a task of its own there.
+        try await harness.runtime.send(TaskEditor.Command.setList(l("work")), to: [key])
+        let moved = try #require(await harness.presentation.editors[key])
+        #expect(moved.parent?.selected == "")
+        #expect(moved.parent?.options.map(\.title) == ["None", "Clear the desk"])
+        try await harness.runtime.send(TaskEditor.Command.save, to: [key])
+        let entries = enqueued(harness)
+        #expect(entries.map(\.recordID) == ["flights", "compare"])
+        #expect(entries[0].properties == ["list": .string(l("work")), "parent": .null, "position": "4"])
+        #expect(entries[0].baseVersion == 1)
+        #expect(entries[1].properties == ["list": .string(l("work"))])
+    }
+
+    @Test func aStepsPageNamesItsTaskAndOffersAStepAndAWayOut() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.open(task: t("compare")))
+        let detail = try #require(await harness.presentation.detail)
+        let parent = try #require(detail.fields.first { $0.field == .parent })
+        #expect(parent.label == "Parent")
+        #expect(parent.value == "Plan the trip › Book flights")
+        #expect(parent.choice == nil)
+        #expect(detail.stepActions.map(\.title) == ["Add Step", "Outdent Task"])
+    }
+
+    @Test func movingATaskTakesItsStepsAlong() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.move(t("trip"), toList: "work"))
+        let entries = enqueued(harness)
+        #expect(entries.map(\.recordID) == ["trip", "flights", "compare", "hotel", "pack"])
+        #expect(entries[0].properties == ["list": .string(l("work")), "position": "4"])
+        #expect(entries.dropFirst().allSatisfy { $0.properties == ["list": .string(l("work"))] })
+        #expect(writes(harness).count == 1)
+        await harness.send(.show(.list("work")))
+        #expect(
+            await harness.presentation.list?.open.rows.map(\.title) == ["Clear the desk", "Plan the trip", "Book flights", "Compare prices", "Pack"])
+    }
+
+    @Test func indentMakesATaskAStepOfTheOneAboveAndOutdentPutsItAfterItsTask() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.indent(t("trip")))
+        await harness.send(.outdent(t("trip")))
+        #expect(enqueued(harness).isEmpty)
+        // Out of Plan the trip, right after it, before Water the plants.
+        await harness.send(.outdent(t("pack")))
+        let out = try #require(enqueued(harness).last)
+        #expect(out.recordID == "pack")
+        #expect(out.properties == ["parent": .null, "position": "1.5"])
+        // Drawn under Pack now, Water the plants becomes its step.
+        await harness.send(.indent(t("plants")))
+        #expect(enqueued(harness).last?.properties == ["parent": .string(t("pack")), "position": "1"])
+        #expect(await harness.presentation.list?.open.rows.map(\.depth) == [0, 1, 2, 0, 1])
+    }
+
+    @Test func aDraggedStepMovesAmongItsSiblingsAlone() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        // Dropped second among the rows drawn, it goes before Book flights,
+        // under the same task.
+        await harness.send(.reorderTask(t("pack"), to: 1))
+        let entry = try #require(enqueued(harness).last)
+        #expect(entry.recordID == "pack")
+        #expect(entry.properties == ["position": "0"])
+        #expect(
+            await harness.presentation.list?.open.rows.map(\.title) == ["Plan the trip", "Pack", "Book flights", "Compare prices", "Water the plants"])
+    }
+
+    /// Work holds Launch, which holds tasks, and Archive, which holds none;
+    /// Home holds tasks of its own.
+    static var lists: [Record] {
+        [
+            listRecord("work", "Work", position: "1"), listRecord("launch", "Launch", position: "1", parent: "work"),
+            listRecord("archive", "Archive", position: "2", parent: "work"), listRecord("home", "Home", position: "2"),
+            taskRecord("brief", "Write the brief", list: "launch"), taskRecord("sink", "Fix the sink", list: "home"),
+        ]
+    }
+
+    @Test func theSidebarDrawsListsInsideListsAndNamesOneOnItsOwnByItsPath() async throws {
+        let (_, harness) = try await loaded(Self.lists, selection: nil)
+        var section = try #require(await harness.presentation.sidebar.sections.first)
+        #expect(section.rows.map(\.title) == ["Work", "Launch", "Home"])
+        #expect(section.rows.map(\.depth) == [0, 1, 0])
+        #expect(section.rows.map(\.open) == [0, 1, 1])
+        #expect(section.rows.map(\.expanded) == [true, nil, nil])
+        #expect(section.rows[0].disclosure == "Hide lists inside")
+        #expect(section.rows.map(\.parent) == [nil, l("work"), nil])
+        #expect(section.rows.allSatisfy { $0.newListInside == "New List Inside…" })
+        #expect(section.quiet.map(\.title) == ["Work › Archive"])
+        #expect(section.more == "1 more with nothing open")
+        #expect(section.searchable.map(\.title) == ["Work", "Work › Launch", "Work › Archive", "Home"])
+
+        await harness.send(.setExpanded(l("work"), false))
+        section = try #require(await harness.presentation.sidebar.sections.first)
+        #expect(section.rows.map(\.title) == ["Work", "Home"])
+        #expect(section.rows[0].disclosure == "Show lists inside")
+        // Search finds what is hidden.
+        #expect(section.searchable.count == 4)
+
+        await harness.send(.pin(l("launch")))
+        #expect(await harness.presentation.sidebar.pinned.map(\.title) == ["Work › Launch"])
+    }
+
+    @Test func aListsPageSaysWhereItSitsAndWhereItCanMove() async throws {
+        let (_, harness) = try await loaded(Self.lists, selection: .list("launch"))
+        await harness.send(.open(task: t("brief")))
+        #expect(await harness.presentation.detail?.fields.first { $0.field == .list }?.value == "Work › Launch")
+        let list = try #require(await harness.presentation.list)
+        #expect(list.context == "in Work")
+        #expect(list.newListInside == "New List Inside…")
+        let inside = try #require(list.inside)
+        #expect(inside.label == "Inside")
+        #expect(inside.selected == l("work"))
+        #expect(inside.options.map(\.title) == ["Top Level", "Work", "Work › Archive", "Home"])
+
+        await harness.send(.moveList("work", under: "launch"))
+        #expect(enqueued(harness).isEmpty)
+        // Among the lists inside Work alone.
+        await harness.send(.reorderList("archive", to: 0))
+        #expect(enqueued(harness).last?.recordID == "archive")
+        #expect(enqueued(harness).last?.properties == ["position": "0"])
+        await harness.send(.moveList("archive", under: "home"))
+        #expect(enqueued(harness).last?.properties == ["parent": .string(l("home")), "position": "1"])
+    }
+
+    @Test func aNewListInsideAListGoesUnderItAndShowsIt() async throws {
+        let (_, harness) = try await loaded(Self.lists, selection: nil)
+        await harness.send(.setExpanded(l("work"), false))
+        await harness.send(.createListInside("work", name: "Q3"))
+        let entry = try #require(enqueued(harness).last)
+        #expect(entry.method == .put)
+        #expect(entry.properties == ["name": "Q3", "position": "3", "parent": .string(l("work"))])
+        let state = await harness.state
+        #expect(!state.collapsed.contains(l("work")))
+        #expect(state.selection == .group(l(entry.recordID)))
+    }
+
+    @Test func deletingAListMovesTheListsInsideItUpFirst() async throws {
+        let (_, harness) = try await loaded(Self.lists + [listRecord("week", "Launch week", parent: "launch")], selection: .list("work"))
+        await harness.send(.deleteList("launch"))
+        #expect(await harness.presentation.confirmation?.message == "Its 1 task is deleted with it. The list inside it moves up to “Work”.")
+        await harness.send(.dismissConfirmation)
+        await harness.send(.deleteList("work"))
+        #expect(await harness.presentation.confirmation?.message == "The list has no tasks. The 2 lists inside it move to the top.")
+        await harness.send(.confirm)
+        let made = writes(harness)
+        #expect(made.count == 2)
+        #expect(made[0].entries.map(\.recordID) == ["launch", "archive"])
+        #expect(made[0].entries.allSatisfy { $0.method == .patch && $0.properties == ["parent": .null] })
+        #expect(made[1].entries.map(\.method) == [.delete])
+        #expect(made[1].replacing == l("work"))
+    }
+
+    @Test func whatTheOwnerHidIsKeptOnTheDevice() async throws {
+        let rig = try Rig()
+        let harness = rig.harness()
+        await harness.send(.setExpanded(t("trip"), false))
+        try await harness.until { _ in (try? rig.folder.read(TasksApp.collapsedFile.name, in: .root)) != nil }
+        let again = ControllerHarness(rig.app, clock: rig.clock, environment: rig.environment)
+        try await again.until { await $0.state.collapsed == [t("trip")] }
+    }
+
+    @Test func theGalleryShowsStepsAndListsInside() throws {
+        let fixtures = Dictionary(uniqueKeysWithValues: TasksFixtures.all.map { ($0.name, $0.app) })
+        let steps = try #require(fixtures["tasks-steps"]?.list?.open.rows)
+        #expect(steps.map(\.title) == ["Plan the trip", "Find a hotel near the old town", "Compare the reviews", "Pack", "Renew the travel insurance"])
+        #expect(steps.map(\.depth) == [0, 1, 2, 1, 0])
+        let collapsed = try #require(fixtures["tasks-steps-collapsed"]?.list?.open.rows)
+        #expect(collapsed.map(\.title) == ["Plan the trip", "Renew the travel insurance"])
+        #expect(collapsed[0].steps == "1 of 3")
+        #expect(collapsed[0].expanded == false)
+        let sidebar = try #require(fixtures["tasks-sidebar"]?.sidebar.sections.first)
+        #expect(sidebar.rows.map(\.title) == ["Groceries", "Home", "Trip to Lisbon", "Work", "Product launch", "No list"])
+        #expect(sidebar.quiet.map(\.title) == ["Work › Hiring"])
+        let folded = try #require(fixtures["tasks-sidebar-collapsed"]?.sidebar.sections.first)
+        #expect(folded.rows.map(\.title) == ["Groceries", "Home", "Trip to Lisbon", "Work", "No list"])
+        #expect(fixtures["tasks-detail-step"]?.detail?.fields.first { $0.field == .parent }?.value == "Plan the trip")
+        #expect(fixtures["tasks-new-step"]?.editors.first?.value.parent?.selected == t("trip"))
+        #expect(fixtures["tasks-list-inside"]?.list?.context == "in Work")
+        #expect(
+            fixtures["tasks-delete-list-inside"]?.confirmation?.message == "The list has no tasks. The 2 lists inside it move to the top.")
+    }
+
+    @Test func aLoopIsDrawnOnceFromItsLowestID() throws {
+        let tasks = [
+            TaskItem(recordID: "b", name: "B", parent: t("a")), TaskItem(recordID: "a", name: "A", parent: t("c")),
+            TaskItem(recordID: "c", name: "C", parent: t("b")), TaskItem(recordID: "d", name: "D", parent: t("b")),
+        ]
+        let model = TasksModel(tasks: Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) }))
+        #expect(model.parents == [t("b"): t("a"), t("c"): t("b"), t("d"): t("b")])
+        let drawn = model.taskTree(tasks, order: .manual)
+        #expect(drawn.map(\.item.recordID) == ["a", "b", "c", "d"])
+        #expect(drawn.map(\.depth) == [0, 1, 2, 2])
+    }
+}

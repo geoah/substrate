@@ -21,7 +21,7 @@ public extension TasksApp {
             }
             switch records {
             case .opened:
-                out += [.readSettings, .readPermission, .readDecisions]
+                out += [.readSettings, .readCollapsed, .readPermission, .readDecisions]
             case let .enqueued(ids, _, _, _), let .notQueued(ids, _):
                 if !ids.isDisjoint(with: previous.settling) { out.append(.forgetDecisions(ids, paths: [])) }
             case .foregrounded:
@@ -53,6 +53,8 @@ public extension TasksApp {
             out.append(.forgetDecisions([], paths: [path]))
         case let .undone(path):
             out.append(.unsettle(path))
+        case .expanded:
+            out.append(.saveCollapsed(state.collapsed))
         case let .settingsChanged(settings):
             out.append(.saveSettings(settings))
             // Asked when the owner turns reminders on, never before: the
@@ -86,6 +88,8 @@ public extension TasksApp {
         case let .settings(settings): settingsLinked.key(of: settings).map { "settings.\($0)" }
         case .discover: "discover"
         case .readSettings: "settings.read"
+        case .readCollapsed: "collapsed.read"
+        case .saveCollapsed: "collapsed"
         case .readPermission, .askPermission: "permission"
         case .saveSettings: "settings"
         case .schedule: "reminders"
@@ -139,6 +143,15 @@ public extension TasksApp {
             return .once {
                 guard let folder else { return .settingsRead(SettingsValues(), usage: []) }
                 return .settingsRead(Self.settingsFile.load(from: folder) ?? SettingsValues(), usage: folder.usage())
+            }
+        case .readCollapsed:
+            guard let folder else { return .none }
+            return .once { .collapsedRead(Set(Self.collapsedFile.load(from: folder) ?? [])) }
+        case let .saveCollapsed(collapsed):
+            guard let folder else { return .none }
+            return .once {
+                try? Self.collapsedFile.save(collapsed.sorted(), to: folder)
+                return nil
             }
         case .readPermission:
             guard let notifications else { return .none }

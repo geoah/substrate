@@ -20,15 +20,37 @@ public struct TasksModel: Equatable, Sendable {
     public var calendar: Calendar
     /// What the token reads and writes.
     public var grant: Grants
+    /// What each task and each group is drawn under, by path: its parent,
+    /// where that is a record of its own kind the model holds and no loop of
+    /// parents leads back to it. Absent is the top.
+    public var parents: [String: String]
+    /// What is drawn under each, by path, in no order.
+    public var children: [String: [String]]
 
+    /// The model of `tasks` and `groups` as read. A step is drawn in the
+    /// group its top task is in, whatever its own reference says, so its
+    /// `group` is that one's here.
     public init(
         collections: [TaskCollection] = [], tasks: [String: TaskItem] = [:], groups: [String: TaskGroup] = [:],
         preference: TasksPreference = TasksPreference(), declarations: [String: TaskKindDeclaration] = [:],
         calendar: Calendar = Calendar(identifier: .gregorian), grant: Grants = Grants([ScopeWords.full])
     ) {
+        let parents = Self.parents(tasks: tasks, groups: groups)
+        var drawn = tasks
+        for path in tasks.keys where parents[path] != nil {
+            var top = path
+            while let up = parents[top] { top = up }
+            guard let group = tasks[top]?.group, group != tasks[path]?.group else { continue }
+            drawn[path]?.heldGroup = tasks[path]?.group
+            drawn[path]?.group = group
+        }
+        var children: [String: [String]] = [:]
+        for (child, parent) in parents { children[parent, default: []].append(child) }
+        self.parents = parents
+        self.children = children
         self.grant = grant
         self.collections = collections
-        self.tasks = tasks
+        self.tasks = drawn
         self.groups = groups
         self.preference = preference
         self.declarations = declarations
@@ -110,9 +132,11 @@ public struct TasksModel: Equatable, Sendable {
             collection.declaration.stamps(into: value, of: collection.status.property).lazy.compactMap { p[$0]?.text.flatMap(Timestamp.parse) }
                 .first
         }
+        let parent = collection.parent.flatMap { RecordReference(p[$0]) }.flatMap { $0.kind == record.kind ? $0.path : nil }
         return TaskItem(
             kind: record.kind, recordID: record.id, name: text(collection.title) ?? p["title"]?.text ?? record.id,
-            notes: text(collection.notes), url: text(collection.link), group: group, position: decimal(collection.order.flatMap { p[$0] }),
+            notes: text(collection.notes), url: text(collection.link), group: group, parent: parent,
+            position: decimal(collection.order.flatMap { p[$0] }),
             due: due, priorityValue: priority, priority: level(priority, in: collection), pressing: collection.pressing(priority),
             status: status, standing: collection.status.standing(of: status),
             actions: TaskActions(status: collection.status, from: status, writable: collection.writable),
@@ -120,12 +144,15 @@ public struct TasksModel: Equatable, Sendable {
             version: record.version > 0 ? record.version : nil, createdAt: Timestamp.parse(record.createdAt))
     }
 
+    /// A group record, its parent read through its kind's reference to
+    /// itself (`TaskKindDeclaration.selfReference`).
     static func group(_ record: Record, declaration: TaskKindDeclaration?) -> TaskGroup {
         let status = declaration?.status
         let value = status.flatMap { record[$0.property]?.text }
+        let parent = declaration?.selfReference.flatMap { RecordReference(record[$0]) }.flatMap { $0.kind == record.kind ? $0.path : nil }
         return TaskGroup(
             kind: record.kind, recordID: record.id, name: record["title"]?.text ?? record["name"]?.text ?? record.id,
-            position: decimal(record["position"]), version: record.version > 0 ? record.version : nil,
+            parent: parent, position: decimal(record["position"]), version: record.version > 0 ? record.version : nil,
             status: value.flatMap { value in status.map { declaration?.label(of: value, in: $0.property) ?? value } },
             standing: status.map { $0.standing(of: value) })
     }
@@ -192,6 +219,12 @@ public struct TasksModel: Equatable, Sendable {
     /// The app's own task lists, in the owner's order.
     public var arrangedLists: [TaskGroup] { groups.values.filter { $0.kind == TasksKinds.list }.arranged }
 
+    /// The app's own task lists as their tree draws them, each with how
+    /// deep it sits: what a choice of a list offers.
+    public var listTree: [(group: TaskGroup, depth: Int)] {
+        groupTree(groups.values.filter { $0.kind == TasksKinds.list }, of: TasksKinds.list).map { ($0.item, $0.depth) }
+    }
+
     /// Whether a selection shows `task`, open and closed alike; Needs you's
     /// are its open tasks and the suggestions' its proposed ones.
     public func holds(_ task: TaskItem, in selection: ListSelection) -> Bool {
@@ -208,10 +241,13 @@ public struct TasksModel: Equatable, Sendable {
 
     public func tasks(in selection: ListSelection) -> [TaskItem] { tasks.values.filter { holds($0, in: selection) } }
 
-    /// The highest position among the app's own tasks of a list (nil: in
-    /// none).
-    public func lastPosition(inList list: String?) -> Decimal? {
-        tasks.values.filter { $0.kind == TasksKinds.task && $0.list == list }.compactMap(\.position).max()
+    /// The highest position among the app's own tasks at the top of a list
+    /// (nil: in none), or among a task's steps.
+    public func lastPosition(inList list: String?, under parent: String? = nil) -> Decimal? {
+        tasks.values.filter { task in
+            guard task.kind == TasksKinds.task, parents[task.id] == parent else { return false }
+            return parent != nil || task.list == list
+        }.compactMap(\.position).max()
     }
 
     /// The name of the group a task is in; nil where it is in none, or its
@@ -229,10 +265,12 @@ public struct TasksModel: Equatable, Sendable {
         }
     }
 
-    /// One collection's groups holding open tasks: each group in the group
-    /// kind's order where it has one (a decimal named `position`), else by
-    /// title; then its tasks in no group, then those whose group is gone,
-    /// each with its open count, and only where that is above 0.
+    /// One collection's groups holding open tasks, as their tree draws them:
+    /// each under its parent, siblings in the group kind's order where it has
+    /// one (a decimal named `position`), else by title, a group with nothing
+    /// open of its own there only where one under it holds some; then its
+    /// tasks in no group, then those whose group is gone, each with its open
+    /// count, and only where that is above 0.
     public func groupRows(of collection: TaskCollection) -> [(group: GroupRow, open: Int)] {
         guard collection.group != nil else { return [] }
         var counts: [String: Int] = [:]
@@ -246,9 +284,10 @@ public struct TasksModel: Equatable, Sendable {
             case nil: break
             }
         }
-        let held = counts.keys.compactMap { groups[$0] }
-        let named = ordered(held, of: collection.group?.kind ?? "")
-        var out = named.map { (group: GroupRow.record($0.id), open: counts[$0.id] ?? 0) }
+        let kind = collection.group?.kind ?? ""
+        let busy = Set(counts.keys.filter { groups[$0] != nil }.flatMap { [$0] + ancestors(of: $0) })
+        let named = groupTree(groups.values.filter { $0.kind == kind && busy.contains($0.id) }, of: kind)
+        var out = named.map { (group: GroupRow.record($0.item.id), open: counts[$0.item.id] ?? 0) }
         if none > 0 { out.append((.none, none)) }
         if missing > 0 { out.append((.missing, missing)) }
         return out
