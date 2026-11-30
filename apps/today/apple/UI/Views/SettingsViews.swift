@@ -1,4 +1,5 @@
 import SubstrateScreens
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -28,6 +29,7 @@ struct TodaySettingsScreen: View {
                 if let moss = shell.presentation.app?.moss, !moss.rows.isEmpty || moss.empty != nil {
                     MossSettingsSection(moss: moss, send: { shell.send($0) }, edit: { editing = $0 })
                 }
+                SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
                 ForEach(screen.sections) { section in
                     SettingsSectionView(section) { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }
                 }

@@ -5,6 +5,7 @@ import SubstrateCore
 import SubstrateRuntime
 import SubstrateScreens
 import SubstrateUI
+import SubstrateSpeech
 import SwiftUI
 
 /// The chats, newest activity first, under day headings.
@@ -17,7 +18,7 @@ struct ChatListView: View {
     @State private var renaming: ThreadRow?
     @State private var newTitle = ""
     /// The microphone held in the list: the new chat opens once it is let go.
-    @State private var dictation = Dictation()
+    @State private var dictation = Transcriber()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -239,7 +240,7 @@ struct ChatListView: View {
                     host.voice.talks = settings?.micTap == .talk
                     host.send(.newChat(agent: nil, listen: true, scene: scene))
                 },
-                holdBegan: { Task { await dictation.start(localeID: settings?.voiceLocale) } },
+                holdBegan: { Task { await dictation.start(localeID: settings?.voiceLocale, using: host.speech) } },
                 holdEnded: { Task { await released(sends: hold == .talk) } }
             )
             .accessibilityLabel("Talk")
@@ -486,7 +487,7 @@ func copyToPasteboard(_ text: String) {
 
 /// What the list's held microphone is hearing, over the bottom bar.
 private struct ListeningBar: View {
-    let dictation: Dictation
+    let dictation: Transcriber
     @Scaled(.control) private var control
 
     var body: some View {

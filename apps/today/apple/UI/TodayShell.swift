@@ -6,6 +6,7 @@ import SubstrateCore
 import SubstrateDevice
 import SubstrateDeviceApple
 import SubstrateScreens
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -58,6 +59,10 @@ public enum Today {
         #endif
         shell.send(.offered(version))
     }
+
+    /// Where the microphone's speech becomes text: the owner's choice in
+    /// Settings, over this app's own session.
+    @MainActor static let speech = SpeechConfiguration.app(TodayManifest.current.appName, sessions: shell.sessions)
 
     /// The links the app was opened with, which the day's screen follows.
     @MainActor static let links = OpenedLinks()

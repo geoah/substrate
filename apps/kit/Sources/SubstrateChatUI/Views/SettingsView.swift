@@ -3,6 +3,7 @@ import Speech
 import SubstrateChatCore
 import SubstrateScreens
 import SubstrateUI
+import SubstrateSpeech
 import SwiftUI
 
 /// Settings: Chat's assistants, the owner's memories and instructions, its
@@ -28,7 +29,10 @@ struct SettingsView: View {
                     GuidanceSectionView(section: settings.guidance)
                     ForEach(settings.sections) { section in
                         SettingsSectionView(section, send: send)
-                        if section.id == .app("notifications") { voice(settings) }
+                        if section.id == .app("notifications") {
+                            voice(settings)
+                            SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: host.speech.substrate)
+                        }
                     }
                 }
                 if let repository = link.repository {
@@ -179,7 +183,7 @@ struct SettingsView: View {
         } footer: {
             Text(
                 "Dictate puts what you say in the message, to change before you send it. Talk and Send sends it when you tap Send or let go. "
-                    + "Speech is turned into text on this device. A language is downloaded the first time you use it.")
+                    + "On this device, a language is downloaded the first time you use it.")
         }
     }
 
