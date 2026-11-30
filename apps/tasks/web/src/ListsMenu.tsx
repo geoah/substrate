@@ -16,15 +16,30 @@ import {
   Sparkle,
   Trash2,
 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useState, type CSSProperties, type ReactNode } from "react"
 import { useTaskActions } from "./actions"
 import { Menu, type MenuItem } from "./Menu"
 import { Notices } from "./Notices"
 import { listTitle, sameSelection, selectionKey, type Selection } from "./model"
-import { openCount, presentLists, type ListsSection } from "./present"
+import {
+  openCount,
+  presentLists,
+  type GroupRowView,
+  type ListsSection,
+} from "./present"
 import { useReorder } from "./reorder"
 import { ownListKind } from "./sources"
-import { go, namingStore, useTasks, type Section } from "./state"
+import {
+  collapsedStore,
+  go,
+  namingStore,
+  setExpanded as showInside,
+  useStore,
+  useTasks,
+  type Section,
+} from "./state"
+import { Disclosure, indentStep, treeKeys } from "./TaskRow"
+import { ancestorsOf } from "./tree"
 import { words } from "./words"
 
 /** How many of a group kind's groups the sidebar lists, the busiest first,
@@ -58,18 +73,25 @@ export function ListsMenu(props: {
     id: string
     at: { x: number; y: number }
   }>()
-  const lists = presentLists(model, props.sidebar ? "" : query)
+  const collapsed = useStore(collapsedStore)
+  const lists = presentLists(model, props.sidebar ? "" : query, collapsed)
   const [spoken, setSpoken] = useState("")
 
-  /** The groups a section draws: on a phone every one with open tasks, in
-   * the section's order; beside the list the busiest, in the same order. */
+  /** The groups a section draws: on a phone every one with open tasks, as
+   * their tree draws them; beside the list the busiest, each with the
+   * groups it is inside, in the same order. */
   const drawn = (s: ListsSection): Row[] => {
     const groups = s.rows.filter((r) => r.selection.kind === "list")
     if (!props.sidebar) return groups
     const top = new Set(
-      [...groups].sort((a, b) => b.open - a.open).slice(0, busiest)
+      [...groups]
+        .sort((a, b) => b.open - a.open)
+        .slice(0, busiest)
+        .map(pathOf)
     )
-    return groups.filter((g) => top.has(g))
+    for (const g of [...top])
+      for (const up of ancestorsOf(model.sources.parents, g)) top.add(up)
+    return groups.filter((g) => top.has(pathOf(g)))
   }
   // The app's own lists drag into the owner's order, as before: the rows
   // drawn are some of the lists, so a drop lands beside the same neighbour
@@ -83,19 +105,7 @@ export function ListsMenu(props: {
   const reorder = useReorder({
     ids: ownIDs,
     enabled: !query.trim(),
-    onMove: (id, index) => {
-      const all = model.lists.map((l) => l.id).filter((x) => x !== id)
-      const shown = ownIDs.filter((x) => x !== id)
-      const after = shown[index]
-      const before = shown[index - 1]
-      const at =
-        after !== undefined
-          ? all.indexOf(after)
-          : before !== undefined
-            ? all.indexOf(before) + 1
-            : 0
-      actions.reorderList(id, at)
-    },
+    onMove: (id, index) => actions.reorderList(id, index, ownIDs),
     onMenu: (id, at) => setMenu({ id, at }),
     announce: setSpoken,
   })
@@ -120,6 +130,11 @@ export function ListsMenu(props: {
   const menuList = menu && model.lists.find((l) => l.id === menu.id)
   const listMenu = (id: string, name: string): MenuItem[] => [
     {
+      label: words.nesting.newListInside,
+      icon: <FolderPlus className="size-4" />,
+      onSelect: () => namingStore.set({ name: "", inside: id }),
+    },
+    {
       label: "Rename…",
       icon: <Pencil className="size-4" />,
       onSelect: () => namingStore.set({ id, name }),
@@ -143,19 +158,25 @@ export function ListsMenu(props: {
       <Folder className="size-5" />
     )
 
-  const item = (r: {
-    selection: Selection
-    title: string
-    detail?: string
-    open?: number
-    icon: ReactNode
-    pinned?: boolean
-    own?: boolean
-    spoken?: string
-  }) => {
+  const item = (
+    r: {
+      selection: Selection
+      title: string
+      detail?: string
+      open?: number
+      icon: ReactNode
+      pinned?: boolean
+      own?: boolean
+      spoken?: string
+    } & Partial<
+      Pick<GroupRowView, "indent" | "expanded" | "disclosure" | "parent">
+    >,
+    /** Its section draws a tree: the row keeps the disclosure's place. */
+    outline = false
+  ) => {
     const key = selectionKey(r.selection)
-    const listID =
-      r.own && r.selection.kind === "list" ? r.selection.id : undefined
+    const path = r.selection.kind === "list" ? r.selection.id : undefined
+    const listID = r.own ? path : undefined
     const {
       ref,
       style,
@@ -163,11 +184,28 @@ export function ListsMenu(props: {
       ...bind
     }: Partial<ReturnType<typeof reorder.row>> =
       listID && ownIDs.includes(listID) ? reorder.row(listID) : {}
+    const lead = outline ? 4 + (r.indent ?? 0) * indentStep : 0
+    // The hairline above a row starts under its title, wherever its tree
+    // draws it.
+    const rowStyle = {
+      ...style,
+      ...(outline ? { paddingLeft: lead, "--sep": `${lead + 32 + 40}px` } : {}),
+    } as CSSProperties
+    const keys = treeKeys({
+      expanded: r.expanded,
+      onExpand: (on) => path && showInside(path, on),
+      parent: () =>
+        r.parent
+          ? document.querySelector<HTMLElement>(
+              `[data-list-row="${CSS.escape(r.parent)}"]`
+            )
+          : undefined,
+    })
     return (
       <div
         key={key}
         ref={ref}
-        style={style}
+        style={rowStyle}
         {...bind}
         onContextMenu={
           bind.onContextMenu ??
@@ -179,29 +217,51 @@ export function ListsMenu(props: {
             : undefined)
         }
         className={cx(
-          "touch-manipulation select-none [-webkit-touch-callout:none]",
-          props.sidebar ? "rounded-[10px] bg-sidebar" : "bg-card"
+          "flex touch-manipulation items-center select-none [-webkit-touch-callout:none]",
+          props.sidebar
+            ? cx(
+                "rounded-[10px]",
+                active(r.selection) ? "bg-selected" : "hover:bg-selected/50"
+              )
+            : "bg-card"
         )}
       >
+        {outline &&
+          (r.expanded === undefined || !path ? (
+            <span className="w-8 shrink-0" aria-hidden />
+          ) : (
+            <Disclosure
+              expanded={r.expanded}
+              label={r.disclosure ?? ""}
+              onToggle={() => showInside(path, !r.expanded)}
+            />
+          ))}
         <button
           type="button"
           onClick={() => props.onSelect(r.selection)}
-          onKeyDown={onKeyDown}
+          onKeyDown={(e) => {
+            onKeyDown?.(e)
+            if (!e.defaultPrevented) keys(e)
+          }}
+          data-list-row={path}
           aria-current={active(r.selection) ? "page" : undefined}
           aria-label={r.spoken ?? `${r.title}, ${r.open ?? 0} open`}
           className={cx(
-            "flex w-full items-center gap-3 text-left text-[17px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset",
+            "flex min-w-0 flex-1 items-center gap-3 text-left text-[17px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset",
             props.sidebar
               ? cx(
-                  "min-h-11 rounded-[10px] px-3 py-1.5",
-                  active(r.selection) ? "bg-selected" : "hover:bg-selected/50"
+                  "min-h-11 rounded-[10px] py-1.5",
+                  outline ? "pr-3 pl-1" : "px-3"
                 )
-              : "min-h-11 px-4 py-2.5 active:bg-selected"
+              : cx(
+                  "min-h-11 py-2.5 active:bg-selected",
+                  outline ? "pr-4 pl-1" : "px-4"
+                )
           )}
         >
           <span className="text-accent-text">{r.icon}</span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate">{r.title}</span>
+            <span className="block break-words">{r.title}</span>
             {r.detail && !props.sidebar && (
               <span className="block text-[13px] text-secondary">
                 {r.detail}
@@ -279,11 +339,24 @@ export function ListsMenu(props: {
   const sectionRows = (s: ListsSection) => {
     const groups = s.rows.filter((r) => r.selection.kind === "list")
     const rest = s.rows.filter((r) => r.selection.kind !== "list")
+    const outline = groups.some((r) => r.depth > 0 || r.expanded !== undefined)
     if (props.sidebar) {
       const shown = drawn(s)
       const total = groups.length + s.more.length
+      // A list whose lists inside are none of the busiest draws no
+      // disclosure: nothing under it would show.
+      const parents = new Set(shown.map((r) => r.parent))
       const out = [...shown, ...rest].map((r: Row) =>
-        item({ ...r, icon: iconOf(r) })
+        item(
+          {
+            ...r,
+            icon: iconOf(r),
+            ...(r.expanded && !parents.has(pathOf(r))
+              ? { expanded: undefined }
+              : {}),
+          },
+          outline
+        )
       )
       if (total > shown.length)
         out.push(
@@ -299,25 +372,12 @@ export function ListsMenu(props: {
         )
       return out
     }
-    const out = [...groups, ...rest].map((r) => item({ ...r, icon: iconOf(r) }))
+    const out = [...groups, ...rest].map((r) =>
+      item({ ...r, icon: iconOf(r) }, outline)
+    )
     if (s.more.length) {
       if (expanded.has(s.kind) || query.trim())
-        out.push(
-          ...s.more.map((m) =>
-            item({
-              ...m,
-              own: model.lists.some(
-                (l) => l.id === (m.selection as { id: string }).id
-              ),
-              icon: iconOf({
-                ...m,
-                own: model.lists.some(
-                  (l) => l.id === (m.selection as { id: string }).id
-                ),
-              }),
-            })
-          )
-        )
+        out.push(...s.more.map((m) => item({ ...m, icon: iconOf(m) })))
       else
         out.push(
           <button
@@ -452,9 +512,16 @@ export function ListsMenu(props: {
   )
 }
 
+/** A list row's group path: what a row of the busiest is kept by. */
+function pathOf(r: Row): string {
+  return r.selection.kind === "list"
+    ? r.selection.id
+    : selectionKey(r.selection)
+}
+
 function Card({ children }: { children: ReactNode }) {
   return (
-    <div className="mb-6 rounded-[14px] bg-card [&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-0 [&>*+*]:before:top-0 [&>*+*]:before:ml-[52px] [&>*+*]:before:h-px [&>*+*]:before:scale-y-50 [&>*+*]:before:bg-separator [&>*:first-child]:rounded-t-[14px] [&>*:last-child]:rounded-b-[14px]">
+    <div className="mb-6 rounded-[14px] bg-card [&>*+*]:relative [&>*+*]:before:pointer-events-none [&>*+*]:before:absolute [&>*+*]:before:inset-x-0 [&>*+*]:before:top-0 [&>*+*]:before:ml-[var(--sep,52px)] [&>*+*]:before:h-px [&>*+*]:before:scale-y-50 [&>*+*]:before:bg-separator [&>*:first-child]:rounded-t-[14px] [&>*:last-child]:rounded-b-[14px]">
       {children}
     </div>
   )

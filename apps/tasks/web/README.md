@@ -10,7 +10,7 @@ the same records and the same writes as the Apple and Android apps, on
 | Needs you        | the suggestions waiting, in one row; every open task across the collections that are on in its band: Late or urgent, each with Move and Won't Do; Coming up (within the week); Later; one counted No date row; the chips of the pinned groups; quick add for today                                                             |
 | Suggestions      | every suggestion, newest first, with Dismiss and Accept on each row, and Select for one decision over several; a suggestion's page sets its fields before Accept writes them in the same patch                                                                                                                                 |
 | Lists            | search; Pinned; a section per group kind with its full reference, its groups with open tasks, No list, Missing and "N more with nothing open"                                                                                                                                                                                  |
-| A group, No list | its kind and status, the suggestions in it, To Do and Done, Pin or Unpin, quick add and New Task where it is the app's own, and the ⋯ menu: Sort Tasks By, Show or Hide Completed, Rename List…, Delete List…                                                                                                                  |
+| A group, No list | its kind and status, the groups it is inside, the suggestions in it, To Do and Done with each step under its task, Pin or Unpin, quick add and New Task where it is the app's own, and the ⋯ menu: Sort Tasks By, Show or Hide Completed, New List Inside…, Inside, Rename List…, Delete List…                                 |
 | A task           | its name beside its round mark; Status, its group and its priority (both change in place where its collection is writable), Due, Completed; its notes as markdown and its link; another collection's other properties under Details; Mark as Done, Won't Do or Reopen (Undo while marked), Delete Task; Edit for the app's own |
 | Settings         | Collections (each kind with a status the token reads, turned on or off, its grouping and readings, where new tasks are saved), Reminders and Lists as TasksSettings has them, the keys on a desktop, then the kit's sections                                                                                                   |
 
@@ -33,6 +33,14 @@ list's (Rename…, Delete…). In my order, tasks and lists drag into place: a
 mouse at once, a finger after a hold, Alt with ↑ or ↓ from the keyboard.
 On a phone a row swipes: from the left, what its mark does; from the
 right, Delete and Won't Do.
+
+A task's steps sit under it and a list's lists under it, a step of
+indent per depth up to four, each behind a chevron that hides or shows
+them (→ and ← on a focused row); what is hidden is kept in this browser.
+Where a column is no list (Needs you, No date, the suggestions), a step is
+drawn on its own with "in" and its task under its name, and a list
+standing on its own is named with the lists it is inside ("Work ›
+Launch").
 
 With a keyboard: N is New Task (⌘N is the browser's), ⌘, Settings, ↑ and ↓
 move through the list beside an open task, E edits it, A accepts and D
@@ -83,8 +91,15 @@ meanwhile is never written over: the kit's outbox parks it, the lists say
 "1 change needs you", and Settings offers Keep My Edit and Use Theirs; a state moves only by
 patch, and a reopen clears `completedAt` in the same write; moving a task
 rewrites `list` and `position` together, the position a decimal after the
-last of its new list's; a list is deleted with a plain DELETE and the
-server's cascade takes its tasks.
+last of its new list's, and each step under it its `list` where its own
+differs; a step is created, indented and outdented with its `parent`, after
+the last of its new siblings and in its parent's list; closing a task
+closes its open steps, one patch each held through the same window; a list
+is moved with its `parent`; a list is deleted with a plain DELETE after the
+lists inside it are patched up to its own parent, and the server's cascade
+takes its tasks and every step under them; a task with steps is deleted
+alone, the cascade taking its steps. The writes of one change go to the
+outbox one after another, so a parent's create lands before its step's.
 
 ## Run it
 

@@ -14,6 +14,8 @@ import {
   Ellipsis,
   Eye,
   EyeOff,
+  FolderInput,
+  FolderPlus,
   Pencil,
   Pin,
   PinOff,
@@ -34,6 +36,7 @@ import {
 } from "./present"
 import { useReorder } from "./reorder"
 import {
+  collapsedStore,
   filterStore,
   namingStore,
   setSettings,
@@ -67,13 +70,22 @@ export function TaskListScreen(props: {
   const actions = useTaskActions()
   const [settings] = useSettings()
   const filter = useStore(filterStore)
+  const collapsed = useStore(collapsedStore)
   const pending = usePending()
   // The rows are presented again only when the records, the settings,
-  // the filter, a decision's window or the minute move.
+  // the filter, a decision's window, what is hidden or the minute move.
   const view = useMemo(
     () =>
-      presentList(props.selection, model, settings, filter, pending, props.now),
-    [props.selection, model, settings, filter, pending, props.now]
+      presentList(
+        props.selection,
+        model,
+        settings,
+        filter,
+        pending,
+        props.now,
+        collapsed
+      ),
+    [props.selection, model, settings, filter, pending, props.now, collapsed]
   )
   const [selecting, setSelecting] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
@@ -137,10 +149,12 @@ export function TaskListScreen(props: {
   }>()
   const [spoken, setSpoken] = useState("")
 
+  const openIDs = view.open.map((r) => r.task.id)
   const reorder = useReorder({
-    ids: view.open.map((r) => r.task.id),
+    ids: openIDs,
     enabled: view.reorders,
-    onMove: (id, index) => actions.reorderTask(id, index, props.selection),
+    onMove: (id, index) =>
+      actions.reorderTask(id, index, props.selection, openIDs),
     onMenu: (id, at) => setMenu({ id, at }),
     announce: setSpoken,
   })
@@ -166,6 +180,11 @@ export function TaskListScreen(props: {
       </div>
     )
 
+  // A list drawn as a tree keeps each row's disclosure place, so siblings'
+  // titles line up.
+  const outline = [...view.open, ...view.closed].some(
+    (r) => r.depth > 0 || r.expanded !== undefined
+  )
   const row = (r: RowView, rows: ReturnType<typeof useReorder>) => {
     const { ref, ...bind } = rows.row(r.task.id)
     if (selecting && r.suggestion)
@@ -186,6 +205,7 @@ export function TaskListScreen(props: {
         }
         selected={props.selectedTask === r.task.id}
         faded={r.band === "later"}
+        outline={outline && !r.band}
         actions={actions}
         onOpen={() => props.onOpenTask(r.task.id)}
         elementRef={ref}
@@ -198,7 +218,10 @@ export function TaskListScreen(props: {
     <MenuButton
       label="List Options"
       items={() =>
-        listOptions(view, settings.order, (id) => actions.deleteList(id))
+        listOptions(view, settings.order, {
+          deleteList: (id) => actions.deleteList(id),
+          moveList: (id, under) => void actions.moveList(id, under),
+        })
       }
       className="flex size-11 items-center justify-center rounded-full bg-card/80 shadow-[0_1px_6px_rgb(0_0_0/0.08)] ring-1 ring-separator/40 backdrop-blur-xl active:bg-selected"
     >
@@ -207,6 +230,8 @@ export function TaskListScreen(props: {
   )
 
   const menuTask = menu && model.task(menu.id)
+  const menuRow =
+    menu && [...view.open, ...view.closed].find((r) => r.task.id === menu.id)
   const showEmpty = view.empty && view.closed.length === 0
 
   return (
@@ -254,6 +279,11 @@ export function TaskListScreen(props: {
         }
       />
       <LargeTitle className="pb-1 break-words">{view.title}</LargeTitle>
+      {view.context && (
+        <p className="px-4 pb-1 text-[15px] break-words text-secondary">
+          {view.context}
+        </p>
+      )}
       <Summary view={view} />
       <LinkStatus status={link.status} words={link.words} />
       <Notices wide={!props.addsFromTabBar} />
@@ -340,7 +370,7 @@ export function TaskListScreen(props: {
                 {(view.showsClosed && view.closed.length > 0) || view.group ? (
                   <Heading
                     title={view.openTitle}
-                    count={view.group ? view.open.length : undefined}
+                    count={view.group ? view.count : undefined}
                     note={view.orderNote}
                   />
                 ) : (
@@ -465,7 +495,13 @@ export function TaskListScreen(props: {
         <Menu
           at={menu.at}
           label={menuTask.name || "Task"}
-          items={taskMenu(menuTask, pending.has(menuTask.id), model, actions)}
+          items={taskMenu(
+            menuTask,
+            pending.has(menuTask.id),
+            model,
+            actions,
+            menuRow?.stepActions
+          )}
           onClose={() => setMenu(undefined)}
         />
       )}
@@ -489,11 +525,15 @@ function Summary({ view }: { view: ListView }) {
 }
 
 /** The ⋯ menu: Sort Tasks By, Show or Hide Completed, then the list's
- * Rename List… and Delete List…. */
+ * New List Inside…, Inside (where it sits), Rename List… and Delete
+ * List…. */
 function listOptions(
   view: ListView,
   order: Order,
-  deleteList: (id: string) => void
+  list: {
+    deleteList: (id: string) => void
+    moveList: (id: string, under: string | undefined) => void
+  }
 ): MenuItem[] {
   const items: MenuItem[] = [
     {
@@ -519,20 +559,40 @@ function listOptions(
       onSelect: () => setSettings({ showCompleted: !view.showsClosed }),
     },
   ]
-  const list = view.list
-  if (list)
+  const own = view.list
+  if (own) {
+    items.push({ kind: "divider" })
+    if (view.newListInside)
+      items.push({
+        label: view.newListInside,
+        icon: <FolderPlus className="size-4" />,
+        onSelect: () => namingStore.set({ name: "", inside: own.id }),
+      })
+    const inside = view.inside
+    if (inside)
+      items.push({
+        kind: "submenu",
+        label: inside.label,
+        icon: <FolderInput className="size-4" />,
+        items: inside.options.map((o) => ({
+          label: o.title,
+          checked: o.id === inside.selected,
+          onSelect: () => list.moveList(own.id, o.id || undefined),
+        })),
+      })
+  }
+  if (own)
     items.push(
-      { kind: "divider" },
       {
         label: "Rename List…",
         icon: <Pencil className="size-4" />,
-        onSelect: () => namingStore.set({ id: list.id, name: list.name }),
+        onSelect: () => namingStore.set({ id: own.id, name: own.name }),
       },
       {
         label: "Delete List…",
         icon: <Trash2 className="size-4" />,
         destructive: true,
-        onSelect: () => deleteList(list.id),
+        onSelect: () => list.deleteList(own.id),
       }
     )
   return items

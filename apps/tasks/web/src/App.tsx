@@ -11,12 +11,17 @@ import { heldScopes, useTaskActions } from "./actions"
 import { Chooser } from "./Chooser"
 import { CollectionScreen, CollectionsScreen } from "./CollectionsScreen"
 import { ListsMenu } from "./ListsMenu"
-import { selectionKey, type Selection } from "./model"
-import { deleteListQuestion, needsYouBadge } from "./present"
+import { listTitle, selectionKey, type Selection } from "./model"
+import {
+  deleteListQuestion,
+  deleteTaskQuestion,
+  needsYouBadge,
+} from "./present"
 import { useReminders } from "./reminders"
 import { SettingsScreen } from "./SettingsScreen"
 import {
   deletingListStore,
+  deletingTaskStore,
   editorStore,
   go,
   linkKindsStore,
@@ -38,6 +43,7 @@ import { SuggestionDetail } from "./SuggestionDetail"
 import { TaskDetail } from "./TaskDetail"
 import { TaskEditor } from "./TaskEditor"
 import { TaskListScreen } from "./TaskListScreen"
+import { words } from "./words"
 
 /** Tasks on a phone (a tab per section of the App menu and the round + that
  * adds a task, over stacks), a tablet and a desktop (the sections and the
@@ -311,7 +317,7 @@ function PhoneBar(props: {
 }
 
 /** What is open over the screens: the editor, a list being named, and the
- * question before a list is deleted. */
+ * questions before a list, or a task with steps, is deleted. */
 function Overlays({ wide }: { wide: boolean }) {
   const model = useTasks()
   const actions = useTaskActions()
@@ -319,7 +325,10 @@ function Overlays({ wide }: { wide: boolean }) {
   const naming = useStore(namingStore)
   const deleting = useStore(deletingListStore)
   const deletingList = deleting ? model.list(deleting) : undefined
-  const question = deletingList && deleteListQuestion(deletingList, model.tasks)
+  const question = deletingList && deleteListQuestion(model, deletingList)
+  const deletingTask = useStore(deletingTaskStore)
+  const doomed = deletingTask ? model.task(deletingTask) : undefined
+  const taskQuestion = doomed && deleteTaskQuestion(model, doomed)
 
   return (
     <>
@@ -331,7 +340,6 @@ function Overlays({ wide }: { wide: boolean }) {
           task={
             editor.seed.kind === "task" ? model.task(editor.seed.id) : undefined
           }
-          lists={model.lists}
           onClose={() => editorStore.set(undefined)}
         />
       )}
@@ -340,12 +348,37 @@ function Overlays({ wide }: { wide: boolean }) {
           key={naming.id ?? "new"}
           id={naming.id}
           initial={naming.name}
+          inside={
+            naming.inside && model.list(naming.inside)
+              ? listTitle(model.list(naming.inside)!)
+              : undefined
+          }
           onClose={() => namingStore.set(undefined)}
           onDone={(name) =>
             naming.id
               ? actions.renameList(naming.id, name)
-              : actions.createList(name)
+              : actions.createList(name, naming.inside)
           }
+        />
+      )}
+      {taskQuestion && (
+        <Alert
+          open
+          title={taskQuestion.title}
+          message={taskQuestion.message}
+          onCancel={() => deletingTaskStore.set(undefined)}
+          buttons={[
+            {
+              label: taskQuestion.cancel,
+              role: "cancel",
+              onClick: () => deletingTaskStore.set(undefined),
+            },
+            {
+              label: taskQuestion.confirm,
+              role: "destructive",
+              onClick: () => actions.confirmDeleteTask(),
+            },
+          ]}
         />
       )}
       {question && (
@@ -372,10 +405,13 @@ function Overlays({ wide }: { wide: boolean }) {
   )
 }
 
-/** A list being named: a new one, or one renamed. */
+/** A list being named: a new one, at the top or inside another, or one
+ * renamed. */
 function ListNaming(props: {
   id?: string
   initial: string
+  /** The name of the list a new one goes inside. */
+  inside?: string
   onClose: () => void
   onDone: (name: string) => void
 }) {
@@ -388,13 +424,15 @@ function ListNaming(props: {
   return (
     <Alert
       open
-      title={props.id ? "Rename List" : "New List"}
-      message="A task list's name, such as Groceries or Home."
+      title={props.id ? words.naming.renameTitle : words.naming.newTitle}
+      message={
+        props.inside ? words.naming.inside(props.inside) : words.naming.message
+      }
       onCancel={props.onClose}
       buttons={[
-        { label: "Cancel", role: "cancel", onClick: props.onClose },
+        { label: words.naming.cancel, role: "cancel", onClick: props.onClose },
         {
-          label: props.id ? "Rename" : "Add",
+          label: props.id ? words.naming.rename : words.naming.add,
           onClick: done,
           disabled: !name.trim(),
         },
@@ -409,8 +447,8 @@ function ListNaming(props: {
       >
         <input
           data-autofocus
-          aria-label="Name"
-          placeholder="Name"
+          aria-label={words.naming.field}
+          placeholder={words.naming.field}
           value={name}
           onChange={(e) => setName(e.target.value)}
           className="w-full rounded-lg bg-fill px-2.5 py-2 text-[15px] outline-none focus-visible:ring-2 focus-visible:ring-accent"

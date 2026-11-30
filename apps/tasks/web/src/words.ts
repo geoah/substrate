@@ -115,6 +115,73 @@ export const words = {
     order: "Order",
     none: "None",
   },
+  /** Steps under tasks and lists inside lists. */
+  nesting: {
+    /** What joins a task's or a list's name to what it is inside. */
+    path: (names: readonly string[]) => names.join(" › "),
+    context: (parent: string) => `in ${parent}`,
+    steps: (closed: number, of: number) => `${closed} of ${of}`,
+    hideSteps: "Hide steps",
+    showSteps: "Show steps",
+    addStep: "Add Step",
+    indent: "Indent Task",
+    outdent: "Outdent Task",
+    parent: "Parent",
+    none: "None",
+    hideLists: "Hide lists inside",
+    showLists: "Show lists inside",
+    newListInside: "New List Inside…",
+    inside: "Inside",
+    topLevel: "Top Level",
+  },
+  /** The question that names a new list, or renames one. */
+  naming: {
+    newTitle: "New List",
+    renameTitle: "Rename List",
+    field: "Name",
+    message: "A task list's name, such as Groceries or Home.",
+    inside: (list: string) => `It goes inside “${list}”.`,
+    add: "Add",
+    rename: "Rename",
+    cancel: "Cancel",
+  },
+  deleteList: {
+    title: (name: string) => `Delete ${name ? `“${name}”` : "this list"}?`,
+    tasks: (n: number, steps: number) =>
+      n === 0
+        ? "The list has no tasks."
+        : n === 1
+          ? "Its 1 task is deleted with it."
+          : steps === 0
+            ? `Its ${n} tasks are deleted with it.`
+            : `Its ${n} tasks, ${count(steps, "step", "steps")} among them, are deleted with it.`,
+    lists: (n: number, parent?: string) =>
+      `${n === 1 ? "Its 1 list moves" : `Its ${n} lists move`} ${
+        parent === undefined ? "to the top level" : `up to “${parent}”`
+      }.`,
+    confirm: (n: number) =>
+      n === 0
+        ? "Delete List"
+        : n === 1
+          ? "Delete List and 1 Task"
+          : `Delete List and ${n} Tasks`,
+    cancel: "Cancel",
+  },
+  deleteTask: {
+    title: (name: string, n: number) => {
+      const task = name ? `“${name}”` : "this task"
+      return n === 1
+        ? `Delete ${task} and its step?`
+        : `Delete ${task} and its ${n} steps?`
+    },
+    message: (n: number) =>
+      n === 1
+        ? "Its 1 step is deleted with it."
+        : `Its ${n} steps are deleted with it, wherever they are.`,
+    confirm: (n: number) =>
+      n === 1 ? "Delete Task and 1 Step" : `Delete Task and ${n} Steps`,
+    cancel: "Cancel",
+  },
   /** A view-only collection's suggestion row, in place of its decisions. */
   viewOnly: "View only",
   /** A new task "Save new tasks to" cannot take, before the reason. */

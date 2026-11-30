@@ -23,17 +23,93 @@ import {
   type TaskList,
   type Tone,
 } from "./model"
+import { deletedWithList, deletedWithTask, listsInside } from "./moves"
 import {
   groupOrder,
   kindLabel,
   nameWords,
+  ownListKind,
   ownTaskKind,
   propertyLabel,
+  stepsOf,
   type Collection,
   type GroupSection,
 } from "./sources"
 import type { Settings, TasksModel } from "./state"
+import { ancestorsOf, forest, isWithin, type TreeEntry } from "./tree"
 import { words } from "./words"
+
+/** The deepest a row is indented: one deeper is drawn at this indent, so a
+ * deep tree still fits a phone. */
+export const maxIndent = 4
+
+/** What a task's row and page offer to move it among tasks. */
+export type StepAction = "addStep" | "indent" | "outdent"
+
+/** Whether a task offers Add Step, Indent and Outdent: open, of a
+ * writable collection with a parent reading; Add Step also needs the
+ * collection to take new tasks. */
+export function stepsOffered(t: TaskItem, adding = true): boolean {
+  const c = t.item.collection
+  return isOpen(t) && !c.viewOnly && !!c.parent && (!adding || c.creatable)
+}
+
+/** A group's name with the groups it is inside: "Work › Launch". */
+export function groupPath(model: TasksModel, path: string): string {
+  return words.nesting.path(
+    [...ancestorsOf(model.sources.parents, path)]
+      .reverse()
+      .concat(path)
+      .map((p) => {
+        const l = model.list(p)
+        return l ? listTitle(l) : words.lists.missing
+      })
+  )
+}
+
+/** A task's name with the tasks it is a step of: "Plan the launch › Call
+ * the caterer". */
+export function taskPath(model: TasksModel, path: string): string {
+  return words.nesting.path(
+    [...ancestorsOf(model.sources.parents, path)]
+      .reverse()
+      .concat(path)
+      .map((p) => taskTitle(model.task(p) ?? { name: "" }))
+  )
+}
+
+/** A kind's groups as their tree draws them, siblings in the kind's
+ * order, what is under a group in `collapsed` left out. */
+export function groupTree(
+  model: TasksModel,
+  kind: string,
+  paths: readonly string[],
+  collapsed?: ReadonlySet<string>
+): TreeEntry<string>[] {
+  const order = groupOrder(
+    model.declaration(kind)?.definition,
+    model.sources.held
+  )
+  return forest(paths, {
+    path: (p) => p,
+    parent: (p) => model.sources.parents.get(p),
+    sort: (ps) => ps.sort(order),
+    collapsed,
+  })
+}
+
+/** The app's own lists as their tree draws them, each named with the lists
+ * it is inside: the choices of a list. */
+export function listChoices(
+  model: TasksModel,
+  kind = ownListKind
+): { id: string; title: string }[] {
+  const paths = [...model.groups.keys()].filter((p) => p.startsWith(`${kind}/`))
+  return groupTree(model, kind, paths).map((e) => ({
+    id: e.item,
+    title: groupPath(model, e.item),
+  }))
+}
 
 /** The words TasksPresenter writes for each screen, from the same state:
  * the screens draw these and decide nothing. */
@@ -72,6 +148,25 @@ export interface RowView {
   notes?: string
   /** The row read aloud: "Buy milk, due Today, priority High". */
   spoken: string
+  /** How deep it is drawn in its list: 0 at the top, a step one deeper.
+   * Always 0 where the column is no list. */
+  depth: number
+  /** How many steps in it is drawn: its depth, up to `maxIndent`. */
+  indent: number
+  /** Steps are drawn under it here: true shown, false hidden; undefined
+   * where none are. */
+  expanded?: boolean
+  /** "Hide steps", "Show steps": what its disclosure does. */
+  disclosure?: string
+  /** "2 of 5": how many of its steps are done or dropped, where they are
+   * not shown under it. */
+  steps?: string
+  /** "in Plan the trip": the task it is a step of, on a line of its own,
+   * where that task is not drawn above it. */
+  context?: string
+  /** Add Step, Indent Task and Outdent Task, where each is offered;
+   * Indent names the sibling drawn above it. */
+  stepActions: { action: StepAction; label: string; above?: string }[]
 }
 
 /** A group's name for a row, a heading or a menu: the record's title, "No
@@ -135,9 +230,15 @@ export function row(
     /** The column mixes groups: each row names its own. */
     mixed?: boolean
     band?: Band
+    /** Where a list's tree places it; elsewhere it is drawn on its own,
+     * its parent named as its context. */
+    entry?: TreeEntry<TaskItem>
+    /** Its sibling drawn above it in the tree, which Indent makes it a
+     * step of. */
+    above?: TaskItem
   }
 ): RowView {
-  const { now, band, model } = opts
+  const { now, band, model, entry } = opts
   const decision = opts.pending
   const pending = decision !== undefined
   const today = civilDay(now)
@@ -176,7 +277,50 @@ export function row(
   if (task.description) spoken.push("has notes")
   const deciding = band === "lateOrUrgent" && !pending && writable
   const done = decision?.action === "complete"
+  // Its place among tasks: how deep its list draws it, its disclosure, how
+  // far its steps are where they are not shown, and what it is a step of
+  // where that is not drawn above it.
+  const depth = entry?.depth ?? 0
+  const expanded = entry?.hasChildren ? entry.expanded : undefined
+  const counted =
+    model && expanded !== true ? stepsOf(model.sources, task.id) : undefined
+  const steps = counted
+    ? words.nesting.steps(counted.closed, counted.of)
+    : undefined
+  const context =
+    model && task.parent && entry?.under !== task.parent
+      ? words.nesting.context(
+          taskTitle(model.task(task.parent) ?? { name: "" })
+        )
+      : undefined
+  if (context) spoken.splice(1, 0, context)
+  if (steps) spoken.push(`${steps} steps done`)
+  const stepActions: RowView["stepActions"] = []
+  if (!pending && stepsOffered(task, false)) {
+    if (task.item.collection.creatable)
+      stepActions.push({ action: "addStep", label: words.nesting.addStep })
+    if (entry && opts.above && opts.above.kind === task.kind)
+      stepActions.push({
+        action: "indent",
+        label: words.nesting.indent,
+        above: opts.above.id,
+      })
+    if (entry && task.parent)
+      stepActions.push({ action: "outdent", label: words.nesting.outdent })
+  }
   return {
+    depth,
+    indent: Math.min(depth, maxIndent),
+    expanded,
+    disclosure:
+      expanded === undefined
+        ? undefined
+        : expanded
+          ? words.nesting.hideSteps
+          : words.nesting.showSteps,
+    steps,
+    context,
+    stepActions,
     task,
     title,
     pending,
@@ -237,6 +381,20 @@ export interface ListView {
   selection: Selection
   title: string
   summary: { headline: string; detail?: string; overdue?: string }
+  /** How many open tasks it holds, those under a hidden task among them. */
+  count: number
+  /** "in Work › Launch": the groups a group is inside, where it is inside
+   * one. */
+  context?: string
+  /** "New List Inside…", on a list of the app's own. */
+  newListInside?: string
+  /** Where a list of the app's own sits: "Inside", with "Top Level" and
+   * each list it may move under, never itself or a list inside it. */
+  inside?: {
+    label: string
+    selected: string
+    options: { id: string; title: string }[]
+  }
   /** Needs you's chips, All first, then the pins; empty elsewhere. */
   chips: {
     id: string
@@ -302,7 +460,8 @@ export function presentList(
   settings: Settings,
   filter: Selection | undefined,
   pending: ReadonlyMap<string, Pending>,
-  now: Date
+  now: Date,
+  collapsed: ReadonlySet<string> = new Set()
 ): ListView {
   if (selection.kind === "needs") return needsYou(model, filter, pending, now)
   if (selection.kind === "suggestions" || selection.kind === "noDate")
@@ -310,25 +469,53 @@ export function presentList(
   const order = settings.order
   const showsClosed = settings.showCompleted
   const tasks = model.tasks.filter((t) => inSelection(t, selection))
-  const open = sortTasks(tasks.filter(isOpen), order)
-  const closed = tasks
-    .filter((t) => !isOpen(t))
-    .sort(
+  // A list draws its tasks as a tree, each section its own: a step under
+  // its task where that is in the same section, else at the top.
+  const drawn = (ts: TaskItem[], sort: (ts: TaskItem[]) => TaskItem[]) =>
+    forest(ts, {
+      path: (t) => t.id,
+      parent: (t) => t.parent,
+      sort,
+      collapsed,
+    })
+  const latest = (ts: TaskItem[]) =>
+    ts.sort(
       (a, b) =>
         (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0) ||
         (b.id > a.id ? 1 : -1)
     )
+  const openTasks = tasks.filter(isOpen)
+  const open = drawn(openTasks, (ts) => sortTasks(ts, order))
+  const closed = drawn(
+    tasks.filter((t) => !isOpen(t)),
+    latest
+  )
   const collection =
     selection.kind === "list"
       ? undefined
       : model.collection(selection.collection)
   const list = selection.kind === "list" ? model.list(selection.id) : undefined
-  const own = list && model.lists.some((l) => l.id === list.id)
   const title = selectionTitle(selection, model)
-  const rows = (ts: TaskItem[]) =>
-    ts.map((t) => row(t, { now, pending: pending.get(t.id), model }))
+  const rows = (entries: TreeEntry<TaskItem>[]) =>
+    entries.map((entry, at) =>
+      row(entry.item, {
+        now,
+        pending: pending.get(entry.item.id),
+        model,
+        entry,
+        above: entries
+          .slice(0, at)
+          .findLast((e) => e.under === entry.under && e.depth === entry.depth)
+          ?.item,
+      })
+    )
   const openRows = rows(open)
   const late = openRows.filter((r) => r.due?.tone === "overdue").length
+  const own = list && model.lists.some((l) => l.id === list.id)
+  const parent =
+    selection.kind === "list"
+      ? model.sources.parents.get(selection.id)
+      : undefined
   const suggested = model.tasks.filter(
     (t) =>
       t.status === "proposed" &&
@@ -344,13 +531,33 @@ export function presentList(
     summary:
       selection.kind === "list"
         ? {
-            headline: words.group.open(open.length),
+            headline: words.group.open(openTasks.length),
             detail: groupKind(model, selection.id),
           }
         : {
-            headline: open.length ? `${open.length} to do` : "All done",
+            headline: openTasks.length
+              ? `${openTasks.length} to do`
+              : "All done",
             overdue: late ? `${late} overdue` : undefined,
           },
+    count: openTasks.length,
+    context: parent
+      ? words.nesting.context(groupPath(model, parent))
+      : undefined,
+    newListInside: own ? words.nesting.newListInside : undefined,
+    inside:
+      own && selection.kind === "list"
+        ? {
+            label: words.nesting.inside,
+            selected: parent ?? "",
+            options: [
+              { id: "", title: words.nesting.topLevel },
+              ...listChoices(model).filter(
+                (o) => !isWithin(model.sources.parents, o.id, selection.id)
+              ),
+            ],
+          }
+        : undefined,
     chips: [],
     bands: [],
     queue: queueRow(suggested),
@@ -369,7 +576,7 @@ export function presentList(
     reorders:
       order === "manual" && ownCollection && selection.kind !== "missing",
     orderNote: order === "due" ? "Sorted by due date" : undefined,
-    empty: open.length
+    empty: openTasks.length
       ? undefined
       : inbox && collection
         ? {
@@ -416,6 +623,7 @@ function queue(
       headline: "",
       detail: suggestions ? words.queue.detail : words.noDateRow.detail,
     },
+    count: open.length,
     chips: [],
     bands: [],
     open,
@@ -502,6 +710,7 @@ function needsYou(
       headline: needing ? `${headings[0].count} need you` : "Nothing needs you",
       detail: dayTitle(now),
     },
+    count: rows.length,
     chips: chips.length > 1 ? chips : [],
     bands: headings,
     clear: anything && !needing ? "Nothing needs you right now." : undefined,
@@ -587,32 +796,53 @@ export function openCount(model: TasksModel, s: Selection) {
   return { open, words: open === 1 ? `1 ${noun}` : `${open} ${noun}s` }
 }
 
+/** A group's row in Lists: drawn in its tree where `entry` places it,
+ * else on its own, named with the groups it is inside. */
+export interface GroupRowView {
+  selection: Selection
+  title: string
+  detail?: string
+  /** Its own open tasks: what is inside it counts there. */
+  open: number
+  pinned: boolean
+  own: boolean
+  /** How deep its tree draws it: 0 at the top. */
+  depth: number
+  /** How many steps in it is drawn: its depth, up to `maxIndent`. */
+  indent: number
+  /** Groups are drawn inside it: true shown, false hidden; undefined where
+   * none are. */
+  expanded?: boolean
+  /** "Hide lists inside", "Show lists inside". */
+  disclosure?: string
+  /** The group it is drawn under, by path: a drag moves a row among the
+   * rows that share it. */
+  parent?: string
+}
+
 /** One section of Lists: a group kind, headed by its plural label with its
- * full reference under it, its groups with open tasks, each collection's
- * none and missing rows, and how many more hold nothing open. */
+ * full reference under it, its groups with open tasks as their tree draws
+ * them (one with nothing open of its own where one inside it holds some),
+ * each collection's none and missing rows, and how many more hold nothing
+ * open. */
 export interface ListsSection {
   kind: string
   title: string
   reference: string
-  rows: {
-    selection: Selection
-    title: string
-    detail?: string
-    open: number
-    pinned: boolean
-    own: boolean
-  }[]
-  /** Its groups with nothing open, behind "N more with nothing open". */
-  more: { selection: Selection; title: string; detail?: string }[]
+  rows: GroupRowView[]
+  /** Its groups with nothing open anywhere inside them, each named with the
+   * groups it is inside, behind "N more with nothing open". */
+  more: GroupRowView[]
   moreTitle?: string
 }
 
 export function presentLists(
   model: TasksModel,
-  query = ""
+  query = "",
+  collapsed: ReadonlySet<string> = new Set()
 ): {
   search: string
-  pinned: ListsSection["rows"]
+  pinned: GroupRowView[]
   sections: ListsSection[]
   /** Collections that group by nothing: one list of each's every task. */
   ungrouped: {
@@ -632,76 +862,82 @@ export function presentLists(
   }
   const pins = new Set(model.sources.pins)
   const ownLists = new Set(model.lists.map((l) => l.id))
+  const groupRow = (
+    path: string,
+    open: number,
+    at?: TreeEntry<string>
+  ): GroupRowView => {
+    const expanded = at?.hasChildren ? at.expanded : undefined
+    const l = model.list(path)
+    return {
+      selection: { kind: "list", id: path },
+      title: at ? (l ? listTitle(l) : path) : groupPath(model, path),
+      detail: groupKind(model, path),
+      open,
+      pinned: pins.has(path),
+      own: ownLists.has(path),
+      depth: at?.depth ?? 0,
+      indent: Math.min(at?.depth ?? 0, maxIndent),
+      expanded,
+      disclosure:
+        expanded === undefined
+          ? undefined
+          : expanded
+            ? words.nesting.hideLists
+            : words.nesting.showLists,
+      parent: at?.under,
+    }
+  }
   const sections: ListsSection[] = []
   for (const [kind, groups] of byKind) {
     const label = kindLabel(kind, model.declaration(kind))
-    const rows: ListsSection["rows"] = []
-    const counted = new Set<string>()
+    // A group is busy where it or one inside it holds open tasks: the
+    // collections' rows hold both, the second at 0.
+    const busy = new Set<string>()
     for (const g of groups)
-      for (const r of g.rows) {
-        if (r.group === "none" || r.group === "missing") continue
-        counted.add(r.group)
-      }
-    const order = groupOrder(
-      model.declaration(kind)?.definition,
-      model.sources.held
-    )
-    const titled = [...counted]
-      .sort(order)
-      .map((path) => ({ path, title: model.list(path)?.name || path }))
-    for (const { path, title } of titled) {
-      if (!matches(title)) continue
-      const open = groups.reduce(
+      for (const r of g.rows)
+        if (r.group !== "none" && r.group !== "missing") busy.add(r.group)
+    const openOf = (path: string) =>
+      groups.reduce(
         (n, g) => n + (g.rows.find((r) => r.group === path)?.open ?? 0),
         0
       )
-      rows.push({
-        selection: { kind: "list", id: path },
-        title,
-        detail: groupKind(model, path),
-        open,
-        pinned: pins.has(path),
-        own: ownLists.has(path),
-      })
-    }
+    const all = [...model.groups.keys()].filter((p) => p.startsWith(`${kind}/`))
+    const flat = groupTree(model, kind, all).map((e) => e.item)
+    // A search finds every group of the kind, hidden or not, each named
+    // with the groups it is inside.
+    const rows: GroupRowView[] = q
+      ? flat.map((p) => groupRow(p, openOf(p))).filter((r) => matches(r.title))
+      : groupTree(model, kind, [...busy], collapsed).map((e) =>
+          groupRow(e.item, openOf(e.item), e)
+        )
     for (const g of groups) {
       const c = model.collection(g.collection)!
       const reference = propertyLabel(c.declaration.definition, g.property)
       const none = g.rows.find((r) => r.group === "none")
       const missing = g.rows.find((r) => r.group === "missing")
       const noneTitle = words.lists.none(reference)
+      const loose = { pinned: false, own: false, depth: 0, indent: 0 }
       if ((none || g.collection === ownTaskKind) && matches(noneTitle))
         rows.push({
+          ...loose,
           selection: { kind: "inbox", collection: g.collection },
           title: noneTitle,
           detail: words.lists.noneDetail(reference),
           open: none?.open ?? 0,
-          pinned: false,
-          own: false,
         })
       if (missing && matches(words.lists.missing))
         rows.push({
+          ...loose,
           selection: { kind: "missing", collection: g.collection },
           title: words.lists.missing,
           detail: words.lists.missingDetail(reference),
           open: missing.open,
-          pinned: false,
-          own: false,
         })
     }
-    const more = [...model.groups.values()]
-      .filter(
-        (l) =>
-          l.id.startsWith(`${kind}/`) &&
-          !counted.has(l.id) &&
-          matches(listTitle(l))
-      )
-      .sort((a, b) => order(a.id, b.id))
-      .map((l) => ({
-        selection: { kind: "list" as const, id: l.id },
-        title: listTitle(l),
-        detail: groupKind(model, l.id),
-      }))
+    const more = q
+      ? []
+      : flat.filter((p) => !busy.has(p)).map((p) => groupRow(p, 0))
     if (!rows.length && !more.length && q) continue
     sections.push({
       kind,
@@ -713,20 +949,15 @@ export function presentLists(
     })
   }
   const pinned = model.sources.pins
-    .map((path) => {
-      const l = model.list(path)
-      if (!l || !matches(listTitle(l))) return undefined
-      return {
-        selection: { kind: "list", id: path } as Selection,
-        title: listTitle(l),
-        detail: groupKind(model, path),
-        open: model.tasks.filter((t) => isOpen(t) && t.item.group === path)
-          .length,
-        pinned: true,
-        own: ownLists.has(path),
-      }
-    })
-    .filter((r): r is NonNullable<typeof r> => !!r)
+    .filter((path) => model.list(path))
+    .map((path) =>
+      groupRow(
+        path,
+        model.tasks.filter((t) => isOpen(t) && t.item.group === path).length
+      )
+    )
+    .filter((r) => matches(r.title))
+    .map((r) => ({ ...r, pinned: true }))
   const ungrouped = model.sources.enabled
     .filter((c: Collection) => !c.group && matches(c.label.plural))
     .map((c) => ({
@@ -746,25 +977,41 @@ export function presentLists(
   }
 }
 
-/** The question before a list is deleted, naming what goes with it. No
- * promise of a restore: the server's next sweep, within minutes, purges
- * the list and the tasks it owns. */
-export function deleteListQuestion(list: TaskList, tasks: TaskItem[]) {
-  const count = tasks.filter((t) => t.own && t.list === list.id).length
+/** The question before a list is deleted, naming what goes with it: every
+ * task the server's cascade reaches, the steps under its tasks among them
+ * wherever they sit, and where the lists inside it move. No promise of a
+ * restore: the server's next sweep, within minutes, purges the list and
+ * the tasks it owns. */
+export function deleteListQuestion(model: TasksModel, list: TaskList) {
+  const gone = deletedWithList(model.sources, list.id)
+  const steps = gone.filter((i) => model.sources.parents.has(i.path)).length
+  const inside = listsInside(model.sources, list.id).length
+  const up = model.sources.parents.get(list.id)
+  const message = [words.deleteList.tasks(gone.length, steps)]
+  if (inside)
+    message.push(
+      words.deleteList.lists(
+        inside,
+        up ? listTitle(model.list(up) ?? { name: "" }) : undefined
+      )
+    )
   return {
-    title: `Delete ${list.name ? `“${list.name}”` : "this list"}?`,
-    message:
-      count === 0
-        ? "The list has no tasks."
-        : count === 1
-          ? "Its 1 task is deleted with it."
-          : `Its ${count} tasks are deleted with it.`,
-    confirm:
-      count === 0
-        ? "Delete List"
-        : count === 1
-          ? "Delete List and 1 Task"
-          : `Delete List and ${count} Tasks`,
-    cancel: "Cancel",
+    title: words.deleteList.title(list.name),
+    message: message.join(" "),
+    confirm: words.deleteList.confirm(gone.length),
+    cancel: words.deleteList.cancel,
+  }
+}
+
+/** The question before a task with steps is deleted: the server deletes
+ * every step under it, wherever it sits. None for a task without. */
+export function deleteTaskQuestion(model: TasksModel, task: TaskItem) {
+  const n = deletedWithTask(model.sources, task.id).length
+  if (!n) return undefined
+  return {
+    title: words.deleteTask.title(task.name, n),
+    message: words.deleteTask.message(n),
+    confirm: words.deleteTask.confirm(n),
+    cancel: words.deleteTask.cancel,
   }
 }

@@ -76,6 +76,8 @@ export interface TaskItem {
   /** The group record's path; absent for none, and for a group the token
    * does not hold (`item.group` says `missing`). */
   list?: string
+  /** The task it is drawn under, by path: a step's parent. */
+  parent?: string
   position?: string
   due?: Due
   priority: Priority
@@ -93,6 +95,8 @@ export interface TaskList {
   id: string
   name: string
   position?: string
+  /** The group it is drawn inside, by path. */
+  parent?: string
   version: number
 }
 
@@ -106,6 +110,8 @@ export interface TaskFields {
   link?: string | null
   /** A list's record path; null is no list. */
   list?: string | null
+  /** The task it is a step of, by path; null is none. */
+  parent?: string | null
   position?: string
   due?: Due | null
   priority?: Priority
@@ -115,6 +121,8 @@ export interface TaskFields {
 export interface ListFields {
   name: string
   position?: string
+  /** The list it sits inside, by path; null is the top. */
+  parent?: string | null
 }
 
 const isPriority = (v: unknown): v is Priority =>
@@ -175,7 +183,7 @@ const standingStatus: Record<Item["standing"], Status> = {
 
 /** Any collection's item as the screens read a task: the app's own through
  * its codec, any other through the contract's readings. */
-export function taskOf(item: Item): TaskItem {
+export function taskOf(item: Item, parent?: string): TaskItem {
   const status = standingStatus[item.standing]
   const list =
     item.group && item.group !== "none" && item.group !== "missing"
@@ -183,7 +191,7 @@ export function taskOf(item: Item): TaskItem {
       : undefined
   if (item.kind === ownTaskKind) {
     const t = readTask(item.record as SubstrateRecord)
-    return { ...t, item, status, list }
+    return { ...t, item, status, list, parent }
   }
   const p = item.record.properties
   const description = p.description
@@ -199,6 +207,7 @@ export function taskOf(item: Item): TaskItem {
       typeof description === "string" ? nonEmpty(description) : undefined,
     url: typeof url === "string" ? nonEmpty(url) : undefined,
     list,
+    parent,
     position: item.order,
     due: item.due,
     priority: "none",
@@ -232,6 +241,7 @@ export function writeTask(d: Partial<TaskFields>): Record<string, unknown> {
   if (d.notes !== undefined) out.description = d.notes
   if (d.link !== undefined) out.url = d.link
   if (d.list !== undefined) out.list = d.list
+  if (d.parent !== undefined) out.parent = d.parent
   if (d.position !== undefined) out.position = d.position
   if (d.due !== undefined) Object.assign(out, dueProperties(d.due ?? undefined))
   if (d.priority !== undefined) out.priority = d.priority
@@ -248,6 +258,7 @@ export function writeList(d: Partial<ListFields>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (d.name !== undefined) out.name = d.name
   if (d.position !== undefined) out.position = d.position
+  if (d.parent !== undefined) out.parent = d.parent
   return out
 }
 
