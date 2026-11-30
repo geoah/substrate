@@ -110,31 +110,113 @@ struct ContractTests {
         }
     }
 
+    /// Steps and lists inside lists, where a case says it: each
+    /// collection's parent reading and its group kind's, what each record
+    /// is drawn under, each group row's open items as its list draws them,
+    /// and how far each task's steps are.
+    @Test(arguments: cases) func nesting(_ name: String) throws {
+        let c = try Case(name)
+        guard let want = c.input["expect"]?["nesting"] else { return }
+        let model = c.model
+        let readings = model.collections.map { collection -> JSONValue in
+            .object([
+                "collection": .string(collection.kind), "parent": text(collection.parent),
+                "groups": text(collection.group.flatMap { model.declarations[$0.kind]?.selfReference }),
+            ])
+        }
+        #expect(JSONValue.array(readings) == want["readings"], "\(name)")
+        #expect(JSONValue.object(JSONObject(model.parents.mapValues(JSONValue.string))) == want["parents"], "\(name)")
+        var lists: [JSONValue] = []
+        for collection in model.enabled where collection.group != nil {
+            for row in model.groupRows(of: collection) {
+                let (group, selection): (JSONValue, ListSelection) =
+                    switch row.group {
+                    case let .record(path): (.string(path), .group(path))
+                    case .none: ("none", .ungrouped(collection.kind))
+                    case .missing: ("missing", .missing(collection.kind))
+                    }
+                let open = model.tasks(in: selection).filter { $0.kind == collection.kind && $0.isOpen }
+                let drawn = model.taskTree(open, order: .manual).map { JSONValue.array([.string($0.item.id), number($0.depth)]) }
+                lists.append(.object(["collection": .string(collection.kind), "group": group, "open": .array(drawn)]))
+            }
+        }
+        #expect(JSONValue.array(lists) == want["lists"], "\(name)")
+        var steps: [String: JSONValue] = [:]
+        for path in model.tasks.keys {
+            if let count = model.steps(of: path) { steps[path] = .array([number(count.closed), number(count.of)]) }
+        }
+        #expect(JSONValue.object(JSONObject(steps)) == want["steps"], "\(name)")
+    }
+
     @Test(arguments: cases) func commands(_ name: String) throws {
         let c = try Case(name)
         for command in c.input["commands"]?.array ?? [] {
             let doing = try #require(command["do"]?.objectValue)
-            let decision = try #require(TaskDecision.allCases.first { doing[$0.rawValue] != nil })
-            let path = try #require(doing[decision.rawValue]?.text)
-            let outcome = c.model.outcome(
-                of: decision, on: path, to: doing["to"]?.text, edits: doing["edits"]?.objectValue ?? JSONObject())
             var writes: [JSONValue] = []
             var choices: JSONValue?
-            switch outcome {
-            case let .write(task, properties):
-                writes = [
-                    .object([
-                        "op": "patch", "path": .string(task.id), "ifVersion": number(task.version ?? 0),
-                        "properties": .object(properties),
-                    ])
-                ]
-            case let .choose(values):
-                choices = .array(values.map(JSONValue.string))
-            case .none:
-                break
+            if let decision = TaskDecision.allCases.first(where: { doing[$0.rawValue] != nil }) {
+                let path = try #require(doing[decision.rawValue]?.text)
+                switch c.model.outcome(of: decision, on: path, to: doing["to"]?.text, edits: doing["edits"]?.objectValue ?? JSONObject()) {
+                case let .write(task, properties):
+                    // Closing a task closes its open steps in the same pass.
+                    let value = properties[c.model.collection(task.kind)?.status.property ?? ""]?.text ?? ""
+                    let steps = c.model.closing(decision, of: task.id, to: value)
+                    writes = ([(task, properties)] + steps).map { step, properties in
+                        json(TreeWrite(op: .patch, kind: step.kind, id: step.recordID, version: step.version, properties: properties))
+                    }
+                case let .choose(values):
+                    choices = .array(values.map(JSONValue.string))
+                case .none:
+                    break
+                }
+            } else {
+                writes = try tree(doing, in: c.model).map(json)
             }
             #expect(JSONValue.array(writes) == command["writes"], "\(name): \(doing)")
             #expect(choices == command["choices"], "\(name): \(doing)")
+        }
+    }
+
+    /// The writes a command that moves a record among the tree makes,
+    /// through what the app writes it with: a new step through the editor
+    /// as the app seeds it, under the id the case names.
+    private func tree(_ doing: JSONObject, in model: TasksModel) throws -> [TreeWrite] {
+        let target = { (key: String) in doing[key].flatMap { $0 == .null ? nil : $0.text } }
+        if let parent = doing["addStep"]?.text {
+            let under = try #require(model.tasks[parent])
+            let collection = try #require(model.collection(under.kind))
+            let (lists, last) = TasksApp.groups(of: collection, in: model)
+            let group: String? = if case let .record(path)? = under.group { path } else { nil }
+            let editor = TaskEditor(
+                original: nil, collection: collection, seedList: group, seedParent: parent, lists: lists, lastPositions: last,
+                parents: TasksApp.parents(of: collection, in: model, for: nil))
+            var state = editor.initialState
+            state.draft.name = try #require(doing["name"]?.text)
+            guard case let .saved(write, _) = editor.save(state, writes: TaskWrites(mint: { UUID() })), let entry = write.entries.first else {
+                return []
+            }
+            return [TreeWrite(op: .create, kind: entry.kind, id: try #require(doing["id"]?.text), properties: entry.properties ?? [:])]
+        }
+        if let path = doing["move"]?.text { return model.moving(path, to: target("to")) }
+        if let path = doing["setParent"]?.text { return model.stepping(path, under: target("to")) }
+        if let name = doing["createList"]?.text {
+            let list = model.newList(named: name, id: try #require(doing["id"]?.text), inside: target("inside"))
+            return [TreeWrite(op: .create, kind: list.kind, id: list.recordID, properties: TasksCodec.create(list))]
+        }
+        if let path = doing["moveList"]?.text { return model.movingList(path, under: target("under")) }
+        if let path = doing["deleteList"]?.text { return model.deletingList(path) }
+        Issue.record("an unknown command: \(doing)")
+        return []
+    }
+
+    private func json(_ write: TreeWrite) -> JSONValue {
+        switch write.op {
+        case .create: .object(["op": "create", "path": .string(write.path), "properties": .object(write.properties)])
+        case .patch:
+            .object([
+                "op": "patch", "path": .string(write.path), "ifVersion": number(write.version ?? 0), "properties": .object(write.properties),
+            ])
+        case .delete: .object(["op": "delete", "path": .string(write.path), "ifVersion": number(write.version ?? 0)])
         }
     }
 

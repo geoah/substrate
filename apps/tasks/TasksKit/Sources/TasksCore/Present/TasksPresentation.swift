@@ -66,8 +66,9 @@ public struct SidebarPresentation: Bridged, Equatable, Sendable {
     public var selected: ListSelection?
 }
 
-/// One group kind's groups: those with open tasks, then the tasks in no
-/// group and those whose group is gone, then how many hold nothing open.
+/// One group kind's groups: those with open tasks, as their tree draws
+/// them, then the tasks in no group and those whose group is gone, then how
+/// many hold nothing open.
 public struct GroupSection: Bridged, Hashable, Sendable, Identifiable {
     /// The group kind.
     public var id: String
@@ -75,10 +76,20 @@ public struct GroupSection: Bridged, Hashable, Sendable, Identifiable {
     public var title: String
     /// Its full reference, on a line of its own.
     public var reference: String
+    /// The groups holding open tasks, each under the group it is inside
+    /// (one with nothing open of its own there where one inside it holds
+    /// some), what is inside a group the owner hid left out; then the tasks
+    /// in no group, then those whose group is gone.
     public var rows: [SidebarRow]
-    /// The groups with nothing open, and "N more with nothing open".
+    /// The groups with nothing open anywhere inside them, one under another
+    /// no longer: each named with the groups it is inside ("Work › Old"),
+    /// and "N more with nothing open".
     public var quiet: [SidebarRow]
     public var more: String?
+    /// Every group of the kind as a search finds them, hidden or not, each
+    /// named with the groups it is inside, then the tasks in no group and
+    /// those whose group is gone.
+    public var searchable: [SidebarRow] = []
     /// How many of `rows` a wide sidebar shows before `all`.
     public var busiest: Int
     /// "All 12 task lists…", where a wide sidebar shows fewer than there are.
@@ -103,6 +114,24 @@ public struct SidebarRow: Bridged, Hashable, Sendable, Identifiable {
     public var pinned: Bool
     /// What the row offers beside opening it: a list's rename and delete.
     public var actions: [ActionButton<ListAction>]
+    /// The row it is drawn under, by id: a group inside another. Its
+    /// siblings share it, and a drag moves a row among them alone
+    /// (`TasksApp.Command.reorderList`).
+    public var parent: String?
+    /// How deep it is drawn: 0 at the top, a group inside another one
+    /// deeper.
+    public var depth: Int = 0
+    /// How many steps in it is drawn: its depth, up to
+    /// `TasksPresenter.maxIndent`, so a deep tree still fits a phone.
+    public var indent: Int = 0
+    /// Groups are drawn inside it: true shown, false hidden; nil where none
+    /// are (`TasksApp.Command.setExpanded`).
+    public var expanded: Bool?
+    /// "Hide lists inside", "Show lists inside": what its disclosure does.
+    public var disclosure: String?
+    /// "New List Inside…", on a list of the app's own
+    /// (`TasksApp.Command.createListInside`).
+    public var newListInside: String?
 }
 
 /// What the owner can do to a list.
@@ -153,6 +182,16 @@ public struct ListPresentation: Bridged, Equatable, Sendable {
     public var actions: [ActionButton<ListAction>]
     /// A group's Pin or Unpin.
     public var pin: ActionButton<PinAction>?
+    /// "in Work › Launch": the groups a group is inside, where it is inside
+    /// one.
+    public var context: String?
+    /// "New List Inside…", on a list of the app's own
+    /// (`TasksApp.Command.createListInside`).
+    public var newListInside: String?
+    /// Where a list of the app's own sits: "Inside", with "Top Level" and
+    /// each list it may move under, never itself or a list inside it
+    /// (`TasksApp.Command.moveList`).
+    public var inside: EditorChoice?
     /// What a row's swipes and context menu say.
     public var rowMenu: TaskMenuWords
 }
@@ -268,6 +307,38 @@ public struct TaskRow: Bridged, Hashable, Sendable, Identifiable {
     public var notes: String?
     /// The row read aloud: "Buy milk, due Today, priority High".
     public var spoken: String
+    /// How deep it is drawn in its list: 0 at the top, a step under its
+    /// task one deeper. Always 0 where the column is not a list (Needs you,
+    /// No date, the suggestions).
+    public var depth: Int = 0
+    /// How many steps in it is drawn: its depth, up to
+    /// `TasksPresenter.maxIndent`, so a deep tree still fits a phone.
+    public var indent: Int = 0
+    /// Steps are drawn under it here: true shown, false hidden; nil where
+    /// none are (`TasksApp.Command.setExpanded`).
+    public var expanded: Bool?
+    /// "Hide steps", "Show steps": what its disclosure does.
+    public var disclosure: String?
+    /// "2 of 5": how many of its steps are done or dropped, where they are
+    /// not shown under it.
+    public var steps: String?
+    /// "in Plan the trip": the task it is a step of, on a line of its own,
+    /// where that task is not drawn above it.
+    public var context: String?
+    /// Add Step, Indent Task and Outdent Task, where each is offered.
+    public var stepActions: [ActionButton<StepAction>] = []
+}
+
+/// What the owner can do to a task's place among tasks.
+public enum StepAction: Bridged, Hashable, Sendable {
+    /// A new task that is a step of it, in the editor
+    /// (`TasksApp.Command.addStep`).
+    case addStep
+    /// A step of the task drawn above it among its siblings
+    /// (`TasksApp.Command.indent`).
+    case indent
+    /// Out of the task it is a step of, after it (`TasksApp.Command.outdent`).
+    case outdent
 }
 
 public struct DueBadge: Bridged, Hashable, Sendable {
@@ -301,6 +372,8 @@ public struct TaskDetailPresentation: Bridged, Equatable, Sendable {
     public var detailsTitle: String
     public var details: [DetailFact]
     public var actions: [ActionButton<TaskAction>]
+    /// Add Step, and Outdent Task for a step.
+    public var stepActions: [ActionButton<StepAction>] = []
     /// The toolbar's button that opens the editor; nil where there is none.
     public var edit: String?
     /// The approval that would make a view-only task's collection writable.

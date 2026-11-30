@@ -52,6 +52,7 @@ public enum TasksFixtures {
     }
 
     static func list(_ id: String) -> JSONValue { .string("\(TasksKinds.list)/\(id)") }
+    static func task(_ id: String) -> JSONValue { .string("\(TasksKinds.task)/\(id)") }
     static func garden(_ id: String) -> JSONValue { .string("\(area)/\(id)") }
 
     /// A chore kind of the owner's: an enum status renamed `state` that
@@ -80,12 +81,41 @@ public enum TasksFixtures {
         return [TaskKindDeclaration(identity: Self.chore, singular: "Chore", plural: "Chores", definition: chore)]
     }
 
-    /// Two lists, two areas, the tasks of a week, two suggestions, and the
-    /// settings that turn the chores on and pin two groups.
+    /// Four lists, one of them inside another, two areas, the tasks of a
+    /// week, a trip planned in steps, two suggestions, and the settings that
+    /// turn the chores on and pin two groups.
     static var records: [String: Record] {
         Dictionary(uniqueKeysWithValues: [
             record("groceries", TasksKinds.list, ["name": "Groceries", "position": "1"]),
             record("home", TasksKinds.list, ["name": "Home", "position": "2"]),
+            record("lisbon", TasksKinds.list, ["name": "Trip to Lisbon", "position": "3"]),
+            record("work", TasksKinds.list, ["name": "Work", "position": "4"]),
+            record("launch", TasksKinds.list, ["name": "Product launch", "position": "1", "parent": list("work")]),
+            record("hiring", TasksKinds.list, ["name": "Hiring", "position": "2", "parent": list("work")]),
+            record("trip", TasksKinds.task, ["name": "Plan the trip", "list": list("lisbon"), "position": "1", "status": "open"]),
+            record(
+                "flights", TasksKinds.task,
+                [
+                    "name": "Book flights", "list": list("lisbon"), "parent": task("trip"), "position": "1", "status": "done",
+                    "completedAt": "2026-11-02T11:00:00Z",
+                ]),
+            record(
+                "hotel", TasksKinds.task,
+                [
+                    "name": "Find a hotel near the old town", "list": list("lisbon"), "parent": task("trip"), "position": "2",
+                    "status": "open", "priority": "high", "dueDay": "2026-11-05",
+                ]),
+            record(
+                "reviews", TasksKinds.task,
+                ["name": "Compare the reviews", "list": list("lisbon"), "parent": task("hotel"), "position": "1", "status": "open"]),
+            record("pack", TasksKinds.task, ["name": "Pack", "list": list("lisbon"), "parent": task("trip"), "position": "3", "status": "open"]),
+            record(
+                "travelinsurance", TasksKinds.task,
+                ["name": "Renew the travel insurance", "list": list("lisbon"), "position": "2", "status": "open"]),
+            record("release", TasksKinds.task, ["name": "Write the press release", "list": list("launch"), "position": "1", "status": "open"]),
+            record(
+                "quotes", TasksKinds.task,
+                ["name": "Get quotes from the team", "list": list("launch"), "parent": task("release"), "position": "1", "status": "open"]),
             record("milk", TasksKinds.task, ["name": "Oat milk", "list": list("groceries"), "position": "1", "status": "open", "priority": "none"]),
             record(
                 "bread", TasksKinds.task,
@@ -257,6 +287,19 @@ public enum TasksFixtures {
         var approvalState = collectionsState
         approvalState.approval = ApprovalAsk(collection: chore, scopes: ["write:\(chore)"], held: nil)
         let approval = present(approvalState)
+        let trip = path(TasksKinds.task, "trip")
+        let steps = present(state(.list("lisbon")))
+        var collapsedState = state(.list("lisbon"))
+        collapsedState.collapsed = [trip]
+        let collapsed = present(collapsedState)
+        var foldedState = state(.list("groceries"))
+        foldedState.collapsed = [path(TasksKinds.list, "work")]
+        let folded = present(foldedState)
+        let step = present(state(.list("lisbon"), open: path(TasksKinds.task, "hotel")))
+        let stepState = state(.list("lisbon"), editors: [key: .new(list: nil, day: nil, parent: trip)])
+        let newStep = present(stepState, children: editor(.new(list: nil, day: nil, parent: trip), in: stepState).map { [key: $0] } ?? [:])
+        let inside = present(state(.list("launch")))
+        let deleteInside = present(state(.list("work"), confirmation: .deleteList(id: "work")))
         return [
             Fixture(name: "tasks-sidebar", app: lists, screen: .sidebar),
             Fixture(name: "tasks-list", app: lists, screen: .list),
@@ -279,6 +322,13 @@ public enum TasksFixtures {
             Fixture(name: "tasks-collections", app: collections, screen: .collections),
             Fixture(name: "tasks-collection", app: collection, screen: .collection),
             Fixture(name: "tasks-approval", app: approval, screen: .approval),
+            Fixture(name: "tasks-steps", app: steps, screen: .list),
+            Fixture(name: "tasks-steps-collapsed", app: collapsed, screen: .list),
+            Fixture(name: "tasks-sidebar-collapsed", app: folded, screen: .sidebar),
+            Fixture(name: "tasks-detail-step", app: step, screen: .detail),
+            Fixture(name: "tasks-new-step", app: newStep, screen: .editor(key)),
+            Fixture(name: "tasks-list-inside", app: inside, screen: .list),
+            Fixture(name: "tasks-delete-list-inside", app: deleteInside, screen: .confirmation),
         ]
     }
 }

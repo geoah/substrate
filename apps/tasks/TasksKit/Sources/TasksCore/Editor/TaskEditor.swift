@@ -19,6 +19,8 @@ public struct TaskEditor: Controller, Equatable {
         case setNotes(String)
         case setLink(String)
         case setList(String?)
+        /// The task it is a step of, by path; nil for none.
+        case setParent(String?)
         case setDueKind(DueKind)
         /// The picker's value: a day, or a day and time, by the due kind.
         case setDueDate(Date)
@@ -32,7 +34,11 @@ public struct TaskEditor: Controller, Equatable {
         case named(String)
         case noted(String)
         case linked(String)
-        case listed(String?)
+        /// The list, and the parent it keeps: none where its parent is in
+        /// another list.
+        case listed(String?, parent: String?)
+        /// The parent, and the list it puts the task in: its parent's.
+        case parented(String?, list: String?)
         case dueSet(DueKind, day: CivilDay?, at: Date?)
         case prioritized(String?)
         /// What saving writes, and the task it writes.
@@ -57,39 +63,54 @@ public struct TaskEditor: Controller, Equatable {
     /// The task's collection, or the one new tasks go to: a save writes
     /// through its readings, and the form shows the fields they name.
     public let collection: TaskCollection
-    /// The group a new task goes in, by path, and the day it is due on
-    /// (Needs you's).
+    /// The group a new task goes in, by path, the day it is due on (Needs
+    /// you's), and the task it is a step of.
     public let seedList: String?
     public let seedDay: CivilDay?
+    public let seedParent: String?
     /// Every group of the collection's group kind, in its order, as
     /// `(path, name)`.
     public let lists: [EditorOption]
-    /// The highest position in each group, by path ("" for none): a new or
-    /// moved task goes after it.
+    /// The highest position at the top of each group, by path ("" for
+    /// none), and among each task's steps, by its path: a new or moved task
+    /// goes after it.
     public let lastPositions: [String: Decimal]
+    /// The tasks it may be made a step of (`TasksApp.parents`), each with
+    /// its group; empty where the collection has no parent reading.
+    public let parents: [ParentOption]
+    /// The steps under the task, at any depth: a move to another list moves
+    /// them with it.
+    public let steps: [TaskItem]
     /// The last save, as the root follows it to the outbox; nil before one.
     public let saving: EditorSave?
 
     public init(
-        original: TaskItem?, collection: TaskCollection, seedList: String? = nil, seedDay: CivilDay? = nil, lists: [EditorOption],
-        lastPositions: [String: Decimal],
+        original: TaskItem?, collection: TaskCollection, seedList: String? = nil, seedDay: CivilDay? = nil, seedParent: String? = nil,
+        lists: [EditorOption], lastPositions: [String: Decimal], parents: [ParentOption] = [], steps: [TaskItem] = [],
         saving: EditorSave? = nil
     ) {
         self.original = original
         self.collection = collection
         self.seedList = seedList
         self.seedDay = seedDay
+        self.seedParent = seedParent
         self.lists = lists
         self.lastPositions = lastPositions
+        self.parents = parents
+        self.steps = steps
         self.saving = saving
     }
 
     public var initialState: State {
         State(
             draft: original.map(TaskDraft.init)
-                ?? TaskDraft(list: seedList, dueKind: seedDay == nil || collection.dueDay == nil ? .none : .day, day: seedDay),
+                ?? TaskDraft(
+                    list: seedList, parent: seedParent, dueKind: seedDay == nil || collection.dueDay == nil ? .none : .day, day: seedDay),
             seen: original)
     }
+
+    /// The group a task of `parents` is in, by its path; nil for none.
+    func group(of parent: String) -> String? { parents.first { $0.id == parent }?.group }
 
     /// A save is on its way to the outbox: Save waits for it.
     var sending: Bool {
@@ -106,7 +127,15 @@ public struct TaskEditor: Controller, Equatable {
         case let .setName(name): return [.named(name)]
         case let .setNotes(notes): return [.noted(notes)]
         case let .setLink(link): return [.linked(link)]
-        case let .setList(list): return [.listed(list)]
+        case let .setList(list):
+            // A step sits in its parent's list: moved to another, it is a
+            // task of its own there.
+            let keeps = draft.parent.map { group(of: $0) == list } ?? false
+            return [.listed(list, parent: keeps ? draft.parent : nil)]
+        case let .setParent(parent):
+            guard let parent else { return [.parented(nil, list: draft.list)] }
+            guard parents.contains(where: { $0.id == parent }) else { return [] }
+            return [.parented(parent, list: group(of: parent))]
         case let .setPriority(priority): return [.prioritized(priority)]
         case let .setDueKind(kind):
             let today = CivilDay(context.now, in: calendar)
@@ -133,23 +162,41 @@ public struct TaskEditor: Controller, Equatable {
     }
 
     /// The write a save makes: a create of a new task in the list chosen,
-    /// after its last task; or a patch of the fields the owner changed, on
-    /// the version they saw (`seen`), never merged over, with a moved task
-    /// put after the last of its new list. A task not sent yet has no
-    /// version, and its create goes first in the same batch.
+    /// after its last task, or after its parent's last step; or a patch of
+    /// the fields the owner changed, on the version they saw (`seen`), never
+    /// merged over, with a moved task put after the last of its new list or
+    /// its new parent's steps, and each step under it moved to its new list
+    /// with it, one patch each. A task not sent yet has no version, and its
+    /// create goes first in the same batch.
     func save(_ state: State, writes: TaskWrites) -> Event {
         let draft = state.draft
         guard let seen = state.seen else {
             var task = draft.applied(to: TaskItem(kind: collection.kind, recordID: writes.newID(), name: ""))
-            task.position = Position.between(lastPositions[draft.list ?? ""], nil)
+            task.position = Position.between(lastPositions[draft.parent ?? draft.list ?? ""], nil)
             return .saved(writes.create(task, in: collection), task: task.id)
         }
         var task = draft.applied(to: seen, changedFrom: TaskDraft(seen))
-        if task.group != seen.group {
+        if task.group != seen.group || task.parent != seen.parent {
             let path: String = if case let .record(path)? = task.group { path } else { "" }
-            task.position = Position.between(lastPositions[path], nil)
+            task.position = Position.between(lastPositions[task.parent ?? path], nil)
         }
-        return .saved(writes.edit(seen, to: task, in: collection), task: seen.id)
+        // Moved, the task and its steps are written from the list each
+        // record names, which for a step may differ from the one it is
+        // drawn in.
+        var before = seen
+        if task.group != seen.group || task.parent != seen.parent, let own = seen.heldGroup { before.group = own }
+        var write = writes.edit(before, to: task, in: collection)
+        if task.group != seen.group {
+            for step in steps {
+                var held = step
+                if let own = step.heldGroup { held.group = own }
+                guard held.group != task.group else { continue }
+                var moved = step
+                moved.group = task.group
+                write.entries += writes.change(held, to: moved, in: collection).entries
+            }
+        }
+        return .saved(write, task: seen.id)
     }
 
     // MARK: The engine
@@ -160,7 +207,8 @@ public struct TaskEditor: Controller, Equatable {
         case let .named(name): next.draft.name = name
         case let .noted(notes): next.draft.notes = notes
         case let .linked(link): next.draft.link = link
-        case let .listed(list): next.draft.list = list
+        case let .listed(list, parent): (next.draft.list, next.draft.parent) = (list, parent)
+        case let .parented(parent, list): (next.draft.parent, next.draft.list) = (parent, list)
         case let .dueSet(kind, day, at): (next.draft.dueKind, next.draft.day, next.draft.at) = (kind, day, at)
         case let .prioritized(priority): next.draft.priority = priority
         case .saved, .cancelled: return next
@@ -204,6 +252,11 @@ public struct TaskEditor: Controller, Equatable {
                 EditorChoice(
                     label: propertyLabel(reference.property), selected: draft.list ?? "", options: [EditorOption(id: "", title: none)] + lists)
             },
+            parent: collection.parent.map { _ in
+                let options = parents.filter { $0.group == draft.list }.map { EditorOption(id: $0.id, title: $0.title) }
+                let selected = draft.parent.flatMap { parent in options.contains { $0.id == parent } ? parent : nil } ?? ""
+                return EditorChoice(label: TaskField.parent.label, selected: selected, options: [EditorOption(id: "", title: "None")] + options)
+            },
             due: dueKinds.count > 1
                 ? EditorDue(
                     label: TaskField.due.label, kind: draft.dueKind,
@@ -216,4 +269,12 @@ public struct TaskEditor: Controller, Equatable {
             problem: input.state.touched && !named ? "A task needs a name." : nil,
             notKept: notKept.map { ProblemPresentation(title: "A change was not kept", message: $0) })
     }
+}
+
+/// A task a task may be made a step of, as the editor offers it: its path,
+/// its name with the tasks it is a step of, and its group, by path.
+public struct ParentOption: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var group: String?
 }

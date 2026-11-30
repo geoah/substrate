@@ -25,13 +25,20 @@ public struct TaskReadings: Codable, Hashable, Sendable {
     public var priority: String?
     public var order: String?
     public var group: GroupReading?
+    /// The reference from the kind to itself that makes a record a step of
+    /// another.
+    public var parent: String?
 
-    public init(due: String? = nil, dueDay: String? = nil, priority: String? = nil, order: String? = nil, group: GroupReading? = nil) {
+    public init(
+        due: String? = nil, dueDay: String? = nil, priority: String? = nil, order: String? = nil, group: GroupReading? = nil,
+        parent: String? = nil
+    ) {
         self.due = due
         self.dueDay = dueDay
         self.priority = priority
         self.order = order
         self.group = group
+        self.parent = parent
     }
 }
 
@@ -48,6 +55,7 @@ public struct CollectionSetting: Hashable, Sendable {
     public var dueDay: String?
     public var priority: String?
     public var order: String?
+    public var parent: String?
     public var recordID: String
     public var version: Int?
 
@@ -60,6 +68,7 @@ public struct CollectionSetting: Hashable, Sendable {
         dueDay = record["dueDay"]?.text
         priority = record["priority"]?.text
         order = record["order"]?.text
+        parent = record["parent"]?.text
         recordID = record.id
         version = record.version > 0 ? record.version : nil
     }
@@ -122,7 +131,9 @@ public struct TaskCollection: Hashable, Sendable {
     /// Every single reference the grant reads the target of, in declared
     /// order: what the collection may be grouped by.
     public var references: [GroupReading]
-    /// Every single reference, read or not, in declared order.
+    /// Every single reference, read or not, in declared order, but one to
+    /// the kind itself: a kind is never grouped by its own records, which
+    /// are its steps' parents.
     public var allReferences: [GroupReading]
     /// The reference the owner chose to group by, read or not: the group
     /// reading once the grant reads its kind, and until then a grouping out
@@ -137,6 +148,7 @@ public struct TaskCollection: Hashable, Sendable {
     public var dueDay: String? { readings.dueDay }
     public var priority: String? { readings.priority }
     public var order: String? { readings.order }
+    public var parent: String? { readings.parent }
 
     /// "Tasks", "Chores": what a sentence calls the collection.
     public var label: String { declaration.pluralLabel }
@@ -182,7 +194,7 @@ public struct TaskCollection: Hashable, Sendable {
 
         let reads = { (kind: String) in grant.reads(kind) }
         allReferences = declaration.propertyNames.compactMap { name in
-            declaration.singleReference(name).map { GroupReading(property: name, kind: $0) }
+            declaration.singleReference(name).flatMap { $0 == declaration.identity ? nil : GroupReading(property: name, kind: $0) }
         }
         references = allReferences.filter { reads($0.kind) }
 
@@ -198,6 +210,7 @@ public struct TaskCollection: Hashable, Sendable {
         guess.order = declared("position", "decimal")
         let named = references.filter { ["list", "project", "area"].contains($0.property) }
         guess.group = named.count == 1 ? named[0] : nil
+        guess.parent = declaration.selfReference
         self.guess = guess
 
         // A property the owner chose that the declaration no longer holds as
@@ -213,6 +226,14 @@ public struct TaskCollection: Hashable, Sendable {
             due: chosen(setting?.due, guess.due, type: "datetime"), dueDay: chosen(setting?.dueDay, guess.dueDay, type: "date"),
             priority: chosen(setting?.priority, guess.priority, type: "enum"), order: chosen(setting?.order, guess.order, type: "decimal"),
             group: guess.group)
+        // The parent is a single reference to the kind itself, as the guess
+        // is: a property the declaration does not hold so is no choice.
+        if let parent = setting?.parent {
+            readings.parent =
+                parent == CollectionSetting.none ? nil : declaration.singleReference(parent) == declaration.identity ? parent : guess.parent
+        } else {
+            readings.parent = guess.parent
+        }
         chosenGroup = guess.group
         if let group = setting?.group {
             if group == CollectionSetting.none {
