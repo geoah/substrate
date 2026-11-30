@@ -32301,7 +32301,7 @@
       "confirmation": {
         "cancel": "Cancel",
         "confirm": "Delete List",
-        "message": "The list has no tasks. The 2 lists inside it move to the top.",
+        "message": "The list has no tasks. Its 2 lists move to the top level.",
         "question": {
           "deleteList": {
             "id": "work"
@@ -33272,6 +33272,1188 @@
       }
     },
     "name": "tasks-delete-list-inside",
+    "screen": "confirmation"
+  },
+  {
+    "app": {
+      "about": {
+        "title": "About",
+        "version": {
+          "label": "Version",
+          "value": "0.1.0 (1)",
+          "verbatim": false
+        }
+      },
+      "collections": {
+        "footer": "Turning a collection off only hides it here. Its tasks stay where they are.",
+        "intro": "Every collection of yours with a done state. Turn one on to see its tasks here; Substrate Tasks then asks to change them.",
+        "newTasks": {
+          "label": "New tasks",
+          "options": [
+            {
+              "id": "substrate.reamde.dev/tasks/task",
+              "title": "Tasks"
+            },
+            {
+              "id": "ada.example.com/work/chore",
+              "title": "Chores"
+            }
+          ],
+          "selected": "substrate.reamde.dev/tasks/task"
+        },
+        "newTasksTitle": "Save new tasks to",
+        "rows": [
+          {
+            "id": "substrate.reamde.dev/tasks/task",
+            "meta": "15 open · 1 suggested · grouped by list",
+            "on": true,
+            "reference": "substrate.reamde.dev/tasks/task",
+            "title": "Tasks",
+            "viewOnly": false
+          },
+          {
+            "id": "ada.example.com/work/chore",
+            "meta": "2 open · 1 suggested · grouped by area",
+            "on": true,
+            "reference": "ada.example.com/work/chore",
+            "title": "Chores",
+            "viewOnly": false
+          }
+        ],
+        "showTitle": "Show tasks from",
+        "title": "Collections"
+      },
+      "confirmation": {
+        "cancel": "Cancel",
+        "confirm": "Delete Task and 4 Steps",
+        "message": "Its 4 steps are deleted with it, wherever they are.",
+        "question": {
+          "deleteTask": {
+            "path": "substrate.reamde.dev/tasks/task/trip"
+          }
+        },
+        "title": "Delete “Plan the trip” and its 4 steps?"
+      },
+      "editors": {},
+      "list": {
+        "actions": [
+          {
+            "action": {
+              "rename": {
+                "_0": "lisbon"
+              }
+            },
+            "title": "Rename List…"
+          },
+          {
+            "action": {
+              "delete": {
+                "_0": "lisbon"
+              }
+            },
+            "title": "Delete List…"
+          }
+        ],
+        "bands": [],
+        "chips": [],
+        "closed": {
+          "revision": 29894940,
+          "rows": []
+        },
+        "closedTitle": "Done",
+        "inside": {
+          "label": "Inside",
+          "options": [
+            {
+              "id": "",
+              "title": "Top Level"
+            },
+            {
+              "id": "substrate.reamde.dev/tasks/list/groceries",
+              "title": "Groceries"
+            },
+            {
+              "id": "substrate.reamde.dev/tasks/list/home",
+              "title": "Home"
+            },
+            {
+              "id": "substrate.reamde.dev/tasks/list/work",
+              "title": "Work"
+            },
+            {
+              "id": "substrate.reamde.dev/tasks/list/launch",
+              "title": "Work › Product launch"
+            },
+            {
+              "id": "substrate.reamde.dev/tasks/list/hiring",
+              "title": "Work › Hiring"
+            }
+          ],
+          "selected": ""
+        },
+        "newListInside": "New List Inside…",
+        "newTask": "New Task",
+        "open": {
+          "revision": 29894940,
+          "rows": [
+            {
+              "decisions": [],
+              "depth": 0,
+              "disclosure": "Hide steps",
+              "editable": true,
+              "expanded": true,
+              "hasNotes": false,
+              "id": "substrate.reamde.dev/tasks/task/trip",
+              "indent": 0,
+              "pending": false,
+              "spoken": "Plan the trip",
+              "standing": "open",
+              "stepActions": [
+                {
+                  "action": {
+                    "addStep": {}
+                  },
+                  "title": "Add Step"
+                }
+              ],
+              "suggestion": false,
+              "title": "Plan the trip",
+              "toggle": "Mark as Done"
+            },
+            {
+              "decisions": [],
+              "depth": 1,
+              "disclosure": "Hide steps",
+              "due": {
+                "text": "Thu, Nov 5",
+                "tone": "quiet"
+              },
+              "editable": true,
+              "expanded": true,
+              "hasNotes": false,
+              "id": "substrate.reamde.dev/tasks/task/hotel",
+              "indent": 1,
+              "pending": false,
+              "priority": {
+                "priority": "high",
+                "text": "High"
+              },
+              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High",
+              "standing": "open",
+              "stepActions": [
+                {
+                  "action": {
+                    "addStep": {}
+                  },
+                  "title": "Add Step"
+                },
+                {
+                  "action": {
+                    "outdent": {}
+                  },
+                  "title": "Outdent Task"
+                }
+              ],
+              "suggestion": false,
+              "title": "Find a hotel near the old town",
+              "toggle": "Mark as Done"
+            },
+            {
+              "decisions": [],
+              "depth": 2,
+              "editable": true,
+              "hasNotes": false,
+              "id": "substrate.reamde.dev/tasks/task/reviews",
+              "indent": 2,
+              "pending": false,
+              "spoken": "Compare the reviews",
+              "standing": "open",
+              "stepActions": [
+                {
+                  "action": {
+                    "addStep": {}
+                  },
+                  "title": "Add Step"
+                },
+                {
+                  "action": {
+                    "outdent": {}
+                  },
+                  "title": "Outdent Task"
+                }
+              ],
+              "suggestion": false,
+              "title": "Compare the reviews",
+              "toggle": "Mark as Done"
+            },
+            {
+              "decisions": [],
+              "depth": 1,
+              "editable": true,
+              "hasNotes": false,
+              "id": "substrate.reamde.dev/tasks/task/pack",
+              "indent": 1,
+              "pending": false,
+              "spoken": "Pack",
+              "standing": "open",
+              "stepActions": [
+                {
+                  "action": {
+                    "addStep": {}
+                  },
+                  "title": "Add Step"
+                },
+                {
+                  "action": {
+                    "indent": {}
+                  },
+                  "title": "Indent Task"
+                },
+                {
+                  "action": {
+                    "outdent": {}
+                  },
+                  "title": "Outdent Task"
+                }
+              ],
+              "suggestion": false,
+              "title": "Pack",
+              "toggle": "Mark as Done"
+            },
+            {
+              "decisions": [],
+              "depth": 0,
+              "editable": true,
+              "hasNotes": false,
+              "id": "substrate.reamde.dev/tasks/task/travelinsurance",
+              "indent": 0,
+              "pending": false,
+              "spoken": "Renew the travel insurance",
+              "standing": "open",
+              "stepActions": [
+                {
+                  "action": {
+                    "addStep": {}
+                  },
+                  "title": "Add Step"
+                },
+                {
+                  "action": {
+                    "indent": {}
+                  },
+                  "title": "Indent Task"
+                }
+              ],
+              "suggestion": false,
+              "title": "Renew the travel insurance",
+              "toggle": "Mark as Done"
+            }
+          ]
+        },
+        "openTitle": "To Do",
+        "pin": {
+          "action": {
+            "pin": {
+              "_0": "substrate.reamde.dev/tasks/list/lisbon"
+            }
+          },
+          "title": "Pin"
+        },
+        "quickAdd": "Add a task to Trip to Lisbon",
+        "reorders": true,
+        "rowMenu": {
+          "abandon": "Won't Do",
+          "accept": "Accept",
+          "complete": "Mark as Done",
+          "delete": "Delete Task",
+          "dismiss": "Dismiss",
+          "edit": "Edit",
+          "move": "Move to List",
+          "priorities": [
+            {
+              "id": "none",
+              "title": "None"
+            },
+            {
+              "id": "low",
+              "title": "Low"
+            },
+            {
+              "id": "medium",
+              "title": "Medium"
+            },
+            {
+              "id": "high",
+              "title": "High"
+            },
+            {
+              "id": "urgent",
+              "title": "Urgent"
+            }
+          ],
+          "priority": "Priority",
+          "reopen": "Reopen",
+          "swipeDelete": "Delete",
+          "undo": "Undo"
+        },
+        "selection": {
+          "group": {
+            "_0": "substrate.reamde.dev/tasks/list/lisbon"
+          }
+        },
+        "showsClosed": false,
+        "summary": {
+          "detail": "Task list",
+          "headline": "5 open"
+        },
+        "title": "Trip to Lisbon",
+        "toggleClosed": "Show Completed"
+      },
+      "menu": {
+        "sections": [
+          {
+            "badge": 4,
+            "id": "needs",
+            "symbol": "needs",
+            "title": "Needs you"
+          },
+          {
+            "id": "lists",
+            "symbol": "lists",
+            "title": "Lists"
+          },
+          {
+            "id": "settings",
+            "symbol": "settings",
+            "title": "Settings"
+          }
+        ],
+        "selected": "lists"
+      },
+      "nextChange": "2026-11-03T15:00:00Z",
+      "notices": [],
+      "reminders": [],
+      "settings": [
+        {
+          "id": {
+            "app": {
+              "_0": "collections"
+            }
+          },
+          "rows": [
+            {
+              "control": {
+                "link": {}
+              },
+              "detail": "2 on",
+              "id": {
+                "app": {
+                  "_0": "collections"
+                }
+              },
+              "label": "Collections"
+            }
+          ]
+        },
+        {
+          "footer": "Turned on, you are asked once whether Substrate Tasks may send notifications.",
+          "id": {
+            "app": {
+              "_0": "reminders"
+            }
+          },
+          "rows": [
+            {
+              "control": {
+                "toggle": {
+                  "_0": false
+                }
+              },
+              "id": {
+                "app": {
+                  "_0": "remind"
+                }
+              },
+              "label": "Remind Me When Tasks Are Due"
+            }
+          ],
+          "title": "Reminders"
+        },
+        {
+          "id": {
+            "app": {
+              "_0": "lists"
+            }
+          },
+          "rows": [
+            {
+              "control": {
+                "choice": {
+                  "options": [
+                    {
+                      "id": "manual",
+                      "label": "My Order"
+                    },
+                    {
+                      "id": "due",
+                      "label": "Due Date"
+                    }
+                  ],
+                  "selected": "manual"
+                }
+              },
+              "id": {
+                "app": {
+                  "_0": "order"
+                }
+              },
+              "label": "Sort Tasks By"
+            },
+            {
+              "control": {
+                "toggle": {
+                  "_0": false
+                }
+              },
+              "id": {
+                "app": {
+                  "_0": "showCompleted"
+                }
+              },
+              "label": "Show Completed Tasks"
+            }
+          ],
+          "title": "Lists"
+        }
+      ],
+      "sidebar": {
+        "fixed": [
+          {
+            "actions": [],
+            "depth": 0,
+            "id": "needs",
+            "indent": 0,
+            "open": 4,
+            "openWords": "4 open tasks",
+            "pinned": false,
+            "selection": {
+              "needsYou": {}
+            },
+            "symbol": "needs",
+            "title": "Needs you"
+          },
+          {
+            "actions": [],
+            "depth": 0,
+            "id": "suggestions",
+            "indent": 0,
+            "open": 2,
+            "openWords": "2 suggestions",
+            "pinned": false,
+            "selection": {
+              "suggestions": {}
+            },
+            "symbol": "suggestion",
+            "title": "Suggestions"
+          },
+          {
+            "actions": [],
+            "depth": 0,
+            "id": "nodate",
+            "indent": 0,
+            "open": 8,
+            "openWords": "8 open tasks",
+            "pinned": false,
+            "selection": {
+              "noDate": {}
+            },
+            "symbol": "nodate",
+            "title": "No date"
+          }
+        ],
+        "newList": "New List",
+        "pinned": [
+          {
+            "actions": [
+              {
+                "action": {
+                  "rename": {
+                    "_0": "home"
+                  }
+                },
+                "title": "Rename…"
+              },
+              {
+                "action": {
+                  "delete": {
+                    "_0": "home"
+                  }
+                },
+                "title": "Delete…"
+              }
+            ],
+            "depth": 0,
+            "detail": "Task list",
+            "id": "substrate.reamde.dev/tasks/list/home",
+            "indent": 0,
+            "newListInside": "New List Inside…",
+            "open": 5,
+            "openWords": "5 open tasks",
+            "pinned": true,
+            "selection": {
+              "group": {
+                "_0": "substrate.reamde.dev/tasks/list/home"
+              }
+            },
+            "symbol": "list",
+            "title": "Home"
+          },
+          {
+            "actions": [],
+            "depth": 0,
+            "detail": "Area",
+            "id": "ada.example.com/work/area/garden",
+            "indent": 0,
+            "open": 1,
+            "openWords": "1 open task",
+            "pinned": true,
+            "selection": {
+              "group": {
+                "_0": "ada.example.com/work/area/garden"
+              }
+            },
+            "symbol": "group",
+            "title": "Garden"
+          }
+        ],
+        "pinnedTitle": "Pinned",
+        "search": "Search task lists and areas",
+        "sections": [
+          {
+            "all": "All 6 task lists…",
+            "busiest": 5,
+            "id": "substrate.reamde.dev/tasks/list",
+            "more": "1 more with nothing open",
+            "quiet": [
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Work › Hiring"
+              }
+            ],
+            "reference": "substrate.reamde.dev/tasks/list",
+            "reorders": true,
+            "rows": [
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "groceries"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "groceries"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/groceries",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 2,
+                "openWords": "2 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/groceries"
+                  }
+                },
+                "symbol": "list",
+                "title": "Groceries"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "home"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "home"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/home",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 5,
+                "openWords": "5 open tasks",
+                "pinned": true,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/home"
+                  }
+                },
+                "symbol": "list",
+                "title": "Home"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "lisbon"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "lisbon"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/lisbon",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 5,
+                "openWords": "5 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/lisbon"
+                  }
+                },
+                "symbol": "list",
+                "title": "Trip to Lisbon"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "work"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "work"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "disclosure": "Hide lists inside",
+                "expanded": true,
+                "id": "substrate.reamde.dev/tasks/list/work",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/work"
+                  }
+                },
+                "symbol": "list",
+                "title": "Work"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "launch"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "launch"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/launch",
+                "indent": 1,
+                "newListInside": "New List Inside…",
+                "open": 2,
+                "openWords": "2 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/launch"
+                  }
+                },
+                "symbol": "list",
+                "title": "Product launch"
+              },
+              {
+                "actions": [],
+                "depth": 0,
+                "detail": "Tasks with no list",
+                "id": "none:substrate.reamde.dev/tasks/task",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": false,
+                "selection": {
+                  "ungrouped": {
+                    "_0": "substrate.reamde.dev/tasks/task"
+                  }
+                },
+                "symbol": "inbox",
+                "title": "No list"
+              }
+            ],
+            "searchable": [
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "groceries"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "groceries"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/groceries",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 2,
+                "openWords": "2 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/groceries"
+                  }
+                },
+                "symbol": "list",
+                "title": "Groceries"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "home"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "home"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/home",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 5,
+                "openWords": "5 open tasks",
+                "pinned": true,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/home"
+                  }
+                },
+                "symbol": "list",
+                "title": "Home"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "lisbon"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "lisbon"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/lisbon",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 5,
+                "openWords": "5 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/lisbon"
+                  }
+                },
+                "symbol": "list",
+                "title": "Trip to Lisbon"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "work"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "work"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/work",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/work"
+                  }
+                },
+                "symbol": "list",
+                "title": "Work"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "launch"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "launch"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/launch",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 2,
+                "openWords": "2 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/launch"
+                  }
+                },
+                "symbol": "list",
+                "title": "Work › Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 0,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 0,
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Work › Hiring"
+              },
+              {
+                "actions": [],
+                "depth": 0,
+                "detail": "Tasks with no list",
+                "id": "none:substrate.reamde.dev/tasks/task",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": false,
+                "selection": {
+                  "ungrouped": {
+                    "_0": "substrate.reamde.dev/tasks/task"
+                  }
+                },
+                "symbol": "inbox",
+                "title": "No list"
+              }
+            ],
+            "title": "Task lists"
+          },
+          {
+            "busiest": 5,
+            "id": "ada.example.com/work/area",
+            "quiet": [],
+            "reference": "ada.example.com/work/area",
+            "reorders": false,
+            "rows": [
+              {
+                "actions": [],
+                "depth": 0,
+                "id": "ada.example.com/work/area/garage",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "ada.example.com/work/area/garage"
+                  }
+                },
+                "symbol": "group",
+                "title": "Garage"
+              },
+              {
+                "actions": [],
+                "depth": 0,
+                "id": "ada.example.com/work/area/garden",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": true,
+                "selection": {
+                  "group": {
+                    "_0": "ada.example.com/work/area/garden"
+                  }
+                },
+                "symbol": "group",
+                "title": "Garden"
+              }
+            ],
+            "searchable": [
+              {
+                "actions": [],
+                "depth": 0,
+                "id": "ada.example.com/work/area/garage",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "ada.example.com/work/area/garage"
+                  }
+                },
+                "symbol": "group",
+                "title": "Garage"
+              },
+              {
+                "actions": [],
+                "depth": 0,
+                "id": "ada.example.com/work/area/garden",
+                "indent": 0,
+                "open": 1,
+                "openWords": "1 open task",
+                "pinned": true,
+                "selection": {
+                  "group": {
+                    "_0": "ada.example.com/work/area/garden"
+                  }
+                },
+                "symbol": "group",
+                "title": "Garden"
+              }
+            ],
+            "title": "Areas"
+          }
+        ],
+        "selected": {
+          "group": {
+            "_0": "substrate.reamde.dev/tasks/list/lisbon"
+          }
+        },
+        "title": "Lists",
+        "ungrouped": [],
+        "ungroupedTitle": "Collections"
+      },
+      "storage": {
+        "footer": "Saved copies are read again from your substrate when needed. Changes waiting to be sent are never cleared.",
+        "id": {
+          "storage": {}
+        },
+        "rows": [
+          {
+            "control": {
+              "value": {
+                "_0": "18.4 KB",
+                "verbatim": false
+              }
+            },
+            "id": {
+              "storage": {
+                "_0": {
+                  "area": {
+                    "_0": "records"
+                  }
+                }
+              }
+            },
+            "label": "Saved records"
+          },
+          {
+            "control": {
+              "value": {
+                "_0": "412 bytes",
+                "verbatim": false
+              }
+            },
+            "id": {
+              "storage": {
+                "_0": {
+                  "area": {
+                    "_0": "outbox"
+                  }
+                }
+              }
+            },
+            "label": "Waiting to be sent"
+          },
+          {
+            "control": {
+              "value": {
+                "_0": "18.8 KB",
+                "verbatim": false
+              }
+            },
+            "id": {
+              "storage": {
+                "_0": {
+                  "total": {}
+                }
+              }
+            },
+            "label": "Total"
+          },
+          {
+            "control": {
+              "action": {
+                "destructive": true,
+                "enabled": true
+              }
+            },
+            "id": {
+              "storage": {
+                "_0": {
+                  "clear": {}
+                }
+              }
+            },
+            "label": "Clear Saved Copies"
+          }
+        ],
+        "title": "Storage"
+      }
+    },
+    "name": "tasks-delete-task-steps",
     "screen": "confirmation"
   }
 ]

@@ -169,7 +169,11 @@ public struct TaskEditor: Controller, Equatable {
     /// with it, one patch each. A task not sent yet has no version, and its
     /// create goes first in the same batch.
     func save(_ state: State, writes: TaskWrites) -> Event {
-        let draft = state.draft
+        var draft = state.draft
+        // A parent deleted while the editor was open is no parent: a
+        // reference to a deleted record is refused, so the task is one of
+        // its own instead. One the task already names is left unwritten.
+        if let parent = draft.parent, parent != state.seen?.parent, !parents.contains(where: { $0.id == parent }) { draft.parent = nil }
         guard let seen = state.seen else {
             var task = draft.applied(to: TaskItem(kind: collection.kind, recordID: writes.newID(), name: ""))
             task.position = Position.between(lastPositions[draft.parent ?? draft.list ?? ""], nil)

@@ -256,7 +256,12 @@ written); a create names no state; `id` is the one the device chose:
 ```
 
 A create is `{op: "create", path, properties}`. A parent picker offers
-neither the record nor any record under it. Indent (a step of the
+neither the record nor any record under it. A reference is checked when it
+is written: a step's create never reaches the server before its parent's
+(the outbox sends in the order written), and no write names a parent that
+is gone (a parent deleted while an editor was open is dropped from its
+save). A parent that is gone is read as none and left as the record holds
+it until the owner moves the record. Indent (a step of the
 sibling drawn above it) and outdent (out of its parent, right after it)
 are `setParent` with a place, and no case holds them.
 
@@ -290,4 +295,5 @@ takes the singular.
 | A step's row              | in a list, under its task, indented a step per depth up to four; elsewhere at the top with `in {parent}` on a line of its own, as in a list where its task is not drawn above it; a task with steps not shown under it says `{closed} of {n}`; its disclosure `Hide steps`, `Show steps` |
 | A task's steps            | `Add Step` (its menu and its page), `Indent Task`, `Outdent Task` (its menu in a list; Outdent on a step's page); the editor's `Parent`, `None` and the open tasks of the list chosen, each named with the tasks it is a step of (`Plan the launch › Call the caterer`); a step's page shows `Parent` |
 | Lists inside lists        | under its list, indented as a step is; its disclosure `Hide lists inside`, `Show lists inside`; `New List Inside…`; a list's page `in {path}` and `Inside`, with `Top Level` and every list but itself and those inside it; a list named on its own (pinned, quiet, search, a choice of list) by its path, `Work › Launch` |
-| Deleting a list inside    | after what goes with it, `The list inside it moves up to “{parent}”.` or `The {n} lists inside it move to the top.` |
+| Deleting a list           | counts every task the server's cascade reaches: the tasks whose list it is and every step under them, wherever it sits (`Its {n} tasks are deleted with it.`, `Its {n} tasks, {m} steps among them, are deleted with it.`; `Delete List and {n} Tasks`); then, where lists sit inside it, `Its {n} lists move up to “{parent}”.` or `… move to the top level.` |
+| Deleting a task with steps| asked first (a task with none is deleted at once): `Delete “{name}” and its {n} steps?` (`… and its step?`), `Its {n} steps are deleted with it, wherever they are.` (`Its 1 step is deleted with it.`), `Delete Task and {n} Steps`, `Cancel`; the app writes the task's delete alone, and the server's cascade takes every step under it |
