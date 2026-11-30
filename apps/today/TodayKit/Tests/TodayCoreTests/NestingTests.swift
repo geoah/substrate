@@ -62,6 +62,22 @@ private func entries(_ harness: ControllerHarness<TodayApp>) -> [OutboxEntry] {
     }
 }
 
+/// The writes the root sent to the outbox, each as it was saved.
+private func saved(_ harness: ControllerHarness<TodayApp>) -> [LocalWrite] {
+    harness.effects.compactMap { effect -> LocalWrite? in
+        if case let .records(.enqueue(write)) = effect { return write }
+        return nil
+    }
+}
+
+/// Two tasks of Bastion that name each other as their parent, as two
+/// devices' moves crossing leave them: the tree draws `c-two` under `c-one`.
+private func ring(_ state: inout TodayApp.State) {
+    let list = JSONValue.string("\(TodayKinds.list)/bastion")
+    put(&state, TodayKinds.task, "c-one", ["name": "One", "status": "open", "list": list, "parent": .string("\(TodayKinds.task)/c-two")])
+    put(&state, TodayKinds.task, "c-two", ["name": "Two", "status": "open", "list": list, "parent": .string("\(TodayKinds.task)/c-one")])
+}
+
 @Suite("A record under another of its kind", .timeLimit(.minutes(10)))
 struct TreeTests {
     @Test func aTreeKeepsTheOrderItWasGivenAndAMissingParentReadsAsNone() {
@@ -368,6 +384,85 @@ struct StepWriteTests {
         #expect(Set(dropped) == ["t-vigil", "s-pr1", "s-pr2", "s-pr3", "s-pr4", "s-egress"])
         // The step that was on today goes with its task, and is not carried to tomorrow as well.
         #expect(!written.contains { $0.recordID == "s-pr1" && $0.properties?["notBefore"] != nil })
+    }
+
+    @Test func aTaskClosedWithItsStepsIsOneWriteInItsBatchTheStepsFirst() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        await harness.send(.done("t-vigil"))
+        let writes = saved(harness).filter { $0.entries.contains { $0.kind == TodayKinds.task } }
+        #expect(writes.count == 1, "one save: an interruption leaves all of it or none")
+        let entries = try #require(writes.first).entries
+        #expect(entries.allSatisfy { $0.batch == LocalWrite.batch(TodayKinds.task, "t-vigil") })
+        // The deepest first, the task last: a step the server refuses holds the task's close behind it.
+        #expect(entries.map(\.recordID) == ["s-pr1", "s-pr2", "s-pr3", "s-egress", "s-pr4", "t-vigil"])
+    }
+
+    @Test func aSuggestionAnsweredDoneOrDismissedClosesItsOpenStepsInItsOwnWrite() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+        await load(harness, "08:30") { state in
+            put(&state, TodayKinds.task, "s-sync", ["name": "Book a room", "status": "open", "parent": .string("\(TodayKinds.task)/p-kenji")])
+        }
+        await harness.send(.suggest("p-kenji", .dismiss))
+        await harness.send(.saveSuggested(["p-kenji"], words: [:]))
+        let write = try #require(saved(harness).first { $0.entries.contains { $0.recordID == "p-kenji" } })
+        #expect(write.entries.map(\.recordID) == ["s-sync", "p-kenji"])
+        #expect(write.entries.allSatisfy { $0.properties == ["status": "abandoned"] && $0.batch == LocalWrite.batch(TodayKinds.task, "p-kenji") })
+    }
+
+    @Test func aTaskMovedToAnotherProjectIsOneWriteWithItsSteps() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        await harness.send(.setProject(task: "t-vigil", project: "lockdown"))
+        let writes = saved(harness)
+        #expect(writes.count == 1 && writes[0].entries.last?.recordID == "t-vigil" && writes[0].entries.count == 7)
+        #expect(writes[0].entries.allSatisfy { $0.batch == LocalWrite.batch(TodayKinds.task, "t-vigil") })
+    }
+
+    @Test func whatAWriteReachesFollowsEachTasksOwnParentAroundACycle() async throws {
+        // Drawn, `c-two` is under `c-one`; written, either reaches the other.
+        let engine = engine("11:30", edit: ring)
+        let one = try #require(engine.day.task("c-one"))
+        let two = try #require(engine.day.task("c-two"))
+        #expect(engine.steps.parents["c-two"] == "c-one" && engine.steps.parents["c-one"] == nil)
+        #expect(engine.reached(two).map(\.id) == ["c-one"] && engine.reached(one).map(\.id) == ["c-two"])
+        for (closed, other) in [("c-two", "c-one"), ("c-one", "c-two")] {
+            let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+            await load(harness, "11:30", edit: ring)
+            await harness.send(.done(closed))
+            #expect(entries(harness).map(\.recordID) == [other, closed], "closing \(closed)")
+            harness.clearTrace()
+            await harness.send(.setProject(task: closed, project: "tally"))
+            #expect(entries(harness).map(\.recordID) == [other, closed], "moving \(closed)")
+        }
+    }
+
+    @Test func aStepDroppedWithItsTaskIsWrittenOnce() async throws {
+        // On the wrap, the step on today and its task are both dropped: the task's write closes the step, once.
+        let wrap = ControllerHarness(TodayFixtures.app, environment: environment("22:15"), performsEffects: false)
+        await load(wrap, "22:15")
+        await wrap.send(.carry(task: "s-pr1", option: "drop"))
+        await wrap.send(.carry(task: "t-vigil", option: "drop"))
+        await wrap.send(.saveWrap)
+        let dropped = entries(wrap).filter { $0.properties == ["status": "abandoned"] }.map(\.recordID)
+        #expect(dropped.sorted() == ["s-egress", "s-pr1", "s-pr2", "s-pr3", "s-pr4", "t-vigil"])
+        // On the plan, a task yesterday left and its step, both dropped.
+        let plan = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+        await load(plan, "08:30") { state in
+            for id in ["s-oldpassport", "t-passport"] { put(&state, TodayKinds.task, id, ["dueDay": "2026-11-18"]) }
+        }
+        await plan.send(.planLeft("s-oldpassport", option: "drop"))
+        await plan.send(.planLeft("t-passport", option: "drop"))
+        await plan.send(.planSave)
+        let closed = entries(plan).filter { $0.properties == ["status": "abandoned"] }.map(\.recordID)
+        #expect(closed.sorted() == ["s-appointment", "s-oldpassport", "t-passport"])
+    }
+
+    @Test func eachProjectsOpenTasksAreCountedOnce() {
+        let engine = engine("11:30")
+        for list in engine.day.lists {
+            #expect(engine.openTasks[list.id, default: 0] == engine.day.tasks.filter { $0.list == list.id && $0.isOpen }.count, "\(list.id)")
+        }
     }
 
     @Test func whatAnEarlierBuildKeptOfTheRepositoryIsAskedAgain() throws {

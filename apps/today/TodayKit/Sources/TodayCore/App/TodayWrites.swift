@@ -121,6 +121,23 @@ struct TodayWrites {
         writes.create(TodayKinds.correction, id, properties: ["subject": .object(["ref": .string(task.path)]), "text": .string(text)])
     }
 
+    /// A write to a task and to what it reaches (`DayEngine.reached`) as
+    /// one write in the task's batch, the steps first: the outbox keeps it
+    /// in one save and sends a batch in order, holding the rest of it
+    /// behind a write it refused, so the task is never closed, or moved,
+    /// while a step it reaches is left as it was.
+    func together(_ task: TaskItem, steps: [LocalWrite], then own: LocalWrite) -> LocalWrite {
+        let batch = LocalWrite.batch(TodayKinds.task, task.id)
+        var entries = steps.flatMap(\.entries) + own.entries
+        for index in entries.indices { entries[index].batch = batch }
+        return LocalWrite(entries: entries)
+    }
+
+    /// A task closed, done or dropped, with its open steps.
+    func close(_ task: TaskItem, _ status: TaskItem.Status, steps: [TaskItem]) -> LocalWrite {
+        together(task, steps: steps.map { self.status($0, status) }, then: self.status(task, status))
+    }
+
     /// A task typed into the field: a task at once, with no flag.
     func add(_ name: String, id: String) -> LocalWrite { writes.create(TodayKinds.task, id, properties: ["name": .string(name)]) }
 

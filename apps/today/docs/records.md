@@ -103,15 +103,19 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 
 Writing:
 
-- **Closing a task closes its open steps with it**, at every depth, in the same pass and with the same status: Done
-  (and the tick), "Already done" and "Dismiss" on a suggestion, "Drop it" on the plan and on the wrap. A suggested
-  step is left as it is. One way back covers all of it: the countdown is the task's, and nothing is written until it
-  ends. Opening the task again opens none of its steps.
+- **Closing a task closes its open steps with it**, at every depth and with the same status: Done (and the tick),
+  "Already done" and "Dismiss" on a suggestion, "Drop it" on the plan and on the wrap. A suggested step is left as it
+  is. It is one write, in the task's batch, the deepest steps first and the task last: the outbox keeps it in one
+  save and sends a batch in order, holding the rest behind a write it refuses, so the task is never closed while a
+  step it closes is left open. One way back covers all of it: the countdown is the task's, and nothing is written
+  until it ends. A step dropped with its task is written once. Opening the task again opens none of its steps.
+- **What a write reaches follows each task's own `parent`**, with a visited set, not the tree drawn: closing or
+  moving either of two tasks that name each other reaches both, though the tree draws one under the other.
 - **A step is added on its task's page** ("Add a step"): a task created with `name`, `parent` the task's path, `list`
   the task's list where it has one, and `position` one past the highest of its steps where they have one. It is
   offered only where the repository's task kind declares `parent`, and only on an open task.
 - **A task moved to another project takes its steps with it**: `list` is patched on every step under it, one patch
-  each.
+  each, in the task's write, the steps first.
 - The app never writes a project's `parent`, and never deletes a project.
 
 ## Routines: `substrate.reamde.dev/routines`

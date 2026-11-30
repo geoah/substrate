@@ -71,7 +71,7 @@ extension DayEngine {
 
     /// "Three open tasks": how much a project inside another holds.
     func openCount(_ list: ListItem) -> String {
-        Words.things(day.tasks.filter { $0.list == list.id && $0.isOpen }.count, "open task")
+        Words.things(openTasks[list.id] ?? 0, "open task")
     }
 
     // MARK: Steps
@@ -154,9 +154,32 @@ extension DayEngine {
         }
     }
 
-    /// What a task's steps hold that is still open, at every depth: what
-    /// closing the task closes with it. A suggested step is left as it is.
-    func openSteps(_ task: TaskItem) -> [TaskItem] {
-        steps.descendants(of: task.id).compactMap(day.task).filter(\.isOpen)
+    // MARK: What a write reaches
+
+    /// Every task under one by the `parent` each names, at every depth,
+    /// the deepest first: what a write to the task reaches. It follows the
+    /// stored references with a visited set, not the tree drawn, so a cycle
+    /// the tree breaks at its lowest id is reached whole from any task in
+    /// it: closing either of two tasks that name each other closes both.
+    func reached(_ task: TaskItem) -> [TaskItem] {
+        var children: [String: [TaskItem]] = [:]
+        for item in day.tasks {
+            if let parent = item.parent { children[parent, default: []].append(item) }
+        }
+        var visited: Set<String> = [task.id]
+        var out: [TaskItem] = []
+        func walk(_ id: String) {
+            for child in children[id] ?? [] where visited.insert(child.id).inserted {
+                walk(child.id)
+                out.append(child)
+            }
+        }
+        walk(task.id)
+        return out
     }
+
+    /// What a task's steps hold that is still open, at every depth, by the
+    /// stored references: what closing the task closes with it. A suggested
+    /// step is left as it is.
+    func openSteps(_ task: TaskItem) -> [TaskItem] { reached(task).filter(\.isOpen) }
 }
