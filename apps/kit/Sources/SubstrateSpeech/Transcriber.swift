@@ -77,6 +77,11 @@ public final class Transcriber {
     @ObservationIgnored private var kept: PCMRecording?
     @ObservationIgnored private var results: Task<Void, Never>?
     @ObservationIgnored private var lastWords: CheckedContinuation<Void, Never>?
+    /// Whether Stop's queued audio and closing frames are sent. A vendor
+    /// that answers no end of input ends Stop with its next final words,
+    /// and a final for an earlier turn can arrive while the tail is still
+    /// queued: only one after this answers Stop, or the tail is cut.
+    @ObservationIgnored private var inputSent = false
     @ObservationIgnored private var interruption: NSObjectProtocol?
     @ObservationIgnored private var routeChange: NSObjectProtocol?
     @ObservationIgnored private var generation = 0
@@ -218,7 +223,7 @@ public final class Transcriber {
         case .final(let text):
             finalized = Self.join(finalized, text)
             volatile = ""
-            if state == .finishing, socket?.wire.answersFinish == false { wordsDone() }
+            if state == .finishing, inputSent, socket?.wire.answersFinish == false { wordsDone() }
         case .failed(let text):
             problem = text
             if state == .listening { Task { await self.stop() } }
@@ -263,7 +268,11 @@ public final class Transcriber {
             // the queued audio and the closing frames, and waiting for that
             // answer, share one deadline: a socket that stalls is closed at
             // it, and what was heard is kept.
-            Task { await socket.endInput() }
+            inputSent = false
+            Task { [weak self] in
+                await socket.endInput()
+                self?.inputSent = true
+            }
             let deadline = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 socket.close()
