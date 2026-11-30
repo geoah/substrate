@@ -809,7 +809,15 @@ class DeletedSeriesTest(unittest.TestCase):
         covers = CAL["_read_covers"]
         self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY"}, floor))
         self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20261001T000000Z"}, floor))
-        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260901"}, floor))
+        # Two periods past the floor, or kept: the last real occurrence of a
+        # rule can fall a period before its UNTIL.
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260901"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260910T000000Z"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;UNTIL=20260901T093000Z"},
+                                "2026-09-01T12:00:00Z"))
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=DAILY;UNTIL=20260904T000000Z"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;INTERVAL=4;UNTIL=20261001T000000Z"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=YEARLY;BYMONTH=2;UNTIL=20300101T000000Z"}, floor))
         self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260831T235959Z"}, floor))
         self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;COUNT=5"}, floor))
         self.assertFalse(covers({}, floor))
@@ -858,6 +866,19 @@ class DeletedSeriesTest(unittest.TestCase):
         series = _series_row("m1", **dict(RULE, recurrence="RRULE:FREQ=WEEKLY;UNTIL=20260101T000000Z"))
         host = _CalHost([series])
         cur = {"floor": "2026-09-01T00:00:00Z", "candidates": [series["id"]]}
+        CAL["_strip_unread"](host, cur)
+        self.assertEqual(self.series_puts(host), [])
+
+    def test_a_read_naming_too_many_series_strips_none(self):
+        series = _series_row("m1", **RULE)
+        host = _CalHost([series])
+        item = {"id": "m1_20261123T161500Z", "status": "cancelled",
+                "recurringEventId": "m1",
+                "originalStartTime": {"dateTime": "2026-11-23T16:15:00Z"}}
+        cur = {"syncToken": "", "seen": [], "tombs": [],
+               "mastered": ["x%d" % i for i in range(CAL["SEEN_MAX"] + 1)]}
+        CAL["_stage_events"](host, ACCT, CREF, [item], "UTC", cur, _NoNotes())
+        self.assertTrue(cur["stripOverflow"])
         CAL["_strip_unread"](host, cur)
         self.assertEqual(self.series_puts(host), [])
 

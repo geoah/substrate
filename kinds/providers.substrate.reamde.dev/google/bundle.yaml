@@ -15201,8 +15201,8 @@ data:
 
     def _instance(base, token, cid, eid):
         """One event as Google holds it now, or None when Google has no such
-        event (404, 410). Any other failure raises, so the account's run
-        errors and the schedule asks again rather than a guess being written."""
+        event (404, 410). Any other failure raises; `_tombstones` decides which
+        of those fail the run."""
         try:
             return _get(base, token, "%s/%s" % (_events_path(cid),
                                                 urllib.parse.quote(eid, safe="")))
@@ -15251,6 +15251,10 @@ data:
     # one request each, well inside one invocation's time.
     TOMB_PAGE = 10
     TOMB_SECONDS = 25
+    # How many series one full read may hold back to strip after its last
+    # page: one invocation reads them all (`_strip_unread`), well inside the
+    # function's read budget.
+    STRIP_MAX = 1000
 
 
     def _strip_to_shell(host, sref, row=None):
@@ -16589,8 +16593,15 @@ data:
         else:
             cur["seen"] = []
             cur["seenOverflow"] = True
+        # Bounded like `seen`: past the cap the strip cannot tell a live master
+        # from a gone one, so it is skipped (`stripOverflow`), never guessed.
+        candidates -= mastered
+        if full and (len(mastered) > SEEN_MAX or len(candidates) > STRIP_MAX):
+            cur["stripOverflow"] = True
+        if cur.get("stripOverflow"):
+            mastered, candidates = set(), set()
         cur["mastered"] = sorted(mastered) if full else []
-        cur["candidates"] = sorted(candidates - mastered) if full else []
+        cur["candidates"] = sorted(candidates) if full else []
         cur["tombs"] = tombs
         kept = len(masters) + len(exceptions) + len(singles) - skipped
         return kept, len(gone), skipped
@@ -17111,7 +17122,7 @@ data:
         return {"phase": "plan", "queue": queue, "pageToken": "", "cals": [],
                 "dead": [], "blind": [], "allCals": [], "started": False,
                 "syncToken": "", "pendingToken": "",
-                "seen": [], "mastered": [], "candidates": [],
+                "seen": [], "mastered": [], "candidates": [], "stripOverflow": False,
                 "seenOverflow": False, "tombs": [],
                 "generation": "", "calTz": "", "floor": "",
                 "after": "", "anchor": "", "sweep": False,
@@ -17429,7 +17440,7 @@ data:
                          % (aid, cid, WALK))
                 token_held = ""
             cur.update({"syncToken": token_held, "pageToken": "", "seen": [],
-                        "mastered": [], "candidates": [],
+                        "mastered": [], "candidates": [], "stripOverflow": False,
                         "seenOverflow": False, "tombs": [], "pendingToken": "",
                         # EVERY full read sweeps: a requested one too, or the
                         # re-read a "sync now" asks for retracts nothing.
@@ -17448,7 +17459,7 @@ data:
                      "re-read" % (aid, cid))
             cur.update({"syncToken": "", "generation": uuid.uuid4().hex,
                         "pageToken": "", "sweep": True, "seen": [],
-                        "mastered": [], "candidates": [],
+                        "mastered": [], "candidates": [], "stripOverflow": False,
                         "seenOverflow": False, "tombs": [], "pendingToken": ""})
             resp = _get(base, token, _events_path(cid), _params(cur))
         kept, dropped, skipped = _stage_events(
@@ -17577,6 +17588,11 @@ data:
         means Google would have returned it (`_read_covers`). A walk that
         stopped before its last page never reaches here, so it strips
         nothing."""
+        if cur.get("stripOverflow"):
+            host.log("google-calendar: a full read named more series than it "
+                     "can track — the strip is skipped")
+            cur["candidates"] = []
+            return
         mastered = set(cur.get("mastered") or ())
         ids = [i for i in (cur.get("candidates") or ()) if i not in mastered]
         floor = cur.get("floor") or ""
@@ -17592,20 +17608,49 @@ data:
     def _read_covers(props, floor):
         """Whether a full read bounded by `floor` would have returned this
         stored series had Google still held it, so its absence means it is
-        gone. `timeMin` is a bound on an event's END: a series whose rule ended
-        before the floor is not returned and is not gone, and deleting it would
-        cascade to the history under it. A rule that ends by COUNT, a series
-        of RDATEs alone and a shell carry no end this can read without an
-        expansion, so they are kept unless the read was unbounded."""
+        gone. `timeMin` is a bound on an event's END: a series whose last
+        occurrence ended before the floor is not returned and is not gone, and
+        deleting it would cascade to the history under it.
+
+        Kept unless that is certain: an unbounded read covers everything, and
+        a rule with no end (no UNTIL, no COUNT) always has occurrences after
+        any floor. An UNTIL covers only when it is past the floor by two of the
+        rule's periods, so the last occurrence the rule actually produces is
+        past it too; a rule whose BY-parts can skip further (BYMONTH,
+        BYYEARDAY, BYWEEKNO, BYSETPOS), a COUNT, RDATEs alone and a shell are
+        kept."""
         if not floor:
             return True
-        rule = str(props.get("recurrence") or "")
-        if not rule or "COUNT=" in rule.upper():
+        rule = str(props.get("recurrence") or "").upper()
+        body = rule[len("RRULE:"):] if rule.startswith("RRULE:") else rule
+        parts = dict(p.split("=", 1) for p in body.split(";") if "=" in p)
+        if not parts or "COUNT" in parts:
             return False
-        match = re.search(r"UNTIL=(\d{8})(T\d{6}Z?)?", rule.upper())
-        if not match:
+        if "UNTIL" not in parts:
             return True
-        return match.group(1) >= floor[:10].replace("-", "")
+        if any(k in parts for k in ("BYMONTH", "BYYEARDAY", "BYWEEKNO", "BYSETPOS")):
+            return False
+        days = {"DAILY": 1, "WEEKLY": 7, "MONTHLY": 31, "YEARLY": 366}.get(
+            parts.get("FREQ", ""))
+        if not days:
+            return False
+        try:
+            interval = max(1, int(parts.get("INTERVAL") or 1))
+        except ValueError:
+            return False
+        raw = parts["UNTIL"]
+        until = None
+        for layout in ("%Y%m%dT%H%M%SZ", "%Y%m%dT%H%M%S", "%Y%m%d"):
+            try:
+                until = _dt.datetime.strptime(raw, layout).replace(
+                    tzinfo=_dt.timezone.utc)
+                break
+            except ValueError:
+                continue
+        bound = _parse(floor)
+        if until is None or bound is None:
+            return False
+        return until >= bound + _dt.timedelta(days=2 * days * interval)
 
 
     def _sweep(host, aid, cid, cur):
