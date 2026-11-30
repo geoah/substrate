@@ -39,6 +39,12 @@ data:
       type: string
       description: the reference the collection's tasks are grouped by; absent
         for the app's guess, `-` for none
+    # `parent` (version 6): the reference from the kind to itself that makes
+    # one task a step of another, as the app's own task's `parent` does.
+    parent:
+      type: string
+      description: the reference read as the task a task is a step of; absent
+        for the app's guess, `-` for none
     due:
       type: string
       description: the property read as the due time; absent for the app's

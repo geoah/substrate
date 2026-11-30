@@ -65,6 +65,8 @@ repository's own authority, so there is no published name to require.
 
 ```text
 task ──list (mustExist, onDelete: cascade)──► list
+task ──parent (mustExist, onDelete: cascade)──► task
+list ──parent (mustExist)──► list
 task ──people (repeated, mustExist)──► substrate.reamde.dev/core/contact
 task ──origin (any kind)──► the record it was made from
 ```
@@ -106,6 +108,7 @@ task ──origin (any kind)──► the record it was made from
 | `urgentCheckedAt` | datetime | When the assistant looked at an urgent mark and agreed. Version 4. |
 | `urgentHeldAt` | datetime | When the assistant looked at an urgent mark and thought it can wait. Version 4. |
 | `urgentHeldReason` | string | Why it can wait, in one sentence. Version 4. |
+| `parent` | reference to `task`, `mustExist`, `onDelete: cascade` | The task this one is a step of; absent for a task of its own. Version 6. |
 
 Notes:
 
@@ -184,7 +187,19 @@ Notes:
   a rule that lets an unanswered suggestion fade, count from `originAt`
   and fall back to the creation time only where it is absent. Nothing on
   the server fills it: whoever writes `origin` writes it in the same write.
-- **Versions 4 and 5 declare no default.** Each new property is optional and
+- **Subtasks (version 6).** `parent` makes a task a step of another, to
+  any depth. The parent owns its steps, as a list owns its tasks: deleting a
+  task takes its subtasks with it. A subtask sits in its parent's `list`, so
+  moving a task to another list rewrites `list` on its subtasks too, one
+  patch each; a reader that finds the two differ draws the subtask under its
+  parent all the same. `position` orders a task among its siblings, the
+  tasks with the same parent (none, for the tasks of the list itself).
+  Closing a task closes its open subtasks the same way, done or abandoned,
+  in the same pass; reopening it reopens none of them. A writer never makes
+  a task its own ancestor. A reader that meets a cycle anyway, from two
+  devices' moves crossing, draws the task of the lowest id in it at the top
+  and the rest under it, so every task is drawn once.
+- **Versions 4, 5 and 6 declare no default.** Each new property is optional and
   absent on every task written before it, and an absent `prioritySetBy`
   reads as the owner's. A default would be a narrowing a repository takes
   only with its owner's review, so the version carries none and a
@@ -209,6 +224,7 @@ title `{name}`, trait `substrate.reamde.dev/core/lifecycle` (version 3).
 | `status` | state: `active`, `done`, `abandoned` | Born `active`. Version 3. |
 | `priority` | enum: `none`, `low`, `medium`, `high` | How much the list's work matters now; absent means none. Version 4. |
 | `sources` | repeated reference to any kind | Where the list's work happens, such as a tracker's project, a channel or a repository. Version 4. |
+| `parent` | reference to `list`, `mustExist` | The list this one sits under; absent for a list at the top. Version 6. |
 
 Notes:
 
@@ -228,6 +244,15 @@ Notes:
   task's `origin` is, because a tracker's project, a channel and a
   repository are three providers' kinds. Both are optional and neither has
   a default.
+- **Lists inside lists (version 6).** `parent` puts a list under another,
+  to any depth, so a project holds projects. Unlike a task's, it does not
+  cascade: deleting a list never deletes the lists under it. An app moves
+  them up to the deleted list's own parent first, one patch each, and a
+  parent that is gone anyway reads as none. A list holds only its own tasks;
+  the lists under it hold theirs. `position` orders a list among its
+  siblings. Closing a list leaves the lists under it as they are. Cycles are
+  handled as a task's are: never written, and broken at the lowest id where
+  read.
 - **Not the sample's `project`.** The sample's project also waits `onhold`,
   and its prose is a `summary`. A list has no on-hold state, and its prose
   is `description`, the word the task already uses.
@@ -252,7 +277,7 @@ properties are optional, or a new kind.
   through `origin` instead.
 - **A reminder time apart from the due time.** Notifications fire at `dueAt`,
   or at the app's chosen hour on a task due on a day; both are the device's.
-- **Subtasks, tags, a list's colour or icon.**
+- **Tags, a list's colour or icon.**
 - **Indices.** None is declared. A list's tasks are a reverse read through
   the `refs` table, and every single reference gets an index on its path
   without a declaration; a personal list is hundreds of tasks. Declaring one

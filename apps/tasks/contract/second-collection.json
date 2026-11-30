@@ -45,6 +45,13 @@
             "onDelete": "cascade",
             "description": "the task list it is in; absent when it is in none, which Substrate Tasks shows as its inbox"
           },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/task",
+            "mustExist": true,
+            "onDelete": "cascade",
+            "description": "the task this one is a step of; absent for a task of its own"
+          },
           "position": {
             "type": "decimal",
             "description": "where the task sits among the tasks of its list, lowest first; a number written as a string, such as \"2\" or \"1.5\""
@@ -273,6 +280,12 @@
             "kind": "any",
             "repeated": true,
             "description": "where the list's work happens, such as an issue tracker's project, a channel or a code repository"
+          },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/list",
+            "mustExist": true,
+            "description": "the task list this one sits under; absent for a list at the top"
           }
         }
       }
@@ -309,6 +322,10 @@
           "group": {
             "type": "string",
             "description": "the reference the collection's tasks are grouped by; absent for the app's guess, `-` for none"
+          },
+          "parent": {
+            "type": "string",
+            "description": "the reference read as the task a task is a step of; absent for the app's guess, `-` for none"
           },
           "due": {
             "type": "string",
