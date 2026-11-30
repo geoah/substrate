@@ -230,17 +230,10 @@ struct IconButton: View {
     var action: () -> Void
 
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: small ? 14 : 16, weight: .semibold))
-                .foregroundStyle(look == .filled ? AnyShapeStyle(.onAction) : AnyShapeStyle(.ink))
-                .frame(width: side, height: side)
-                .background(Circle().fill(fill))
-                .frame(minWidth: TodayLook.target, minHeight: TodayLook.target)
-                .contentShape(Rectangle())
+            IconFace(symbol: symbol, small: small, look: look)
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.35)
@@ -261,6 +254,26 @@ struct IconButton: View {
         self.small = small
         self.look = look
         self.action = action
+    }
+}
+
+/// An icon button's face (`IconButton`), for a control that takes more than
+/// a tap: the glyph in its circle, inside a 44 point target.
+struct IconFace: View {
+    var symbol: String
+    var small = false
+    var look: IconButton.Look = .quiet
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: small ? 14 : 16, weight: .semibold))
+            .foregroundStyle(look == .filled ? AnyShapeStyle(.onAction) : AnyShapeStyle(.ink))
+            .frame(width: side, height: side)
+            .background(Circle().fill(fill))
+            .frame(minWidth: TodayLook.target, minHeight: TodayLook.target)
+            .contentShape(Rectangle())
     }
 
     private var side: CGFloat { small ? 32 : 36 }

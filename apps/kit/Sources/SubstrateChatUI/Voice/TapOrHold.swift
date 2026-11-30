@@ -60,7 +60,7 @@ struct TapOrHold: ViewModifier {
 
 extension View {
     /// The microphone's tap and hold (`TapOrHold`).
-    func tapOrHold(holds: Bool, tap: @escaping () -> Void, holdBegan: @escaping () -> Void, holdEnded: @escaping () -> Void) -> some View {
+    public func tapOrHold(holds: Bool, tap: @escaping () -> Void, holdBegan: @escaping () -> Void, holdEnded: @escaping () -> Void) -> some View {
         modifier(TapOrHold(holds: holds, tap: tap, holdBegan: holdBegan, holdEnded: holdEnded))
     }
 }
