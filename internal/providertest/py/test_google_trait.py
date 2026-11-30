@@ -730,7 +730,7 @@ class DeletedSeriesTest(unittest.TestCase):
 
         def fetch(eid):
             if eid == "m1_bad":
-                raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+                raise urllib.error.HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b""))
             return None
 
         cur = {"tombs": [["m1", series["id"]]]}
@@ -745,9 +745,11 @@ class DeletedSeriesTest(unittest.TestCase):
         ex = _cancelled_exception(series["id"], "20261208T170000Z")
         ex["properties"].update(status="confirmed", eventId="m1_x")
         host = _CalHost([series, ex])
-        for code in (429, 503):
-            def fetch(eid, code=code):
-                raise urllib.error.HTTPError("u", code, "x", {}, None)
+        limit = json.dumps({"error": {"errors": [
+            {"reason": "rateLimitExceeded"}]}}).encode()
+        for code, body in ((429, b""), (503, b""), (401, b""), (403, limit)):
+            def fetch(eid, code=code, body=body):
+                raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
             with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError):
                 CAL["_tombstones"](host, ACCT, "work", {"tombs": [["m1", series["id"]]]},
                                    fetch=fetch)
@@ -807,20 +809,15 @@ class DeletedSeriesTest(unittest.TestCase):
     def test_a_bounded_read_keeps_a_series_that_ended_before_its_floor(self):
         floor = "2026-09-01T00:00:00Z"
         covers = CAL["_read_covers"]
-        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY"}, floor))
-        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20261001T000000Z"}, floor))
-        # Two periods past the floor, or kept: the last real occurrence of a
-        # rule can fall a period before its UNTIL.
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260901"}, floor))
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260910T000000Z"}, floor))
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;UNTIL=20260901T093000Z"},
-                                "2026-09-01T12:00:00Z"))
-        self.assertTrue(covers({"recurrence": "RRULE:FREQ=DAILY;UNTIL=20260904T000000Z"}, floor))
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;INTERVAL=4;UNTIL=20261001T000000Z"}, floor))
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=YEARLY;BYMONTH=2;UNTIL=20300101T000000Z"}, floor))
-        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260831T235959Z"}, floor))
+        # A finite rule is kept under a bounded read: its last occurrence can
+        # fall anywhere before its end.
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20261001T000000Z"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;BYDAY=MO;UNTIL=20261129T100000Z"},
+                                "2026-11-26T00:00:00Z"))
         self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;COUNT=5"}, floor))
         self.assertFalse(covers({}, floor))
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;BYDAY=MO"}, floor))
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20261001T000000Z"}, ""))
         self.assertTrue(covers({}, ""))
         ended = _series_row("old", recurrence="RRULE:FREQ=WEEKLY;UNTIL=20260101T000000Z")
         open_ = _series_row("open", **RULE)

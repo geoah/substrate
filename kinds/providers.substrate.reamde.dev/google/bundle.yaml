@@ -353,8 +353,8 @@ data:
   #    survivor not already cancelled is read from Google and written
   #    `cancelled` when Google no longer has it; a stripped series keeps its
   #    zone; after its last page a full read strips a stored series no page
-  #    read as a master; every full read sweeps, a requested one too, and the
-  #    sweep keeps a series that ended before the read's floor; and an hourly
+  #    read as a master; every full read sweeps, a requested one too, and a
+  #    bounded read strips or deletes only a series with no end; and an hourly
   #    or daily stream is due five minutes early, so a run that finished a few
   #    seconds after its tick does not skip the next one.
   version: 57
@@ -17551,7 +17551,13 @@ data:
                     item = fetch(eid)
                 except urllib.error.HTTPError as e:
                     code = _http_status(e) or 0
-                    if code == 429 or code >= 500:
+                    # Only a refusal about THIS event is skipped. A 401, a 429,
+                    # a 5xx and a 403 for a rate or quota limit say nothing
+                    # about the event and raise, so the run fails without
+                    # committing its token and the schedule asks again.
+                    limited = any(("ratelimit" in w or "quota" in w)
+                                  for w in _reason_words(_error_doc(e)))
+                    if code in (401, 429) or code >= 500 or (code == 403 and limited):
                         raise
                     host.log("google-calendar: Google refused to say whether "
                              "exception %s of %s exists (%s) — left as it is"
@@ -17612,45 +17618,18 @@ data:
         occurrence ended before the floor is not returned and is not gone, and
         deleting it would cascade to the history under it.
 
-        Kept unless that is certain: an unbounded read covers everything, and
-        a rule with no end (no UNTIL, no COUNT) always has occurrences after
-        any floor. An UNTIL covers only when it is past the floor by two of the
-        rule's periods, so the last occurrence the rule actually produces is
-        past it too; a rule whose BY-parts can skip further (BYMONTH,
-        BYYEARDAY, BYWEEKNO, BYSETPOS), a COUNT, RDATEs alone and a shell are
-        kept."""
+        Only a rule with no end (no UNTIL, no COUNT) is certain to have an
+        occurrence past any floor. A finite rule's last occurrence can fall
+        anywhere before its end (a BYDAY, a BYMONTH, an EXDATE), so under a
+        bounded read it is kept, as are RDATEs alone and a shell. An unbounded
+        read covers everything. A finite series Google deleted still loses its
+        rule through its tombstone (`_tombstones`)."""
         if not floor:
             return True
         rule = str(props.get("recurrence") or "").upper()
         body = rule[len("RRULE:"):] if rule.startswith("RRULE:") else rule
         parts = dict(p.split("=", 1) for p in body.split(";") if "=" in p)
-        if not parts or "COUNT" in parts:
-            return False
-        if "UNTIL" not in parts:
-            return True
-        if any(k in parts for k in ("BYMONTH", "BYYEARDAY", "BYWEEKNO", "BYSETPOS")):
-            return False
-        days = {"DAILY": 1, "WEEKLY": 7, "MONTHLY": 31, "YEARLY": 366}.get(
-            parts.get("FREQ", ""))
-        if not days:
-            return False
-        try:
-            interval = max(1, int(parts.get("INTERVAL") or 1))
-        except ValueError:
-            return False
-        raw = parts["UNTIL"]
-        until = None
-        for layout in ("%Y%m%dT%H%M%SZ", "%Y%m%dT%H%M%S", "%Y%m%d"):
-            try:
-                until = _dt.datetime.strptime(raw, layout).replace(
-                    tzinfo=_dt.timezone.utc)
-                break
-            except ValueError:
-                continue
-        bound = _parse(floor)
-        if until is None or bound is None:
-            return False
-        return until >= bound + _dt.timedelta(days=2 * days * interval)
+        return bool(parts.get("FREQ")) and "UNTIL" not in parts and "COUNT" not in parts
 
 
     def _sweep(host, aid, cid, cur):
