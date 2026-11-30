@@ -1,0 +1,1372 @@
+{
+  "name": "steps under tasks and lists inside lists, drawn as trees, with the writes that move them",
+  "now": "2026-11-09T09:41:00Z",
+  "timeZone": "Europe/London",
+  "grant": [
+    "write:substrate.reamde.dev/tasks/*",
+    "read:implements(substrate.reamde.dev/core/lifecycle)"
+  ],
+  "declarations": [
+    {
+      "identity": "substrate.reamde.dev/tasks/task",
+      "definition": {
+        "authority": "substrate.reamde.dev",
+        "package": "tasks",
+        "description": "Something you have to do, such as Buy milk or Renew passport, with when it is due and how urgent it is. It is in one of your task lists or in none, and stays open until you mark it done or abandon it.",
+        "purpose": "primary",
+        "names": {
+          "singular": "task"
+        },
+        "traits": [
+          "substrate.reamde.dev/core/temporal(point: dueAt)",
+          "substrate.reamde.dev/core/lifecycle"
+        ],
+        "displayTemplate": "{name}",
+        "properties": {
+          "name": {
+            "type": "string",
+            "required": true,
+            "description": "what to do, in one line, such as Buy milk"
+          },
+          "description": {
+            "type": "markdown",
+            "description": "the details, as prose"
+          },
+          "url": {
+            "type": "url",
+            "description": "a link that goes with the task, such as the page to read or the form to fill in"
+          },
+          "list": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/list",
+            "mustExist": true,
+            "onDelete": "cascade",
+            "description": "the task list it is in; absent when it is in none, which Substrate Tasks shows as its inbox"
+          },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/task",
+            "mustExist": true,
+            "onDelete": "cascade",
+            "description": "the task this one is a step of; absent for a task of its own"
+          },
+          "position": {
+            "type": "decimal",
+            "description": "where the task sits among the tasks of its list, lowest first; a number written as a string, such as \"2\" or \"1.5\""
+          },
+          "dueDay": {
+            "type": "date",
+            "description": "the day it is due; written on every task with a due date, timed or not"
+          },
+          "priority": {
+            "type": "enum",
+            "description": "how urgent it is, from none to urgent",
+            "default": "none",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ]
+          },
+          "status": {
+            "type": "state",
+            "description": "open until you mark it done or abandon it; either can be undone. A suggested task waits as proposed until you add or dismiss it",
+            "states": [
+              "proposed",
+              "open",
+              "done",
+              "abandoned"
+            ],
+            "initial": "open",
+            "done": [
+              "done"
+            ],
+            "dropped": [
+              "abandoned"
+            ],
+            "proposed": [
+              "proposed"
+            ],
+            "transitions": [
+              {
+                "from": "proposed",
+                "to": "open"
+              },
+              {
+                "from": "proposed",
+                "to": "abandoned"
+              },
+              {
+                "from": "proposed",
+                "to": "done",
+                "stamps": {
+                  "completedAt": "now"
+                }
+              },
+              {
+                "from": "open",
+                "to": "done",
+                "stamps": {
+                  "completedAt": "now"
+                }
+              },
+              {
+                "from": "done",
+                "to": "open"
+              },
+              {
+                "from": "open",
+                "to": "abandoned"
+              },
+              {
+                "from": "abandoned",
+                "to": "open"
+              }
+            ]
+          },
+          "completedAt": {
+            "type": "datetime",
+            "description": "when it was marked done"
+          },
+          "origin": {
+            "type": "reference",
+            "kind": "any",
+            "description": "the record this task was made from, such as the message, mail, issue or meeting it answers; absent for a task you typed"
+          },
+          "originAt": {
+            "type": "datetime",
+            "description": "when what this task was made from was said or happened, which is how old a suggestion is; absent where its maker did not know"
+          },
+          "people": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/core/contact",
+            "repeated": true,
+            "mustExist": true,
+            "description": "the people this task involves, such as who asked for it or who is waiting on it"
+          },
+          "notBefore": {
+            "type": "datetime",
+            "description": "hidden until then, for a task you put off to tonight or next week"
+          },
+          "deferrals": {
+            "type": "int",
+            "description": "how many times it was put off, counted by whoever moves it later, in the same write"
+          },
+          "prioritySetBy": {
+            "type": "enum",
+            "description": "who set the priority it has now; absent means you did",
+            "values": [
+              "owner",
+              "assistant",
+              "automation",
+              "api"
+            ]
+          },
+          "priorityReason": {
+            "type": "string",
+            "description": "why it has this priority, in one sentence from whoever set it"
+          },
+          "priorityWas": {
+            "type": "enum",
+            "description": "the priority it had before it was marked urgent, written in that same write, so taking urgent off puts it back",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "urgentCheckedAt": {
+            "type": "datetime",
+            "description": "when the assistant looked at an urgent mark and agreed it cannot wait"
+          },
+          "urgentHeldAt": {
+            "type": "datetime",
+            "description": "when the assistant looked at an urgent mark and thought it can wait"
+          },
+          "urgentHeldReason": {
+            "type": "string",
+            "description": "why the assistant thinks an urgent task can wait, in one sentence"
+          }
+        }
+      }
+    },
+    {
+      "identity": "substrate.reamde.dev/tasks/list",
+      "label": {
+        "singular": "Task list",
+        "plural": "Task lists"
+      },
+      "definition": {
+        "authority": "substrate.reamde.dev",
+        "package": "tasks",
+        "description": "A task list: a named list of your tasks, such as Groceries or Home, kept in the order you arrange your lists. A task is in one list or in none. A list stays active until you mark it done or abandon it.",
+        "purpose": "primary",
+        "names": {
+          "singular": "list"
+        },
+        "label": {
+          "singular": "Task list",
+          "plural": "Task lists"
+        },
+        "traits": [
+          "substrate.reamde.dev/core/lifecycle"
+        ],
+        "displayTemplate": "{name}",
+        "properties": {
+          "name": {
+            "type": "string",
+            "required": true,
+            "description": "the list's name, such as Groceries"
+          },
+          "position": {
+            "type": "decimal",
+            "description": "where the list sits among your lists, lowest first; a number written as a string, such as \"2\" or \"1.5\""
+          },
+          "description": {
+            "type": "markdown",
+            "description": "what the list is for and where its work stands, as prose"
+          },
+          "status": {
+            "type": "state",
+            "description": "active until you mark the list done or abandon it; either can be undone",
+            "states": [
+              "active",
+              "done",
+              "abandoned"
+            ],
+            "initial": "active",
+            "done": [
+              "done"
+            ],
+            "dropped": [
+              "abandoned"
+            ],
+            "transitions": [
+              {
+                "from": "active",
+                "to": "done"
+              },
+              {
+                "from": "done",
+                "to": "active"
+              },
+              {
+                "from": "active",
+                "to": "abandoned"
+              },
+              {
+                "from": "abandoned",
+                "to": "active"
+              }
+            ]
+          },
+          "priority": {
+            "type": "enum",
+            "description": "how much the list's work matters now, from none to high; absent means none",
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "sources": {
+            "type": "reference",
+            "kind": "any",
+            "repeated": true,
+            "description": "where the list's work happens, such as an issue tracker's project, a channel or a code repository"
+          },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/list",
+            "mustExist": true,
+            "description": "the task list this one sits under; absent for a list at the top"
+          }
+        }
+      }
+    },
+    {
+      "identity": "substrate.reamde.dev/tasks/collection",
+      "label": {
+        "singular": "Task collection",
+        "plural": "Task collections"
+      },
+      "definition": {
+        "authority": "substrate.reamde.dev",
+        "package": "tasks",
+        "description": "How Substrate Tasks shows one collection of your tasks: whether it is on, what it groups by, and which of its properties the app reads as the due date, the priority and the order.",
+        "purpose": "supporting",
+        "names": {
+          "singular": "collection"
+        },
+        "label": {
+          "singular": "Task collection",
+          "plural": "Task collections"
+        },
+        "displayTemplate": "{kind}",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "required": true,
+            "description": "the collection's kind, by its full reference, such as substrate.reamde.dev/tasks/task"
+          },
+          "enabled": {
+            "type": "bool",
+            "description": "whether Substrate Tasks shows the collection"
+          },
+          "group": {
+            "type": "string",
+            "description": "the reference the collection's tasks are grouped by; absent for the app's guess, `-` for none"
+          },
+          "parent": {
+            "type": "string",
+            "description": "the reference read as the task a task is a step of; absent for the app's guess, `-` for none"
+          },
+          "due": {
+            "type": "string",
+            "description": "the property read as the due time; absent for the app's guess, `-` for none"
+          },
+          "dueDay": {
+            "type": "string",
+            "description": "the property read as the due day; absent for the app's guess, `-` for none"
+          },
+          "priority": {
+            "type": "string",
+            "description": "the property read as the priority; absent for the app's guess, `-` for none"
+          },
+          "order": {
+            "type": "string",
+            "description": "the property read as the owner's order; absent for the app's guess, `-` for none"
+          }
+        }
+      }
+    },
+    {
+      "identity": "substrate.reamde.dev/tasks/preference",
+      "label": {
+        "singular": "Tasks preference",
+        "plural": "Tasks preferences"
+      },
+      "definition": {
+        "authority": "substrate.reamde.dev",
+        "package": "tasks",
+        "description": "Your choices across every collection Substrate Tasks shows: where new tasks go, and the groups you pinned, in your order.",
+        "purpose": "supporting",
+        "names": {
+          "singular": "preference"
+        },
+        "label": {
+          "singular": "Tasks preference",
+          "plural": "Tasks preferences"
+        },
+        "properties": {
+          "newTasks": {
+            "type": "string",
+            "description": "the kind new tasks are written to, by its full reference; absent for substrate.reamde.dev/tasks/task"
+          },
+          "pins": {
+            "type": "reference",
+            "repeated": true,
+            "description": "the groups you pinned, in your order"
+          }
+        }
+      }
+    }
+  ],
+  "records": [
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l1",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Work",
+        "title": "Work",
+        "position": "1"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l2",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Launch",
+        "title": "Launch",
+        "position": "1",
+        "parent": "substrate.reamde.dev/tasks/list/l1"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l4",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Archive",
+        "title": "Archive",
+        "position": "2",
+        "parent": "substrate.reamde.dev/tasks/list/l1"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l8",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Launch week",
+        "title": "Launch week",
+        "position": "1",
+        "parent": "substrate.reamde.dev/tasks/list/l2"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l3",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Home",
+        "title": "Home",
+        "position": "2"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l5",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Loop A",
+        "title": "Loop A",
+        "position": "3",
+        "parent": "substrate.reamde.dev/tasks/list/l6"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l6",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Loop B",
+        "title": "Loop B",
+        "position": "4",
+        "parent": "substrate.reamde.dev/tasks/list/l5"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l7",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Orphan",
+        "title": "Orphan",
+        "position": "5",
+        "parent": "substrate.reamde.dev/tasks/list/l9"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t1",
+      "version": 1,
+      "createdAt": "2026-11-01T08:00:00Z",
+      "properties": {
+        "name": "Plan the launch",
+        "title": "Plan the launch",
+        "list": "substrate.reamde.dev/tasks/list/l2",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t2",
+      "version": 1,
+      "createdAt": "2026-11-01T09:00:00Z",
+      "properties": {
+        "name": "Write the brief",
+        "title": "Write the brief",
+        "list": "substrate.reamde.dev/tasks/list/l2",
+        "parent": "substrate.reamde.dev/tasks/task/t1",
+        "position": "2.5",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t3",
+      "version": 1,
+      "createdAt": "2026-11-01T10:00:00Z",
+      "properties": {
+        "name": "Book the venue",
+        "title": "Book the venue",
+        "status": "done",
+        "completedAt": "2026-11-08T10:00:00Z",
+        "list": "substrate.reamde.dev/tasks/list/l2",
+        "parent": "substrate.reamde.dev/tasks/task/t1",
+        "position": "1"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t4",
+      "version": 1,
+      "createdAt": "2026-11-01T11:00:00Z",
+      "properties": {
+        "name": "Call the caterer",
+        "title": "Call the caterer",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t1",
+        "position": "3",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t5",
+      "version": 1,
+      "createdAt": "2026-11-01T12:00:00Z",
+      "properties": {
+        "name": "Compare menus",
+        "title": "Compare menus",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t4",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t6",
+      "version": 1,
+      "createdAt": "2026-11-09T07:00:00Z",
+      "properties": {
+        "name": "Ask Maya about the date",
+        "title": "Ask Maya about the date",
+        "status": "proposed",
+        "list": "substrate.reamde.dev/tasks/list/l2",
+        "parent": "substrate.reamde.dev/tasks/task/t1",
+        "position": "4"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t7",
+      "version": 1,
+      "createdAt": "2026-11-02T08:00:00Z",
+      "properties": {
+        "name": "Fix the sink",
+        "title": "Fix the sink",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t8",
+      "version": 1,
+      "createdAt": "2026-11-02T09:00:00Z",
+      "properties": {
+        "name": "Hang the mirror",
+        "title": "Hang the mirror",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t99",
+        "position": "2",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "u1",
+      "version": 1,
+      "createdAt": "2026-11-02T10:00:00Z",
+      "properties": {
+        "name": "Paint the hall",
+        "title": "Paint the hall",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/u2",
+        "position": "3",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "u2",
+      "version": 1,
+      "createdAt": "2026-11-02T11:00:00Z",
+      "properties": {
+        "name": "Buy the paint",
+        "title": "Buy the paint",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/u1",
+        "position": "4",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t12",
+      "version": 1,
+      "createdAt": "2026-11-02T12:00:00Z",
+      "properties": {
+        "name": "Oil the gate",
+        "title": "Oil the gate",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t12",
+        "position": "5",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t13",
+      "version": 1,
+      "createdAt": "2026-11-03T08:00:00Z",
+      "properties": {
+        "name": "Close the loop",
+        "title": "Close the loop",
+        "list": "substrate.reamde.dev/tasks/list/l6",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t21",
+      "version": 1,
+      "createdAt": "2026-11-03T09:00:00Z",
+      "properties": {
+        "name": "Old plan",
+        "title": "Old plan",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "position": "8",
+        "status": "open"
+      },
+      "deletedAt": "2026-11-09T08:00:00Z"
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t20",
+      "version": 1,
+      "createdAt": "2026-11-03T10:00:00Z",
+      "properties": {
+        "name": "Book the ferry",
+        "title": "Book the ferry",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t21",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l11",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Gone",
+        "title": "Gone",
+        "position": "7"
+      },
+      "deletedAt": "2026-11-09T08:00:00Z"
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l10",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Side project",
+        "title": "Side project",
+        "position": "6",
+        "parent": "substrate.reamde.dev/tasks/list/l11"
+      }
+    }
+  ],
+  "expect": {
+    "collections": [
+      {
+        "kind": "substrate.reamde.dev/tasks/task",
+        "enabled": true,
+        "viewOnly": false,
+        "creatable": true,
+        "title": "name",
+        "due": "dueAt",
+        "dueDay": "dueDay",
+        "priority": "priority",
+        "order": "position",
+        "group": {
+          "property": "list",
+          "kind": "substrate.reamde.dev/tasks/list"
+        }
+      }
+    ],
+    "items": {
+      "substrate.reamde.dev/tasks/task/t1": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t2": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t3": {
+        "standing": "done",
+        "accept": [],
+        "dismiss": [],
+        "complete": [],
+        "wontDo": [],
+        "reopen": [
+          "open"
+        ],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": null
+      },
+      "substrate.reamde.dev/tasks/task/t4": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t5": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t6": {
+        "standing": "proposed",
+        "accept": [
+          "open"
+        ],
+        "dismiss": [
+          "abandoned"
+        ],
+        "complete": [],
+        "wontDo": [],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l2",
+        "band": null
+      },
+      "substrate.reamde.dev/tasks/task/t7": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l3",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t8": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l3",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/u1": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l3",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/u2": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l3",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t12": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l3",
+        "band": "noDate"
+      },
+      "substrate.reamde.dev/tasks/task/t13": {
+        "standing": "open",
+        "accept": [],
+        "dismiss": [],
+        "complete": [
+          "done"
+        ],
+        "wontDo": [
+          "abandoned"
+        ],
+        "reopen": [],
+        "group": "substrate.reamde.dev/tasks/list/l6",
+        "band": "noDate"
+      }
+    },
+    "needsYou": {
+      "lateOrUrgent": [],
+      "comingUp": [],
+      "later": [],
+      "noDate": 10,
+      "suggestions": 1,
+      "badge": 0
+    },
+    "suggestions": [
+      "substrate.reamde.dev/tasks/task/t6"
+    ],
+    "groups": [
+      {
+        "collection": "substrate.reamde.dev/tasks/task",
+        "kind": "substrate.reamde.dev/tasks/list",
+        "rows": [
+          {
+            "group": "substrate.reamde.dev/tasks/list/l1",
+            "open": 0
+          },
+          {
+            "group": "substrate.reamde.dev/tasks/list/l2",
+            "open": 4
+          },
+          {
+            "group": "substrate.reamde.dev/tasks/list/l3",
+            "open": 5
+          },
+          {
+            "group": "substrate.reamde.dev/tasks/list/l5",
+            "open": 0
+          },
+          {
+            "group": "substrate.reamde.dev/tasks/list/l6",
+            "open": 1
+          }
+        ]
+      }
+    ],
+    "nesting": {
+      "readings": [
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "parent": "parent",
+          "groups": "parent"
+        }
+      ],
+      "parents": {
+        "substrate.reamde.dev/tasks/list/l2": "substrate.reamde.dev/tasks/list/l1",
+        "substrate.reamde.dev/tasks/list/l4": "substrate.reamde.dev/tasks/list/l1",
+        "substrate.reamde.dev/tasks/list/l8": "substrate.reamde.dev/tasks/list/l2",
+        "substrate.reamde.dev/tasks/list/l6": "substrate.reamde.dev/tasks/list/l5",
+        "substrate.reamde.dev/tasks/task/t2": "substrate.reamde.dev/tasks/task/t1",
+        "substrate.reamde.dev/tasks/task/t3": "substrate.reamde.dev/tasks/task/t1",
+        "substrate.reamde.dev/tasks/task/t4": "substrate.reamde.dev/tasks/task/t1",
+        "substrate.reamde.dev/tasks/task/t5": "substrate.reamde.dev/tasks/task/t4",
+        "substrate.reamde.dev/tasks/task/t6": "substrate.reamde.dev/tasks/task/t1",
+        "substrate.reamde.dev/tasks/task/u2": "substrate.reamde.dev/tasks/task/u1"
+      },
+      "lists": [
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "group": "substrate.reamde.dev/tasks/list/l1",
+          "open": []
+        },
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "group": "substrate.reamde.dev/tasks/list/l2",
+          "open": [
+            [
+              "substrate.reamde.dev/tasks/task/t1",
+              0
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/t2",
+              1
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/t4",
+              1
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/t5",
+              2
+            ]
+          ]
+        },
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "group": "substrate.reamde.dev/tasks/list/l3",
+          "open": [
+            [
+              "substrate.reamde.dev/tasks/task/t7",
+              0
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/t8",
+              0
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/u1",
+              0
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/u2",
+              1
+            ],
+            [
+              "substrate.reamde.dev/tasks/task/t12",
+              0
+            ]
+          ]
+        },
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "group": "substrate.reamde.dev/tasks/list/l5",
+          "open": []
+        },
+        {
+          "collection": "substrate.reamde.dev/tasks/task",
+          "group": "substrate.reamde.dev/tasks/list/l6",
+          "open": [
+            [
+              "substrate.reamde.dev/tasks/task/t13",
+              0
+            ]
+          ]
+        }
+      ],
+      "steps": {
+        "substrate.reamde.dev/tasks/task/t1": [
+          1,
+          3
+        ],
+        "substrate.reamde.dev/tasks/task/t4": [
+          0,
+          1
+        ],
+        "substrate.reamde.dev/tasks/task/u1": [
+          0,
+          1
+        ]
+      }
+    }
+  },
+  "commands": [
+    {
+      "do": {
+        "complete": "substrate.reamde.dev/tasks/task/t1"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t1",
+          "ifVersion": 1,
+          "properties": {
+            "status": "done"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t2",
+          "ifVersion": 1,
+          "properties": {
+            "status": "done"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t4",
+          "ifVersion": 1,
+          "properties": {
+            "status": "done"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t5",
+          "ifVersion": 1,
+          "properties": {
+            "status": "done"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "wontDo": "substrate.reamde.dev/tasks/task/t4"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t4",
+          "ifVersion": 1,
+          "properties": {
+            "status": "abandoned"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t5",
+          "ifVersion": 1,
+          "properties": {
+            "status": "abandoned"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "reopen": "substrate.reamde.dev/tasks/task/t3"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t3",
+          "ifVersion": 1,
+          "properties": {
+            "status": "open",
+            "completedAt": null
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "addStep": "substrate.reamde.dev/tasks/task/t1",
+        "name": "Print the badges",
+        "id": "n1"
+      },
+      "writes": [
+        {
+          "op": "create",
+          "path": "substrate.reamde.dev/tasks/task/n1",
+          "properties": {
+            "name": "Print the badges",
+            "list": "substrate.reamde.dev/tasks/list/l2",
+            "parent": "substrate.reamde.dev/tasks/task/t1",
+            "position": "5"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "move": "substrate.reamde.dev/tasks/task/t1",
+        "to": "substrate.reamde.dev/tasks/list/l3"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t1",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l3",
+            "position": "6"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t3",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l3"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t2",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l3"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t6",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l3"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "move": "substrate.reamde.dev/tasks/task/t4",
+        "to": "substrate.reamde.dev/tasks/list/l1"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t4",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l1",
+            "parent": null,
+            "position": "1"
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t5",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l1"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "setParent": "substrate.reamde.dev/tasks/task/t7",
+        "to": "substrate.reamde.dev/tasks/task/t1"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t7",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l2",
+            "parent": "substrate.reamde.dev/tasks/task/t1",
+            "position": "5"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "setParent": "substrate.reamde.dev/tasks/task/t2",
+        "to": null
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t2",
+          "ifVersion": 1,
+          "properties": {
+            "parent": null,
+            "position": "2"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "setParent": "substrate.reamde.dev/tasks/task/t5",
+        "to": null
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t5",
+          "ifVersion": 1,
+          "properties": {
+            "list": "substrate.reamde.dev/tasks/list/l2",
+            "parent": null,
+            "position": "2"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "setParent": "substrate.reamde.dev/tasks/task/t1",
+        "to": "substrate.reamde.dev/tasks/task/t5"
+      },
+      "writes": []
+    },
+    {
+      "do": {
+        "setParent": "substrate.reamde.dev/tasks/task/t8",
+        "to": null
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/task/t8",
+          "ifVersion": 1,
+          "properties": {
+            "parent": null
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "createList": "Q3",
+        "id": "n2",
+        "inside": "substrate.reamde.dev/tasks/list/l1"
+      },
+      "writes": [
+        {
+          "op": "create",
+          "path": "substrate.reamde.dev/tasks/list/n2",
+          "properties": {
+            "name": "Q3",
+            "position": "3",
+            "parent": "substrate.reamde.dev/tasks/list/l1"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "moveList": "substrate.reamde.dev/tasks/list/l3",
+        "under": "substrate.reamde.dev/tasks/list/l1"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/list/l3",
+          "ifVersion": 1,
+          "properties": {
+            "parent": "substrate.reamde.dev/tasks/list/l1",
+            "position": "3"
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "moveList": "substrate.reamde.dev/tasks/list/l1",
+        "under": "substrate.reamde.dev/tasks/list/l8"
+      },
+      "writes": []
+    },
+    {
+      "do": {
+        "moveList": "substrate.reamde.dev/tasks/list/l7",
+        "under": null
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/list/l7",
+          "ifVersion": 1,
+          "properties": {
+            "parent": null
+          }
+        }
+      ]
+    },
+    {
+      "do": {
+        "deleteList": "substrate.reamde.dev/tasks/list/l1"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/list/l2",
+          "ifVersion": 1,
+          "properties": {
+            "parent": null
+          }
+        },
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/list/l4",
+          "ifVersion": 1,
+          "properties": {
+            "parent": null
+          }
+        },
+        {
+          "op": "delete",
+          "path": "substrate.reamde.dev/tasks/list/l1",
+          "ifVersion": 1
+        }
+      ]
+    },
+    {
+      "do": {
+        "deleteList": "substrate.reamde.dev/tasks/list/l2"
+      },
+      "writes": [
+        {
+          "op": "patch",
+          "path": "substrate.reamde.dev/tasks/list/l8",
+          "ifVersion": 1,
+          "properties": {
+            "parent": "substrate.reamde.dev/tasks/list/l1"
+          }
+        },
+        {
+          "op": "delete",
+          "path": "substrate.reamde.dev/tasks/list/l2",
+          "ifVersion": 1
+        }
+      ]
+    }
+  ]
+}

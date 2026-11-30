@@ -17,6 +17,7 @@ public extension TasksApp {
         let today = CivilDay(context.now, in: calendar)
         let writes = TaskWrites(mint: { context.mint() })
         let wrote = { (write: LocalWrite) in Event.records(.wrote(write)) }
+        let wroteAll = { (writes: [LocalWrite]) in writes.map(wrote) }
         let own = model.collection(TasksKinds.task)
 
         switch command {
@@ -137,19 +138,44 @@ public extension TasksApp {
             next.priorityValue = priority.rawValue
             return [wrote(writes.change(task, to: next, in: collection))]
         case let .move(path, list):
-            guard let task = model.tasks[path], task.kind == TasksKinds.task, let own, own.writable, task.list != list,
-                list.map({ model.groups[ListSelection.list($0).listPath] != nil }) ?? true
+            guard let task = model.tasks[path], task.kind == TasksKinds.task, own != nil else { return [] }
+            return wroteAll(writes.tree(model.moving(path, to: list.map { ListSelection.list($0).listPath })))
+        case let .addStep(path):
+            guard let task = model.tasks[path], task.isOpen, let collection = model.collection(task.kind), collection.writable,
+                collection.takesNew, collection.parent != nil
             else { return [] }
-            var next = task
-            next.group = list.map { .record(ListSelection.list($0).listPath) } ?? TaskGroupLink.none
-            next.position = Position.between(model.lastPosition(inList: list), nil)
-            return [wrote(writes.change(task, to: next, in: own))]
+            return [.editorOpened(ChildKey(writes.newID()), .new(list: nil, day: nil, parent: path))]
+        case let .setParent(path, parent):
+            return wroteAll(writes.tree(model.stepping(path, under: parent)))
+        case let .indent(path):
+            // A step of the sibling drawn above it, after that one's last step.
+            guard let entries = Self.drawn(state: state, model: model), let index = entries.firstIndex(where: { $0.item.id == path }),
+                let above = entries[..<index].last(where: { $0.under == entries[index].under })
+            else { return [] }
+            return wroteAll(writes.tree(model.stepping(path, under: above.item.id)))
+        case let .outdent(path):
+            // Out of its parent, right after it.
+            guard let parent = model.parents[path] else { return [] }
+            return wroteAll(writes.tree(model.stepping(path, under: model.parents[parent], after: parent)))
+        case let .setExpanded(path, on):
+            guard state.collapsed.contains(path) == on else { return [] }
+            return [.expanded(path, on)]
         case let .reorderTask(path, index):
             guard let selection = state.selection, selection != .needsYou, TasksSettings.order(state.settings) == .manual,
-                let task = model.tasks[path], let collection = model.collection(task.kind), collection.writable, collection.order != nil
+                let task = model.tasks[path], let collection = model.collection(task.kind), collection.writable, collection.order != nil,
+                let drawn = Self.drawn(state: state, model: model)
             else { return [] }
-            let open = TaskOrder.manual.sorted(model.tasks(in: selection).filter { $0.isOpen && $0.kind == task.kind }, in: calendar)
-            let moves = Position.moves(path, to: index, in: open.map(\.id), positions: open.reduce(into: [:]) { $0[$1.id] = $1.position })
+            // Dropped at `index` among the rows drawn, it stays under the
+            // task it is a step of: among its siblings, it goes after those
+            // drawn above where it landed.
+            let under = model.parents[path]
+            let rows = drawn.filter { $0.item.id != path }
+            let siblings = TaskOrder.manual.sorted(
+                model.tasks.values.filter { $0.kind == task.kind && $0.isOpen && model.parents[$0.id] == under && model.holds($0, in: selection) },
+                in: calendar)
+            let before = Set(rows.prefix(max(0, index)).map(\.item.id))
+            let at = siblings.filter { $0.id != path && before.contains($0.id) }.count
+            let moves = Position.moves(path, to: at, in: siblings.map(\.id), positions: siblings.reduce(into: [:]) { $0[$1.id] = $1.position })
             let changes = moves.sorted { $0.key < $1.key }.compactMap { path, position -> LocalWrite? in
                 guard let task = model.tasks[path], task.position != position else { return nil }
                 var next = task
@@ -158,7 +184,9 @@ public extension TasksApp {
             }
             return changes.isEmpty ? [] : [wrote(LocalWrite(entries: changes.flatMap(\.entries)))]
         case let .reorderList(id, index):
-            let lists = model.arrangedLists
+            // Among the lists beside it, under the same list.
+            let path = ListSelection.list(id).listPath
+            let lists = model.arrangedLists.filter { model.parents[$0.id] == model.parents[path] }
             let moves = Position.moves(id, to: index, in: lists.map(\.recordID), positions: lists.reduce(into: [:]) { $0[$1.recordID] = $1.position })
             let changes = moves.sorted { $0.key < $1.key }.compactMap { id, position -> LocalWrite? in
                 guard let list = model.groups[ListSelection.list(id).listPath], list.position != position else { return nil }
@@ -169,15 +197,26 @@ public extension TasksApp {
             return changes.isEmpty ? [] : [wrote(LocalWrite(entries: changes.flatMap(\.entries)))]
         case let .deleteTask(path):
             guard let task = model.tasks[path], model.collection(task.kind)?.writable == true else { return [] }
+            // The server takes its steps with it: the owner is told first.
+            guard model.cascade(of: path).isEmpty else { return [.asked(.deleteTask(path: path))] }
             var events: [Event] = undone(path, state) + [wrote(writes.delete(task.kind, task.recordID, version: task.version))]
             if state.openTask == path { events.append(.opened(nil)) }
             return events
         case let .createList(name):
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return [] }
-            let list = TaskGroup(
-                recordID: writes.newID(), name: name, position: Position.between(model.arrangedLists.compactMap(\.position).max(), nil))
+            let list = model.newList(named: name, id: writes.newID(), inside: nil)
             return [wrote(writes.create(list)), .shown(.group(list.id))]
+        case let .createListInside(id, name):
+            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parent = ListSelection.list(id).listPath
+            guard !name.isEmpty, model.groups[parent] != nil else { return [] }
+            let list = model.newList(named: name, id: writes.newID(), inside: parent)
+            // The list it went inside shows what is inside it.
+            let shown: [Event] = state.collapsed.contains(parent) ? [.expanded(parent, true)] : []
+            return [wrote(writes.create(list))] + shown + [.shown(.group(list.id))]
+        case let .moveList(id, parent):
+            return wroteAll(writes.tree(model.movingList(ListSelection.list(id).listPath, under: parent.map { ListSelection.list($0).listPath })))
         case let .renameList(id, name):
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let list = model.groups[ListSelection.list(id).listPath], !name.isEmpty, name != list.name else { return [] }
@@ -188,8 +227,25 @@ public extension TasksApp {
             guard model.groups[ListSelection.list(id).listPath] != nil else { return [] }
             return [.asked(.deleteList(id: id))]
         case .confirm:
+            if case let .deleteTask(path)? = state.confirmation {
+                // One delete: the server's cascade takes the steps.
+                guard let task = model.tasks[path], model.collection(task.kind)?.writable == true else { return [.answered] }
+                var events: [Event] = [.answered] + undone(path, state) + [wrote(writes.delete(task.kind, task.recordID, version: task.version))]
+                if state.openTask == path { events.append(.opened(nil)) }
+                return events
+            }
             guard case let .deleteList(id)? = state.confirmation, let list = model.groups[ListSelection.list(id).listPath] else { return [.answered] }
-            var events: [Event] = [.answered, wrote(writes.delete(list.kind, list.recordID, version: list.version))]
+            // The lists inside it move up before it goes, in its batch. A
+            // list inside it whose own change the server refused would see
+            // its move overtake that change, which the outbox holds only
+            // within a batch: the delete waits until the owner settles it.
+            let planned = model.deletingList(list.id)
+            let moved = Set(planned.filter { $0.op == .patch }.map(\.path))
+            if let held = state.linked.queue.first(where: { $0.parked && moved.contains($0.key) }), let inside = model.groups[held.key] {
+                let name = inside.name.isEmpty ? "a list inside it" : "“\(inside.name)”"
+                return [.answered, .held("\(list.name.isEmpty ? "The list" : "“\(list.name)”") was not deleted: a change to \(name) waits on you in Status.")]
+            }
+            var events: [Event] = [.answered] + wroteAll(writes.tree(planned))
             if state.selection == .list(id) { events.append(.shown(state.section == TasksMenu.lists ? nil : .inbox)) }
             if state.filter == .list(id) { events.append(.filtered(nil)) }
             return events
@@ -285,14 +341,18 @@ public extension TasksApp {
         return path
     }
 
-    /// The highest position among a collection's tasks in a group (nil: in
-    /// none).
+    /// The highest position among a collection's tasks at the top of a
+    /// group (nil: in none).
     static func lastPosition(of collection: TaskCollection, in group: String?, model: TasksModel) -> Decimal? {
-        model.tasks.values.filter { task in
-            guard task.kind == collection.kind else { return false }
-            let path: String? = if case let .record(path)? = task.group { path } else { nil }
-            return path == group
-        }.compactMap(\.position).max()
+        model.lastPosition(of: collection, in: group, under: nil)
+    }
+
+    /// The open tasks the list shown draws, as its tree draws them, what is
+    /// under a hidden task left out; nil where the column is no list.
+    static func drawn(state: TasksState, model: TasksModel) -> [TreeEntry<TaskItem>]? {
+        guard let selection = state.selection, ![.needsYou, .suggestions, .noDate].contains(selection) else { return nil }
+        let open = model.tasks(in: selection).filter(\.isOpen)
+        return model.taskTree(open, order: TasksSettings.order(state.settings), collapsed: state.collapsed)
     }
 
     /// The properties a suggestion's page sets before it is accepted: the
@@ -322,7 +382,13 @@ public extension TasksApp {
         case let .choose(values):
             return [.chose(DecisionChoice(task: path, decision: decision, values: values))]
         case let .write(task, properties):
-            let write = writes.decide(task, properties: properties)
+            // Closing a task closes its open steps with it, in the same
+            // write, under the same undo.
+            var write = writes.decide(task, properties: properties)
+            let chosenValue = properties[model.collection(task.kind)?.status.property ?? ""]?.text ?? ""
+            for (step, closing) in model.closing(decision, of: task.id, to: chosenValue) {
+                write.entries += writes.decide(step, properties: closing).entries
+            }
             let chosen = properties[model.collection(task.kind)?.status.property ?? ""]?.text ?? ""
             let closing: [Event] = state.choice == nil ? [] : [.chose(nil)]
             if decision == .reopen { return closing + [.records(.wrote(write))] }

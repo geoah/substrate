@@ -9,6 +9,13 @@ import SubstrateScreens
 /// writes every word the screens show; the new screens' words are the
 /// contract's (apps/tasks/contract/README.md, "Words").
 public enum TasksPresenter {
+    /// What joins the names of a group and the groups it is inside, or a
+    /// task and the tasks it is a step of: "Work › Launch".
+    public static let pathSeparator = " › "
+    /// The deepest a row is indented: one deeper is drawn at this indent, so
+    /// a deep tree still fits a phone.
+    public static let maxIndent = 3
+
     public static func present(_ input: PresenterInput<TasksApp>, app: TasksApp) -> TasksPresentation {
         let state = input.state
         let calendar = input.calendar
@@ -76,19 +83,46 @@ public enum TasksPresenter {
                 pinned: false, actions: []),
         ]
         let pins = Set(model.pins)
-        let pinned = model.pins.compactMap { model.groups[$0] }.map { groupRow($0, model: model, pinned: true, detailed: true) }
+        // Every group's open tasks, counted in one pass over the tasks.
+        var open: [String: Int] = [:]
+        for task in model.tasks.values where task.isOpen {
+            if case let .record(path)? = task.group { open[path, default: 0] += 1 }
+        }
+        let pinned = model.pins.compactMap { model.groups[$0] }.map { group in
+            groupRow(group, model: model, open: open[group.id] ?? 0, pinned: true, detailed: true, title: trail(group.id, model: model))
+        }
         var sections: [GroupSection] = []
         for kind in groupKinds(model) {
             let collections = model.enabled.filter { $0.group?.kind == kind }
-            let groups = model.ordered(model.groups.values.filter { $0.kind == kind }, of: kind)
-            let rows = groups.map { groupRow($0, model: model, pinned: pins.contains($0.id), detailed: false) }
-            var busy = rows.filter { $0.open > 0 }
-            let quiet = rows.filter { $0.open == 0 }
+            let groups = model.groups.values.filter { $0.kind == kind }
+            // A list inside another stays in its tree, the one place it is
+            // drawn by its own name: a top-level group holding open tasks,
+            // itself or in any group inside it, is drawn with every group
+            // inside it, and the rest wait behind "more", each a tree too.
+            let busyRoots = Set(groups.filter { (open[$0.id] ?? 0) > 0 }.map { model.ancestors(of: $0.id).last ?? $0.id })
+            let quietGroups = groups.filter { !busyRoots.contains(model.ancestors(of: $0.id).last ?? $0.id) }
+            let quietIDs = Set(quietGroups.map(\.id))
+            func tree(_ groups: [TaskGroup]) -> [SidebarRow] {
+                model.groupTree(groups, of: kind, collapsed: state.collapsed).map { entry in
+                    groupRow(
+                        entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false,
+                        entry: entry)
+                }
+            }
+            var busy = tree(groups.filter { !quietIDs.contains($0.id) })
+            let quiet = tree(quietGroups)
+            // Search names each group with where it sits.
+            let flat = model.groupTree(groups, of: kind).map { entry in
+                groupRow(
+                    entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false,
+                    title: trail(entry.item.id, model: model))
+            }
+            var loose: [SidebarRow] = []
             for collection in collections {
                 let reference = collection.group?.label ?? ""
                 let none = model.tasks(in: .ungrouped(collection.kind)).filter(\.isOpen).count
                 if none > 0 {
-                    busy.append(
+                    loose.append(
                         SidebarRow(
                             id: "none:\(collection.kind)", selection: .ungrouped(collection.kind), title: "No \(reference)",
                             detail: "Tasks with no \(reference)", symbol: "inbox", open: none, openWords: openWords(none),
@@ -96,20 +130,22 @@ public enum TasksPresenter {
                 }
                 let missing = model.tasks(in: .missing(collection.kind)).filter(\.isOpen).count
                 if missing > 0 {
-                    busy.append(
+                    loose.append(
                         SidebarRow(
                             id: "missing:\(collection.kind)", selection: .missing(collection.kind), title: "Missing",
                             detail: "Tasks whose \(reference) is gone or out of reach", symbol: "missing", open: missing,
                             openWords: openWords(missing), pinned: false, actions: []))
                 }
             }
+            busy += loose
             let declaration = model.declarations[kind]
             let plural = declaration?.pluralLabel ?? kindDisplayPlural(kind)
             let busiest = 5
             sections.append(
                 GroupSection(
                     id: kind, title: plural, reference: kind, rows: busy, quiet: quiet,
-                    more: quiet.isEmpty ? nil : "\(quiet.count) more with nothing open", busiest: busiest,
+                    more: quietGroups.isEmpty ? nil : "\(quietGroups.count) more with nothing open", searchable: flat + loose,
+                    busiest: busiest,
                     all: groups.count > busiest ? "All \(groups.count) \(plural.lowercased())…" : nil, reorders: kind == TasksKinds.list))
         }
         let ungrouped = model.enabled.filter { $0.group == nil }.map { collection in
@@ -123,7 +159,20 @@ public enum TasksPresenter {
         return SidebarPresentation(
             title: "Lists", fixed: fixed, search: labels.isEmpty ? "Search" : "Search \(joinWords(labels))", pinnedTitle: "Pinned",
             pinned: pinned, sections: sections, ungroupedTitle: "Collections", ungrouped: ungrouped, newList: "New List",
-            noLists: ownLists && model.arrangedLists.isEmpty ? "No lists yet. Add one to sort your tasks." : nil, selected: state.selection)
+            noLists: ownLists && model.arrangedLists.isEmpty ? "No lists yet. Add one to sort your tasks." : nil, selected: state.selection,
+            naming: ListNamingWords(
+                newTitle: "New List", renameTitle: "Rename List", field: "Name", message: "A task list's name, such as Groceries or Home.",
+                add: "Add", rename: "Rename", cancel: "Cancel"))
+    }
+
+    /// What the question naming a new list inside `group` says.
+    static func insideNote(_ group: TaskGroup) -> String {
+        "It goes inside “\(group.name.isEmpty ? "Untitled" : group.name)”."
+    }
+
+    /// A disclosure's state, for a screen reader.
+    static func disclosureState(_ expanded: Bool?) -> String? {
+        expanded.map { $0 ? "Expanded" : "Collapsed" }
     }
 
     /// The group kinds of the collections that are on, in their order.
@@ -133,16 +182,37 @@ public enum TasksPresenter {
         return out
     }
 
-    static func groupRow(_ group: TaskGroup, model: TasksModel, pinned: Bool, detailed: Bool) -> SidebarRow {
-        let open = model.tasks(in: .group(group.id)).filter(\.isOpen).count
+    /// A group's row: drawn in its tree where `entry` places it, else on
+    /// its own, titled `title` (its name with the groups it is inside, where
+    /// it sits on its own and that says where).
+    static func groupRow(
+        _ group: TaskGroup, model: TasksModel, open: Int, pinned: Bool, detailed: Bool, entry: TreeEntry<TaskGroup>? = nil,
+        title: String? = nil
+    ) -> SidebarRow {
         let own = group.kind == TasksKinds.list
         let kindLabel = model.declarations[group.kind]?.label ?? kindDisplayName(group.kind)
-        let detail: String? =
-            if detailed { [kindLabel, group.status].compactMap { $0 }.joined(separator: " · ") } else { group.status }
+        let status = shownStatus(group)
+        let detail: String? = if detailed { [kindLabel, status].compactMap { $0 }.joined(separator: " · ") } else { status }
+        let depth = entry?.depth ?? 0
+        let expanded = entry.flatMap { $0.hasChildren ? $0.expanded : nil }
         return SidebarRow(
-            id: group.id, selection: .group(group.id), title: group.name.isEmpty ? "Untitled" : group.name, detail: detail,
+            id: group.id, selection: .group(group.id), title: title ?? (group.name.isEmpty ? "Untitled" : group.name), detail: detail,
             symbol: own ? "list" : "group", open: open, openWords: openWords(open), pinned: pinned,
-            actions: own ? [ActionButton("Rename…", .rename(group.recordID)), ActionButton("Delete…", .delete(group.recordID))] : [])
+            actions: own ? [ActionButton("Rename…", .rename(group.recordID)), ActionButton("Delete…", .delete(group.recordID))] : [],
+            name: group.name.isEmpty ? "Untitled" : group.name, listID: own ? group.recordID : nil, parent: entry?.under, depth: depth,
+            indent: min(depth, maxIndent), expanded: expanded, disclosure: expanded.map { $0 ? "Hide lists inside" : "Show lists inside" },
+            disclosureState: disclosureState(expanded), newListInside: own ? "New List Inside…" : nil, insideNote: own ? insideNote(group) : nil)
+    }
+
+    /// A group's status where it says something: not where it stands open,
+    /// as every list at work does ("Active").
+    static func shownStatus(_ group: TaskGroup) -> String? {
+        group.standing == .open ? nil : group.status
+    }
+
+    /// A group's or a task's name with what it is inside: "Work › Launch".
+    static func trail(_ path: String, model: TasksModel) -> String {
+        model.trail(of: path).joined(separator: pathSeparator)
     }
 
     static func openWords(_ n: Int) -> String { n == 1 ? "1 open task" : "\(n) open tasks" }
@@ -171,10 +241,28 @@ public enum TasksPresenter {
         let order = TasksSettings.order(state.settings)
         let showsClosed = TasksSettings.showsCompleted(state.settings)
         let tasks = model.tasks(in: selection).filter { !$0.isSuggestion }
-        let open = order.sorted(tasks.filter(\.isOpen), in: words.calendar)
-        let closed = tasks.filter(\.isClosed).sorted { ($0.completedAt ?? .distantPast, $0.id) > ($1.completedAt ?? .distantPast, $1.id) }
+        // A list draws its tasks as a tree, each section its own: a step
+        // under its task where that is in the same section. No date is no
+        // list, and draws each on its own.
+        let tree = selection != .noDate
+        let latest = { (items: [TaskItem]) in
+            items.sorted { ($0.completedAt ?? .distantPast, $0.id) > ($1.completedAt ?? .distantPast, $1.id) }
+        }
+        let open: [TreeEntry<TaskItem>]
+        let closed: [TreeEntry<TaskItem>]
+        if tree {
+            open = model.taskTree(tasks.filter(\.isOpen), order: order, collapsed: state.collapsed)
+            closed = TasksModel.forest(tasks.filter(\.isClosed), id: \.id, parent: { model.parents[$0.id] }, collapsed: state.collapsed, sort: latest)
+        } else {
+            open = order.sorted(tasks.filter(\.isOpen), in: words.calendar).map(flat)
+            closed = latest(tasks.filter(\.isClosed)).map(flat)
+        }
         var title: String
         var detail: String?
+        var context: String?
+        var newListInside: String?
+        var insideNote: String?
+        var inside: EditorChoice?
         var actions: [ActionButton<ListAction>] = []
         var pin: ActionButton<PinAction>?
         var queue: CountedRow?
@@ -189,10 +277,20 @@ public enum TasksPresenter {
             let group = model.groups[path]
             title = group.map { $0.name.isEmpty ? "Untitled" : $0.name } ?? "List"
             let kindLabel = group.flatMap { model.declarations[$0.kind]?.label } ?? group.map { kindDisplayName($0.kind) }
-            detail = [kindLabel, group?.status].compactMap { $0 }.joined(separator: " · ")
+            detail = [kindLabel, group.flatMap(shownStatus)].compactMap { $0 }.joined(separator: " · ")
             if let group, group.kind == TasksKinds.list {
                 actions = [ActionButton("Rename List…", .rename(group.recordID)), ActionButton("Delete List…", .delete(group.recordID))]
+                newListInside = "New List Inside…"
+                insideNote = Self.insideNote(group)
+                // By the record's id, as the list commands name a list.
+                let options = model.listTree.filter { !model.isWithin($0.group.id, path) }.map { entry in
+                    EditorOption(id: entry.group.recordID, title: trail(entry.group.id, model: model))
+                }
+                inside = EditorChoice(
+                    label: "Inside", selected: model.parents[path].flatMap { model.groups[$0]?.recordID } ?? "",
+                    options: [EditorOption(id: "", title: "Top Level")] + options)
             }
+            if let up = model.parents[path] { context = "in \(trail(up, model: model))" }
             adds = group != nil && group?.kind == target?.group?.kind
             if group != nil { pin = model.preference.pins.contains(path) ? ActionButton("Unpin", .unpin(path)) : ActionButton("Pin", .pin(path)) }
             queue = queueRow(model.tasks(in: selection).filter(\.isSuggestion).count)
@@ -226,22 +324,36 @@ public enum TasksPresenter {
                     ? EmptyPresentation(title: "No tasks", message: "Tasks in no list show here. Tap + to add one.")
                     : EmptyPresentation(title: "No open tasks", message: adds ? "Tap + to add a task." : "Nothing here is open.")
             }
-        let openRows = open.map { row($0, state: state, words: words, mixed: mixed, grouped: !isGroup(selection)) }
+        let count = tasks.filter(\.isOpen).count
+        let openRows = open.enumerated().map { index, entry in
+            row(
+                entry.item, state: state, words: words, mixed: mixed, grouped: !isGroup(selection), entry: tree ? entry : nil,
+                above: tree ? open[..<index].last { $0.under == entry.under && $0.depth == entry.depth }?.item : nil)
+        }
         let late = openRows.filter { $0.due?.tone == .overdue }.count
         let summary = ListSummary(
-            headline: isGroup(selection) ? "\(open.count) open" : open.isEmpty ? "All done" : "\(open.count) to do", detail: detail,
+            headline: isGroup(selection) ? "\(count) open" : count == 0 ? "All done" : "\(count) to do", detail: detail,
             overdue: late == 0 ? nil : "\(late) overdue")
-        let reorders = order == .manual && open.allSatisfy { model.collection($0.kind)?.order != nil && model.collection($0.kind)?.writable == true }
+        let reorders =
+            order == .manual && open.allSatisfy { model.collection($0.item.kind)?.order != nil && model.collection($0.item.kind)?.writable == true }
         return ListPresentation(
             selection: selection, title: title, summary: summary, chips: [], queue: queue, bands: [], clear: nil, noDate: nil,
             open: KeyedList(openRows, revision: revision), openTitle: "To Do",
             closed: KeyedList(
-                showsClosed ? closed.map { row($0, state: state, words: words, mixed: mixed, grouped: !isGroup(selection)) } : [], revision: revision),
+                showsClosed
+                    ? closed.map { row($0.item, state: state, words: words, mixed: mixed, grouped: !isGroup(selection), entry: tree ? $0 : nil) }
+                    : [], revision: revision),
             closedTitle: "Done",
             showsClosed: showsClosed, toggleClosed: showsClosed ? "Hide Completed" : "Show Completed",
             quickAdd: adds ? (isGroup(selection) ? "Add a task to \(title)" : "Add a task") : nil, newTask: "New Task",
             reorders: reorders, orderNote: order == .due ? "Sorted by due date" : nil, empty: empty, actions: actions, pin: pin,
-            rowMenu: menu)
+            context: context, newListInside: newListInside, insideNote: insideNote, inside: inside, rowMenu: menu)
+    }
+
+    /// A task drawn on its own, at the top, as a column that is no list
+    /// draws it.
+    static func flat(_ task: TaskItem) -> TreeEntry<TaskItem> {
+        TreeEntry(item: task, depth: 0, under: nil, hasChildren: false, expanded: true)
     }
 
     static func isGroup(_ selection: ListSelection) -> Bool {
@@ -332,7 +444,47 @@ public enum TasksPresenter {
         }
     }
 
+    /// A task's row. Where `entry` places it in a list's tree it is drawn
+    /// there, with its disclosure, and `above` is its sibling drawn above
+    /// it, which Indent makes it a step of; elsewhere it is drawn on its
+    /// own, its parent named as its context.
     static func row(
+        _ task: TaskItem, state: TasksState, words: Words, mixed: Bool, grouped: Bool, band: TaskBand? = nil, today: CivilDay? = nil,
+        entry: TreeEntry<TaskItem>? = nil, above: TaskItem? = nil
+    ) -> TaskRow {
+        var drawn = plainRow(task, state: state, words: words, mixed: mixed, grouped: grouped, band: band, today: today)
+        let model = words.model
+        let parent = model.parents[task.id]
+        let depth = entry?.depth ?? 0
+        let expanded = entry.flatMap { $0.hasChildren ? $0.expanded : nil }
+        drawn.depth = depth
+        drawn.indent = min(depth, maxIndent)
+        drawn.expanded = expanded
+        drawn.disclosure = expanded.map { $0 ? "Hide steps" : "Show steps" }
+        drawn.disclosureState = disclosureState(expanded)
+        // How far its steps are, beside the control that shows or hides
+        // them, whether they are shown or not.
+        if let steps = model.steps(of: task.id) { drawn.steps = "\(steps.closed) of \(steps.of)" }
+        if let parent, entry?.under != parent { drawn.context = "in \(model.tasks[parent].map { $0.name.isEmpty ? "Untitled task" : $0.name } ?? "")" }
+        // What moves it among tasks: a new step of it, and in a list's tree
+        // a step of the task above it, or out of the one it is under.
+        if let collection = model.collection(task.kind), collection.writable, collection.parent != nil, task.isOpen,
+            state.pending[task.id] == nil
+        {
+            if collection.takesNew { drawn.stepActions.append(ActionButton("Add Step", .addStep)) }
+            if entry != nil, let above, above.kind == task.kind { drawn.stepActions.append(ActionButton("Indent Task", .indent)) }
+            if entry != nil, parent != nil { drawn.stepActions.append(ActionButton("Outdent Task", .outdent)) }
+        }
+        // Read aloud after its title: what it is a step of, and how far its
+        // steps are where they are not shown.
+        var spoken = [drawn.spoken]
+        if let context = drawn.context { spoken.append(context) }
+        if let steps = drawn.steps { spoken.append("\(steps) steps done") }
+        drawn.spoken = spoken.joined(separator: ", ")
+        return drawn
+    }
+
+    static func plainRow(
         _ task: TaskItem, state: TasksState, words: Words, mixed: Bool, grouped: Bool, band: TaskBand? = nil, today: CivilDay? = nil
     ) -> TaskRow {
         let pending = state.pending[task.id]
@@ -503,8 +655,10 @@ public enum TasksPresenter {
         let value = { (name: String) in edits[name] ?? record?.properties[name] }
         if let group = collection.group {
             let current = RecordReference(value(group.property) ?? .null)?.path ?? ""
-            let groups = model.groups.values.filter { $0.kind == group.kind }.arranged
-            let options = [EditorOption(id: "", title: "No \(group.label)")] + groups.map { EditorOption(id: $0.id, title: $0.name) }
+            let groups = model.groupTree(model.groups.values.filter { $0.kind == group.kind }, of: group.kind)
+            let options =
+                [EditorOption(id: "", title: "No \(group.label)")]
+                + groups.map { EditorOption(id: $0.item.id, title: trail($0.item.id, model: model)) }
             fields.append(
                 DetailField(
                     field: .list, label: propertyLabel(group.property),
@@ -610,15 +764,24 @@ public enum TasksPresenter {
         var fields = [DetailField(field: .status, label: TaskField.status.label, value: status)]
         if let group = collection?.group {
             let label = propertyLabel(group.property)
-            let name = words.groupWords(task) ?? "No \(group.label)"
+            // Named as its choice names it: with the groups it is inside.
+            let held: String? = if case let .record(path)? = task.group, model.groups[path] != nil { trail(path, model: model) } else { nil }
+            let name = held ?? words.groupWords(task) ?? "No \(group.label)"
             if own, group.kind == TasksKinds.list {
-                let lists = [EditorOption(id: "", title: InboxWords.title)] + model.arrangedLists.map { EditorOption(id: $0.recordID, title: $0.name) }
+                let lists =
+                    [EditorOption(id: "", title: InboxWords.title)]
+                    + model.listTree.map { EditorOption(id: $0.group.recordID, title: trail($0.group.id, model: model)) }
                 fields.append(
                     DetailField(
                         field: .list, label: label, value: name, choice: EditorChoice(label: label, selected: task.list ?? "", options: lists)))
             } else {
                 fields.append(DetailField(field: .list, label: label, value: name))
             }
+        }
+        // A step names the task it is a step of, under the editor's label;
+        // the editor changes it.
+        if let parent = model.parents[task.id] {
+            fields.append(DetailField(field: .parent, label: TaskField.parent.label, value: trail(parent, model: model)))
         }
         if let due = task.due {
             let badge = words.due(due)
@@ -658,10 +821,15 @@ public enum TasksPresenter {
             if !task.actions.accept.isEmpty { actions.append(ActionButton("Accept", .accept)) }
         }
         if own { actions.append(ActionButton("Delete Task", .delete)) }
+        var stepActions: [ActionButton<StepAction>] = []
+        if let collection, collection.writable, collection.parent != nil, task.isOpen, pending == nil {
+            if collection.takesNew { stepActions.append(ActionButton("Add Step", .addStep)) }
+            if model.parents[task.id] != nil { stepActions.append(ActionButton("Outdent Task", .outdent)) }
+        }
         return TaskDetailPresentation(
             id: task.id, title: task.name.isEmpty ? "Untitled task" : task.name, standing: task.standing, pending: pending != nil,
             fields: fields, detailsTitle: "Details", details: own ? [] : details(task, collection: collection, model: model, state: state),
-            actions: actions, edit: collection?.writable == true && collection?.title != nil ? "Edit" : nil,
+            actions: actions, stepActions: stepActions, edit: collection?.writable == true && collection?.title != nil ? "Edit" : nil,
             approval: collection.flatMap { $0.viewOnly ? changeLine($0) : nil })
     }
 
@@ -748,22 +916,46 @@ public enum TasksPresenter {
     static func confirmation(_ confirmation: Confirmation, model: TasksModel) -> ConfirmationPresentation<Confirmation>? {
         switch confirmation {
         case let .deleteList(id):
-            guard let list = model.groups[ListSelection.list(id).listPath] else { return nil }
-            let count = model.tasks.values.filter { $0.kind == TasksKinds.task && $0.list == id }.count
+            let path = ListSelection.list(id).listPath
+            guard let list = model.groups[path] else { return nil }
+            // Every task the server's cascade reaches: the list's own, and
+            // every step under them, wherever it sits.
+            let gone = model.deletedWith(list: path)
+            let count = gone.count
+            let steps = gone.filter { $0.parent != nil }.count
             let name = list.name.isEmpty ? "this list" : "“\(list.name)”"
             // No promise of a restore: the server's next sweep, within
             // minutes, purges the list and the tasks it owns, and no
             // console page brings a deleted record back.
-            let message =
-                switch count {
-                case 0: "The list has no tasks."
-                case 1: "Its 1 task is deleted with it."
-                default: "Its \(count) tasks are deleted with it."
+            var message =
+                switch (count, steps) {
+                case (0, _): "The list has no tasks."
+                case (1, _): "Its 1 task is deleted with it."
+                case (_, 0): "Its \(count) tasks are deleted with it."
+                default: "Its \(count) tasks, \(steps == 1 ? "1 step" : "\(steps) steps") among them, are deleted with it."
                 }
+            // The lists inside it are kept, one level up.
+            let inside = model.groups.values.filter { $0.kind == list.kind && $0.parent == path }.count
+            if inside > 0 {
+                let lists = inside == 1 ? "Its 1 list moves" : "Its \(inside) lists move"
+                let to = model.parents[path].flatMap { model.groups[$0] }.map { "up to “\($0.name)”" } ?? "to the top level"
+                message += " \(lists) \(to)."
+            }
             return ConfirmationPresentation(
                 question: confirmation, title: "Delete \(name)?", message: message,
                 confirm: count == 0 ? "Delete List" : count == 1 ? "Delete List and 1 Task" : "Delete List and \(count) Tasks",
                 cancel: "Cancel")
+        case let .deleteTask(path):
+            guard let task = model.tasks[path] else { return nil }
+            // What the server's cascade reaches, by each record's own
+            // parent: a loop the tree breaks is counted too.
+            let count = model.cascade(of: path).count
+            guard count > 0 else { return nil }
+            let name = task.name.isEmpty ? "this task" : "“\(task.name)”"
+            return ConfirmationPresentation(
+                question: confirmation, title: count == 1 ? "Delete \(name) and its step?" : "Delete \(name) and its \(count) steps?",
+                message: count == 1 ? "Its 1 step is deleted with it." : "Its \(count) steps are deleted with it, wherever they are.",
+                confirm: count == 1 ? "Delete Task and 1 Step" : "Delete Task and \(count) Steps", cancel: "Cancel")
         }
     }
 

@@ -18,8 +18,18 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
     public var notes: String?
     public var url: String?
     /// The group reference, read as the collection's group; nil where the
-    /// collection has no group reading.
+    /// collection has no group reading. A step takes its top task's, which
+    /// it is drawn under whatever its own says (`TasksModel`).
     public var group: TaskGroupLink?
+    /// The task it is a step of, by path, as the record holds it through
+    /// the collection's parent reading; nil for none. What it is drawn
+    /// under is the model's (`TasksModel.parents`): a parent that is gone
+    /// or loops back reads as none there.
+    public var parent: String?
+    /// The group its own reference names, where it is a step drawn in its
+    /// top task's and the two differ: what a write that takes it out of its
+    /// parent writes over, so it stays where it is drawn.
+    public var heldGroup: TaskGroupLink?
     public var position: Decimal?
     public var due: Due?
     /// The priority reading's value, and where it stands on the app's
@@ -39,7 +49,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         kind: String = TasksKinds.task, recordID: String, name: String, notes: String? = nil, url: String? = nil,
-        group: TaskGroupLink? = nil, position: Decimal? = nil, due: Due? = nil, priorityValue: String? = nil,
+        group: TaskGroupLink? = nil, parent: String? = nil, position: Decimal? = nil, due: Due? = nil, priorityValue: String? = nil,
         priority: TaskPriority = .none, pressing: Bool = false, status: String? = "open", standing: KindStatus.Standing = .open,
         actions: TaskActions = TaskActions(), completedAt: Date? = nil, version: Int? = nil, createdAt: Date? = nil
     ) {
@@ -50,6 +60,7 @@ public struct TaskItem: Codable, Hashable, Sendable, Identifiable {
         self.notes = notes
         self.url = url
         self.group = group
+        self.parent = parent
         self.position = position
         self.due = due
         self.priorityValue = priorityValue
@@ -173,6 +184,9 @@ public struct TaskGroup: Codable, Hashable, Sendable, Identifiable {
     public var kind: String
     public var recordID: String
     public var name: String
+    /// The group it sits under, by path, as the record holds it through its
+    /// kind's reference to itself; nil for none.
+    public var parent: String?
     public var position: Decimal?
     public var version: Int?
     /// Its status where its kind binds the lifecycle trait, by its label,
@@ -181,13 +195,14 @@ public struct TaskGroup: Codable, Hashable, Sendable, Identifiable {
     public var standing: KindStatus.Standing?
 
     public init(
-        kind: String = TasksKinds.list, recordID: String, name: String, position: Decimal? = nil, version: Int? = nil,
-        status: String? = nil, standing: KindStatus.Standing? = nil
+        kind: String = TasksKinds.list, recordID: String, name: String, parent: String? = nil, position: Decimal? = nil,
+        version: Int? = nil, status: String? = nil, standing: KindStatus.Standing? = nil
     ) {
         id = RecordReference(kind: kind, id: recordID).path
         self.kind = kind
         self.recordID = recordID
         self.name = name
+        self.parent = parent
         self.position = position
         self.version = version
         self.status = status

@@ -43,6 +43,16 @@ struct TaskEditorView: View {
                             ForEach(list.options) { Text($0.title).tag($0.id) }
                         }
                     }
+                    if let parent = editor.parent {
+                        Picker(
+                            parent.label,
+                            selection: Binding(
+                                get: { parent.selected },
+                                set: { shell.send(.setParent($0.isEmpty ? nil : $0), to: key) })
+                        ) {
+                            ForEach(parent.options) { Text($0.title).tag($0.id) }
+                        }
+                    }
                     if let due = editor.due {
                         Picker(
                             due.label,

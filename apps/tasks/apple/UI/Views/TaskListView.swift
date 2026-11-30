@@ -8,7 +8,8 @@ import TasksCore
 /// Lists retain native selection, swipe actions and manual reordering. The
 /// rows sit in one card per section, hairlines between them: To Do and Done
 /// in a list; on Needs you one card per band under its heading, the chips
-/// above and the Later band faded under a fold.
+/// above and the Later band faded under a fold. A task's steps are compact
+/// rows under it with no hairline among them, one under the whole group.
 struct TaskListView: View {
     @Environment(TasksShell.self) private var shell
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -21,9 +22,14 @@ struct TaskListView: View {
     var body: some View {
         List(selection: selection) { rows }
             .grouped()
+            // A step's row is its mark's 44 points, under the system's
+            // taller default.
+            .environment(\.defaultMinListRowHeight, 44)
             .scrollContentBackground(.hidden)
             .background { TasksSymbols.screen }
             .navigationTitle(list.title)
+            .subtitled(list.context)
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in disclose(right: press.key == .rightArrow) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 Notices(link: link, app: app).padding(.horizontal)
             }
@@ -38,7 +44,17 @@ struct TaskListView: View {
                 }
             }
             .toolbar { toolbar }
-            .listNaming($naming)
+            .listNaming($naming, words: app.sidebar.naming)
+    }
+
+    /// Right shows the open task's steps and Left hides them, as a
+    /// keyboard does in an outline.
+    private func disclose(right: Bool) -> KeyPress.Result {
+        guard let id = app.detail?.id, let row = (list.open.rows + list.closed.rows).first(where: { $0.id == id }),
+            let expanded = row.expanded, expanded != right
+        else { return .ignored }
+        shell.send(.setExpanded(id, right))
+        return .handled
     }
 
     /// On a phone a row is a button that pushes the task; beside a detail
@@ -114,8 +130,7 @@ struct TaskListView: View {
             }
         } else if !list.open.rows.isEmpty {
             Section {
-                ForEach(list.open.rows) { row in rowView(row) }
-                    .onMove(perform: reorder)
+                card(list.open.rows, move: reorder)
             } header: {
                 if list.showsClosed, !list.closed.rows.isEmpty {
                     heading(list.openTitle, count: nil, note: list.orderNote)
@@ -126,7 +141,7 @@ struct TaskListView: View {
         }
         if list.showsClosed, !list.closed.rows.isEmpty {
             Section {
-                ForEach(list.closed.rows) { row in rowView(row) }
+                card(list.closed.rows, move: nil)
             } header: {
                 heading(list.closedTitle, count: list.closed.rows.count, note: nil)
             }
@@ -175,6 +190,19 @@ struct TaskListView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A section's rows, each step under its task: no hairline above a step,
+    /// and the one under its group's last row starts at the task's name.
+    private func card(_ rows: [TaskRow], move: ((IndexSet, Int) -> Void)?) -> some View {
+        let joined = Set(zip(rows, rows.dropFirst()).filter { $0.1.depth > 0 }.map(\.0.id))
+        return ForEach(rows) { row in
+            rowView(row)
+                .listRowSeparator(row.depth > 0 ? .hidden : .automatic, edges: .top)
+                .listRowSeparator(joined.contains(row.id) ? .hidden : .automatic, edges: .bottom)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+        .onMove(perform: move)
+    }
+
     /// A row of its section's card that opens its task, beside its round
     /// mark; the open task's row is washed with the accent.
     @ViewBuilder
@@ -188,7 +216,8 @@ struct TaskListView: View {
             }
         }
         .listRowBackground(selected ? Color.brandAccent.opacity(0.08) : TasksSymbols.card)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 6))
+        // A step's row is its mark's 44 points and no more.
+        .listRowInsets(EdgeInsets(top: row.depth > 0 ? 0 : 2, leading: 16, bottom: row.depth > 0 ? 0 : 2, trailing: 6))
         .swipeActions(edge: .leading) {
             if row.suggestion, !row.pending, row.decisions.contains(where: { $0.action == .accept }) {
                 Button(list.rowMenu.accept) { shell.send(.accept(row.id)) }.tint(Color.brandAccent)
@@ -213,7 +242,7 @@ struct TaskListView: View {
         .contextMenu {
             TaskMenu(
                 task: row.id, standing: row.standing, pending: row.pending, editable: row.editable,
-                priority: row.priority?.priority ?? .none, sidebar: app.sidebar, words: list.rowMenu)
+                priority: row.priority?.priority ?? .none, sidebar: app.sidebar, words: list.rowMenu, steps: row.stepActions)
         }
     }
 
@@ -281,6 +310,23 @@ struct TaskListView: View {
                     }
                     if !list.actions.isEmpty {
                         Divider()
+                        if let id = list.selection.listID {
+                            if let inside = list.newListInside {
+                                Button(inside, systemImage: "folder.badge.plus") { naming = ListNaming(id: nil, name: "", inside: id, note: list.insideNote) }
+                            }
+                            if let choice = list.inside {
+                                Picker(
+                                    selection: Binding(
+                                        get: { choice.selected },
+                                        set: { shell.send(.moveList(id, under: $0.isEmpty ? nil : $0)) })
+                                ) {
+                                    ForEach(choice.options) { Text($0.title).tag($0.id) }
+                                } label: {
+                                    Label(choice.label, systemImage: "folder")
+                                }
+                                .pickerStyle(.menu)
+                            }
+                        }
                         ForEach(list.actions, id: \.self) { action in
                             switch action.action {
                             case let .rename(id):
@@ -309,6 +355,8 @@ struct TaskMenu: View {
     let priority: TaskPriority
     let sidebar: SidebarPresentation
     let words: TaskMenuWords
+    /// Add Step, Indent and Outdent, where the row offers them.
+    var steps: [ActionButton<StepAction>] = []
 
     var body: some View {
         if pending {
@@ -321,6 +369,12 @@ struct TaskMenu: View {
             Button(words.abandon, systemImage: "xmark.circle") { shell.send(.abandon(task)) }
         } else {
             Button(words.reopen, systemImage: "circle") { shell.send(.reopen(task)) }
+        }
+        if !steps.isEmpty {
+            Divider()
+            ForEach(steps, id: \.self) { step in
+                Button(step.title, systemImage: StepSymbols.symbol(step.action)) { shell.perform(step.action, on: task) }
+            }
         }
         if editable { editing }
     }
@@ -339,12 +393,24 @@ struct TaskMenu: View {
         }
         Menu(words.move) {
             Button(InboxWords.title) { shell.send(.move(task, toList: nil)) }
-            ForEach(sidebar.sections.filter(\.reorders).flatMap { ($0.rows + $0.quiet).filter { $0.selection.listID != nil } }) { row in
-                Button(row.title) { shell.send(.move(task, toList: row.selection.listID)) }
+            // Every list, hidden or not, each named with the lists it is in.
+            ForEach(sidebar.sections.filter(\.reorders).flatMap { $0.searchable.filter { $0.listID != nil } }) { row in
+                Button(row.title) { shell.send(.move(task, toList: row.listID)) }
             }
         }
         Divider()
         Button(words.delete, systemImage: "trash", role: .destructive) { shell.send(.deleteTask(task)) }
+    }
+}
+
+/// A step action's mark.
+enum StepSymbols {
+    static func symbol(_ action: StepAction) -> String {
+        switch action {
+        case .addStep: "plus.circle"
+        case .indent: "increase.indent"
+        case .outdent: "decrease.indent"
+        }
     }
 }
 
@@ -413,8 +479,9 @@ struct CountedRowView: View {
                     Text(row.detail).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
+                // A row that opens its page says so by being one: no
+                // chevron, which here means only a fold.
                 if symbol == "nodate" { Text(row.count, format: .number).foregroundStyle(.secondary) }
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
             }
             .padding(.vertical, 6)
             .frame(minHeight: 44)
@@ -447,6 +514,12 @@ extension EnvironmentValues {
 }
 
 private extension View {
+    /// The groups a list sits inside, under its title where it sits in one.
+    @ViewBuilder
+    func subtitled(_ context: String?) -> some View {
+        if let context { navigationSubtitle(context) } else { self }
+    }
+
     /// A row with no list chrome: bare words on the screen.
     func plainRow(top: CGFloat, bottom: CGFloat) -> some View {
         listRowBackground(Color.clear)

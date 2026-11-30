@@ -25,19 +25,21 @@ let today = CivilDay(year: 2026, month: 11, day: 3)
 
 func taskRecord(
     _ id: String, _ name: String, list: String? = nil, position: String? = nil, dueDay: String? = nil, dueAt: String? = nil,
-    priority: String? = nil, status: String = "open", version: Int = 1
+    priority: String? = nil, status: String = "open", version: Int = 1, parent: String? = nil
 ) -> Record {
     var properties: [String: JSONValue] = ["name": .string(name), "status": .string(status), "priority": .string(priority ?? "none")]
     if let list { properties["list"] = ["ref": .string("\(TasksKinds.list)/\(list)")] }
+    if let parent { properties["parent"] = ["ref": .string("\(TasksKinds.task)/\(parent)")] }
     if let position { properties["position"] = .string(position) }
     if let dueDay { properties["dueDay"] = .string(dueDay) }
     if let dueAt { properties["dueAt"] = .string(dueAt) }
     return Record(id: id, kind: TasksKinds.task, properties: properties, version: version, createdAt: "2026-11-01T10:00:00Z")
 }
 
-func listRecord(_ id: String, _ name: String, position: String? = nil, version: Int = 1) -> Record {
+func listRecord(_ id: String, _ name: String, position: String? = nil, version: Int = 1, parent: String? = nil) -> Record {
     var properties: [String: JSONValue] = ["name": .string(name)]
     if let position { properties["position"] = .string(position) }
+    if let parent { properties["parent"] = ["ref": .string("\(TasksKinds.list)/\(parent)")] }
     return Record(id: id, kind: TasksKinds.list, properties: properties, version: version, createdAt: "2026-11-01T10:00:00Z")
 }
 

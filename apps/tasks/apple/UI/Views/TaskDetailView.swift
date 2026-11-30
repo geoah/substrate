@@ -9,7 +9,8 @@ import TasksCore
 /// the label the editor uses, the list and the priority as the pickers that
 /// change them where they stand, the notes and the link as text of their
 /// own, every other property under Details, then what can be done to it,
-/// Delete apart. Edit is in the toolbar, for the app's own tasks.
+/// a new step of it and, for a step, a way out of its task, Delete apart.
+/// Edit is in the toolbar, for the app's own tasks.
 struct TaskDetailView: View {
     @Environment(TasksShell.self) private var shell
     @ScaledMetric(relativeTo: .title2) private var markSize = 26
@@ -80,6 +81,13 @@ struct TaskDetailView: View {
             Section {
                 ForEach(detail.actions.filter { $0.action != .delete }, id: \.self) { action in
                     Button(action.title) { perform(action.action) }
+                }
+            }
+            if !detail.stepActions.isEmpty {
+                Section {
+                    ForEach(detail.stepActions, id: \.self) { step in
+                        Button(step.title, systemImage: StepSymbols.symbol(step.action)) { shell.perform(step.action, on: detail.id) }
+                    }
                 }
             }
             if let delete = detail.actions.first(where: { $0.action == .delete }) {

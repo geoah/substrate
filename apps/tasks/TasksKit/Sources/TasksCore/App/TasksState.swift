@@ -58,6 +58,10 @@ public struct TasksState: Codable, Equatable, Sendable, LinkedRecordsHolding {
     public var approval: ApprovalAsk?
     /// What each section showed and had open when the owner left it.
     public var stacks: [String: SectionStack] = [:]
+    /// The tasks and lists whose steps or lists inside the owner hid on this
+    /// device, by path: shown is the default, so only a hidden one is kept
+    /// (`TasksApp.collapsedFile`).
+    public var collapsed: Set<String> = []
     /// Why a task could not be added, until dismissed.
     public var refusal: String?
     /// A reminder's task, tapped before its record was read (a cold
@@ -163,10 +167,10 @@ public struct SectionStack: Codable, Hashable, Sendable {
 }
 
 /// What an editor opened on: a task by its path, or a new one in the group
-/// it names, by path.
+/// it names, by path, a step of the task `parent` names where it names one.
 public enum EditorSeed: Codable, Hashable, Sendable {
     case task(String)
-    case new(list: String?, day: CivilDay?)
+    case new(list: String?, day: CivilDay?, parent: String? = nil)
 }
 
 /// An editor's save, as the root follows its write to the outbox.

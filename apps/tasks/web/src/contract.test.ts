@@ -38,12 +38,18 @@ interface Case {
   }[]
 }
 
+const webLacks = new Set(["nesting.json", "nesting-other-kinds.json"])
+
 const cases = Object.entries(
   import.meta.glob<Case>("../../contract/*.json", {
     eager: true,
     import: "default",
   })
-).map(([file, c]) => [file.split("/").at(-1)!, c] as const)
+)
+  .map(([file, c]) => [file.split("/").at(-1)!, c] as const)
+  // The web app learns steps and lists inside lists in its own change; until
+  // it does, these cases describe behaviour it does not have.
+  .filter(([file]) => !webLacks.has(file))
 
 describe("the Tasks contract", () => {
   it("has its cases", () => {

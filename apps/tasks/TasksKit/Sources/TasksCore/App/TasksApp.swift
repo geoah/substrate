@@ -54,12 +54,30 @@ public struct TasksApp: LinkedRecordsApp {
         /// A task's due day moved to a named day, or the editor to pick one.
         case reschedule(String, Reschedule)
         case setPriority(String, TaskPriority)
+        /// A task moved to another list, its steps with it; a step moved
+        /// out of its task into the list.
         case move(String, toList: String?)
+        /// The editor, for a new task that is a step of the task named.
+        case addStep(String)
+        /// A task made a step of another, by path, or with nil a task of its
+        /// own at the top of the list it is drawn in.
+        case setParent(String, to: String?)
+        /// A task made a step of its sibling drawn above it, or moved out of
+        /// its parent to sit after it.
+        case indent(String)
+        case outdent(String)
+        /// What is under a task or a list, by path, shown or hidden on this
+        /// device.
+        case setExpanded(String, Bool)
         /// A task dragged to `index` among the open rows drawn.
         case reorderTask(String, to: Int)
         case reorderList(String, to: Int)
         case deleteTask(String)
         case createList(String)
+        /// A new list, named, inside the list of the id first named.
+        case createListInside(String, name: String)
+        /// A list moved under another, by id, or with nil to the top.
+        case moveList(String, under: String?)
         case renameList(String, to: String)
         case deleteList(String)
         case pin(String)
@@ -100,6 +118,10 @@ public struct TasksApp: LinkedRecordsApp {
         case discovered([TaskKindDeclaration])
         case discoveryFailed(String)
         case settingsRead(SettingsValues, usage: [AreaUsage])
+        /// The paths hidden on this device, from its folder.
+        case collapsedRead(Set<String>)
+        /// What is under a task or a list shown or hidden.
+        case expanded(String, Bool)
         case sectionSelected(String)
         case shown(ListSelection?)
         case filtered(ListSelection?)
@@ -127,6 +149,8 @@ public struct TasksApp: LinkedRecordsApp {
         case approvalAnswered(completed: Bool)
         /// A task could not be added, and why.
         case refused(String)
+        /// A change not made, and why, said as the outbox's problems are.
+        case held(String)
         case settingsChanged(SettingsValues)
         case permission(NotificationPermission)
         case scheduled([NotificationRequest])
@@ -146,6 +170,8 @@ public struct TasksApp: LinkedRecordsApp {
         /// The lifecycle trait's implementors the grant reads.
         case discover
         case readSettings
+        case readCollapsed
+        case saveCollapsed(Set<String>)
         case readPermission
         case askPermission
         case saveSettings(SettingsValues)
@@ -177,6 +203,8 @@ public struct TasksApp: LinkedRecordsApp {
     public static let undoWindow: TimeInterval = 3
     /// Where the app's settings are kept in the repository's folder.
     public static let settingsFile = SettingsFile<SettingsValues>()
+    /// Where the paths hidden on this device are kept, beside them.
+    public static let collapsedFile = SettingsFile<[String]>(name: "collapsed.json")
 
     /// The data link: the collections that are on, and their group kinds.
     public let linked: LinkedRecords
@@ -226,7 +254,12 @@ public struct TasksApp: LinkedRecordsApp {
     public func model(_ state: TasksState, calendar: Calendar) -> TasksModel {
         TasksModel(
             declarations: state.declarations + closure, records: state.records.values, grant: Self.grant(state.linked.link),
-            calendar: calendar)
+            calendar: calendar, deleting: Self.deleting(state))
+    }
+
+    /// The records this device deleted whose delete waits in the outbox.
+    static func deleting(_ state: TasksState) -> Set<String> {
+        Set(state.linked.queue.filter { !$0.parked && ($0.method == .delete || $0.method == .purge) }.map(\.key))
     }
 
     static func grant(_ link: LinkSnapshot?) -> Grants {
@@ -292,30 +325,60 @@ public struct TasksApp: LinkedRecordsApp {
                 // A task deleted while it was being edited closes its editor.
                 guard let task = model.tasks[path], let collection = model.collection(task.kind) else { continue }
                 let (lists, last) = Self.groups(of: collection, in: model)
-                out[key] = TaskEditor(original: task, collection: collection, lists: lists, lastPositions: last, saving: state.saves[key])
-            case let .new(list, day):
-                guard let collection = model.newTasksTarget else { continue }
-                let (lists, last) = Self.groups(of: collection, in: model)
                 out[key] = TaskEditor(
-                    original: nil, collection: collection, seedList: list, seedDay: day, lists: lists, lastPositions: last,
-                    saving: state.saves[key])
+                    original: task, collection: collection, lists: lists, lastPositions: last,
+                    parents: Self.parents(of: collection, in: model, for: path), steps: model.descendants(of: path), saving: state.saves[key])
+            case let .new(list, day, parent):
+                // A step goes to its parent's collection, in its parent's list.
+                let under = parent.flatMap { model.tasks[$0] }
+                guard let collection = under.flatMap({ model.collection($0.kind) }) ?? model.newTasksTarget else { continue }
+                let (lists, last) = Self.groups(of: collection, in: model)
+                let group: String? = if case let .record(path)? = under?.group { path } else { nil }
+                out[key] = TaskEditor(
+                    original: nil, collection: collection, seedList: under == nil ? list : group, seedDay: day, seedParent: under?.id,
+                    lists: lists, lastPositions: last, parents: Self.parents(of: collection, in: model, for: nil), saving: state.saves[key])
             }
         }
         return out
     }
 
-    /// A collection's groups as the editor offers them, by path, and the
-    /// highest position of its tasks in each ("" for none).
+    /// A collection's groups as the editor offers them, by path, as their
+    /// tree draws them, each named with the lists it is inside; and the
+    /// highest position of its tasks at the top of each ("" for none) and
+    /// of the steps under each task, by the task's path.
     static func groups(of collection: TaskCollection, in model: TasksModel) -> ([EditorOption], [String: Decimal]) {
         let kind = collection.group?.kind ?? ""
-        let lists = model.ordered(model.groups.values.filter { $0.kind == kind }, of: kind).map { EditorOption(id: $0.id, title: $0.name) }
+        let lists = model.groupTree(model.groups.values.filter { $0.kind == kind }, of: kind).map { entry in
+            EditorOption(id: entry.item.id, title: model.trail(of: entry.item.id).joined(separator: TasksPresenter.pathSeparator))
+        }
         var last: [String: Decimal] = [:]
         for task in model.tasks.values where task.kind == collection.kind {
             guard let position = task.position else { continue }
-            let path: String = if case let .record(path)? = task.group { path } else { "" }
-            last[path] = max(last[path] ?? position, position)
+            let group: String = if case let .record(path)? = task.group { path } else { "" }
+            let key = model.parents[task.id] ?? group
+            last[key] = max(last[key] ?? position, position)
         }
         return (lists, last)
+    }
+
+    /// The tasks a task of `collection` may be made a step of, as the
+    /// editor offers them: every open task of the collection with a parent
+    /// reading, in the tree's order, each named with the tasks it is a step
+    /// of; never `path` itself or a step under it, which would make a loop.
+    /// The task's own parent is kept where it is closed, so the choice
+    /// shows it.
+    static func parents(of collection: TaskCollection, in model: TasksModel, for path: String?) -> [ParentOption] {
+        guard collection.parent != nil else { return [] }
+        let current = path.flatMap { model.tasks[$0]?.parent }
+        let candidates = model.tasks.values.filter { task in
+            guard task.kind == collection.kind, task.isOpen || task.id == current else { return false }
+            return path.map { !model.isWithin(task.id, $0) } ?? true
+        }
+        return model.taskTree(candidates, order: .manual).map { entry in
+            let group: String? = if case let .record(path)? = entry.item.group { path } else { nil }
+            return ParentOption(
+                id: entry.item.id, title: model.trail(of: entry.item.id).joined(separator: TasksPresenter.pathSeparator), group: group)
+        }
     }
 
     // MARK: The presenter

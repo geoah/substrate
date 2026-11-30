@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** The SHA-256 of this configuration's golden. */
 public object ProtocolFingerprint {
-    public const val VALUE: String = "ccce3cf181e4f43cbcaf1a210309acadc56357e4f263547c859020070d6d6586"
+    public const val VALUE: String = "eaab03987566ee5d4692f8ef050601f9ff6cffc0d101438f2ce4f48a26fd0707"
 }
 
 @Serializable
@@ -92,10 +92,16 @@ public sealed interface Confirmation {
         val id: String,
     ) : Confirmation
 
+    @Serializable
+    public data class DeleteTask(
+        val path: String,
+    ) : Confirmation
+
     public object Serializer : KSerializer<Confirmation> by SwiftEnumSerializer(
         "Confirmation",
         listOf(
             SwiftEnumSerializer.Case("deleteList", DeleteList::class, DeleteList.serializer()),
+            SwiftEnumSerializer.Case("deleteTask", DeleteTask::class, DeleteTask.serializer()),
         ),
     )
 }
@@ -195,6 +201,7 @@ public data class GroupSection(
     val rows: List<SidebarRow>,
     val quiet: List<SidebarRow>,
     val more: String? = null,
+    val searchable: List<SidebarRow>,
     val busiest: Long,
     val all: String? = null,
     val reorders: Boolean,
@@ -222,6 +229,17 @@ public sealed interface ListAction {
 }
 
 @Serializable
+public data class ListNamingWords(
+    val newTitle: String,
+    val renameTitle: String,
+    val field: String,
+    val message: String,
+    val add: String,
+    val rename: String,
+    val cancel: String,
+)
+
+@Serializable
 public data class ListPresentation(
     val selection: ListSelection,
     val title: String,
@@ -244,6 +262,10 @@ public data class ListPresentation(
     val empty: EmptyPresentation? = null,
     val actions: List<ActionButton<ListAction>>,
     val pin: ActionButton<PinAction>? = null,
+    val context: String? = null,
+    val newListInside: String? = null,
+    val insideNote: String? = null,
+    val inside: EditorChoice? = null,
     val rowMenu: TaskMenuWords,
 )
 
@@ -385,6 +407,7 @@ public data class SidebarPresentation(
     val newList: String,
     val noLists: String? = null,
     val selected: ListSelection? = null,
+    val naming: ListNamingWords,
 )
 
 @Serializable
@@ -398,7 +421,38 @@ public data class SidebarRow(
     val openWords: String,
     val pinned: Boolean,
     val actions: List<ActionButton<ListAction>>,
+    val name: String? = null,
+    val listID: String? = null,
+    val parent: String? = null,
+    val depth: Long,
+    val indent: Long,
+    val expanded: Boolean? = null,
+    val disclosure: String? = null,
+    val disclosureState: String? = null,
+    val newListInside: String? = null,
+    val insideNote: String? = null,
 )
+
+@Serializable(with = StepAction.Serializer::class)
+public sealed interface StepAction {
+    @Serializable
+    public data object AddStep : StepAction
+
+    @Serializable
+    public data object Indent : StepAction
+
+    @Serializable
+    public data object Outdent : StepAction
+
+    public object Serializer : KSerializer<StepAction> by SwiftEnumSerializer(
+        "StepAction",
+        listOf(
+            SwiftEnumSerializer.Case("addStep", AddStep::class, AddStep.serializer()),
+            SwiftEnumSerializer.Case("indent", Indent::class, Indent.serializer()),
+            SwiftEnumSerializer.Case("outdent", Outdent::class, Outdent.serializer()),
+        ),
+    )
+}
 
 @Serializable
 public data class SuggestionPresentation(
@@ -480,6 +534,7 @@ public data class TaskDetailPresentation(
     val detailsTitle: String,
     val details: List<DetailFact>,
     val actions: List<ActionButton<TaskAction>>,
+    val stepActions: List<ActionButton<StepAction>>,
     val edit: String? = null,
     val approval: ApprovalLine? = null,
 )
@@ -491,6 +546,7 @@ public data class TaskEditorPresentation(
     val notes: EditorText? = null,
     val link: EditorText? = null,
     val list: EditorChoice? = null,
+    val parent: EditorChoice? = null,
     val due: EditorDue? = null,
     val priority: EditorChoice? = null,
     val save: String,
@@ -506,6 +562,7 @@ public enum class TaskField {
     @SerialName("notes") notes,
     @SerialName("link") link,
     @SerialName("list") list,
+    @SerialName("parent") parent,
     @SerialName("due") due,
     @SerialName("priority") priority,
     @SerialName("status") status,
@@ -561,6 +618,14 @@ public data class TaskRow(
     val hasNotes: Boolean,
     val notes: String? = null,
     val spoken: String,
+    val depth: Long,
+    val indent: Long,
+    val expanded: Boolean? = null,
+    val disclosure: String? = null,
+    val disclosureState: String? = null,
+    val steps: String? = null,
+    val context: String? = null,
+    val stepActions: List<ActionButton<StepAction>>,
 )
 
 @Serializable
@@ -677,6 +742,11 @@ public object TaskEditor {
         ) : Command
 
         @Serializable
+        public data class SetParent(
+            @SerialName("_0") val value: String? = null,
+        ) : Command
+
+        @Serializable
         public data class SetDueKind(
             @SerialName("_0") val value: DueKind,
         ) : Command
@@ -704,6 +774,7 @@ public object TaskEditor {
                 SwiftEnumSerializer.Case("setNotes", SetNotes::class, SetNotes.serializer()),
                 SwiftEnumSerializer.Case("setLink", SetLink::class, SetLink.serializer()),
                 SwiftEnumSerializer.Case("setList", SetList::class, SetList.serializer()),
+                SwiftEnumSerializer.Case("setParent", SetParent::class, SetParent.serializer()),
                 SwiftEnumSerializer.Case("setDueKind", SetDueKind::class, SetDueKind.serializer()),
                 SwiftEnumSerializer.Case("setDueDate", SetDueDate::class, SetDueDate.serializer()),
                 SwiftEnumSerializer.Case("setPriority", SetPriority::class, SetPriority.serializer()),
@@ -832,6 +903,33 @@ public object TasksApp {
         ) : Command
 
         @Serializable
+        public data class AddStep(
+            @SerialName("_0") val value: String,
+        ) : Command
+
+        @Serializable
+        public data class SetParent(
+            @SerialName("_0") val value: String,
+            val to: String? = null,
+        ) : Command
+
+        @Serializable
+        public data class Indent(
+            @SerialName("_0") val value: String,
+        ) : Command
+
+        @Serializable
+        public data class Outdent(
+            @SerialName("_0") val value: String,
+        ) : Command
+
+        @Serializable
+        public data class SetExpanded(
+            @SerialName("_0") val value0: String,
+            @SerialName("_1") val value1: Boolean,
+        ) : Command
+
+        @Serializable
         public data class ReorderTask(
             @SerialName("_0") val value: String,
             val to: Long,
@@ -851,6 +949,18 @@ public object TasksApp {
         @Serializable
         public data class CreateList(
             @SerialName("_0") val value: String,
+        ) : Command
+
+        @Serializable
+        public data class CreateListInside(
+            @SerialName("_0") val value: String,
+            val name: String,
+        ) : Command
+
+        @Serializable
+        public data class MoveList(
+            @SerialName("_0") val value: String,
+            val under: String? = null,
         ) : Command
 
         @Serializable
@@ -969,10 +1079,17 @@ public object TasksApp {
                 SwiftEnumSerializer.Case("reschedule", Reschedule::class, Reschedule.serializer()),
                 SwiftEnumSerializer.Case("setPriority", SetPriority::class, SetPriority.serializer()),
                 SwiftEnumSerializer.Case("move", Move::class, Move.serializer()),
+                SwiftEnumSerializer.Case("addStep", AddStep::class, AddStep.serializer()),
+                SwiftEnumSerializer.Case("setParent", SetParent::class, SetParent.serializer()),
+                SwiftEnumSerializer.Case("indent", Indent::class, Indent.serializer()),
+                SwiftEnumSerializer.Case("outdent", Outdent::class, Outdent.serializer()),
+                SwiftEnumSerializer.Case("setExpanded", SetExpanded::class, SetExpanded.serializer()),
                 SwiftEnumSerializer.Case("reorderTask", ReorderTask::class, ReorderTask.serializer()),
                 SwiftEnumSerializer.Case("reorderList", ReorderList::class, ReorderList.serializer()),
                 SwiftEnumSerializer.Case("deleteTask", DeleteTask::class, DeleteTask.serializer()),
                 SwiftEnumSerializer.Case("createList", CreateList::class, CreateList.serializer()),
+                SwiftEnumSerializer.Case("createListInside", CreateListInside::class, CreateListInside.serializer()),
+                SwiftEnumSerializer.Case("moveList", MoveList::class, MoveList.serializer()),
                 SwiftEnumSerializer.Case("renameList", RenameList::class, RenameList.serializer()),
                 SwiftEnumSerializer.Case("deleteList", DeleteList::class, DeleteList.serializer()),
                 SwiftEnumSerializer.Case("pin", Pin::class, Pin.serializer()),
@@ -1021,6 +1138,7 @@ public val bridgedSerializers: Map<String, KSerializer<*>> = mapOf(
     "GroupChoice" to GroupChoice.serializer(),
     "GroupSection" to GroupSection.serializer(),
     "ListAction" to ListAction.Serializer,
+    "ListNamingWords" to ListNamingWords.serializer(),
     "ListPresentation" to ListPresentation.serializer(),
     "ListSelection" to ListSelection.Serializer,
     "ListSummary" to ListSummary.serializer(),
@@ -1032,6 +1150,7 @@ public val bridgedSerializers: Map<String, KSerializer<*>> = mapOf(
     "SettingsPage" to SettingsPage.Serializer,
     "SidebarPresentation" to SidebarPresentation.serializer(),
     "SidebarRow" to SidebarRow.serializer(),
+    "StepAction" to StepAction.Serializer,
     "SuggestionPresentation" to SuggestionPresentation.serializer(),
     "TaskAction" to TaskAction.Serializer,
     "TaskBand" to TaskBand.serializer(),
