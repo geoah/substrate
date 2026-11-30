@@ -21,19 +21,30 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// The list kind declares `priority`: where it does not, no project
     /// can be flagged.
     public var listPriority: Bool
+    /// The task kind declares `parent` (tasks 6): where it does not, no
+    /// step can be added. Absent in what an earlier build kept, which is
+    /// then asked again.
+    public var taskParent: Bool?
     /// The kinds this build looked for when it asked, and when it asked:
     /// a build that reads more, or a repository given more since, asks
     /// again. Absent in what an earlier build kept.
     public var known: [String]?
     public var at: Date?
 
-    public init(present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true) {
+    public init(
+        present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
+        taskParent: Bool = true
+    ) {
         self.present = present
         self.series = series
         self.calendars = calendars
         self.taskMoves = taskMoves
         self.listPriority = listPriority
+        self.taskParent = taskParent
     }
+
+    /// Whether a step can be added to a task.
+    public var steps: Bool { taskParent ?? false }
 
     /// The kinds the data link reads whole and follows.
     public var linked: [String] {
@@ -45,10 +56,11 @@ public struct Discovery: Codable, Equatable, Sendable {
     public func holds(_ kind: String) -> Bool { present.contains(kind) || series.contains(kind) }
 
     /// Whether to ask the repository again: this build reads kinds the
-    /// answer did not cover, or the answer is more than six hours old (a
-    /// package may have been added since).
+    /// answer did not cover or a property it did not look for, or the
+    /// answer is more than six hours old (a package may have been added
+    /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+        known != TodayKinds.linkable || taskParent == nil || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
     }
 
     /// Whether a kind's declaration binds core `temporal` as a range.

@@ -189,6 +189,49 @@ import TodayCore
         }
     }
 
+    /// Projects inside projects and a task's steps (tasks 6), from the core's
+    /// own day: the list of projects as a tree, unfolded and folded; a
+    /// project's page with the projects inside it and its tasks with their
+    /// steps; the day with a task's steps unfolded under its row, and
+    /// folded; a task's page with its steps and the field that adds one.
+    /// At an iPhone's size, an iPad's and a Mac's, in light and in dark.
+    @Test func projectsInsideProjectsAndStepsDraw() async throws {
+        let nested = try #require(TodayFixtures.all.first { $0.name == "today-nested" })
+        let app = nested.app
+        let sizes: [(name: String, page: CGSize, day: CGSize)] = [
+            ("phone", CGSize(width: 393, height: 1500), CGSize(width: 393, height: 2600)),
+            ("ipad", CGSize(width: Self.pad.width, height: 1500), CGSize(width: Self.pad.width, height: 2400)),
+            ("mac", CGSize(width: OffscreenDrawing.mac.width, height: 1500), CGSize(width: OffscreenDrawing.mac.width, height: 2400)),
+        ]
+        for size in sizes {
+            let prefix = "nested-\(size.name)"
+            try await both("\(prefix)-projects", size: size.page) { DayScreen(app: app, path: [.projects], folded: []) }
+            try await both("\(prefix)-projects-folded", size: size.page) {
+                DayScreen(app: app, path: [.projects], folded: ["project:home", "project:security"])
+            }
+            try await both("\(prefix)-project-security", size: size.day) { DayScreen(app: app, path: [.project("security")], folded: []) }
+            try await both("\(prefix)-project-home", size: size.page) { DayScreen(app: app, path: [.project("home")], folded: []) }
+            try await both("\(prefix)-day", size: size.day) { DayScreen(app: app, folded: []) }
+            try await both("\(prefix)-task", size: size.day) { DayScreen(app: app, path: [.task("t-vigil")], folded: []) }
+        }
+        // Folded where the device kept it so: a task's steps in the day, and the passport's on its project's page.
+        try await both("nested-phone-day-folded", size: CGSize(width: 393, height: 2600)) { DayScreen(app: app, folded: ["task:t-vigil"]) }
+        try await both("nested-phone-project-admin-folded", size: CGSize(width: 393, height: 1500)) {
+            DayScreen(app: app, path: [.project("admin")], folded: ["task:t-passport"])
+        }
+        try await both("nested-phone-step", size: CGSize(width: 393, height: 1500)) { DayScreen(app: app, path: [.task("s-egress")], folded: []) }
+        // A task typed today, opened to its project: the projects as a tree, each named with its path.
+        try await both("nested-phone-project-door", size: CGSize(width: 393, height: 4800)) {
+            DayScreen(app: app, opened: ["row:task:m-plumber", "door:task:m-plumber:project"], folded: [])
+        }
+        // At the narrowest phone, nothing in a tree or a step is cut.
+        let narrow = CGSize(width: 320, height: 3400)
+        try await write("nested-narrow-day", DayScreen(app: app, folded: []), size: narrow)
+        try await write("nested-narrow-projects", DayScreen(app: app, path: [.projects], folded: []), size: CGSize(width: 320, height: 1500))
+        try await write("nested-narrow-project-security", DayScreen(app: app, path: [.project("security")], folded: []), size: narrow)
+        try await write("nested-narrow-task", DayScreen(app: app, path: [.task("t-vigil")], folded: []), size: narrow)
+    }
+
     /// The day with something being finished, at a fixed instant of its
     /// wait, and with what is done shown and hidden.
     @Test func finishingDraws() async throws {

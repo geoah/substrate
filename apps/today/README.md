@@ -99,6 +99,18 @@ The rules are the engine's, and a test pins each:
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
 - **No durations.** Only real times: when something starts, how long until it.
+- **A project stands once, in its place.** A project inside another is under
+  it in the list of projects, which is a tree, and on its page with how many
+  tasks it has open; where it stands alone (the strip, the priorities, the
+  suggested tasks, choosing a task's project) it is named with its path,
+  "Home › Kitchen renovation". A parent that is gone reads as none, and a
+  cycle is broken at its lowest id, so nothing is drawn twice or lost.
+- **A step goes with its task.** A task's steps stand under it, "2 of 5
+  steps", and fold away; the device keeps the fold. A step in the day is
+  itself and says its task. Ticking a task closes its open steps with it,
+  under its one way back; opening it again opens none. A step is added on its
+  task's page, in its task's list, and moving a task moves its steps
+  ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).
 - **A line says where it came from and opens it.** A line of what is happening, of the night or of a
   project's timeline is written from a record (a message, a mail, an issue, an invitation). Under its words
   are the links out: its page at the source ("Slack", "Gmail") once that is read, and the record itself. It

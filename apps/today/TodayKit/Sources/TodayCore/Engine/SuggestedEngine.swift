@@ -213,7 +213,7 @@ extension DayEngine {
             let todo = items.filter(\.pending).count
             let rest = group.tasks.count - drawn.count
             return SuggestedPage.Group(
-                id: id, tile: group.list.map { tile($0) }, name: group.list?.name ?? "On no project", count: "\(group.tasks.count) suggested",
+                id: id, tile: group.list.map { tile($0) }, name: group.list.map(pathName) ?? "On no project", count: "\(group.tasks.count) suggested",
                 stripe: Stripe(group.list?.flag), opens: group.list.map { .project($0.id) }, items: items,
                 more: rest > 0 ? ButtonPresentation("Show the other \(rest)", role: .secondary, command: .showSuggested(group: id)) : nil,
                 told: told.filter { (day.list($0.0.list)?.id ?? "none") == id }.map(\.1),
@@ -231,7 +231,8 @@ extension DayEngine {
             } else {
                 groups.append(
                     SuggestedPage.Group(
-                        id: id, tile: list.map { tile($0) }, name: list?.name ?? "On no project", count: "With Moss", stripe: Stripe(list?.flag),
+                        id: id, tile: list.map { tile($0) }, name: list.map(pathName) ?? "On no project", count: "With Moss",
+                        stripe: Stripe(list?.flag),
                         opens: list.map { .project($0.id) }, items: [], told: [item]))
             }
         }

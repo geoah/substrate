@@ -124,6 +124,15 @@ struct TodayWrites {
     /// A task typed into the field: a task at once, with no flag.
     func add(_ name: String, id: String) -> LocalWrite { writes.create(TodayKinds.task, id, properties: ["name": .string(name)]) }
 
+    /// A step of a task: a task under it (`parent`), in its list, after
+    /// the steps it has where they stand in an order (`position`).
+    func step(_ name: String, of task: TaskItem, id: String, after: Decimal?) -> LocalWrite {
+        var properties: JSONObject = ["name": .string(name), "parent": Self.reference(task.path)]
+        if let list = task.list { properties["list"] = Self.reference("\(TodayKinds.list)/\(list)") }
+        if let after { properties["position"] = .string("\(after + 1)") }
+        return writes.create(TodayKinds.task, id, properties: properties)
+    }
+
     // MARK: Projects
 
     func priority(_ list: ListItem, _ flag: Flag?) -> LocalWrite {

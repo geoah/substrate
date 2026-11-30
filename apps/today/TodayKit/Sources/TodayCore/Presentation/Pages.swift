@@ -92,8 +92,11 @@ public struct PriorityEntry: Codable, Equatable, Hashable, Sendable, Identifiabl
 
 // MARK: All projects
 
-/// Every project, in one list: the ones the owner flagged first, in flag
-/// order, then the rest by name. Personal or work, with no areas.
+/// Every project, as a tree: the ones the owner flagged first, in flag
+/// order, then the rest by name, each with the projects inside it under
+/// it, in the same order. A project stands once, in its place: a flagged
+/// one inside another stands under it, with its stripe. Personal or work,
+/// with no areas.
 public struct ProjectsPage: Codable, Equatable, Sendable {
     /// "All projects".
     public var title: String
@@ -102,7 +105,8 @@ public struct ProjectsPage: Codable, Equatable, Sendable {
     /// "Your priorities".
     public var prioritiesTitle: String
     public var priorities: [ProjectLine]
-    /// "Projects with no flag".
+    /// "Other projects": the ones with no flag at the top, and what is
+    /// inside them.
     public var othersTitle: String
     public var others: [ProjectLine]
     public var empty: String?
@@ -110,7 +114,7 @@ public struct ProjectsPage: Codable, Equatable, Sendable {
     public init(
         title: String = "All projects",
         edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
-        prioritiesTitle: String = "Your priorities", priorities: [ProjectLine], othersTitle: String = "Projects with no flag",
+        prioritiesTitle: String = "Your priorities", priorities: [ProjectLine], othersTitle: String = "Other projects",
         others: [ProjectLine], empty: String? = nil
     ) {
         self.title = title
@@ -134,9 +138,14 @@ public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var news: String?
     public var pill: Pill?
     public var stripe: Stripe
+    /// Where it stands in the tree, and the projects inside it.
+    public var nesting: Nesting
     public var opens: TodayRoute
 
-    public init(id: String, tile: Tile, name: String, line: String? = nil, news: String? = nil, pill: Pill? = nil, stripe: Stripe = .none) {
+    public init(
+        id: String, tile: Tile, name: String, line: String? = nil, news: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
+        nesting: Nesting = .none
+    ) {
         self.id = id
         self.tile = tile
         self.name = name
@@ -144,6 +153,7 @@ public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.news = news
         self.pill = pill
         self.stripe = stripe
+        self.nesting = nesting
         opens = .project(id)
     }
 }
@@ -202,7 +212,10 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     /// Something urgent on it, as it stands.
     public var urgent: TaskLine?
     public var moss: MossBox?
-    /// "Tasks".
+    /// "Projects inside": the projects under it, as a tree, each with how
+    /// many tasks it has open. Each opens its own page.
+    public var projects: [ProjectLine]
+    /// "Tasks": the tasks of its own, each with its steps under it.
     public var tasks: [TaskLine]
     public var tasksEmpty: String?
     public var done: [TaskLine]
@@ -221,7 +234,8 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, tile: Tile, name: String, flag: FlagControl? = nil, makePriority: ButtonPresentation? = nil, summary: String? = nil,
-        stale: StaleNote? = nil, urgent: TaskLine? = nil, moss: MossBox? = nil, tasks: [TaskLine] = [], tasksEmpty: String? = nil,
+        stale: StaleNote? = nil, urgent: TaskLine? = nil, moss: MossBox? = nil, projects: [ProjectLine] = [], tasks: [TaskLine] = [],
+        tasksEmpty: String? = nil,
         done: [TaskLine] = [], notToday: [TaskLine] = [], suggested: [SuggestedItem] = [], suggestedEmpty: String? = nil,
         timeline: [TimelineGroup] = [], timelineEmpty: String? = nil, meetings: [MeetingLine] = []
     ) {
@@ -234,6 +248,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         self.stale = stale
         self.urgent = urgent
         self.moss = moss
+        self.projects = projects
         self.tasks = tasks
         self.tasksEmpty = tasksEmpty
         self.done = done
@@ -326,14 +341,17 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
     /// Why it matters, or the reason of its flag.
     public var line: String?
     public var stripe: Stripe
+    /// The task it is a step of, as a quiet button that opens that task's
+    /// page: "In Triage the Vigil findings". Nil for a task of its own.
+    public var within: ButtonPresentation?
     public var card: TaskCard
     /// A suggested task not answered yet: its three options and its Save,
     /// in place of the card's doors.
     public var suggestion: SuggestedItem?
 
     public init(
-        id: String, eyebrow: String? = nil, glyph: Glyph = .task, title: String, line: String? = nil, stripe: Stripe = .none, card: TaskCard,
-        suggestion: SuggestedItem? = nil
+        id: String, eyebrow: String? = nil, glyph: Glyph = .task, title: String, line: String? = nil, stripe: Stripe = .none,
+        within: ButtonPresentation? = nil, card: TaskCard, suggestion: SuggestedItem? = nil
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -341,6 +359,7 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.line = line
         self.stripe = stripe
+        self.within = within
         self.card = card
         self.suggestion = suggestion
     }

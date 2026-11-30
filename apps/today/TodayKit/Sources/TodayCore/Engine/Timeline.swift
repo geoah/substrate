@@ -226,7 +226,7 @@ extension DayEngine {
     func taskLine(_ task: TaskItem) -> TaskLine {
         let line: String
         switch task.status {
-        case .done: line = task.completedAt.map { "Done \(isToday($0) ? "at \(clock($0))" : Words.when($0, now: now, calendar))." } ?? "Done."
+        case .done: line = doneLine(task)
         case .abandoned: line = "Dropped."
         case .proposed: line = "A suggestion, not answered yet."
         case .open:
@@ -243,7 +243,7 @@ extension DayEngine {
         let pill: Pill? = task.urgent && task.isOpen ? .urgent : task.isProposed ? .suggested : nil
         return TaskLine(
             id: task.id, glyph: task.status == .done ? .done : .task, title: task.name, line: line, pill: pill, stripe: stripe(task),
-            opens: .task(task.id))
+            context: stepContext(task), opens: .task(task.id))
     }
 
     func meetingCard(_ meeting: Meeting) -> MeetingCard {

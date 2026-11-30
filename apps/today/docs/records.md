@@ -64,6 +64,56 @@ Rules:
   of `diff`: the app accepts a flag on a task with `{"properties": {"priority": …, "prioritySetBy":
   "owner"}}`, so the rule above holds for a flag taken from a suggestion too.
 
+## Projects inside projects and a task's steps: `parent`
+
+Version 6 of the tasks package gives both kinds a `parent`, optional and with no default:
+
+| Kind         | Property   | Type                                                        | What                                                                      |
+| ------------ | ---------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `tasks/list` | `parent`   | reference to `tasks/list`, `mustExist`                      | The project this one is inside. Deleting a project takes none inside it.  |
+| `tasks/task` | `parent`   | reference to `tasks/task`, `mustExist`, `onDelete: cascade` | The task this one is a step of. Deleting a task takes its steps.          |
+| `tasks/task` | `position` | decimal, written as a string                                | Where a step stands among its task's steps, lowest first.                 |
+
+Reading, wherever a project or a task is drawn:
+
+- **A parent that is not there reads as none**: a project or a task that names one the repository does not hold
+  stands at the top.
+- **A cycle is broken at its lowest id** (two devices' moves can cross): the record of the lowest id in it stands at
+  the top and the rest under it, so every record is drawn once.
+- **A closed project is not drawn**, and what is inside it stands under the nearest open project above it, or at
+  the top. Its name still says where it is: a project's path is its parents' names and its own, "Home › Kitchen
+  renovation", closed parents included.
+- **A step is a task that is open or done.** A dropped step and a suggested one are not steps, and nor is what is
+  under them. A step stands under its task whatever list it names. Its steps stand in their `position`, those with
+  none after, then in the order they were made.
+- **How many are done** is a task's own steps: "1 of 5 steps".
+
+What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tasks-steps)):
+
+- The list of projects is a tree: the flagged projects at the top first, in flag order, then the rest by name, each
+  followed by what is inside it in the same order. A project stands once, in its place: a flagged one inside one
+  with no flag stands under it, with its stripe.
+- A project's page holds the projects inside it, each with its open tasks ("Three open tasks"), and its own tasks,
+  each with its steps under it. A task of its list that is a step of another task stands under that task.
+- Where a project stands alone (the strip, the priorities page, the suggested tasks' groups, the plan's groups,
+  choosing a task's project) it is named with its path, or in the strip with "In Home" under its name.
+- A step is in the day as itself, when it is due, picked or moved to today, and says "In <its task>". It is
+  planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row
+  of what is done, not a row of its own.
+
+Writing:
+
+- **Closing a task closes its open steps with it**, at every depth, in the same pass and with the same status: Done
+  (and the tick), "Already done" and "Dismiss" on a suggestion, "Drop it" on the plan and on the wrap. A suggested
+  step is left as it is. One way back covers all of it: the countdown is the task's, and nothing is written until it
+  ends. Opening the task again opens none of its steps.
+- **A step is added on its task's page** ("Add a step"): a task created with `name`, `parent` the task's path, `list`
+  the task's list where it has one, and `position` one past the highest of its steps where they have one. It is
+  offered only where the repository's task kind declares `parent`, and only on an open task.
+- **A task moved to another project takes its steps with it**: `list` is patched on every step under it, one patch
+  each.
+- The app never writes a project's `parent`, and never deletes a project.
+
 ## Routines: `substrate.reamde.dev/routines`
 
 Traits and kinds only: no functions, so a package that requires it brings no reach.
@@ -365,7 +415,8 @@ or an underscore) a capital: "Christopher" for "christopher", "Dan" for "dan@exa
 ## Writes the app makes
 
 Log or skip an occurrence (`routines/routinelog`). Answer suggested tasks (`status` to `open`, `done` or
-`abandoned`; or the owner's words as a `today/correction`). Add a task. Set a flag (the rule above). Take urgent off. Set or remove a project's
+`abandoned`; or the owner's words as a `today/correction`). Add a task. Add a step to a task, and close a task's
+open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent)). Set a flag (the rule above). Take urgent off. Set or remove a project's
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
 (`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point.

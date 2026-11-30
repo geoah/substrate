@@ -543,6 +543,12 @@ struct TaskCardView: View {
                 Text(deferred).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
             }
             if let marked = card.marked { MarkedBlockView(block: marked, title: card.markedTitle) }
+            if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
+            if let field = card.addStep {
+                // Where it has no steps yet, the field is where they begin, under the same label.
+                if card.steps == nil { SectionLabel(card.stepsLabel) }
+                StepFieldView(field: field)
+            }
             if !card.doors.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(card.doors) { door in

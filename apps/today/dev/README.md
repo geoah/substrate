@@ -39,8 +39,11 @@ a token for each, and `.dev/ctl.yaml` and `.dev/ctl-rehearsal.yaml` are
 
 `seed.py` writes one day, dated today on this machine's clock, and every
 person, project, message and health detail in it is made up: twelve projects
-of which five carry a flag, fifteen tasks, thirteen suggested tasks each with
-the assistant's advice, a morning and an evening group of medication with
+of which five carry a flag, and four inside them (two inside Home, one inside
+that, flagged Low, and one inside Security hardening), eighteen tasks, two of
+them with steps (the Vigil triage has five, one done, one due today and one
+with a step of its own; the passport renewal has three, one done), thirteen
+suggested tasks each with the assistant's advice, a morning and an evening group of medication with
 yesterday's logs (one dose skipped, one weekly dose missed), skincare and two
 habits, a paused routine, sixteen meetings with four overlaps (two of them
 occurrences of a repeating event), a digest of what happened for seven
@@ -57,6 +60,12 @@ server left up overnight, and `substratectl function call
 substrate.reamde.dev/today/fade` runs it now; `seed.py` puts the suggestion
 back. One dismissed suggestion carries a `today/correction`, what the owner
 wrote about it.
+
+A step is a task under its task (`parent`, tasks 6), in the same list,
+ordered by `position`; a done one is written open and then closed, so the
+server stamps when. Whether a task's steps or a project's projects are folded
+away is the device's to keep, not a record's, so a fold is tried in the app
+(or drawn in the gallery), not seeded.
 
 A wipe purges every record of the kinds the day uses in that repository, so
 `seed.py` refuses a server that is not on this machine.

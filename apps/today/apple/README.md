@@ -33,6 +33,7 @@ second app draws them.
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
 | Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`                  |
+| A tree's rows       | `OutlineRow`, `DisclosureChevron`, `FoldButton`, `StepsView`, `StepLineView`, `StepFieldView` |
 | The current item    | `RowView` where the row leads, with its body from `DayCards`            |
 | The strip           | `StripView`                                                             |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
@@ -47,7 +48,9 @@ The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target.
-- `RowChevron` is the only arrow: right for a page, down for what opens in place, up while it is open.
+- `RowChevron` is the only arrow: right for a page, down for what opens in place, up while it is open. The one
+  other is a tree's disclosure (`DisclosureMark`), the system's: right while what a project or a task holds is
+  folded away, turned down while it is shown, before the row's mark on a page (`OutlineRow`).
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
 - Colour is `TodayLook`'s and nothing else names one. The mock-up is light only; the dark values are
   `TodayLook`'s second column, chosen so words stay at 4.5:1 and the three flags stay apart in lightness.

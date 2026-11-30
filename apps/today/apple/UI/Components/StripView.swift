@@ -116,6 +116,11 @@ struct StripEntryView: View {
                         .foregroundStyle(.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                    // The project it is inside, in full: it is what tells two of one name apart.
+                    if let context = entry.context {
+                        Text(context).font(sizes.text.stripSecond).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let suggestion = entry.suggestion {
                         HStack(spacing: 2) {
                             if !entry.tile.suggested {

@@ -57,10 +57,12 @@ struct DayScreen<Notices: View>: View {
     ///   - opened: what is opened in place at first, likewise.
     ///   - showsDone: whether what is done is shown, for a gallery; nil is
     ///     the choice the device kept.
+    ///   - folded: what is folded away, for a gallery; nil is what the
+    ///     device kept.
     ///   - finishing: finishes that began at an instant, drawn at another
     ///     with no clock running, for a gallery.
     init(
-        app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil,
+        app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
         @ViewBuilder notices: @escaping () -> Notices
@@ -70,7 +72,7 @@ struct DayScreen<Notices: View>: View {
         self.openSettings = openSettings
         self.notices = notices
         _path = State(initialValue: path)
-        let state = PaneViewState(showsDone: showsDone)
+        let state = PaneViewState(showsDone: showsDone, folded: folded)
         state.opened = opened
         if let finishing {
             for command in finishing.commands { state.draw(command, began: finishing.began, at: finishing.at) }
@@ -382,8 +384,8 @@ struct DayScreen<Notices: View>: View {
 
 extension PanePresentation {
     /// What in the day can still be finished, as a finish names it
-    /// (`TodayCommand.finishing`): every row that is not done, and each
-    /// item of a routine that is not logged.
+    /// (`TodayCommand.finishing`): every row that is not done, each item
+    /// of a routine that is not logged, and each step not done of a task.
     var unfinished: Set<String> {
         var out: Set<String> = []
         for case let .row(row) in items where row.state != .done {
@@ -391,6 +393,7 @@ extension PanePresentation {
             if case let .routine(card) = row.body {
                 for item in card.items where item.logged == nil { out.insert(item.id) }
             }
+            for step in row.steps?.items ?? [] where !step.done { out.insert("task:" + step.id) }
         }
         return out
     }
@@ -406,11 +409,13 @@ private struct Drawn: Equatable {
 
 extension DayScreen where Notices == EmptyView {
     init(
-        app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil,
+        app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
     ) {
-        self.init(app: app, path: path, opened: opened, showsDone: showsDone, finishing: finishing, send: send, openSettings: openSettings) {
+        self.init(
+            app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, send: send, openSettings: openSettings
+        ) {
             EmptyView()
         }
     }

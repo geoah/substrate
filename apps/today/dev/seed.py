@@ -94,6 +94,15 @@ PROJECTS = [
     ("other", "Everything else", "none", "Leo shared the decisions from the first Product Review. Marco finished the account rename."),
 ]
 
+# Projects inside projects (tasks 6): two inside Home, one inside that, and
+# one inside Security hardening. (key, name, parent, priority, about)
+SUBPROJECTS = [
+    ("kitchen", "Kitchen renovation", "home", "low", "The worktop is the next choice. The fitter comes in January."),
+    ("garden", "Garden", "home", "none", "Nothing is planned before the spring."),
+    ("appliances", "Appliances", "kitchen", "none", "Three dishwashers are on the shortlist."),
+    ("lockdown", "Cluster lockdown", "security", "none", "The lockdown policy is ready for staging."),
+]
+
 # (key, name, project, priority, people, why, extra properties)
 TASKS = [
     ("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "security", "high", ["patrick"], "Over 90 since 02:03 and no owner in the sources checked. Patrick asked for the PR review on Tuesday.", {}),
@@ -111,6 +120,26 @@ TASKS = [
     ("t-form", "Fill in the council form", "admin", "none", [], "Came by mail on Tuesday.", {}),
     ("t-contrib", "Reply to a contributor on PR 31", "tally", "none", [], "The contributor waits to know what goes into the next build.", {}),
     ("t-keys", "Buy security keys", "admin", "none", [], "You said it on 24 September.", {"deferrals": 5, "notBefore": 2}),
+    ("t-rollout", "Roll out the lockdown policy to staging", "lockdown", "none", [], "The policy passed review.", {}),
+    ("t-worktop", "Choose the worktop", "kitchen", "none", [], "The fitter needs it by the end of the month.", {}),
+    ("t-dishwasher", "Compare three dishwashers", "appliances", "none", [], "The shortlist is in your notes.", {}),
+]
+
+# A task's steps (tasks 6), each a task under it in its list, in `position`
+# order: the Vigil triage has five, one done, one due today and one with a
+# step of its own; the passport renewal has three, one done. A done step is
+# written open and then closed, so the server stamps when.
+# (key, name, parent, project, done, due today)
+STEPS = [
+    ("s-sort", "Sort the findings into one ticket", "t-vigil", "security", True, False),
+    ("s-pr1", "Review lockdown PR 1", "t-vigil", "security", False, True),
+    ("s-pr2", "Review lockdown PR 2", "t-vigil", "security", False, False),
+    ("s-pr3", "Review lockdown PR 3", "t-vigil", "security", False, False),
+    ("s-pr4", "Review lockdown PR 4", "t-vigil", "security", False, False),
+    ("s-egress", "Ask Patrick about the egress rule", "s-pr4", "security", False, False),
+    ("s-photo", "Get a new passport photo", "t-passport", "admin", True, False),
+    ("s-oldpassport", "Find the old passport", "t-passport", "admin", False, False),
+    ("s-appointment", "Book the appointment", "t-passport", "admin", False, False),
 ]
 
 # The thirteen suggested tasks, each with the assistant's answer.
@@ -406,6 +435,10 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
 
     for position, (key, name, priority, about) in enumerate(PROJECTS, start=1):
         server.put(LIST, uid("list/" + key), {"name": name, "position": str(position), "description": about, "priority": priority})
+    # A project inside another names it, so it is written after it.
+    for position, (key, name, parent, priority, about) in enumerate(SUBPROJECTS, start=1):
+        server.put(LIST, uid("list/" + key), {"name": name, "position": str(position), "description": about, "priority": priority,
+                                               "parent": uid("list/" + parent)})
 
     def task(key, name, project, priority, people, why, status):
         properties = {"name": name, "description": why, "priority": priority, "status": status,
@@ -427,6 +460,17 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
         if "notBefore" in extra:
             properties["notBefore"] = day.instant("09:00", extra["notBefore"])
         server.put(TASK, uid("task/" + key), properties)
+
+    siblings: dict[str, int] = {}
+    for key, name, parent, project, done, due_today in STEPS:
+        siblings[parent] = siblings.get(parent, 0) + 1
+        properties = {"name": name, "status": "open", "priority": "none", "list": uid("list/" + project),
+                      "parent": uid("task/" + parent), "position": str(siblings[parent])}
+        if due_today:
+            properties["dueDay"] = day.day()
+        server.put(TASK, uid("task/" + key), properties)
+        if done:
+            server.patch(TASK, uid("task/" + key), {"status": "done"})
 
     for key, name, project, priority, people, source, due_today, answer, reason, said in SUGGESTED:
         at = day.said(*said)
@@ -567,7 +611,8 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
     # fail: its trigger is off unless asked for. An install turns it on
     # again, which is why server.sh turns it off after each one too.
     server.patch(TRIGGER, "today-preparer-on-preparation", {"enabled": assistant})
-    print(f"seed: wrote {day.day()} ({zone}): {len(PROJECTS)} projects, {len(TASKS)} tasks, {len(SUGGESTED)} suggested tasks, "
+    print(f"seed: wrote {day.day()} ({zone}): {len(PROJECTS)} projects and {len(SUBPROJECTS)} inside them, {len(TASKS)} tasks and {len(STEPS)} steps, "
+          f"{len(SUGGESTED)} suggested tasks, "
           f"{len(SCHEDULES) + 1} doses, {len(ROUTINES)} routines, {len(MEETINGS)} meetings")
 
 

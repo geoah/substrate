@@ -150,7 +150,8 @@ struct OrderTests {
         let pane = pane("11:30")
         #expect(pane.ground == .working && pane.lead == "row:task:p-vendor")
         let tasks = rows(pane).filter { $0.id.hasPrefix("task:") && $0.state != .later }
-        #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, .medium, .medium, .low])
+        // A step on today with no flag of its own is last, and says the task it is a step of.
+        #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, .medium, .medium, .low, nil])
         #expect(tasks[0].state == .now && tasks.dropFirst().allSatisfy { $0.state == .next })
         // A task's closed row ends with its tick, as a routine's does, and no flag control.
         guard case let .tick(tick) = tasks[0].trailing else { return #expect(Bool(false)) }
@@ -1676,7 +1677,7 @@ struct ReadTests {
         var day = Day(now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar)
         day.discovery = TodayFixtures.discovery
         day.take(TodayFixtures.records(at: TodayFixtures.at("11:30")))
-        #expect(day.lists.count == 11 && day.tasks.count == 28)
+        #expect(day.lists.count == 15 && day.tasks.count == 40)
         let vendor = try #require(day.task("p-vendor"))
         #expect(vendor.flag == .high && vendor.list == "extapi" && vendor.dueDay == CivilDay("2026-11-19") && vendor.setBy == .owner)
         #expect(day.series.count == 14 && day.series.values.filter(\.isDose).count == 10)
@@ -1718,7 +1719,7 @@ struct ReadTests {
 
     @Test func thePagesAnswerTheirRoutes() throws {
         guard case let .priorities(priorities) = page("08:30", .priorities) else { return #expect(Bool(false)) }
-        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring"])
+        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Home › Kitchen renovation"])
         #expect(priorities.suggested.map(\.name) == ["Security hardening"] && priorities.suggestedTitle == "Moss suggests adding")
         let orgs = try #require(priorities.entries.first { $0.id == "ghorgs" })
         #expect(orgs.flag.open && orgs.flag.options.selected?.id == "medium" && orgs.flag.options.rows.first { $0.suggested }?.id == "low")
@@ -1726,10 +1727,16 @@ struct ReadTests {
         #expect(priorities.add.mark == .square && !priorities.add.rows.contains { $0.id == "security" })
 
         guard case let .projects(projects) = page("11:30", .projects) else { return #expect(Bool(false)) }
-        #expect(projects.priorities.count == 6 && projects.others.map(\.name) == ["Bastion", "Home", "Northfield bring-up", "Paperwork", "Tally"])
+        // A tree: each project stands once, in its place, the ones inside it under it.
+        #expect(projects.priorities.map(\.id) == ["euai", "extapi", "lantern", "security", "lockdown", "hiring", "ghorgs"])
+        #expect(
+            projects.others.map(\.name) == [
+                "Bastion", "Home", "Kitchen renovation", "Appliances", "Garden", "Northfield bring-up", "Paperwork", "Tally",
+            ])
 
         guard case let .project(project) = page("11:30", .project("security")) else { return #expect(Bool(false)) }
-        #expect(project.tasks.map(\.id) == ["t-vigil", "p-ticket"] && project.done.map(\.id).sorted() == ["p-kenji", "t-proxy"])
+        #expect(project.tasks.filter { $0.nesting.depth == 0 }.map(\.id) == ["t-vigil", "p-ticket"])
+        #expect(project.done.map(\.id).sorted() == ["p-kenji", "t-proxy"] && project.projects.map(\.id) == ["lockdown"])
         #expect(project.notToday.map(\.id) == ["p-origin"])
         #expect(project.timeline.map(\.label) == ["Today", "Overnight", "Yesterday"])
 

@@ -103,11 +103,17 @@ struct LiveTests {
                 Array(sample.properties.keys).sorted())
         }
         #expect(discovery.present.contains(TodayKinds.task) && discovery.present.contains(TodayKinds.list) && discovery.present.contains(TodayKinds.log))
-        #expect(discovery.taskMoves && discovery.listPriority)
+        #expect(discovery.taskMoves && discovery.listPriority && discovery.steps)
         #expect(!discovery.series.isEmpty && !discovery.calendars.isEmpty)
         #expect(!state.windows.occurrences.isEmpty && state.windows.occurrences.allSatisfy { Occurrence($0) != nil })
         let presentation = TodayPresenter.present(state, linked: TodayFixtures.app.linked, build: TodayFixtures.app.build, now: Date(), calendar: Self.calendar)
         print("LIVE pane:\n" + outline(presentation.pane))
+        // The seeded day's projects inside projects and tasks with steps (tasks 6) read back as a tree.
+        let engine = DayEngine(TodayPresenter.day(state, now: Date(), calendar: Self.calendar))
+        let nested = engine.day.lists.filter { engine.lists.parents[$0.id] != nil }.map(engine.pathName)
+        let steps = engine.day.tasks.compactMap(engine.stepsCount)
+        print("LIVE nested projects:", nested, "tasks with steps:", steps)
+        #expect(nested.contains("Home › Kitchen renovation › Appliances") && steps.contains("1 of 5 steps"))
         #expect(!presentation.pane.strip.entries.isEmpty)
         #expect(presentation.pane.items.count > 3)
         if case let .plan(plan) = presentation.page(.plan) {

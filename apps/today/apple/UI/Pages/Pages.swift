@@ -152,8 +152,9 @@ struct PriorityEntryView: View {
 
 // MARK: All projects
 
-/// Every project in one list: the ones the owner flagged first, in flag
-/// order, then the rest by name.
+/// Every project as a tree: the ones the owner flagged first, in flag
+/// order, then the rest by name, each with the projects inside it under
+/// it, which fold away.
 struct ProjectsPageView: View {
     var page: ProjectsPage
     /// Beside the day on a wide screen, where the strip's edit button is
@@ -164,30 +165,47 @@ struct ProjectsPageView: View {
         if titled { PageTitle(title: page.title) }
         if let empty = page.empty { PageText(empty, quiet: true) }
         if !page.priorities.isEmpty {
-            PageSection(label: page.prioritiesTitle) {
-                ForEach(Array(page.priorities.enumerated()), id: \.element.id) { index, line in
-                    ProjectLineView(line: line, first: index == 0)
-                }
-            }
+            PageSection(label: page.prioritiesTitle) { ProjectLines(lines: page.priorities) }
         }
         if !page.others.isEmpty {
-            PageSection(label: page.othersTitle) {
-                ForEach(Array(page.others.enumerated()), id: \.element.id) { index, line in
-                    ProjectLineView(line: line, first: index == 0)
-                }
-            }
+            PageSection(label: page.othersTitle) { ProjectLines(lines: page.others) }
         }
     }
 }
 
-/// A project as a row that opens its page.
+/// Projects as a tree of rows that open their pages: what a folded one
+/// holds is not drawn.
+struct ProjectLines: View {
+    var lines: [ProjectLine]
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        let shown = lines.shown(folded: state.folded)
+        ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
+            ProjectLineView(line: line, first: index == 0, outlined: lines.outlined)
+        }
+    }
+}
+
+/// A project as a row that opens its page. In a list that holds projects
+/// inside projects it is a row of a tree: drawn in by its depth, with the
+/// disclosure chevron of the projects inside it before its tile, and, while
+/// they are folded away, how many there are under its words.
 struct ProjectLineView: View {
     @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
+    /// The list holds a tree: the row keeps the chevron's column.
+    var outlined = false
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state
 
     var body: some View {
+        OutlineRow(nesting: line.nesting, outlined: outlined, top: sizes.gap) { opens.rowLine(!first) }
+    }
+
+    private var opens: some View {
         Button {
             pane.open(line.opens)
         } label: {
@@ -198,6 +216,10 @@ struct ProjectLineView: View {
                     if let pill = line.pill { PillView(pill) }
                     if let text = line.line {
                         Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let fold = line.nesting.disclosure, state.isFolded(fold.key) {
+                        Text(fold.count).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let news = line.news {
@@ -214,7 +236,6 @@ struct ProjectLineView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .rowLine(!first)
         .accessibilityValue(line.stripe.spoken)
         .accessibilityHint("Opens its page")
     }
@@ -250,6 +271,9 @@ struct ProjectPageView: View {
                 .background(.urgentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         if let moss = page.moss { MossBoxView(box: moss) }
+        if !page.projects.isEmpty {
+            PageSection(label: page.labels.projects) { ProjectLines(lines: page.projects) }
+        }
         PageSection(label: page.labels.tasks) {
             if page.tasks.isEmpty {
                 if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
@@ -279,14 +303,18 @@ struct ProjectPageView: View {
     }
 }
 
-/// Tasks as a list of rows that open their pages.
+/// Tasks as a list of rows that open their pages, each task's steps under
+/// it: what a folded one holds is not drawn.
 struct TaskLines: View {
     var lines: [TaskLine]
 
+    @Environment(PaneViewState.self) private var state
+
     var body: some View {
         RowList {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                TaskLineView(line: line, first: index == 0)
+            let shown = lines.shown(folded: state.folded)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
+                TaskLineView(line: line, first: index == 0, outlined: lines.outlined)
             }
         }
     }
@@ -367,6 +395,8 @@ struct TaskPageView: View {
     var page: TaskPage
 
     var body: some View {
+        // The task it is a step of, above its title, and the way to it.
+        if let within = page.within { WithinLink(button: within) }
         PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe)
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
@@ -383,6 +413,35 @@ struct TaskPageView: View {
         } else {
             TaskCardView(card: page.card, scope: "page:" + page.id)
         }
+    }
+}
+
+/// The task a step is a step of, above the step's title as the way back
+/// to it: its words in the second ink, left to wrap as far as they run,
+/// and the chevron of a page.
+struct WithinLink: View {
+    var button: ButtonPresentation
+
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        Button {
+            if let route = button.opens { pane.open(route) }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(button.title)
+                    .font(sizes.text.sectionLabel)
+                    .foregroundStyle(.inkSecond)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: Symbol.page.systemName).font(sizes.font(.caption2, weight: .bold)).foregroundStyle(.inkQuiet)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .touchTargetHeight()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens its page")
     }
 }
 

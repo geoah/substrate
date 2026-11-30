@@ -169,10 +169,13 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case setWhen(task: String, option: String)
     /// The task's project: a list's id, or nil for none.
     case setProject(task: String, project: String?)
-    /// Done.
+    /// Done. A task with steps still open closes them with it, under the
+    /// same way back.
     case done(String)
-    /// A finished task is open again.
+    /// A finished task is open again. Its steps stay as they are.
     case reopen(String)
+    /// A step added to a task, on its page: a task under it, in its list.
+    case addStep(task: String, name: String)
     /// Where an unfinished thing flagged High goes, when the assistant asks.
     case moveTo(task: String, option: String)
 

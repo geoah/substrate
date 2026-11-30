@@ -60,13 +60,13 @@ struct GlanceTests {
         let next = try #require(day.next)
         #expect(
             next.title == "Tomas" && next.time == "14:20" && !next.counts && next.start == TodayFixtures.at("14:20") && next.end == TodayFixtures.at("14:40"))
-        #expect(day.left == "10 tasks and 12 meetings left")
+        #expect(day.left == "11 tasks and 12 meetings left")
         // The tasks are the pane's task rows, in its order, and the saved plan's row is no thing ahead.
         let rows = pane.items.compactMap { item -> String? in
             if case let .row(row) = item, row.id.hasPrefix("task:") { "row:" + row.id } else { nil }
         }
-        #expect(day.tasks.items.map(\.id) == rows && rows.count == 10)
-        #expect(day.tasks.standing == "3 of 13 tasks done")
+        #expect(day.tasks.items.map(\.id) == rows && rows.count == 11)
+        #expect(day.tasks.standing == "3 of 14 tasks done")
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
         #expect(!day.upcoming.contains { $0.title == "Today's plan" } && !day.upcoming.contains { $0.id == now.id })
         #expect(GlanceWords.more(7) == "and 7 more" && GlanceWords.more(0) == nil)
@@ -81,7 +81,7 @@ struct GlanceTests {
         #expect(day.upcoming.map(\.id) == order)
         let tomas = try #require(day.upcoming.first { $0.id == "meeting:" + next.id })
         #expect(tomas.time == "14:20" && tomas.until == "14:40" && tomas.line == nil && tomas.count == nil)
-        #expect(day.upcoming.firstIndex { $0.id == tomas.id } == 6)
+        #expect(day.upcoming.firstIndex { $0.id == tomas.id } == 7)
         // The meetings of the rest of today: one the owner does not go to is struck through and not counted.
         #expect(day.meetings.standing == "12 meetings left" && day.meetings.items.count == 15)
         #expect(day.meetings.items[0].time == "14:20" && day.meetings.items[0].until == "14:40")
@@ -146,7 +146,7 @@ struct GlanceTests {
             day.tasks.items.map(\.title).prefix(2) == [
                 "Verify the safety vendor endpoint claims", "Triage the Vigil findings and review the four lockdown PRs",
             ])
-        #expect(day.tasks.items.count == 6 && day.tasks.standing == "8 of 14 tasks done")
+        #expect(day.tasks.items.count == 7 && day.tasks.standing == "8 of 15 tasks done")
     }
 
     @Test func somethingUrgentLeadsAndIsATask() throws {

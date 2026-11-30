@@ -87,21 +87,23 @@ extension DayEngine {
     }
 
     /// The project door: on a task with no project, or one typed today.
+    /// The projects stand as a tree, each named with the projects it is
+    /// inside: "Home › Kitchen".
     func projectDoor(_ task: TaskItem) -> Door? {
         guard task.list == nil || day.notes.added.contains(task.id) else { return nil }
         let suggestion = listSuggestion(task.path)
-        let lists = day.lists.filter(\.active).sorted { (priorityOrder($0.id), $0.name.lowercased()) < (priorityOrder($1.id), $1.name.lowercased()) }
+        let lists = projects.roots.flatMap { projects.branch($0).map(\.id) }.compactMap(day.list)
         guard !lists.isEmpty else { return nil }
         let rows = lists.map { list in
             OptionRow(
-                id: list.id, name: list.name, line: task.list == list.id ? "This task is on it." : nil, selected: task.list == list.id,
+                id: list.id, name: pathName(list), line: task.list == list.id ? "This task is on it." : nil, selected: task.list == list.id,
                 suggested: task.list == nil && suggestion?.list == list.id, reason: suggestion?.list == list.id ? suggestion?.reason : nil,
                 icon: .tile(tile(list)), command: .setProject(task: task.id, project: list.id))
         }
         let current = day.list(task.list)
         let suggested = current == nil ? day.list(suggestion?.list) : nil
         return Door(
-            id: "project", label: "Project", value: current?.name ?? suggested?.name ?? "None yet",
+            id: "project", label: "Project", value: (current ?? suggested).map(pathName) ?? "None yet",
             icon: (current ?? suggested).map { .tile(tile($0, suggested: current == nil)) }, pills: suggested == nil ? [] : [.suggested],
             options: OptionList(.round, rows))
     }
@@ -251,13 +253,14 @@ extension DayEngine {
             said: task.status == .done ? (task.completedAt.map { "Done at \(clock($0))." } ?? "Done.") : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
+        card.steps = stepList(task)
         return card
     }
 
     func taskRow(_ task: TaskItem, state: Row.State) -> Row {
         Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, line: reason(task), opening: opening(task), stripe: stripe(task), state: state,
-            chips: taskChips(task),
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), opening: opening(task),
+            stripe: stripe(task), state: state, chips: taskChips(task),
             trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
             body: .task(taskCard(task)))
     }
@@ -266,7 +269,8 @@ extension DayEngine {
     /// and a filled tick that opens it again.
     func doneRow(_ task: TaskItem, at: Date) -> Row {
         Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, line: "Done at \(clock(at)).", stripe: stripe(task), state: .done,
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: "Done at \(clock(at)).", stripe: stripe(task),
+            state: .done,
             trailing: .tick(ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(task.id))),
             body: .task(taskCard(task)))
     }

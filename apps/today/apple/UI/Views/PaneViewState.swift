@@ -5,8 +5,9 @@ import TodayCore
 /// What the views keep to themselves: which lines are opened in place,
 /// which of a meeting's points to raise are ticked, what is typed under
 /// "Other" on a suggested task until its Save, what was finished a moment
-/// ago and can still be taken back, and whether what is done is shown.
-/// None of it is a record; only the last is kept across launches.
+/// ago and can still be taken back, whether what is done is shown, and
+/// which projects and tasks have what they hold folded away. None of it is
+/// a record; only the last two are kept across launches.
 @MainActor
 @Observable
 final class PaneViewState {
@@ -34,15 +35,41 @@ final class PaneViewState {
     /// False for a drawing: its choice is its own and nothing is kept.
     private let keeps: Bool
 
-    /// - Parameter showsDone: a drawing's fixed choice; nil reads the one the device kept.
-    init(showsDone: Bool? = nil) {
+    /// - Parameters:
+    ///   - showsDone: a drawing's fixed choice; nil reads the one the device kept.
+    ///   - folded: a drawing's folds; nil reads the ones the device kept.
+    init(showsDone: Bool? = nil, folded: Set<String>? = nil) {
         keeps = showsDone == nil
         self.showsDone = showsDone ?? (UserDefaults.standard.object(forKey: Self.showsDoneKey) as? Bool ?? true)
+        keepsFolds = folded == nil
+        self.folded = folded ?? Set(UserDefaults.standard.stringArray(forKey: Self.foldedKey) ?? [])
     }
 
     func show(done: Bool) {
         withAnimation(motion) { showsDone = done }
         if keeps { UserDefaults.standard.set(done, forKey: Self.showsDoneKey) }
+    }
+
+    // MARK: What a project or a task holds, folded away or shown
+
+    private static let foldedKey = "today.folded"
+
+    /// The folds the device keeps (`Disclosure.key`): what a project or a
+    /// task holds is shown until it is folded away, and stays folded, on
+    /// every page it is drawn on, across launches.
+    private(set) var folded: Set<String>
+    /// False for a drawing: its folds are its own and nothing is kept.
+    private let keepsFolds: Bool
+
+    func isFolded(_ key: String) -> Bool { folded.contains(key) }
+
+    /// Folds what a record holds away, or shows it again.
+    func fold(_ key: String, _ fold: Bool) {
+        guard isFolded(key) != fold else { return }
+        withAnimation(motion) {
+            if fold { folded.insert(key) } else { folded.remove(key) }
+        }
+        if keepsFolds { UserDefaults.standard.set(folded.sorted(), forKey: Self.foldedKey) }
     }
 
     // MARK: Finishing, with a way back

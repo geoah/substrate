@@ -13,7 +13,7 @@ extension DayEngine {
         let done = mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
         let total = today.count + done.count
         if total > 0 { return "\(done.count) of \(total) done" }
-        let suggested = mine.filter { $0.isOpen && !hidden($0) && suggestedForToday($0) }.count
+        let suggested = mine.filter { $0.isOpen && !hidden($0) && !isStep($0) && suggestedForToday($0) }.count
         if !planSaved, suggested > 0 { return "\(suggested) suggested" }
         return "Nothing for today"
     }
@@ -22,7 +22,7 @@ extension DayEngine {
         var entries = priorities.map { list -> StripEntry in
             let change = flagSuggestion(list.path)?.flag
             return StripEntry(
-                id: list.id, tile: tile(list), name: list.name, line: change == nil ? stand(list) : nil,
+                id: list.id, tile: tile(list), name: list.name, context: within(list), line: change == nil ? stand(list) : nil,
                 suggestion: change.flatMap { $0 == list.flag ? nil : "to \($0.word)" }, stripe: Stripe(list.flag), opens: .project(list.id))
         }
         // A project the assistant suggests adding is an entry of its own:
@@ -31,7 +31,7 @@ extension DayEngine {
             guard let suggestion = flagSuggestion(list.path), let flag = suggestion.flag else { continue }
             entries.append(
                 StripEntry(
-                    id: list.id, tile: tile(list, suggested: true), name: list.name, line: nil, suggestion: "add as \(flag.word)",
+                    id: list.id, tile: tile(list, suggested: true), name: list.name, context: within(list), line: nil, suggestion: "add as \(flag.word)",
                     stripe: Stripe(flag, suggested: true), opens: .priorities))
         }
         return StripPresentation(
