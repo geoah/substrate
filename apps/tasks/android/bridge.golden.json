@@ -103,6 +103,12 @@
           "fields": [
             {"name": "id", "type": "String"}
           ]
+        },
+        {
+          "name": "deleteTask",
+          "fields": [
+            {"name": "path", "type": "String"}
+          ]
         }
       ]
     },

@@ -305,10 +305,10 @@ struct NestingTests {
     @Test func deletingAListMovesTheListsInsideItUpFirst() async throws {
         let (_, harness) = try await loaded(Self.lists + [listRecord("week", "Launch week", parent: "launch")], selection: .list("work"))
         await harness.send(.deleteList("launch"))
-        #expect(await harness.presentation.confirmation?.message == "Its 1 task is deleted with it. The list inside it moves up to “Work”.")
+        #expect(await harness.presentation.confirmation?.message == "Its 1 task is deleted with it. Its 1 list moves up to “Work”.")
         await harness.send(.dismissConfirmation)
         await harness.send(.deleteList("work"))
-        #expect(await harness.presentation.confirmation?.message == "The list has no tasks. The 2 lists inside it move to the top.")
+        #expect(await harness.presentation.confirmation?.message == "The list has no tasks. Its 2 lists move to the top level.")
         await harness.send(.confirm)
         let made = writes(harness)
         #expect(made.count == 2)
@@ -316,6 +316,90 @@ struct NestingTests {
         #expect(made[0].entries.allSatisfy { $0.method == .patch && $0.properties == ["parent": .null] })
         #expect(made[1].entries.map(\.method) == [.delete])
         #expect(made[1].replacing == l("work"))
+    }
+
+    @Test func deletingATaskWithStepsAsksFirstAndWritesOneDelete() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.deleteTask(t("plants")))
+        #expect(writes(harness).map { $0.entries.map(\.recordID) } == [["plants"]])
+        await harness.send(.open(task: t("trip")))
+        await harness.send(.deleteTask(t("trip")))
+        #expect(writes(harness).count == 1)
+        let asked = try #require(await harness.presentation.confirmation)
+        #expect(asked.title == "Delete “Plan the trip” and its 4 steps?")
+        #expect(asked.message == "Its 4 steps are deleted with it, wherever they are.")
+        #expect(asked.confirm == "Delete Task and 4 Steps")
+        #expect(asked.cancel == "Cancel")
+        await harness.send(.deleteTask(t("flights")))
+        #expect(await harness.presentation.confirmation?.title == "Delete “Book flights” and its step?")
+        #expect(await harness.presentation.confirmation?.message == "Its 1 step is deleted with it.")
+        await harness.send(.deleteTask(t("trip")))
+        await harness.send(.confirm)
+        // The server's cascade takes the steps: the app deletes the task alone.
+        let made = writes(harness)
+        #expect(made.count == 2)
+        #expect(made[1].entries.map(\.method) == [.delete])
+        #expect(made[1].entries.map(\.recordID) == ["trip"])
+        let presented = await harness.presentation
+        #expect(presented.confirmation == nil)
+        #expect(presented.detail == nil)
+    }
+
+    @Test func aListsDeleteCountsEveryTaskItsCascadeReachesWhereverItSits() async throws {
+        let visa = taskRecord("visa", "Check the visa", list: "work", position: "9", parent: "trip")
+        let (_, harness) = try await loaded(Self.trip + [visa], selection: .list("home"))
+        await harness.send(.deleteList("home"))
+        let home = try #require(await harness.presentation.confirmation)
+        #expect(home.message == "Its 7 tasks, 5 steps among them, are deleted with it.")
+        #expect(home.confirm == "Delete List and 7 Tasks")
+        await harness.send(.dismissConfirmation)
+        // A step drawn in Home whose own list is Work goes with Work.
+        await harness.send(.deleteList("work"))
+        #expect(await harness.presentation.confirmation?.message == "Its 2 tasks, 1 step among them, are deleted with it.")
+    }
+
+    @Test func aParentDeletedWhileTheEditorWasOpenIsNotWritten() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.addStep(t("pack")))
+        let (key, _) = try #require(await harness.presentation.editors.first)
+        try await harness.runtime.send(TaskEditor.Command.setName("Buy a bag"), to: [key])
+        await harness.deliver(.records(.changed(t("pack"), nil)))
+        try await harness.runtime.send(TaskEditor.Command.save, to: [key])
+        let entry = try #require(enqueued(harness).last)
+        #expect(entry.method == .put)
+        #expect(entry.properties?["parent"] == nil)
+        #expect(entry.properties?["list"] == .string(l("home")))
+    }
+
+    @Test func aStepsCreateReachesTheServerAfterItsParents() async throws {
+        let rig = try Rig()
+        let network = Network()
+        rig.server.on { _ in network.online ? nil : (-1, "") }
+        rig.server.answer("GET", "/api/v1/records", 200, page([listRecord("home", "Home", position: "1")]))
+        rig.server.on { $0.method == "GET" && $0.path == "/api/v1/changes" ? (200, #"{"bookmark":7,"generation":"g1"}"#) : nil }
+        rig.server.on { $0.method == "PUT" ? (200, json(taskRecord("x", "X"))) : nil }
+        let harness = rig.harness()
+        await harness.runtime.linkChanged(signedIn)
+        try await harness.until { await $0.state.linked.phase == .following }
+        await harness.send(.show(.list("home")))
+        // Both made offline: the step of a task the server has not seen.
+        network.online = false
+        await harness.send(.quickAdd("Plan the trip"))
+        let parent = try #require(await harness.presentation.list?.open.rows.first?.id)
+        await harness.send(.addStep(parent))
+        let (key, _) = try #require(await harness.presentation.editors.first)
+        try await harness.runtime.send(TaskEditor.Command.setName("Pack"), to: [key])
+        try await harness.runtime.send(TaskEditor.Command.save, to: [key])
+        try await harness.until { _ in await rig.outbox.entries.count == 2 }
+        let queued = await rig.outbox.entries
+        #expect(queued.map(\.method) == [.put, .put])
+        #expect(t(queued[0].recordID) == parent)
+        #expect(queued[1].properties?["parent"] == .string(parent))
+        network.online = true
+        _ = await rig.outbox.flush(rig.client)
+        try await harness.until { _ in rig.server.sent.filter { $0.method == "PUT" }.count >= 2 }
+        let puts = rig.server.sent.filter { $0.method == "PUT" }.map(\.path)
+        #expect(Array(puts.prefix(2)) == [path(TasksKinds.task, queued[0].recordID), path(TasksKinds.task, queued[1].recordID)])
     }
 
     @Test func whatTheOwnerHidIsKeptOnTheDevice() async throws {
@@ -345,7 +429,8 @@ struct NestingTests {
         #expect(fixtures["tasks-new-step"]?.editors.first?.value.parent?.selected == t("trip"))
         #expect(fixtures["tasks-list-inside"]?.list?.context == "in Work")
         #expect(
-            fixtures["tasks-delete-list-inside"]?.confirmation?.message == "The list has no tasks. The 2 lists inside it move to the top.")
+            fixtures["tasks-delete-list-inside"]?.confirmation?.message == "The list has no tasks. Its 2 lists move to the top level.")
+        #expect(fixtures["tasks-delete-task-steps"]?.confirmation?.title == "Delete “Plan the trip” and its 4 steps?")
     }
 
     @Test func aLoopIsDrawnOnceFromItsLowestID() throws {

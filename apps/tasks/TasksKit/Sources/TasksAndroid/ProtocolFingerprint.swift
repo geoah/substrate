@@ -3,5 +3,5 @@
 /// The SHA-256 of bridge.golden.json: the Kotlin kit-core was generated
 /// from must be what this library was built from, which `start` checks.
 public enum ProtocolFingerprint {
-    public static let value = "8196c4f92d13ac02c031474ce7b745d88118b08f21b0cc46db63d61d62e32c22"
+    public static let value = "db73347c78c62165a07bcef54fba9ea1d066b6b3b3ec075052b098c1ff0808a0"
 }

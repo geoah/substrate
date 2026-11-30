@@ -87,6 +87,20 @@ public extension TasksModel {
         return steps.flatMap { [$0] + descendants(of: $0.id) }
     }
 
+    /// Every task deleting a list of the app's own takes with it: the tasks
+    /// whose own reference names it, and every step under them, at any
+    /// depth, wherever it sits. A list's parent does not cascade, so no
+    /// list goes with it, nor the tasks of the lists inside it.
+    func deletedWith(list path: String) -> [TaskItem] {
+        let own = tasks.values.filter { $0.kind == TasksKinds.task && ($0.heldGroup ?? $0.group) == .record(path) }
+        var out: [String: TaskItem] = [:]
+        for task in own {
+            out[task.id] = task
+            for step in descendants(of: task.id) { out[step.id] = step }
+        }
+        return Array(out.values)
+    }
+
     /// A task's steps that count, the suggestions under it aside: how many
     /// are done or dropped, and how many there are. Nil where it has none.
     func steps(of path: String) -> (closed: Int, of: Int)? {
