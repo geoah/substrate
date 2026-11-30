@@ -173,7 +173,7 @@ boot.
 | `LOG_FORMAT`                   | `text`                                 | `text` or `json`, in any case: how each line is written to stderr. `text` is `key=value` for a person at a terminal; `json` is one object per line, its attributes as keys, for a collector that parses fields. A deployment that ships its logs to a collector sets `json`. Any other value refuses the boot, naming the variable. |
 | `WEB_DIR`                      | —                                      | The built console, served at `/`. Empty disables static serving.                                          |
 | `SUBSTRATE_SITE_DIR`           | unset (no site)                        | An absolute path to a site directory: a `site.yaml` naming the brand the console's sign-in, register and landing pages show, and files served at `/site/`. An invalid `site.yaml` refuses the boot, naming the problem. See [a site for the deployment](#a-site-for-the-deployment). |
-| `SUBSTRATE_OPERATOR_DEFAULTS`  | unset (no operator defaults)           | An absolute path to the operator defaults file: the LLM providers, embeddings and provider function keys the operator pays for on behalf of every repository, and the daily allowance bounding them. It may not sit inside `SUBSTRATE_SITE_DIR`. An invalid file refuses the boot, naming the problem. See [operator defaults](#operator-defaults). |
+| `SUBSTRATE_OPERATOR_DEFAULTS`  | unset (no operator defaults)           | An absolute path to the operator defaults file: the LLM providers, embeddings, provider function keys and speech-to-text vendors the operator pays for on behalf of every repository, and the daily allowance bounding them. It may not sit inside `SUBSTRATE_SITE_DIR`. An invalid file refuses the boot, naming the problem. See [operator defaults](#operator-defaults). |
 | `SUBSTRATE_INVITE_CODE`        | — (unset: registration asks for no code) | Gates registration. **Set it before anyone else can reach the port.** See below.                            |
 | `SUBSTRATE_DATA_ROOT`          | required                               | The directory that holds what Postgres does not: `repositories/<id>/` with each repository's blob bytes and webhook spool, and, unless `SUBSTRATE_ARCHIVE` names another place, the archive under `archive/`. See [the repository directory](#the-repository-directory). It must be an absolute path, it must outlive the container, and a host without one refuses to boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE`            | unset: `<SUBSTRATE_DATA_ROOT>/archive` | Where each repository is copied after its writes commit ([the archive](#the-archive)): unset is a directory under the data root; an absolute path is that directory; `s3://<bucket>[/<prefix>]` is a bucket of an S3-compatible service, reached with the `SUBSTRATE_ARCHIVE_S3_*` settings below; `off` writes no archive, so back Postgres up. Any other value refuses the boot, naming the variable. No request is made at boot: a store that cannot be reached is a delay the server reports, never a boot that fails. |
@@ -1046,6 +1046,14 @@ file the server behaves as the section above says. With it:
   logged, tried again at the next open (in practice, the next restart), and
   shown as `install-failed` with the error on the package's `oauth` item and
   its `function` item, whichever the file lists.
+- Each vendor under `speech` (`openai`, `elevenlabs`, `soniox`) transcribes
+  on the operator's key, a recording sent whole or a live session the app
+  streams to the vendor with a short-lived credential the server mints.
+  A recording is charged at its length, a live session at its longest,
+  `maxLiveSeconds`, because the server never sees its audio. The vendor
+  closes a session at that length, so only `elevenlabs` and `soniox` take a
+  `liveModel`: OpenAI cannot be told to end one, and a `liveModel` under
+  `openai` is refused at boot ([speech to text](speech.md)).
 - `GET /api/v1/operator/defaults` answers each slot, its source, whether the
   operator offers it, and today's allowance, and discovery lists the
   `operatorDefaults` feature ([operator defaults](api.md#operator-defaults)).
@@ -1085,6 +1093,13 @@ functionSecrets:
     apiKey: {file: /run/secrets/firecrawl}
     consumers: [websearch, webscrape]          # the functions that receive the key
     pricePerCall: {websearch: "0.1", webscrape: "0.1"}   # US cents, one per consumer
+speech:                            # keyed by vendor: openai, elevenlabs, soniox
+  soniox:
+    apiKey: {file: /run/secrets/soniox}
+    batchModel: stt-async-v5
+    liveModel: stt-rt-v5           # optional; absent offers no live sessions; never on openai
+    centsPerMinute: "0.2"          # US cents per minute of audio
+    maxLiveSeconds: 600            # optional; at most 3600
 budget:
   centsPerDay: 200                 # the allowance in US cents: per repository, everything operator-paid
   repositories:                    # optional; a repository's own allowance, by its id or full name

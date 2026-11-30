@@ -32,6 +32,8 @@ API call that completes a task.
   with a token reads first, how it reads and writes, and what it never does
 - [Connecting an assistant](mcp.md): Claude Code, Codex, Cursor or Claude
   over MCP, signed in once and revoked in Settings
+- [Speech to text](speech.md): dictation on the operator's keys, a
+  recording sent whole or a live session streamed to the vendor
 
 ## The model
 

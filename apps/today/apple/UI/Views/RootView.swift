@@ -1,4 +1,5 @@
 import SubstrateScreens
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -9,7 +10,7 @@ public struct RootView: View {
     public init() {}
 
     public var body: some View {
-        content.environment(Today.links)
+        content.environment(Today.links).environment(\.speech, Today.speech)
     }
 
     @ViewBuilder private var content: some View {

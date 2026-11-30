@@ -30,6 +30,7 @@ import (
 
 	"github.com/geoah/substrate/internal/embed"
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/speech"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -63,9 +64,40 @@ type Config struct {
 	// functions receive the key (phase 3; read and validated, acted on by
 	// nothing yet).
 	FunctionSecrets map[string]*FunctionSecret
+	// Speech is keyed by the speech-to-text vendor each entry pays (one of
+	// speech.Vendors).
+	Speech map[string]*Speech
 	// Budget is the allowance, per repository and UTC day, every
 	// operator-paid call reserves against.
 	Budget Budget
+}
+
+// The bounds of a live session's length, in seconds.
+const (
+	DefaultMaxLiveSeconds = 600
+	MaxLiveSecondsCap     = 3600
+)
+
+// Speech is one speech-to-text vendor the operator pays for. The vendor's
+// endpoints are fixed in internal/speech, so nothing here names a host.
+type Speech struct {
+	// ID is the vendor, one of speech.Vendors.
+	ID     string
+	APIKey Secret
+	// BatchModel transcribes a recording sent whole.
+	BatchModel string
+	// LiveModel serves live sessions; empty offers none for this vendor.
+	LiveModel string
+	// CentsPerMinute is the price of a minute of audio in US cents, exact
+	// digits.
+	CentsPerMinute string
+	// MaxLiveSeconds is the longest live session one mint allows, and what
+	// it is charged at.
+	MaxLiveSeconds int
+	// BaseURL replaces the vendor's own https origin for the REST calls.
+	// The file cannot set it; only a test's hand-built Config does, to reach
+	// a fake vendor.
+	BaseURL string
 }
 
 // LLM is one operator transport: everything a call on an empty,
@@ -318,7 +350,16 @@ type document struct {
 	LLM             map[string]*llmDoc            `yaml:"llm"`
 	OAuthClients    map[string]*oauthClientDoc    `yaml:"oauthClients"`
 	FunctionSecrets map[string]*functionSecretDoc `yaml:"functionSecrets"`
+	Speech          map[string]*speechDoc         `yaml:"speech"`
 	Budget          *budgetDoc                    `yaml:"budget"`
+}
+
+type speechDoc struct {
+	APIKey         *secretDoc `yaml:"apiKey"`
+	BatchModel     string     `yaml:"batchModel"`
+	LiveModel      string     `yaml:"liveModel"`
+	CentsPerMinute *decimal   `yaml:"centsPerMinute"`
+	MaxLiveSeconds *int       `yaml:"maxLiveSeconds"`
 }
 
 type llmDoc struct {
@@ -552,8 +593,62 @@ func (d *document) validate(dir string) (*Config, error) {
 		}
 		c.FunctionSecrets[p] = fs
 	}
+
+	for _, id := range slices.Sorted(maps.Keys(d.Speech)) {
+		entry, err := d.Speech[id].validate(id, dir)
+		if err != nil {
+			return nil, fmt.Errorf("speech.%s: %w", id, err)
+		}
+		if c.Speech == nil {
+			c.Speech = map[string]*Speech{}
+		}
+		c.Speech[id] = entry
+	}
 	return c, nil
 }
+
+func (d *speechDoc) validate(id, dir string) (*Speech, error) {
+	if !slices.Contains(speech.Vendors(), id) {
+		return nil, fmt.Errorf("is not a speech vendor this binary speaks (%s)", strings.Join(speech.Vendors(), ", "))
+	}
+	if d == nil {
+		return nil, errors.New("apiKey, batchModel and centsPerMinute are required")
+	}
+	key, err := resolve(d.APIKey, dir)
+	if err != nil {
+		return nil, fmt.Errorf("apiKey: %w", err)
+	}
+	e := &Speech{ID: id, APIKey: key, BatchModel: strings.TrimSpace(d.BatchModel), LiveModel: strings.TrimSpace(d.LiveModel)}
+	if e.BatchModel == "" {
+		return nil, errors.New("batchModel is required")
+	}
+	if !reModelID.MatchString(e.BatchModel) {
+		return nil, fmt.Errorf("batchModel %q is not a model id", e.BatchModel)
+	}
+	if e.LiveModel != "" && !reModelID.MatchString(e.LiveModel) {
+		return nil, fmt.Errorf("liveModel %q is not a model id", e.LiveModel)
+	}
+	if e.LiveModel != "" && !slices.Contains(speech.LiveVendors(), id) {
+		return nil, fmt.Errorf("liveModel: %s cannot be told to end a live session, so one would run on the operator's key without a bound; live sessions are offered on %s",
+			id, strings.Join(speech.LiveVendors(), " and "))
+	}
+	if d.CentsPerMinute == nil {
+		return nil, errors.New("centsPerMinute is required: every operator-paid minute is priced")
+	}
+	e.CentsPerMinute = d.CentsPerMinute.String()
+	e.MaxLiveSeconds = DefaultMaxLiveSeconds
+	if d.MaxLiveSeconds != nil {
+		if *d.MaxLiveSeconds < 1 || *d.MaxLiveSeconds > MaxLiveSecondsCap {
+			return nil, fmt.Errorf("maxLiveSeconds is a whole number of seconds from 1 to %d", MaxLiveSecondsCap)
+		}
+		e.MaxLiveSeconds = *d.MaxLiveSeconds
+	}
+	return e, nil
+}
+
+// reModelID is a vendor's model id: it rides a URL's query and a form field,
+// so it holds no character either would have to escape.
+var reModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func (d *llmDoc) validate(id, dir string) (*LLM, error) {
 	if !vocabulary.ValidID(id) {

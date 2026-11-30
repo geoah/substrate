@@ -1,4 +1,5 @@
 import SubstrateChatUI
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -10,7 +11,8 @@ import TodayCore
 /// everything said earlier in the day, and the button before the field
 /// opens it with nothing sent; a drawing answers in place over the field.
 ///
-/// The microphone listens on the device, with the keyboard down: a tap
+/// The microphone listens through the source chosen in Settings (the
+/// device, the substrate or the owner's own key), with the keyboard down: a tap
 /// starts and a second tap ends it, a hold listens until it is let go. What
 /// is heard goes into the field, and Send beside the microphone sends it, so
 /// a thing can be said, said again and sent without the keyboard.
@@ -20,8 +22,9 @@ struct ComposerBar: View {
 
     @Environment(\.pane) private var pane
     @Environment(\.words) private var words
+    @Environment(\.speech) private var speech
     @State private var text = ""
-    @State private var dictation = Dictation()
+    @State private var dictation = Transcriber()
     /// The listening was begun by a hold, and ends when it is let go.
     @State private var held = false
     @FocusState private var focused: Bool
@@ -38,6 +41,11 @@ struct ComposerBar: View {
                 .padding(14)
                 .glass(in: RoundedRectangle(cornerRadius: TodayLook.listRadius, style: .continuous), dense: true)
                 .transition(.arrive)
+            }
+            if dictation.active, dictation.problem == nil, let notice = dictation.notice {
+                Text(notice).font(TodayLook.Text.footnote).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .transition(.unfold)
             }
             if let notKept = dictation.problem ?? composer.notKept {
                 Text(notKept).font(TodayLook.Text.footnote).foregroundStyle(.urgentWords)
@@ -88,7 +96,7 @@ struct ComposerBar: View {
     /// still dimmed, in the field's place while the microphone listens.
     private var heard: some View {
         let before = trimmed
-        let said = Dictation.join(before, dictation.finalized)
+        let said = Transcriber.join(before, dictation.finalized)
         let guess = dictation.volatile
         return Group {
             if said.isEmpty, guess.isEmpty {
@@ -142,7 +150,7 @@ struct ComposerBar: View {
 
     private func startListening() async {
         focused = false
-        await dictation.start(localeID: nil)
+        await dictation.start(localeID: nil, using: speech)
     }
 
     /// What was heard joins the field; the keyboard stays down, so the
@@ -151,7 +159,7 @@ struct ComposerBar: View {
         guard dictation.active else { return }
         let heard = await dictation.stop()
         held = false
-        text = Dictation.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
+        text = Transcriber.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func submit() {

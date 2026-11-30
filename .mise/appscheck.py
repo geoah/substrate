@@ -330,12 +330,13 @@ KIT_ORDER = [
     "SubstrateTesting",
     "SubstrateDeviceApple",
     "SubstrateUI",
+    "SubstrateSpeech",
     "SubstrateChatUI",
     "SubstrateBridge",
     "SubstrateBridgeCheck",
 ]
 KIT_HELPERS = {"SubstrateResolv": {"SubstrateDeviceApple"}, "SubstrateJNI": {"SubstrateBridge"}}
-APPLE_ROWS = {"SubstrateDeviceApple", "SubstrateUI", "SubstrateChatUI"}
+APPLE_ROWS = {"SubstrateDeviceApple", "SubstrateUI", "SubstrateSpeech", "SubstrateChatUI"}
 ANDROID_ROWS = {"SubstrateBridge", "SubstrateBridgeCheck"}
 UMBRELLA = "SubstrateKit"
 # The third-party products a kit library may take, by library.

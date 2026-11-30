@@ -1535,6 +1535,21 @@ func (s *scopedDataset) OperatorDefaults(context.Context) (substrate.OperatorDef
 	return substrate.OperatorDefaults{}, errScope("the operator defaults read")
 }
 
+// Speech spends the operator's allowance on no kind a grant names, so it is
+// the owner's, and a full-access app token's; the route refuses a scoped
+// token before it reaches these.
+func (s *scopedDataset) SpeechProviders(context.Context) (substrate.SpeechProviders, error) {
+	return substrate.SpeechProviders{}, errScope("speech to text")
+}
+
+func (s *scopedDataset) Transcribe(context.Context, string, string, []byte) (*substrate.Transcription, error) {
+	return nil, errScope("speech to text")
+}
+
+func (s *scopedDataset) OpenSpeechSession(context.Context, substrate.SpeechSessionInput) (*substrate.SpeechSession, error) {
+	return nil, errScope("speech to text")
+}
+
 // ModelOffers answers from the provider rows and the model records together,
 // so a grant reads it only where it reads both kinds; elsewhere it answers
 // none, as a List of the rows it cannot read would. App approval plans through

@@ -3,6 +3,7 @@ import SubstrateChatCore
 import SubstrateRuntime
 import SubstrateScreens
 import SubstrateUI
+import SubstrateSpeech
 import SwiftUI
 
 /// One chat: the transcript, what became of the last send, and the composer
@@ -13,7 +14,7 @@ struct ConversationView: View {
     @Environment(\.openURL) private var openURL
     let key: ChildKey
     let scene: String
-    @State private var dictation = Dictation()
+    @State private var dictation = Transcriber()
     @State private var draftField = DraftField()
     /// The transcript follows its end and the end is on screen, as its
     /// scroll view says: what the read mark goes by, with whether anybody

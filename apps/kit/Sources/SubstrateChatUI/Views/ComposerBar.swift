@@ -3,6 +3,7 @@ import SubstrateChatCore
 import SubstrateRuntime
 import SubstrateScreens
 import SubstrateUI
+import SubstrateSpeech
 import SwiftUI
 
 /// Where you write to the agent: a floating glass bar over the transcript,
@@ -25,7 +26,7 @@ struct ComposerBar: View {
     @Environment(\.scenePhase) private var phase
     let key: ChildKey
     let screen: ConversationScreen
-    let dictation: Dictation
+    let dictation: Transcriber
     let atBottom: Bool
     /// What Jump to Latest says: how many messages are below.
     let jump: JumpToLatest
@@ -167,7 +168,7 @@ struct ComposerBar: View {
                 // The chat list's microphone says how this listening ends.
                 talking = host.voice.talks
                 host.voice.talks = false
-                await dictation.start(localeID: host.chats?.settings.voiceLocale)
+                await dictation.start(localeID: host.chats?.settings.voiceLocale, using: host.speech)
             } else if screen.thread == nil, takesKeyboard {
                 focused = true
             }
@@ -187,6 +188,7 @@ struct ComposerBar: View {
     /// Whether anything stands over the field.
     private var noted: Bool {
         composer.keyless != nil || composer.answering != nil || composer.status != nil || reason != nil || dictation.problem != nil
+            || (dictation.active && dictation.notice != nil)
     }
 
     /// What stands over the field, each line whole at any text size. The
@@ -213,6 +215,8 @@ struct ComposerBar: View {
         }
         if let problem = dictation.problem {
             line(Text(problem).ink(.tone(.critical), on: .field))
+        } else if dictation.active, let notice = dictation.notice {
+            line(Text(notice).ink(.quiet, on: .field))
         }
     }
 
@@ -446,7 +450,7 @@ struct ComposerBar: View {
 
     private func startListening() async {
         focused = false
-        await dictation.start(localeID: host.chats?.settings.voiceLocale)
+        await dictation.start(localeID: host.chats?.settings.voiceLocale, using: host.speech)
     }
 
     /// The listening ends: what was heard joins the field, and is sent

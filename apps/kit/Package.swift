@@ -27,6 +27,7 @@ let package = Package(
         .library(name: "SubstrateTesting", targets: ["SubstrateTesting"]),
         .library(name: "SubstrateDeviceApple", targets: ["SubstrateDeviceApple"]),
         .library(name: "SubstrateUI", targets: ["SubstrateUI"]),
+        .library(name: "SubstrateSpeech", targets: ["SubstrateSpeech"]),
         .library(name: "SubstrateChatUI", targets: ["SubstrateChatUI"]),
         .library(name: "SubstrateBridge", targets: ["SubstrateBridge"]),
         .library(
@@ -98,13 +99,17 @@ let package = Package(
                 "SubstrateCore", "SubstrateDevice", "SubstrateAPI", "SubstrateAuth", "SubstrateRuntime", "SubstrateLocal", "SubstrateScreens",
                 "SubstrateDeviceApple",
             ]),
+        // Speech to text, live and after the fact, through one source the
+        // owner picks: the device's model, a vendor through the substrate, or
+        // a vendor with their own key; and the settings that pick it.
+        .target(name: "SubstrateSpeech", dependencies: ["SubstrateCore", "SubstrateDevice", "SubstrateAPI", "SubstrateAuth", "SubstrateDeviceApple"]),
         // The chat's SwiftUI side: the host of its presentations, the list,
         // a conversation and its composer, Markdown, the tokens and dictation.
         .target(
             name: "SubstrateChatUI",
             dependencies: [
                 "SubstrateCore", "SubstrateDevice", "SubstrateAPI", "SubstrateAuth", "SubstrateRuntime", "SubstrateScreens", "SubstrateChatCore",
-                "SubstrateDeviceApple", "SubstrateUI",
+                "SubstrateDeviceApple", "SubstrateUI", "SubstrateSpeech",
             ]),
         // jni.h, the Looper and the log from the NDK; empty off Android.
         .target(
@@ -145,6 +150,7 @@ let package = Package(
                 "SubstrateChatCore", "SubstrateTesting",
             ],
             resources: [.copy("Fixtures")]),
+        .testTarget(name: "SubstrateSpeechTests", dependencies: ["SubstrateSpeech", "SubstrateDevice", "SubstrateTesting"]),
         .testTarget(
             name: "SubstrateBridgeTests",
             dependencies: [

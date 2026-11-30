@@ -135,6 +135,9 @@ targets:
         product: SubstrateChatCore
       - package: SubstrateKit
         product: SubstrateChatUI
+      # The microphone's speech to text and its settings.
+      - package: SubstrateKit
+        product: SubstrateSpeech
     settings:
       base:
         PRODUCT_NAME: SubstrateTodayUI

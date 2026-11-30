@@ -9,6 +9,7 @@ import SubstrateDevice
 import SubstrateDeviceApple
 import SubstrateRuntime
 import SubstrateScreens
+import SubstrateSpeech
 import SubstrateUI
 import SwiftUI
 
@@ -85,6 +86,9 @@ public final class ChatHost {
     private(set) var savedKey: String?
     /// What the chat list's microphone hands the new chat it opens.
     public var voice = ListVoice()
+    /// Where the microphone's speech becomes text: the owner's choice in
+    /// Settings, read at each start.
+    public let speech: SpeechConfiguration
 
     public struct ListVoice: Equatable {
         /// A tap opened it listening, and the listening ends in a send.
@@ -103,6 +107,7 @@ public final class ChatHost {
         let store = parts.sessions
         sessions = store
         stored = store.load() != nil
+        speech = .app((parts.manifest ?? ChatManifest.manifest).appName, sessions: store)
         let transport = parts.transport
         let folders = parts.folders
         // No `environment.folder`: the link has one, and Chat's folder is the
