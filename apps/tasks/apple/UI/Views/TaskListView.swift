@@ -479,8 +479,9 @@ struct CountedRowView: View {
                     Text(row.detail).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
+                // A row that opens its page says so by being one: no
+                // chevron, which here means only a fold.
                 if symbol == "nodate" { Text(row.count, format: .number).foregroundStyle(.secondary) }
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
             }
             .padding(.vertical, 6)
             .frame(minHeight: 44)

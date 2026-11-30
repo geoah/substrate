@@ -11,19 +11,19 @@ import TasksCore
 /// mark back; any other decision shows its words with Undo; the row only
 /// leaves when the window closes and the write goes. On Needs you a late
 /// task's row also offers where to move it and Won't Do. While suggestions
-/// are picked, a row's leading check picks it. A task with steps starts
-/// its meta with how many are done, and that is the control that shows or
-/// hides them; a step is a compact row indented under its task, and a step
-/// whose task is not drawn above it names it on a line of its own. The
-/// card, the dividers and the open task's tint are the list's
-/// (`TaskListView`).
+/// are picked, a row's leading check picks it. A task with steps says in
+/// its meta how many are done, and the arrow just before its mark shows or
+/// hides them: whatever folds in place folds from the row's trailing end,
+/// and the marks stay in one column. A step is a compact row indented
+/// under its task, and a step whose task is not drawn above it names it on
+/// a line of its own. The card, the dividers and the open task's tint are
+/// the list's (`TaskListView`).
 struct TaskRowView: View {
     @Environment(TasksShell.self) private var shell
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var markSize = 26
     @ScaledMetric(relativeTo: .subheadline) private var stepMarkSize = 20
     @ScaledMetric(relativeTo: .body) private var indentStep = 20
-    @ScaledMetric(relativeTo: .footnote) private var chevronWidth = 11
     let row: TaskRow
     var open: (() -> Void)?
     var selected = false
@@ -138,9 +138,14 @@ struct TaskRowView: View {
                 .padding(.leading, CGFloat(row.indent) * min(indentStep, 28))
                 .opening(open)
             if shown {
-                trailing
-                    .fixedSize()
-                    .layoutPriority(1)
+                // The fold and the mark each take their own 44 points,
+                // side by side.
+                HStack(spacing: 0) {
+                    if let expanded = row.expanded { fold(expanded) }
+                    trailing
+                }
+                .fixedSize()
+                .layoutPriority(1)
             }
         }
         .opacity(row.band == .later || !isOpen ? 0.62 : 1)
@@ -298,44 +303,29 @@ struct TaskRowView: View {
 
     private var isOpen: Bool { row.standing == .open || row.standing == .proposed }
 
-    /// The meta line: the steps' toggle wherever the row has one, the rest
-    /// while the task is open.
-    private var showsMeta: Bool { row.expanded != nil || ((isOpen || row.suggestion) && hasChips) }
+    /// The meta line, while the task is open.
+    private var showsMeta: Bool { (isOpen || row.suggestion) && hasChips }
 
     private var hasChips: Bool {
         row.due != nil || row.priority != nil || row.listName != nil || row.collection != nil || row.steps != nil
     }
 
-    @ViewBuilder
+    /// What the row's label already says, drawn.
     private var metaItems: some View {
-        if let expanded = row.expanded {
-            stepsToggle(expanded)
-        }
-        if isOpen || row.suggestion {
-            // What the row's label already says, drawn.
-            chips.accessibilityHidden(true)
-        }
+        chips.accessibilityHidden(true)
     }
 
-    /// How far the steps are, and the control that shows or hides them:
-    /// "› 1 of 3" while they are hidden, "⌄ 1 of 3" while shown. Its taps
-    /// reach past the glyphs, as far as the row allows, without moving them.
-    private func stepsToggle(_ expanded: Bool) -> some View {
+    /// The arrow that shows or hides the steps: down while they are shown,
+    /// right while hidden, its 44 points beside the mark's.
+    private func fold(_ expanded: Bool) -> some View {
         Button {
             shell.send(.setExpanded(row.id, !expanded))
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .frame(width: chevronWidth)
-                if let steps = row.steps { Text(steps) }
-            }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(Color.secondary)
-            .padding(.horizontal, 6)
-            .padding(EdgeInsets(top: 4, leading: 12, bottom: 16, trailing: 12))
-            .contentShape(.rect)
-            .padding(EdgeInsets(top: -4, leading: -12, bottom: -16, trailing: -12))
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(row.disclosure ?? "")
@@ -349,7 +339,7 @@ struct TaskRowView: View {
         if let due = row.due {
             Chip(text: due.text, symbol: "clock", color: dueColor(due.tone), emphasis: due.tone == .overdue)
         }
-        if row.expanded == nil, let steps = row.steps {
+        if let steps = row.steps {
             Chip(text: steps, symbol: "checklist", color: .secondary, emphasis: false)
         }
         if let priority = row.priority {

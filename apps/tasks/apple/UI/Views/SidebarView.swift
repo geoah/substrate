@@ -14,7 +14,8 @@ import TasksCore
 /// The app's own task lists are dragged to reorder among the lists beside
 /// them. A list inside another is one line indented under it, with no
 /// hairline among them, and a list with lists inside ends in its count and
-/// the chevron that shows or hides them.
+/// the arrow that shows or hides them. A row that opens a list ends in no
+/// chevron: an arrow here only ever folds.
 struct SidebarView: View {
     @Environment(TasksShell.self) private var shell
     @ScaledMetric(relativeTo: .body) private var indentStep = 20
@@ -69,7 +70,9 @@ struct SidebarView: View {
                             HStack {
                                 Text(more).foregroundStyle(.secondary)
                                 Spacer()
-                                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
+                                // Folded: the lists it holds open in place.
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
+                                    .frame(minWidth: 14)
                             }
                         }
                     }
@@ -228,10 +231,7 @@ struct SidebarView: View {
                     label
                     Spacer()
                     if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
-                    if !folds {
-                        if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
-                    }
+                    if !folds, row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
                 }
                 .contentShape(.rect)
             }
@@ -261,8 +261,8 @@ struct SidebarView: View {
         }
     }
 
-    /// A list's count with the chevron that shows or hides the lists inside
-    /// it, "3 ⌄", in the accent where a plain row's chevron is grey.
+    /// A list's count with the arrow that shows or hides the lists inside
+    /// it, "3 ⌄", at the row's trailing end.
     private func fold(_ row: SidebarRow, _ expanded: Bool) -> some View {
         Button {
             shell.send(.setExpanded(row.id, !expanded))
@@ -271,7 +271,7 @@ struct SidebarView: View {
                 if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.brandAccent)
+                    .foregroundStyle(Color.secondary)
                     .frame(width: chevronWidth)
             }
             .frame(minWidth: 44, alignment: .trailing)
