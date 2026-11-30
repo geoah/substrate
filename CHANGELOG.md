@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.127.0](https://github.com/geoah/substrate/compare/v0.126.0...v0.127.0) (2026-11-30)
+
+
+### Added
+
+* speech to text through the substrate, and one library for it in the apps ([#1553](https://github.com/geoah/substrate/issues/1553)) ([6a2521b](https://github.com/geoah/substrate/commit/6a2521b96f1346bf8440442f0b05f143ae6361c7))
+* **today:** the Mac has the conversation's column, a text size, and Settings in its toolbar ([#1555](https://github.com/geoah/substrate/issues/1555)) ([f2555ce](https://github.com/geoah/substrate/commit/f2555ce5526556c0ae3a72ca0efa7a975b1098be))
+
+
+### Fixed
+
+* **apps:** a Mac sign-in no longer stops the app when the browser hands it back ([#1554](https://github.com/geoah/substrate/issues/1554)) ([9a2e163](https://github.com/geoah/substrate/commit/9a2e163dfe8e3c433601caa9462789baeed9479d))
+* **apps:** the speech library builds on Linux again ([#1562](https://github.com/geoah/substrate/issues/1562)) ([6e90a92](https://github.com/geoah/substrate/commit/6e90a92430149c8959681213c0b2cbbbee6036a3))
+* **google:** a deleted repeating meeting leaves the day, and an hourly sync runs every hour ([#1561](https://github.com/geoah/substrate/issues/1561)) ([fcd40ff](https://github.com/geoah/substrate/commit/fcd40ff802b2a2e367f1269dc1c8342f8055848e))
+
 ## [0.126.0](https://github.com/geoah/substrate/compare/v0.125.0...v0.126.0) (2026-11-30)
 
 
