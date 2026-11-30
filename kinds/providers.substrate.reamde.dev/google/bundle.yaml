@@ -347,7 +347,16 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 56
+  # 57: a deleted recurring master whose exceptions survive is stripped to the
+  #    identity-only shell instead of keeping its rule, so the window read
+  #    stops computing occurrences of a meeting Google deleted, and each
+  #    survivor not already cancelled is read from Google and written
+  #    `cancelled` when Google no longer has it; a full read strips a stored
+  #    series it never read as a master, and every full read sweeps, a
+  #    requested one too; and an hourly or daily stream is due five minutes
+  #    early, so a run that finished a few seconds after its tick does not
+  #    skip the next one.
+  version: 57
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -5380,6 +5389,8 @@ data:
     PAGE_SIZE = 200
     SWEEP_PAGE = 200
     REASON_MAX = 200
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # How many distinct unknown enum values one run reports on the account's
     # status before the list is cut: the point is to make a widening VISIBLE, not
     # to turn the status column into a log.
@@ -5977,7 +5988,12 @@ data:
         if last is None:
             return True
         hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - last >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        # that started it, so the next tick finds a few seconds short of the
+        # period and skips: "hourly" ran every two hours. A tick is due once
+        # all but DUE_SLACK of the period has passed.
+        return (_dt.datetime.now(_dt.timezone.utc) - last
+                >= _dt.timedelta(hours=hours) - DUE_SLACK)
 
 
     def _group_id(host, account, resource_name):
@@ -8862,6 +8878,8 @@ data:
     CALL_RESERVE = 8
     BODY_MAX = 8000
     REASON_MAX = 200
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     BACKFILL_DAYS = {"none": 0, "last30d": 30, "last90d": 90, "last1y": 365}
     # The base64url `data` one message's `payload` may carry into the frame. The
     # tree is stored EXACTLY — every part's encoded bytes verbatim — while the
@@ -9587,7 +9605,12 @@ data:
         if last is None:
             return True
         hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - last >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        # that started it, so the next tick finds a few seconds short of the
+        # period and skips: "hourly" ran every two hours. A tick is due once
+        # all but DUE_SLACK of the period has passed.
+        return (_dt.datetime.now(_dt.timezone.utc) - last
+                >= _dt.timedelta(hours=hours) - DUE_SLACK)
 
 
     def _floor(props, anchor):
@@ -14762,6 +14785,8 @@ data:
     # 1); past this many, the sweep is skipped and logged rather than guessed at.
     SEEN_MAX = 20000
     REASON_MAX = 200
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # How many distinct unmirrored values the status line names before it says
     # "+N more". The cursor holds four times as many, so a later page's note is
     # not lost to an earlier page's flood.
@@ -15171,6 +15196,19 @@ data:
         return "/calendar/v3/calendars/%s/events" % urllib.parse.quote(cid, safe="")
 
 
+    def _instance(base, token, cid, eid):
+        """One event as Google holds it now, or None when Google has no such
+        event (404, 410). Any other failure raises, so the account's run
+        errors and the schedule asks again rather than a guess being written."""
+        try:
+            return _get(base, token, "%s/%s" % (_events_path(cid),
+                                                urllib.parse.quote(eid, safe="")))
+        except urllib.error.HTTPError as e:
+            if _http_status(e) in (404, 410):
+                return None
+            raise
+
+
     def _calendar_id(host, aid, cid):
         return host.ids.external("gcal-calendar", aid, cid)
 
@@ -15199,6 +15237,27 @@ data:
         # `<series row id>_<slot>`: the id the records read computes for
         # the occurrence this exception replaces.
         return "%s_%s" % (sref, _slot(slot))
+
+
+    # What a series shell holds: the kind's required identity and nothing the
+    # read computes occurrences from.
+    SHELL_KEYS = ("account", "calendar", "eventId")
+    # How many exceptions of a deleted master one invocation asks Google about.
+    TOMB_PAGE = 50
+
+
+    def _strip_to_shell(host, sref, row=None):
+        """Null every property of a stored series row but its identity, so a
+        master Google no longer has computes no occurrence. A delete is not
+        used: the exceptions' `recurrenceOf` cascades. Returns whether
+        anything was staged."""
+        if row is None:
+            row = _rows(host, SERIES_TYPE, [sref]).get(sref)
+        held = (row or {}).get("properties") or {}
+        content = {k: None for k in held if k not in SHELL_KEYS}
+        if content:
+            host.effects.put(SERIES_TYPE, sref, properties=content)
+        return bool(content)
 
 
     def _address_id(host, aid, addr):
@@ -15393,7 +15452,12 @@ data:
         if last is None:
             return True
         hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - last >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        # that started it, so the next tick finds a few seconds short of the
+        # period and skips: "hourly" ran every two hours. A tick is due once
+        # all but DUE_SLACK of the period has passed.
+        return (_dt.datetime.now(_dt.timezone.utc) - last
+                >= _dt.timedelta(hours=hours) - DUE_SLACK)
 
 
     def _floor(props, anchor):
@@ -16287,6 +16351,9 @@ data:
         cal_zone = _zone(cal_tz or "UTC")
         seen_ids = set(cur.get("seen") or ())
         tombs = list(cur.get("tombs") or [])
+        # A read without a sync token is a full read of the calendar.
+        full = not cur.get("syncToken")
+        mastered = set(cur.get("mastered") or ())
         masters, exceptions, gone, singles = {}, [], [], []
         for item in items:
             eid = str(item.get("id") or "")
@@ -16407,6 +16474,10 @@ data:
             if entry not in tombs:
                 tombs.append(entry)
 
+        # Every master on this page counts as read before the shell pass, so a
+        # full read never strips a master that is on the very page it checks.
+        mastered |= {srefs[mid] for mid in masters}
+
         # THE MASTER SHELLS. An exception's `recurrenceOf` is a reference, and a
         # reference whose target was never written is a pointer at nothing: the
         # row applies (no `mustExist`) but the timeline has a hole in it. Version
@@ -16425,6 +16496,14 @@ data:
             # re-read. The put is what is conditional, not the mark.
             seen_ids.add(srefs[mid])
             if srefs[mid] in stored:
+                # A FULL READ is authoritative about masters: one it has not
+                # read as a master by the end of this page, whose stored row
+                # still carries a rule, is a series Google deleted while the
+                # delta that said so was missed or mishandled. It is stripped
+                # to the shell; a master on a later page of this read writes
+                # its content back, because a put merges.
+                if full and srefs[mid] not in mastered:
+                    _strip_to_shell(host, srefs[mid], stored[srefs[mid]])
                 continue
             host.effects.put(SERIES_TYPE, srefs[mid],
                              properties={"account": aid, "calendar": _ref(cref),
@@ -16504,6 +16583,7 @@ data:
         else:
             cur["seen"] = []
             cur["seenOverflow"] = True
+        cur["mastered"] = sorted(mastered) if full else []
         cur["tombs"] = tombs
         kept = len(masters) + len(exceptions) + len(singles) - skipped
         return kept, len(gone), skipped
@@ -17024,7 +17104,7 @@ data:
         return {"phase": "plan", "queue": queue, "pageToken": "", "cals": [],
                 "dead": [], "blind": [], "allCals": [], "started": False,
                 "syncToken": "", "pendingToken": "",
-                "seen": [], "seenOverflow": False, "tombs": [],
+                "seen": [], "mastered": [], "seenOverflow": False, "tombs": [],
                 "generation": "", "calTz": "", "floor": "",
                 "after": "", "anchor": "", "sweep": False,
                 # `legacy` says the calendar's stored token was minted
@@ -17341,8 +17421,12 @@ data:
                          % (aid, cid, WALK))
                 token_held = ""
             cur.update({"syncToken": token_held, "pageToken": "", "seen": [],
+                        "mastered": [],
                         "seenOverflow": False, "tombs": [], "pendingToken": "",
-                        "started": True, "legacy": legacy, "sweep": legacy,
+                        # EVERY full read sweeps: a requested one too, or the
+                        # re-read a "sync now" asks for retracts nothing.
+                        "started": True, "legacy": legacy,
+                        "sweep": legacy or not token_held,
                         "calTz": str(held.get("timeZone") or ""),
                         "generation": "" if token_held else uuid.uuid4().hex})
         try:
@@ -17356,6 +17440,7 @@ data:
                      "re-read" % (aid, cid))
             cur.update({"syncToken": "", "generation": uuid.uuid4().hex,
                         "pageToken": "", "sweep": True, "seen": [],
+                        "mastered": [],
                         "seenOverflow": False, "tombs": [], "pendingToken": ""})
             resp = _get(base, token, _events_path(cid), _params(cur))
         kept, dropped, skipped = _stage_events(
@@ -17377,7 +17462,7 @@ data:
         return {"more": host.page.more(cur)}
 
 
-    def _tombstones(host, aid, cid, cur):
+    def _tombstones(host, aid, cid, cur, fetch=None):
         """Collect the exceptions of every master this calendar's drain
         condemned, a BOUNDED page at a time, after its pages are drained.
 
@@ -17409,15 +17494,38 @@ data:
         # survives as an identity-only SHELL exactly when exceptions still point
         # at it — a reference needs a target — and is deleted outright when none
         # do. That is one list call, not a page of deletes.
+        #
+        # A SURVIVOR GOOGLE DID NOT TOMBSTONE IS ASKED ABOUT. Google does not
+        # always send the exceptions' tombstones beside the master's (an
+        # attendee removed from a series is sent the master alone), and a
+        # survivor left `confirmed` stays on the day as a meeting that no longer
+        # exists. Each one is read from Google (`fetch`), a page at a time, and
+        # one Google answers as gone or cancelled is written `cancelled`: Google
+        # said so of THAT exception, which is what the ruling above asks for.
+        after = cur.get("after") or None
         page = host.records.list(EVENT_TYPE, where={"recurrenceOf": {"eq": sref}},
-                                 first=1)
+                                 first=TOMB_PAGE if fetch else 1, after=after)
         survivors = [ent for ent in (page.get("records") or []) if ent.get("id")]
-        if survivors:
-            # The row is left exactly as it is. A put MERGES, so it cannot strip
-            # the master's old content, and a delete would take the identity the
-            # survivors point at with it. On a full re-read the master arrives as
-            # a tombstone and no content is written for it, so the row this drain
-            # leaves behind is the identity-only shell its own exceptions mint.
+        if fetch:
+            for ent in survivors:
+                held = ent.get("properties") or {}
+                eid = str(held.get("eventId") or "")
+                if not eid or str(held.get("status") or "") == "cancelled":
+                    continue
+                item = fetch(eid)
+                if item is None or str(item.get("status") or "") == "cancelled":
+                    host.effects.put(EVENT_TYPE, ent["id"],
+                                     properties={"status": "cancelled"})
+            if survivors and page.get("cursor"):
+                cur["after"] = page["cursor"]
+                return True
+        if survivors or after:
+            # The row becomes the identity-only shell the survivors point at. A
+            # delete would cascade to them, and leaving the row as it was kept
+            # the master's rule on a series Google deleted, so every window read
+            # went on computing its occurrences: deleted meetings stayed on the
+            # day. A put merges, and a null clears, so the content is nulled.
+            _strip_to_shell(host, sref)
             host.log("google-calendar: master %s of %s is gone; its exceptions "
                      "are resources of their own and stay, so its series row "
                      "stands as the shell they point at" % (mid, cid))
@@ -17567,7 +17675,9 @@ data:
             return _events(host, aid, base, token, cur, notes)
         if phase == "tombstones":
             cals = list(cur.get("cals") or [])
-            if cals and _tombstones(host, aid, cals[0], cur):
+            if cals and _tombstones(
+                    host, aid, cals[0], cur,
+                    fetch=lambda eid, cid=cals[0]: _instance(base, token, cid, eid)):
                 return {"more": host.page.more(cur)}
             if cals and cur.get("sweep"):
                 cur.update({"phase": "sweep", "after": "", "stage": "events"})
@@ -18263,6 +18373,8 @@ data:
     # parked and the run says so.
     PENDING_HOLD_MAX = 1000
     REASON_MAX = 200
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     BACKFILL_DAYS = {"none": 0, "last30d": 30, "last90d": 90, "last1y": 365}
     # The RFC 5322 dot-atom production, the same one the other three streams use
     # and for the same reason: `emailaddress.address` is an `email`-kind property
@@ -18778,7 +18890,12 @@ data:
         if last is None:
             return True
         hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - last >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the hourly tick
+        # that started it, so the next tick finds a few seconds short of the
+        # period and skips: "hourly" ran every two hours. A tick is due once
+        # all but DUE_SLACK of the period has passed.
+        return (_dt.datetime.now(_dt.timezone.utc) - last
+                >= _dt.timedelta(hours=hours) - DUE_SLACK)
 
 
     def _floor(props, anchor):
