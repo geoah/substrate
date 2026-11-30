@@ -181,7 +181,9 @@ export function buildModel(
   const { declarations, grant, listed } = input
   const byDeclaration = new Map(declarations.map((d) => [d.identity, d]))
   const sources = readSources(input)
-  const tasks = [...sources.items.values()].map(taskOf)
+  const tasks = [...sources.items.values()].map((i) =>
+    taskOf(i, sources.parents.get(i.path))
+  )
   const byTask = new Map(tasks.map((t) => [t.id, t]))
   const lists: TaskList[] = []
   const groups = new Map<string, TaskList>()
@@ -190,13 +192,14 @@ export function buildModel(
   )
   for (const [path, r] of sources.held) {
     if (r.kind === ownListKind) {
-      const l = readList(r as never)
+      const l = { ...readList(r as never), parent: sources.parents.get(path) }
       lists.push(l)
       groups.set(path, l)
     } else if (groupKinds.has(r.kind))
       groups.set(path, {
         id: path,
         name: recordTitle(r),
+        parent: sources.parents.get(path),
         version: r.version,
       })
   }
@@ -600,9 +603,11 @@ export const filterStore = store<Selection | undefined>(undefined)
 // ---- what is open over the screens --------------------------------------------
 
 /** What an editor opened on: a task (as it stood then, by its path), or a
- * new task in the list it names (by its path), due on the day it names. */
+ * new task in the list it names (by its path), due on the day it names, a
+ * step of the task `parent` names where it names one. */
 export type EditorSeed =
-  { kind: "task"; id: string } | { kind: "new"; list?: string; day?: string }
+  | { kind: "task"; id: string }
+  | { kind: "new"; list?: string; day?: string; parent?: string }
 
 export const editorStore = store<{ key: number; seed: EditorSeed } | undefined>(
   undefined
@@ -613,10 +618,52 @@ export function openEditor(seed: EditorSeed) {
   editorStore.set({ key: ++editorKey, seed })
 }
 
-/** A list being named: a new one, or one renamed. */
-export const namingStore = store<{ id?: string; name: string } | undefined>(
-  undefined
-)
+/** A list being named: a new one (inside the list `inside` names, where it
+ * names one), or one renamed. */
+export const namingStore = store<
+  { id?: string; name: string; inside?: string } | undefined
+>(undefined)
 
 /** The list whose delete waits on the owner's answer. */
 export const deletingListStore = store<string | undefined>(undefined)
+
+/** The task whose delete, steps and all, waits on the owner's answer. */
+export const deletingTaskStore = store<string | undefined>(undefined)
+
+// ---- what the owner hid, kept on this device ----------------------------------
+
+const collapsedKey = "substrate.tasks.collapsed"
+
+function readCollapsed(): ReadonlySet<string> {
+  try {
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(collapsedKey) ?? "[]"
+    )
+    return new Set(
+      Array.isArray(saved)
+        ? saved.filter((p): p is string => typeof p === "string")
+        : []
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+/** The tasks and lists whose steps or lists inside the owner hid on this
+ * device, by path: shown is the default, so only a hidden one is kept. */
+export const collapsedStore = store<ReadonlySet<string>>(readCollapsed())
+
+/** What is under a task or a list shown (`on`) or hidden, and kept so. */
+export function setExpanded(path: string, on: boolean) {
+  const was = collapsedStore.get()
+  if (was.has(path) !== on) return
+  const next = new Set(was)
+  if (on) next.delete(path)
+  else next.add(path)
+  collapsedStore.set(next)
+  try {
+    localStorage.setItem(collapsedKey, JSON.stringify([...next].sort()))
+  } catch {
+    // a private window keeps nothing
+  }
+}

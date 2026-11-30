@@ -10,6 +10,7 @@ import {
   type KindStatus,
   type Standing,
 } from "@substrate/client"
+import { ancestorsOf, forest, parentsOf } from "./tree"
 
 /** Tasks over any task-like kind, as apps/tasks/contract/README.md says:
  * the collections read from the declarations and the owner's settings
@@ -79,16 +80,23 @@ export interface Collection {
   priority: string | null
   order: string | null
   group: GroupReading | null
+  /** The single reference from the kind to itself read as the task a task
+   * is a step of; null where it has none. */
+  parent: string | null
   /** The reference the owner chose to group by whose kind the grant does
    * not read yet: no group reading until it does, and each task's group
    * is out of reach meanwhile. */
   waitingGroup: ReferenceChoice | null
   /** What each reading guesses from the declaration alone, which the
    * collection's page shows beside the owner's choice. */
-  guess: Record<Reading, string | null> & { group: GroupReading | null }
+  guess: Record<Reading, string | null> & {
+    group: GroupReading | null
+    parent: string | null
+  }
   /** The priority's values, lowest first. */
   priorities: string[]
-  /** Every single reference, for Group by. */
+  /** Every single reference but those to the kind itself, which are its
+   * steps' parents and never a group: Group by's choices. */
   references: ReferenceChoice[]
   /** The owner's collection record, where there is one. */
   record?: Envelope
@@ -135,7 +143,15 @@ export interface Item {
   value: string | undefined
   standing: Standing
   actions: Record<ActionName, string[]>
+  /** The group it is drawn in: its own reference's, or for a step its top
+   * task's, whatever its own says. */
   group: GroupValue
+  /** What its own group reference says, which a move writes over only
+   * where it differs. */
+  heldGroup: GroupValue
+  /** The path its parent reading names, live or not; the task it is drawn
+   * under is `Sources.parents`'. */
+  parentRef?: string
   due?: { at?: Date; day: string }
   priority?: string
   pressing: boolean
@@ -176,6 +192,16 @@ export interface SourcesInput {
 
 export interface Sources {
   collections: Collection[]
+  /** Every declaration read, by kind. */
+  declarations: ReadonlyMap<string, Declaration>
+  /** What each item and each group of an enabled collection's group kind
+   * is drawn under, by path: a live record of its own kind, loops broken. */
+  parents: ReadonlyMap<string, string>
+  /** What is drawn under each, by path, in no order. */
+  children: ReadonlyMap<string, readonly string[]>
+  /** Each group kind's parent reading: its one single reference to itself,
+   * or null. */
+  groupParents: ReadonlyMap<string, string | null>
   /** The enabled collections, the app's own first. */
   enabled: Collection[]
   items: Map<string, Item>
@@ -355,6 +381,7 @@ function editableTitle(definition: Record<string, unknown>): string | null {
 }
 
 function references(
+  kind: string,
   definition: Record<string, unknown>,
   grant: readonly string[],
   known: ReadonlyMap<string, Declaration>
@@ -362,7 +389,7 @@ function references(
   const out: ReferenceChoice[] = []
   for (const [name, spec] of Object.entries(properties(definition))) {
     if (spec.type !== "reference" || !single(spec)) continue
-    if (typeof spec.kind !== "string") continue
+    if (typeof spec.kind !== "string" || spec.kind === kind) continue
     out.push({
       property: name,
       kind: spec.kind,
@@ -389,6 +416,42 @@ function chosen(
   const spec = properties(definition)[v]
   if (spec?.type === type && single(spec)) return v
   return v === supplied ? v : undefined
+}
+
+/** The single references from a kind to itself. */
+function selfReferences(
+  kind: string,
+  definition: Record<string, unknown>
+): string[] {
+  return Object.entries(properties(definition))
+    .filter(
+      ([, spec]) =>
+        spec.type === "reference" && single(spec) && spec.kind === kind
+    )
+    .map(([name]) => name)
+}
+
+/** A kind's one single reference to itself, read as a record's parent;
+ * null where it has none or several. */
+export function selfReference(
+  kind: string,
+  definition: Record<string, unknown> | undefined
+): string | null {
+  const refs = definition ? selfReferences(kind, definition) : []
+  return refs.length === 1 ? refs[0] : null
+}
+
+/** A collection record's choice of parent: `-` for none, else a single
+ * reference to the kind itself; any other is no choice. */
+function chosenParent(
+  record: Envelope | undefined,
+  kind: string,
+  definition: Record<string, unknown>
+): string | null | undefined {
+  const v = record?.properties.parent
+  if (typeof v !== "string" || v === "") return undefined
+  if (v === "-") return null
+  return selfReferences(kind, definition).includes(v) ? v : undefined
 }
 
 function pick<T>(choice: T | null | undefined, guess: T | null): T | null {
@@ -464,7 +527,7 @@ export function readCollections(
     const enabled = own
       ? record?.properties.enabled !== false
       : record?.properties.enabled === true
-    const refs = references(definition, grant, known)
+    const refs = references(kind, definition, grant, known)
     const groupGuesses = refs.filter(
       (r) => groupNames.includes(r.property) && r.readable
     )
@@ -479,6 +542,7 @@ export function readCollections(
       priority: named(definition, "priority", "enum"),
       order: named(definition, "position", "decimal"),
       group: guessGroup,
+      parent: selfReference(kind, definition),
     }
     const due = pick(
       chosen(record, "due", definition, "datetime", dueGuess),
@@ -496,6 +560,7 @@ export function readCollections(
       chosen(record, "order", definition, "decimal", null),
       guess.order
     )
+    const parent = pick(chosenParent(record, kind, definition), guess.parent)
     let group = guess.group
     let waitingGroup: ReferenceChoice | null = null
     const groupChoice = record?.properties.group
@@ -533,6 +598,7 @@ export function readCollections(
       priority,
       order,
       group,
+      parent,
       waitingGroup,
       guess,
       priorities: valuesOf(prioritySpec),
@@ -737,6 +803,10 @@ export function readItem(
     standing: at,
     actions,
     group,
+    heldGroup: group,
+    parentRef: collection.parent
+      ? referenceValue(p[collection.parent])
+      : undefined,
     due,
     priority,
     pressing,
@@ -839,6 +909,24 @@ export function readSources(input: SourcesInput): Sources {
     const c = byKind.get(r.kind)
     if (c) items.set(`${r.kind}/${r.id}`, readItem(r, c, held, now, timeZone))
   }
+  const groupKinds = new Set(
+    enabled.flatMap((c) => (c.group ? [c.group.kind] : []))
+  )
+  const groupParents = new Map(
+    [...groupKinds].map((k) => [k, selfReference(k, known.get(k)?.definition)])
+  )
+  const parents = readParents(items, held, groupParents)
+  // A step is in its top task's group, whatever its own reference says.
+  for (const i of items.values()) {
+    const top = ancestorsOf(parents, i.path).at(-1)
+    if (top) i.group = items.get(top)?.group ?? i.group
+  }
+  const children = new Map<string, string[]>()
+  for (const [path, up] of parents) {
+    const siblings = children.get(up) ?? []
+    siblings.push(path)
+    children.set(up, siblings)
+  }
   const all = [...items.values()]
   const inBand = (band: Band) => all.filter((i) => i.band === band)
   const late = inBand("lateOrUrgent").sort(byUrgency(timeZone))
@@ -856,12 +944,23 @@ export function readSources(input: SourcesInput): Sources {
       if (i.collection === c && i.standing === "open" && i.group)
         counts.set(i.group, (counts.get(i.group) ?? 0) + 1)
     const byGroup = groupOrder(known.get(c.group.kind)?.definition, held)
-    const titled = [...counts.keys()]
-      .filter((g) => g !== "none" && g !== "missing")
-      .sort(byGroup)
-    const rows = [...titled, "none", "missing"]
-      .filter((g) => (counts.get(g) ?? 0) > 0)
-      .map((g) => ({ group: g, open: counts.get(g)! }))
+    // A group is drawn where it or a group inside it holds open items,
+    // under the group it is inside.
+    const busy = new Set<string>()
+    for (const g of counts.keys())
+      if (g !== "none" && g !== "missing")
+        for (const at of [g, ...ancestorsOf(parents, g)]) busy.add(at)
+    const titled = forest([...busy], {
+      path: (g) => g,
+      parent: (g) => parents.get(g),
+      sort: (gs) => gs.sort(byGroup),
+    }).map((e) => e.item)
+    const rows = [
+      ...titled.map((g) => ({ group: g, open: counts.get(g) ?? 0 })),
+      ...["none", "missing"]
+        .filter((g) => (counts.get(g) ?? 0) > 0)
+        .map((g) => ({ group: g, open: counts.get(g)! })),
+    ]
     groups.push({
       collection: c.kind,
       kind: c.group.kind,
@@ -870,9 +969,6 @@ export function readSources(input: SourcesInput): Sources {
     })
   }
   const preference = preferenceRecordOf(records)
-  const groupKinds = new Set(
-    enabled.flatMap((c) => (c.group ? [c.group.kind] : []))
-  )
   const pinned = Array.isArray(preference?.properties.pins)
     ? (preference.properties.pins as unknown[])
     : []
@@ -888,6 +984,10 @@ export function readSources(input: SourcesInput): Sources {
       : ownTaskKind
   return {
     collections,
+    declarations: known,
+    parents,
+    children,
+    groupParents,
     enabled,
     items,
     held,
@@ -906,6 +1006,70 @@ export function readSources(input: SourcesInput): Sources {
     pins: [...new Set(pins)],
     newTasks,
   }
+}
+
+/** What each item and each group of a group kind read is drawn under: the
+ * live record of its own kind its parent reading names, an item for an
+ * item and a group for a group, loops broken at their lowest id. */
+function readParents(
+  items: ReadonlyMap<string, Item>,
+  held: ReadonlyMap<string, Envelope>,
+  groupParents: ReadonlyMap<string, string | null>
+): Map<string, string> {
+  const nodes: { path: string; id: string; parent?: string; kind: string }[] =
+    []
+  for (const i of items.values())
+    nodes.push({ path: i.path, id: i.id, parent: i.parentRef, kind: i.kind })
+  for (const [path, r] of held) {
+    const reading = groupParents.get(r.kind)
+    if (reading === undefined || items.has(path)) continue
+    nodes.push({
+      path,
+      id: r.id,
+      parent: reading ? referenceValue(r.properties[reading]) : undefined,
+      kind: r.kind,
+    })
+  }
+  const kinds = new Map(nodes.map((n) => [n.path, n.kind]))
+  return parentsOf(nodes, (n, up) => {
+    const kind = kinds.get(n.path)
+    return kinds.get(up) === kind && items.has(n.path) === items.has(up)
+  })
+}
+
+/** The children of `path` that are tasks, the suggestions aside: how many
+ * are done or dropped, and how many there are. Undefined where it has
+ * none. */
+export function stepsOf(
+  sources: Sources,
+  path: string
+): { closed: number; of: number } | undefined {
+  const steps = (sources.children.get(path) ?? [])
+    .map((p) => sources.items.get(p))
+    .filter((i): i is Item => !!i && i.standing !== "proposed")
+  if (!steps.length) return undefined
+  return {
+    closed: steps.filter(
+      (i) => i.standing === "done" || i.standing === "dropped"
+    ).length,
+    of: steps.length,
+  }
+}
+
+/** Siblings in the owner's order: the order reading as exact decimals,
+ * those with none after, then the path. */
+export function byOwnerOrder(a: Item, b: Item): number {
+  return comparePositions(a.order, b.order) || compare(a.path, b.path)
+}
+
+/** Every item drawn under `path`, at any depth, as its tree draws them:
+ * depth first, each one's steps in the owner's order. */
+export function descendantsOf(sources: Sources, path: string): Item[] {
+  const steps = (sources.children.get(path) ?? [])
+    .map((p) => sources.items.get(p))
+    .filter((i): i is Item => !!i)
+    .sort(byOwnerOrder)
+  return steps.flatMap((s) => [s, ...descendantsOf(sources, s.path)])
 }
 
 // ---- commands ------------------------------------------------------------------------

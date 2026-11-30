@@ -2,9 +2,12 @@ import { cx, useWriteState } from "@substrate/react"
 import {
   CalendarDays,
   Check,
+  ChevronRight,
   Clock,
+  CornerDownRight,
   Flag,
   Layers,
+  ListChecks,
   ListIcon,
   Sparkle,
   X,
@@ -15,6 +18,7 @@ import {
   useRef,
   useState,
   type HTMLAttributes,
+  type KeyboardEvent,
   type PointerEvent,
   type Ref,
 } from "react"
@@ -119,6 +123,74 @@ export function StatusMark(props: {
   )
 }
 
+/** How far in each step of a tree draws a row, in px: four of them still
+ * leave a phone's row its title (`maxIndent`). */
+export const indentStep = 18
+
+/** The chevron that shows or hides what is drawn under a row: turned down
+ * while shown. */
+export function Disclosure(props: {
+  expanded: boolean
+  label: string
+  onToggle: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={props.expanded}
+      aria-label={props.label}
+      title={props.label}
+      onClick={(e) => {
+        e.stopPropagation()
+        props.onToggle()
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={cx(
+        "flex h-11 w-8 shrink-0 items-center justify-center rounded-md text-tertiary outline-none hover:text-secondary focus-visible:ring-2 focus-visible:ring-accent",
+        props.className
+      )}
+    >
+      <ChevronRight
+        className={cx(
+          "size-4 transition-transform duration-200",
+          props.expanded && "rotate-90"
+        )}
+        strokeWidth={2.5}
+        aria-hidden
+      />
+    </button>
+  )
+}
+
+/** Right shows what is under a focused row, Left hides it, or from a row
+ * with nothing shown under it goes to the row it is under. */
+export function treeKeys(opts: {
+  expanded?: boolean
+  onExpand: (on: boolean) => void
+  /** The element of the row it is drawn under, where it is under one. */
+  parent?: () => HTMLElement | null | undefined
+}) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (e.key === "ArrowRight" && opts.expanded === false) {
+      e.preventDefault()
+      opts.onExpand(true)
+    } else if (e.key === "ArrowLeft") {
+      if (opts.expanded === true) {
+        e.preventDefault()
+        opts.onExpand(false)
+        return
+      }
+      const up = opts.parent?.()
+      if (up) {
+        e.preventDefault()
+        up.focus()
+      }
+    }
+  }
+}
+
 /** A fact beside a task's name, each under its own mark. An overdue date is
  * the one filled. */
 function Chip(props: {
@@ -153,6 +225,9 @@ export function TaskRow(
     pending?: number
     selected?: boolean
     faded?: boolean
+    /** The list draws a tree: each row keeps the disclosure's place, so
+     * siblings' titles line up. */
+    outline?: boolean
     actions: TaskActions
     onOpen: () => void
     elementRef?: Ref<HTMLDivElement>
@@ -163,6 +238,7 @@ export function TaskRow(
     pending,
     selected,
     faded,
+    outline,
     actions,
     onOpen,
     elementRef,
@@ -176,6 +252,7 @@ export function TaskRow(
   const refused = useWriteState(t.kind, t.recordID) === "parked"
   const chips =
     refused ||
+    view.steps ||
     (open &&
       (view.due ||
         view.priority ||
@@ -272,15 +349,28 @@ export function TaskRow(
         style={{
           transform: swipe.offset ? `translateX(${swipe.offset}px)` : undefined,
           transition: swipe.dragging ? undefined : "transform 200ms ease",
+          paddingLeft: outline ? 4 + view.indent * indentStep : undefined,
         }}
         className={cx(
-          "relative flex items-center gap-1 pr-1.5 pl-4",
+          "relative flex items-center gap-1 pr-1.5",
+          !outline && "pl-4",
           wide && "flex-wrap",
           selected
             ? "bg-[color-mix(in_srgb,var(--sx-accent)_9%,var(--sx-card))]"
             : "bg-card"
         )}
       >
+        {outline &&
+          (view.expanded === undefined ? (
+            <span className="w-8 shrink-0" aria-hidden />
+          ) : (
+            <Disclosure
+              expanded={view.expanded}
+              label={view.disclosure ?? ""}
+              onToggle={() => actions.setExpanded(t.id, !view.expanded)}
+              className={cx("self-start", (faded || !open) && "opacity-[0.62]")}
+            />
+          ))}
         <div
           className={cx(
             "min-w-0 flex-1 py-2.5 transition-opacity",
@@ -291,6 +381,16 @@ export function TaskRow(
           <button
             type="button"
             onClick={() => (swipe.offset ? swipe.close() : onOpen())}
+            onKeyDown={treeKeys({
+              expanded: view.expanded,
+              onExpand: (on) => actions.setExpanded(t.id, on),
+              parent: () =>
+                view.depth > 0 && t.parent
+                  ? document.querySelector<HTMLElement>(
+                      `[data-task-row="${CSS.escape(t.parent)}"]`
+                    )
+                  : undefined,
+            })}
             aria-label={view.spoken}
             aria-current={selected ? "true" : undefined}
             data-task-row={t.id}
@@ -310,6 +410,15 @@ export function TaskRow(
               )}
               {view.title}
             </span>
+            {view.context && (
+              <span className="mt-0.5 flex items-start gap-1 text-[13px] leading-4 text-secondary">
+                <CornerDownRight
+                  className="mt-px size-3.5 shrink-0"
+                  aria-hidden
+                />
+                <span className="min-w-0 break-words">{view.context}</span>
+              </span>
+            )}
             {view.notes && (
               <span
                 className={cx(
@@ -336,7 +445,7 @@ export function TaskRow(
                     className="text-secondary"
                   />
                 )}
-                {view.due && (
+                {open && view.due && (
                   <Chip
                     icon={<Clock className="size-3.5 shrink-0" />}
                     text={view.due.text}
@@ -344,14 +453,14 @@ export function TaskRow(
                     emphasis={view.due.tone === "overdue"}
                   />
                 )}
-                {view.priority && (
+                {open && view.priority && (
                   <Chip
                     icon={<Flag className="size-3.5 shrink-0" />}
                     text={priorityWords[view.priority]}
                     className={priorityClass[view.priority]}
                   />
                 )}
-                {view.priorityLabel && (
+                {open && view.priorityLabel && (
                   <Chip
                     icon={<Flag className="size-3.5 shrink-0" />}
                     text={view.priorityLabel.text}
@@ -362,10 +471,17 @@ export function TaskRow(
                     }
                   />
                 )}
-                {view.listName && (
+                {open && view.listName && (
                   <Chip
                     icon={<ListIcon className="size-3.5 shrink-0" />}
                     text={view.listName}
+                    className="text-secondary"
+                  />
+                )}
+                {view.steps && (
+                  <Chip
+                    icon={<ListChecks className="size-3.5 shrink-0" />}
+                    text={view.steps}
                     className="text-secondary"
                   />
                 )}
@@ -382,7 +498,7 @@ export function TaskRow(
                     {words.viewOnly}
                   </span>
                 )}
-                {!suggestion && view.collection && (
+                {open && !suggestion && view.collection && (
                   <Chip
                     icon={<Layers className="size-3.5 shrink-0" />}
                     text={view.collection}

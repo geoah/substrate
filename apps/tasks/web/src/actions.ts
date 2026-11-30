@@ -17,12 +17,11 @@ import {
   Task,
   addDays,
   atTime,
+  byPosition,
   civilDay,
   inSelection,
   isOpen,
-  nextTaskPosition,
   sameDue,
-  sortTasks,
   timestamp,
   type Due,
   type Priority,
@@ -31,8 +30,22 @@ import {
   type TaskFields,
   type TaskItem,
   type TaskList,
+  writeTask,
 } from "./model"
+import {
+  closing,
+  deletedWithTask,
+  deletingList,
+  moving,
+  movingList,
+  newList,
+  outdenting,
+  positionsUnder,
+  stepping,
+  type TreeWrite,
+} from "./moves"
 import { moves as positionMoves } from "./position"
+import { stepsOffered } from "./present"
 import {
   collectionKind,
   collectionRecordOf,
@@ -44,13 +57,16 @@ import {
   type ActionName,
   type Collection,
 } from "./sources"
+import { ancestorsOf, forest } from "./tree"
 import {
   currentRoute,
   deletingListStore,
+  deletingTaskStore,
   filterStore,
   go,
   linkKindsStore,
   openEditor,
+  setExpanded,
   settingsStore,
   show,
   store,
@@ -75,6 +91,8 @@ export interface TaskDraft {
   link: string
   /** The list's record path. */
   list?: string
+  /** The task it is a step of, by path. */
+  parent?: string
   dueKind: DueKind
   day?: string
   at?: Date
@@ -87,6 +105,7 @@ export function draftOf(t: TaskItem): TaskDraft {
     notes: t.description ?? "",
     link: t.url ?? "",
     list: t.list,
+    parent: t.parent,
     dueKind: !t.due ? "none" : t.due.at ? "time" : "day",
     day: t.due?.day,
     at: t.due?.at,
@@ -117,11 +136,19 @@ const undoable: readonly string[] = ["accept", "dismiss", "complete", "wontDo"]
  * window closes, and the outbox entry Undo withdraws. It is kept there the
  * moment it is made, so a closed page or a crash loses nothing: the outbox
  * sends it once its moment passes, at the next open if the page was
- * closed, and offline whenever the network is back. */
+ * closed, and offline whenever the network is back. A step closed with its
+ * task names the task (`under`), whose Undo takes it back too. */
 export interface Pending {
   action: Undoable
   until: number
   entry: string
+  under?: string
+}
+
+/** The tag a decision's held write carries: its action, and for a step
+ * closed with its task, the task's path after a space (an id holds none). */
+function decisionTag(action: Undoable, under?: string): string {
+  return under ? `${action} ${under}` : action
 }
 
 /** The decisions still in their window, by task path: the outbox's held
@@ -131,13 +158,17 @@ export function pendingOf(
   now = Date.now()
 ): Map<string, Pending> {
   const out = new Map<string, Pending>()
-  for (const e of entries)
-    if (e.tag && undoable.includes(e.tag) && isHeld(e, now))
-      out.set(`${e.kind}/${e.recordID}`, {
-        action: e.tag as Undoable,
-        until: e.holdUntil!,
-        entry: e.id,
-      })
+  for (const e of entries) {
+    if (!e.tag || !isHeld(e, now)) continue
+    const [action, under] = e.tag.split(" ")
+    if (!undoable.includes(action)) continue
+    out.set(`${e.kind}/${e.recordID}`, {
+      action: action as Undoable,
+      until: e.holdUntil!,
+      entry: e.id,
+      ...(under ? { under } : {}),
+    })
+  }
   return out
 }
 
@@ -232,7 +263,18 @@ export function makeActions(deps: {
   undoWindow?: number
 }) {
   const { model, tasks, lists, writes, decisions } = deps
+  const { sources } = model
   const task = (id: string) => model.task(id)
+  /** A change of the tree, each write kept before the next is made, so the
+   * outbox sends them in the order they must land: a parent before its
+   * step, the lists inside a list moved up before it goes. */
+  const tree = async (planned: readonly TreeWrite[]) => {
+    for (const w of planned) {
+      if (w.op === "create") await writes.create(w.kind, w.id, w.properties)
+      else if (w.op === "patch") await writes.change(w.kind, w.id, w.properties)
+      else await writes.remove(w.kind, w.id)
+    }
+  }
   /** A change to the app's own task through its codec. */
   const change = (t: TaskItem, fields: Partial<TaskFields>) => {
     if (t.own) void tasks.change(t.recordID, fields)
@@ -285,36 +327,62 @@ export function makeActions(deps: {
         return
       }
       const { write } = result
-      const edit = (hold?: { until: number; tag: string }) =>
-        writes.edit(
+      if (action === "reopen") {
+        void writes.edit(
+          write.kind,
+          write.id,
+          write.properties,
+          write.ifVersion
+        )
+        return
+      }
+      // Closing a task closes its open steps with it, each its own patch
+      // held through the same window, so one Undo takes them all back.
+      const waiting = decisions.pending()
+      const steps = closing(sources, action, path, result.value).filter(
+        (w) => !waiting.has(w.path)
+      )
+      deciding.add(path)
+      const until = Date.now() + (deps.undoWindow ?? undoWindow)
+      const held = async () => {
+        await writes.edit(
           write.kind,
           write.id,
           write.properties,
           write.ifVersion,
-          hold ? { hold } : undefined
+          {
+            hold: { until, tag: decisionTag(action) },
+          }
         )
-      if (action === "reopen") {
-        void edit()
-        return
+        for (const w of steps)
+          await writes.edit(w.kind, w.id, w.properties, w.ifVersion, {
+            hold: { until, tag: decisionTag(action, path) },
+          })
       }
-      deciding.add(path)
-      const until = Date.now() + (deps.undoWindow ?? undoWindow)
-      void edit({ until, tag: action }).finally(() => deciding.delete(path))
+      void held().finally(() => deciding.delete(path))
       if (action === "complete") navigator.vibrate?.(8)
     },
-    /** Takes back a decision still in its window: nothing is sent. Resolves
-     * whether it was taken back; undefined where none waits. */
+    /** Takes back a decision still in its window, and the steps it closed:
+     * nothing is sent. Resolves whether it was taken back; undefined where
+     * none waits. */
     undo(path: string): Promise<boolean> | undefined {
-      const p = decisions.pending().get(path)
-      return p ? decisions.withdraw(p.entry) : undefined
+      const waiting = decisions.pending()
+      const p = waiting.get(path)
+      if (!p) return undefined
+      for (const q of waiting.values())
+        if (q.under === path) void decisions.withdraw(q.entry)
+      return decisions.withdraw(p.entry)
     },
-    /** The latest decision still in its window, taken back. */
+    /** The latest decision still in its window, taken back with the steps
+     * it closed. */
     undoLatest(): boolean {
       let latest: [string, Pending] | undefined
-      for (const entry of decisions.pending())
+      const waiting = decisions.pending()
+      for (const entry of waiting)
         if (!latest || entry[1].until > latest[1].until) latest = entry
       if (!latest) return false
-      void decisions.withdraw(latest[1].entry)
+      const root = latest[1].under
+      void actions.undo(root && waiting.has(root) ? root : latest[0])
       return true
     },
     /** One decision over many suggestions; one with several values takes
@@ -397,63 +465,110 @@ export function makeActions(deps: {
       if (!t || !c?.priority || !writable(t)) return
       void writes.change(t.kind, t.recordID, { [c.priority]: value })
     },
-    /** Into another group: the app's own task rewrites `list` and
-     * `position` in one patch, after the last of its new list; another's
-     * its group reference. */
+    /** Into another group (undefined: none), its steps with it: out of
+     * its parent where it had one, after the last task at the top of the
+     * group; each step under it moved to the group where its own differs. */
     move(id: string, list: string | undefined) {
-      const t = task(id)
-      if (!t || !writable(t) || t.list === list) return
-      if (t.own) {
-        if (list && !model.list(list)) return
-        return change(t, {
-          list: list ?? null,
-          position: nextTaskPosition(model.tasks, list),
-        })
-      }
-      const group = t.item.collection.group
-      if (!group) return
-      void writes.change(t.kind, t.recordID, { [group.property]: list ?? null })
+      return tree(moving(sources, id, list ?? null))
     },
+    /** The editor, for a new task that is a step of `id`, in its group. */
+    addStep(id: string) {
+      const t = task(id)
+      if (!t || !stepsOffered(t)) return
+      openEditor({ kind: "new", list: t.list, parent: id })
+    },
+    /** A step of `parent`, after its last step; undefined, a task of its
+     * own at the top of the group it is drawn in. */
+    setParent(id: string, parent: string | undefined) {
+      return tree(stepping(sources, id, parent ?? null))
+    },
+    /** A step of `above`, the sibling drawn above it, after that one's
+     * last step. */
+    indent(id: string, above: string) {
+      return tree(stepping(sources, id, above))
+    },
+    /** Out of the task it is a step of, right after it. */
+    outdent(id: string) {
+      return tree(outdenting(sources, id))
+    },
+    /** What is under a task or a list shown or hidden on this device. */
+    setExpanded(path: string, on: boolean) {
+      setExpanded(path, on)
+    },
+    /** Asks first where the server's cascade takes steps with it. */
     deleteTask(id: string) {
-      void actions.undo(id)
       const t = task(id)
       if (!t || !writable(t)) return
+      if (deletedWithTask(sources, id).length) {
+        deletingTaskStore.set(id)
+        return
+      }
+      actions.confirmDeleteTask(id)
+    },
+    /** The task goes, and the server's cascade takes its steps. */
+    confirmDeleteTask(id = deletingTaskStore.get()) {
+      deletingTaskStore.set(undefined)
+      const t = id ? task(id) : undefined
+      if (!t || !writable(t)) return
+      void actions.undo(t.id)
       void writes.remove(t.kind, t.recordID)
       const r = currentRoute()
-      if (r.task === id) go({ ...r, task: undefined }, true)
+      if (r.task === t.id) go({ ...r, task: undefined }, true)
     },
-    /** A task dragged to `index` among a list's open rows, in my order. */
-    reorderTask(id: string, index: number, selection: Selection) {
+    /** A task dragged to `index` among the open rows drawn (`drawn`), in
+     * my order: it stays under the task it is a step of, and among its
+     * siblings goes after those drawn above where it landed. */
+    reorderTask(
+      id: string,
+      index: number,
+      selection: Selection,
+      drawn: readonly string[]
+    ) {
       if (selection.kind !== "list" && selection.kind !== "inbox") return
       if (settingsStore.get().order !== "manual") return
-      const open = sortTasks(
-        model.tasks.filter(
-          (t) => t.own && isOpen(t) && inSelection(t, selection)
-        ),
-        "manual"
-      )
+      const t = task(id)
+      const order = t?.item.collection.order
+      if (!t || !order || !writable(t)) return
+      const under = sources.parents.get(id)
+      const siblings = model.tasks
+        .filter(
+          (x) =>
+            x.kind === t.kind &&
+            isOpen(x) &&
+            sources.parents.get(x.id) === under &&
+            inSelection(x, selection)
+        )
+        .sort(byPosition)
+      const at = siblingIndex(id, index, drawn, siblings)
       const changes = positionMoves(
         id,
-        index,
-        open.map((t) => t.id),
-        Object.fromEntries(open.map((t) => [t.id, t.position]))
+        at,
+        siblings.map((x) => x.id),
+        Object.fromEntries(siblings.map((x) => [x.id, x.position]))
       )
       for (const [moved, position] of Object.entries(changes)) {
-        const t = task(moved)
-        if (t && t.position !== position) change(t, { position })
+        const x = task(moved)
+        if (x && x.position !== position)
+          void writes.change(x.kind, x.recordID, { [order]: position })
       }
     },
-    reorderList(id: string, index: number) {
+    /** A list dragged to `index` among the rows drawn (`drawn`, the app's
+     * own lists' paths): among the lists beside it, under the same list. */
+    reorderList(id: string, index: number, drawn: readonly string[]) {
+      const l = model.list(id)
+      if (!l) return
+      const siblings = model.lists.filter((x) => x.parent === l.parent)
+      const at = siblingIndex(id, index, drawn, siblings)
       const changes = positionMoves(
         id,
-        index,
-        model.lists.map((l) => l.id),
-        Object.fromEntries(model.lists.map((l) => [l.id, l.position]))
+        at,
+        siblings.map((x) => x.id),
+        Object.fromEntries(siblings.map((x) => [x.id, x.position]))
       )
       for (const [moved, position] of Object.entries(changes)) {
-        const l = model.list(moved)
-        if (l && l.position !== position)
-          void lists.change(recordID(l.id), { position })
+        const x = model.list(moved)
+        if (x && x.position !== position)
+          void lists.change(recordID(x.id), { position })
       }
     },
 
@@ -479,7 +594,7 @@ export function makeActions(deps: {
       }
       void tasks.create({
         name: trimmed,
-        position: nextTaskPosition(model.tasks, list),
+        position: newPosition(model, ownTaskKind, list),
         list,
         due: day ? { day } : undefined,
       })
@@ -492,22 +607,35 @@ export function makeActions(deps: {
       if (t?.own) openEditor({ kind: "task", id })
     },
 
-    /** An editor's save: a create in the list chosen after its last task,
-     * or a patch of the fields the owner changed on the version they saw,
-     * a moved task put after the last of its new list. Resolves whether
-     * the write was kept. */
+    /** An editor's save: a create in the list chosen after its last task
+     * (a step after its parent's last step), or a patch of the fields the
+     * owner changed on the version they saw, a task moved to another list
+     * or parent put after the last there with its steps moved too.
+     * Resolves whether the write was kept. */
     async save(
       seen: TaskItem | undefined,
-      d: TaskDraft,
+      draft: TaskDraft,
       notKept: (words: string, title?: string) => void
     ): Promise<boolean> {
       const opts = { onNotKept: (w: string) => notKept(w) }
+      // A parent deleted while the editor was open is no parent: a
+      // reference to a deleted record is refused, so the task is one of its
+      // own instead. One the task already names is left unwritten.
+      const d =
+        draft.parent && draft.parent !== seen?.parent && !task(draft.parent)
+          ? { ...draft, parent: undefined }
+          : draft
       const name = d.name.trim()
       const notes = d.notes.trim() ? d.notes : null
       const link = d.link.trim() || null
       const due = draftDue(d) ?? null
       if (!seen) {
-        const target = newTaskTarget(model)
+        // A step goes to its parent's collection; any other task to the
+        // one Save new tasks to names.
+        const parent = d.parent ? task(d.parent) : undefined
+        const target = parent
+          ? { collection: parent.item.collection }
+          : newTaskTarget(model)
         if ("refusal" in target) {
           notKept(target.refusal, words.create.refused)
           return false
@@ -518,6 +646,11 @@ export function makeActions(deps: {
             notes,
             link,
             list: d.list,
+            parent: d.parent,
+            // A step takes its place among its parent's steps.
+            position: d.parent
+              ? newPosition(model, target.collection.kind, d.list, d.parent)
+              : undefined,
             due: due ?? undefined,
             priority: d.priority === "none" ? undefined : d.priority,
           })
@@ -533,18 +666,7 @@ export function makeActions(deps: {
           )
           return written.kept
         }
-        const written = await tasks.create(
-          {
-            name,
-            notes,
-            link,
-            list: d.list,
-            position: nextTaskPosition(model.tasks, d.list),
-            due,
-            priority: d.priority === "none" ? undefined : d.priority,
-          },
-          opts
-        )
+        const written = await tasks.create(createFields(model, d), opts)
         return written.kept
       }
       const was = draftOf(seen)
@@ -552,34 +674,53 @@ export function makeActions(deps: {
       if (d.name !== was.name) fields.name = name
       if (d.notes !== was.notes) fields.notes = notes
       if (d.link !== was.link) fields.link = link
-      if (d.list !== was.list) {
-        fields.list = d.list ?? null
-        fields.position = nextTaskPosition(
-          model.tasks.filter((t) => t.id !== seen.id),
-          d.list
-        )
-      }
       if (!sameDue(due ?? undefined, draftDue(was))) fields.due = due
       if (d.priority !== was.priority) fields.priority = d.priority
-      if (!Object.keys(fields).length) return true
-      const written = await tasks.edit(
-        seen.recordID,
-        fields,
-        seen.version,
-        opts
-      )
-      return written.kept
+      // A new parent or list is the tree's move: the task's own part goes
+      // in the edit, its steps' after it.
+      const moved =
+        d.parent && d.parent !== was.parent
+          ? stepping(sources, seen.id, d.parent)
+          : d.list !== was.list
+            ? moving(sources, seen.id, d.list ?? null)
+            : d.parent !== was.parent
+              ? stepping(sources, seen.id, null)
+              : []
+      const own = moved.find((w) => w.path === seen.id)
+      const properties = {
+        ...writeTask(fields),
+        ...(own?.op === "patch" ? own.properties : {}),
+      }
+      if (!Object.keys(properties).length && !moved.length) return true
+      if (Object.keys(properties).length) {
+        const written = await writes.edit(
+          seen.kind,
+          seen.recordID,
+          properties,
+          seen.version,
+          opts
+        )
+        if (!written.kept) return false
+      }
+      await tree(moved.filter((w) => w.path !== seen.id))
+      return true
     },
 
-    createList(name: string) {
+    /** A new list, at the top or inside another, shown once kept; the list
+     * it went inside shows what is inside it. */
+    createList(name: string, inside?: string) {
       const trimmed = name.trim()
       if (!trimmed) return
-      void lists
-        .create({
-          name: trimmed,
-          position: positionAfter(model.lists.map((l) => l.position)),
-        })
-        .then((w) => w.kept && show({ kind: "list", id: List.ref(w.id) }))
+      if (inside && !model.list(inside)) return
+      const w = newList(sources, trimmed, uuidv7(), inside ?? null)
+      if (inside) setExpanded(inside, true)
+      void writes
+        .create(w.kind, w.id, w.properties)
+        .then((made) => made.kept && show({ kind: "list", id: w.path }))
+    },
+    /** A list moved under another (undefined: to the top). */
+    moveList(id: string, under: string | undefined) {
+      return tree(movingList(sources, id, under ?? null))
     },
     renameList(id: string, name: string) {
       const l = model.list(id)
@@ -591,14 +732,15 @@ export function makeActions(deps: {
     deleteList(id: string) {
       if (model.lists.some((l) => l.id === id)) deletingListStore.set(id)
     },
-    /** The answer: the list goes, and the server's cascade takes its tasks;
-     * the list closes, back to the lists on a phone, No list wider. */
+    /** The answer: the lists inside it move up, then the list goes, and
+     * the server's cascade takes its tasks and their steps; the list
+     * closes, back to the lists on a phone, No list wider. */
     confirmDeleteList(wide: boolean) {
       const id = deletingListStore.get()
       deletingListStore.set(undefined)
       const l = id ? model.lists.find((x) => x.id === id) : undefined
       if (!l) return
-      void lists.remove(recordID(l.id))
+      void tree(deletingList(sources, l.id))
       const r = currentRoute()
       if (r.selection?.kind === "list" && r.selection.id === l.id)
         go(
@@ -654,6 +796,89 @@ export function makeActions(deps: {
 }
 
 export type TaskActions = ReturnType<typeof useTaskActions>
+
+/** Where a row dropped at `index` among `drawn` lands among `siblings`:
+ * after those of them drawn above where it landed. */
+function siblingIndex(
+  id: string,
+  index: number,
+  drawn: readonly string[],
+  siblings: readonly { id: string }[]
+): number {
+  const before = new Set(
+    drawn.filter((x) => x !== id).slice(0, Math.max(0, index))
+  )
+  return siblings.filter((s) => s.id !== id && before.has(s.id)).length
+}
+
+/** A new task's position: after the last step of `parent`, or with none
+ * after the last task at the top of `list` (undefined: in none). */
+export function newPosition(
+  model: TasksModel,
+  kind: string,
+  list: string | undefined,
+  parent?: string
+): string {
+  return positionAfter(
+    positionsUnder(model.sources, kind, list ?? null, parent)
+  )
+}
+
+/** The draft a new step of `parent` opens on: in its parent's list. */
+export function stepDraft(model: TasksModel, parent: string): TaskDraft {
+  return {
+    name: "",
+    notes: "",
+    link: "",
+    list: model.task(parent)?.list,
+    parent,
+    dueKind: "none",
+    priority: "none",
+  }
+}
+
+/** A new task of the app's own from the editor's draft, as its create
+ * writes it: after the last of its list, or of its parent's steps. */
+export function createFields(model: TasksModel, d: TaskDraft): TaskFields {
+  return {
+    name: d.name.trim(),
+    notes: d.notes.trim() ? d.notes : null,
+    link: d.link.trim() || null,
+    list: d.list,
+    parent: d.parent,
+    position: newPosition(model, ownTaskKind, d.list, d.parent),
+    due: draftDue(d) ?? null,
+    priority: d.priority === "none" ? undefined : d.priority,
+  }
+}
+
+/** The tasks a task may be made a step of in the editor, as its tree
+ * draws them: the open tasks of `kind` in `list`, never `editing` itself
+ * or a step under it, which would make a loop; the parent it has kept
+ * where it is closed, so the choice shows it. */
+export function parentChoices(
+  model: TasksModel,
+  kind: string,
+  list: string | undefined,
+  editing?: TaskItem
+): TaskItem[] {
+  const { parents } = model.sources
+  const within = (path: string) =>
+    !!editing &&
+    (path === editing.id || ancestorsOf(parents, path).includes(editing.id))
+  const candidates = model.tasks.filter(
+    (t) =>
+      t.kind === kind &&
+      t.list === list &&
+      (isOpen(t) || t.id === editing?.parent) &&
+      !within(t.id)
+  )
+  return forest(candidates, {
+    path: (t) => t.id,
+    parent: (t) => parents.get(t.id),
+    sort: (ts) => ts.sort(byPosition),
+  }).map((e) => e.item)
+}
 
 /** A record path's id: what follows its kind's three segments. */
 export function recordID(path: string): string {
@@ -749,6 +974,8 @@ export function encodeNew(
     notes?: string | null
     link?: string | null
     list?: string
+    parent?: string
+    position?: string
     due?: Due
     priority?: string
   }
@@ -772,6 +999,9 @@ export function encodeNew(
     out[c.priority] = f.priority
   if (f.list && c.group && f.list.startsWith(`${c.group.kind}/`))
     out[c.group.property] = f.list
+  if (f.parent && c.parent && f.parent.startsWith(`${c.kind}/`))
+    out[c.parent] = f.parent
+  if (f.position && c.order) out[c.order] = f.position
   const empty = required(c).filter(
     (p) => out[p] === undefined || out[p] === null || out[p] === ""
   )

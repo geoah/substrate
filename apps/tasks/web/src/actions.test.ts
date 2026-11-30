@@ -314,3 +314,150 @@ describe("a new task", () => {
     expect(o.getSnapshot().waiting).toBe(0)
   })
 })
+
+describe("steps and lists inside lists", () => {
+  const nesting = cases["../../contract/nesting.json"]
+  const step = (id: string) => `${task}/${id}`
+  const list = (id: string) => `substrate.reamde.dev/tasks/list/${id}`
+  const seedAll = () => {
+    for (const r of nesting.records) fake.seed(r.kind, r.id, r.properties)
+  }
+
+  it("closes a task's open steps with it, held through its window, and one Undo takes them all back", async () => {
+    seedAll()
+    const o = outbox()
+    const actions = actionsOn(nesting, o, { window: 5000 })
+    actions.complete(step("t1"))
+    await until(() => o.getSnapshot().waiting === 4)
+    expect(
+      o.getSnapshot().entries.map((e) => [e.recordID, e.properties, e.tag])
+    ).toEqual([
+      ["t1", { status: "done" }, "complete"],
+      ["t2", { status: "done" }, `complete ${step("t1")}`],
+      ["t4", { status: "done" }, `complete ${step("t1")}`],
+      ["t5", { status: "done" }, `complete ${step("t1")}`],
+    ])
+    const pending = pendingOf(o.getSnapshot().entries)
+    expect(pending.get(step("t4"))).toMatchObject({
+      action: "complete",
+      under: step("t1"),
+    })
+    expect(await actions.undo(step("t1"))).toBe(true)
+    await until(() => o.getSnapshot().waiting === 0)
+    expect(fake.writes()).toEqual([])
+  })
+
+  it("moves the lists inside a list up before it goes, in that order", async () => {
+    seedAll()
+    const o = outbox()
+    const actions = actionsOn(nesting, o)
+    const { deletingListStore } = await import("./state")
+    actions.deleteList(list("l1"))
+    expect(deletingListStore.get()).toBe(list("l1"))
+    actions.confirmDeleteList(true)
+    await until(() => fake.writes().length === 3, 2000, "the writes")
+    expect(fake.writes()).toEqual([
+      `PATCH ${list("l2")}`,
+      `PATCH ${list("l4")}`,
+      `DELETE ${list("l1")}`,
+    ])
+    expect(
+      fake.live(list("l2").split("/").slice(0, 3).join("/"), "l2")?.properties
+        .parent
+    ).toBeUndefined()
+  })
+
+  it("makes a task a step of the one above it, and takes a step out after its task", async () => {
+    seedAll()
+    const o = outbox()
+    const actions = actionsOn(nesting, o)
+    await actions.indent(step("t4"), step("t2"))
+    await actions.outdent(step("t5"))
+    await until(() => fake.writes().length === 3, 2000, "the patches")
+    expect(
+      fake.requests
+        .filter((r) => r.method === "PATCH")
+        .map((r) => [
+          r.path.split("/").at(-1),
+          (r.body as { properties: unknown }).properties,
+        ])
+    ).toEqual([
+      ["t4", { list: list("l2"), parent: step("t2"), position: "1" }],
+      ["t5", { list: list("l2") }],
+      ["t5", { list: list("l2"), parent: step("t1"), position: "3.5" }],
+    ])
+  })
+
+  it("asks before a task with steps goes, then deletes it alone", async () => {
+    seedAll()
+    const o = outbox()
+    const actions = actionsOn(nesting, o)
+    const { deletingTaskStore } = await import("./state")
+    actions.deleteTask(step("t7"))
+    actions.deleteTask(step("t1"))
+    expect(deletingTaskStore.get()).toBe(step("t1"))
+    actions.confirmDeleteTask()
+    expect(deletingTaskStore.get()).toBeUndefined()
+    await until(() => fake.writes().length === 2, 2000, "the deletes")
+    expect(fake.writes()).toEqual([
+      `DELETE ${step("t7")}`,
+      `DELETE ${step("t1")}`,
+    ])
+  })
+
+  it("creates a new step after its parent's last, in its parent's list", async () => {
+    const o = outbox()
+    const { stepDraft } = await import("./actions")
+    const m = buildModel({
+      declarations: nesting.declarations,
+      records: nesting.records,
+      grant: nesting.grant,
+      now: new Date(nesting.now),
+      timeZone: nesting.timeZone,
+      listed: true,
+    })
+    const created: Record<string, unknown>[] = []
+    const typed = {
+      create: (fields: Record<string, unknown>) => {
+        created.push(fields)
+        return Promise.resolve({
+          kept: true as const,
+          id: "",
+          shown: undefined,
+        })
+      },
+      change: () =>
+        Promise.resolve({ kept: true as const, id: "", shown: undefined }),
+      edit: () =>
+        Promise.resolve({ kept: true as const, id: "", shown: undefined }),
+      remove: () =>
+        Promise.resolve({ kept: true as const, id: "", shown: undefined }),
+    }
+    const actions = makeActions({
+      model: m,
+      tasks: typed as never,
+      lists: typed as never,
+      writes: writesOn(o),
+      decisions: {
+        pending: () => pendingOf(o.getSnapshot().entries),
+        withdraw: (id) => o.withdraw(id),
+      },
+      refuse: () => {},
+    })
+    const draft = { ...stepDraft(m, step("t1")), name: "Print the badges" }
+    expect(await actions.save(undefined, draft, () => {})).toBe(true)
+    expect(created).toEqual([
+      expect.objectContaining({
+        name: "Print the badges",
+        list: list("l2"),
+        parent: step("t1"),
+        position: "5",
+      }),
+    ])
+    // A parent deleted meanwhile is no parent: a task of its own instead.
+    created.length = 0
+    const gone = { ...draft, parent: step("t99") }
+    expect(await actions.save(undefined, gone, () => {})).toBe(true)
+    expect(created[0]).toMatchObject({ parent: undefined, position: "2" })
+  })
+})
