@@ -358,6 +358,21 @@ struct NestingTests {
         #expect(await rig.outbox.entries.map(\.recordID) == ["launch", "archive", "work"])
     }
 
+    @Test func aListsDeleteWaitsWhileAListInsideItHoldsARefusedChange() async throws {
+        let (_, harness) = try await loaded(Self.lists, selection: .list("work"))
+        await harness.send(.renameList("launch", to: "Launch day"))
+        let rename = try #require(writes(harness).first)
+        var parked = rename.entries
+        parked[0].parked = true
+        await harness.deliver(.records(.enqueued(Set(parked.map(\.id)), queue: parked, landed: [])))
+        await harness.send(.deleteList("work"))
+        await harness.send(.confirm)
+        // Nothing more is written, and the owner is told why.
+        #expect(writes(harness).count == 1)
+        let problem = try #require(await harness.presentation.problem)
+        #expect(problem.message == "“Work” was not deleted: a change to “Launch” waits on you in Status.")
+    }
+
     /// Writes into an outbox as the link's records hand them over: a
     /// replacing write's first entry replaces its batch.
     func enqueue(_ made: some Sequence<LocalWrite>, into outbox: Outbox) async throws {

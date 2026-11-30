@@ -125,6 +125,8 @@ public extension TasksApp {
             next.approval = ask
         case let .approvalAnswered(completed):
             if completed { next.approval?.answered = true } else { next.approval?.refused = true }
+        case let .held(words):
+            next.problem = words
         case let .refused(words):
             next.refusal = words
         case let .settingsChanged(settings):

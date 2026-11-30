@@ -234,9 +234,18 @@ public extension TasksApp {
                 if state.openTask == path { events.append(.opened(nil)) }
                 return events
             }
-            guard case let .deleteList(id)? = state.confirmation, model.groups[ListSelection.list(id).listPath] != nil else { return [.answered] }
-            // The lists inside it move up before it goes.
-            var events: [Event] = [.answered] + wroteAll(writes.tree(model.deletingList(ListSelection.list(id).listPath)))
+            guard case let .deleteList(id)? = state.confirmation, let list = model.groups[ListSelection.list(id).listPath] else { return [.answered] }
+            // The lists inside it move up before it goes, in its batch. A
+            // list inside it whose own change the server refused would see
+            // its move overtake that change, which the outbox holds only
+            // within a batch: the delete waits until the owner settles it.
+            let planned = model.deletingList(list.id)
+            let moved = Set(planned.filter { $0.op == .patch }.map(\.path))
+            if let held = state.linked.queue.first(where: { $0.parked && moved.contains($0.key) }), let inside = model.groups[held.key] {
+                let name = inside.name.isEmpty ? "a list inside it" : "“\(inside.name)”"
+                return [.answered, .held("\(list.name.isEmpty ? "The list" : "“\(list.name)”") was not deleted: a change to \(name) waits on you in Status.")]
+            }
+            var events: [Event] = [.answered] + wroteAll(writes.tree(planned))
             if state.selection == .list(id) { events.append(.shown(state.section == TasksMenu.lists ? nil : .inbox)) }
             if state.filter == .list(id) { events.append(.filtered(nil)) }
             return events

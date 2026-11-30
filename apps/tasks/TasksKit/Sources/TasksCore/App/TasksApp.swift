@@ -149,6 +149,8 @@ public struct TasksApp: LinkedRecordsApp {
         case approvalAnswered(completed: Bool)
         /// A task could not be added, and why.
         case refused(String)
+        /// A change not made, and why, said as the outbox's problems are.
+        case held(String)
         case settingsChanged(SettingsValues)
         case permission(NotificationPermission)
         case scheduled([NotificationRequest])
