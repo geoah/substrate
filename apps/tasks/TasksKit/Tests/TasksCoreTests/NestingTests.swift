@@ -58,6 +58,7 @@ struct NestingTests {
         #expect(rows.map(\.indent) == [0, 1, 2, 1, 0])
         #expect(rows.map(\.expanded) == [true, true, nil, nil, nil])
         #expect(rows.map(\.disclosure) == ["Hide steps", "Hide steps", nil, nil, nil])
+        #expect(rows.map(\.disclosureState) == ["Expanded", "Expanded", nil, nil, nil])
         #expect(rows.allSatisfy { $0.steps == nil && $0.context == nil })
         // A new step anywhere; Indent where a sibling is drawn above, and
         // Outdent where it is a step.
@@ -251,6 +252,17 @@ struct NestingTests {
         #expect(section.rows.map(\.open) == [0, 1, 1])
         #expect(section.rows.map(\.expanded) == [true, nil, nil])
         #expect(section.rows[0].disclosure == "Hide lists inside")
+        #expect(section.rows.map(\.disclosureState) == ["Expanded", nil, nil])
+        #expect(section.rows.map(\.listID) == ["work", "launch", "home"])
+        #expect(section.rows[0].insideNote == "It goes inside “Work”.")
+        // A row titled with where it sits keeps its own name for a rename.
+        #expect(section.quiet.map(\.name) == ["Archive"])
+        #expect(section.quiet.map(\.listID) == ["archive"])
+        let naming = await harness.presentation.sidebar.naming
+        #expect(
+            [naming.newTitle, naming.renameTitle, naming.field, naming.message, naming.add, naming.rename, naming.cancel] == [
+                "New List", "Rename List", "Name", "A task list's name, such as Groceries or Home.", "Add", "Rename", "Cancel",
+            ])
         #expect(section.rows.map(\.parent) == [nil, l("work"), nil])
         #expect(section.rows.allSatisfy { $0.newListInside == "New List Inside…" })
         #expect(section.quiet.map(\.title) == ["Work › Archive"])
@@ -261,6 +273,7 @@ struct NestingTests {
         section = try #require(await harness.presentation.sidebar.sections.first)
         #expect(section.rows.map(\.title) == ["Work", "Home"])
         #expect(section.rows[0].disclosure == "Show lists inside")
+        #expect(section.rows[0].disclosureState == "Collapsed")
         // Search finds what is hidden.
         #expect(section.searchable.count == 4)
 
@@ -275,9 +288,12 @@ struct NestingTests {
         let list = try #require(await harness.presentation.list)
         #expect(list.context == "in Work")
         #expect(list.newListInside == "New List Inside…")
+        #expect(list.insideNote == "It goes inside “Launch”.")
         let inside = try #require(list.inside)
         #expect(inside.label == "Inside")
-        #expect(inside.selected == l("work"))
+        // Each by its record's id, as moveList names a list.
+        #expect(inside.selected == "work")
+        #expect(inside.options.map(\.id) == ["", "work", "archive", "home"])
         #expect(inside.options.map(\.title) == ["Top Level", "Work", "Work › Archive", "Home"])
 
         await harness.send(.moveList("work", under: "launch"))

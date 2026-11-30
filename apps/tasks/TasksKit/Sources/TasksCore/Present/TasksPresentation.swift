@@ -64,6 +64,25 @@ public struct SidebarPresentation: Bridged, Equatable, Sendable {
     /// lists and there are none.
     public var noLists: String?
     public var selected: ListSelection?
+    /// The words of the question that names a list, new or renamed.
+    public var naming: ListNamingWords
+}
+
+/// The question that names a list: its title, its field, what it says,
+/// and its buttons. A new list inside another says where it goes in the
+/// row's or the page's `insideNote`.
+public struct ListNamingWords: Bridged, Hashable, Sendable {
+    /// "New List", "Rename List".
+    public var newTitle: String
+    public var renameTitle: String
+    /// "Name": the field's label and its prompt.
+    public var field: String
+    /// "A task list's name, such as Groceries or Home."
+    public var message: String
+    /// "Add", "Rename", "Cancel".
+    public var add: String
+    public var rename: String
+    public var cancel: String
 }
 
 /// One group kind's groups: those with open tasks, as their tree draws
@@ -114,6 +133,14 @@ public struct SidebarRow: Bridged, Hashable, Sendable, Identifiable {
     public var pinned: Bool
     /// What the row offers beside opening it: a list's rename and delete.
     public var actions: [ActionButton<ListAction>]
+    /// A group's own name, where `title` names it with the groups it is
+    /// inside ("Hiring" for "Work › Hiring"): what a rename starts from.
+    /// Nil for a row that is no group.
+    public var name: String?
+    /// A list of the app's own by its record's id, which the list commands
+    /// name it by (`renameList`, `createListInside`, `reorderList`); nil
+    /// for any other row.
+    public var listID: String?
     /// The row it is drawn under, by id: a group inside another. Its
     /// siblings share it, and a drag moves a row among them alone
     /// (`TasksApp.Command.reorderList`).
@@ -129,9 +156,13 @@ public struct SidebarRow: Bridged, Hashable, Sendable, Identifiable {
     public var expanded: Bool?
     /// "Hide lists inside", "Show lists inside": what its disclosure does.
     public var disclosure: String?
+    /// "Expanded", "Collapsed": its disclosure's state, for a screen reader.
+    public var disclosureState: String?
     /// "New List Inside…", on a list of the app's own
-    /// (`TasksApp.Command.createListInside`).
+    /// (`TasksApp.Command.createListInside`), and what its question says:
+    /// "It goes inside “Work”."
     public var newListInside: String?
+    public var insideNote: String?
 }
 
 /// What the owner can do to a list.
@@ -186,10 +217,13 @@ public struct ListPresentation: Bridged, Equatable, Sendable {
     /// one.
     public var context: String?
     /// "New List Inside…", on a list of the app's own
-    /// (`TasksApp.Command.createListInside`).
+    /// (`TasksApp.Command.createListInside`), and what its question says:
+    /// "It goes inside “Launch”."
     public var newListInside: String?
-    /// Where a list of the app's own sits: "Inside", with "Top Level" and
-    /// each list it may move under, never itself or a list inside it
+    public var insideNote: String?
+    /// Where a list of the app's own sits: "Inside", with "Top Level" (id
+    /// "") and each list it may move under, never itself or a list inside
+    /// it, each by its record's id and named with the lists it is inside
     /// (`TasksApp.Command.moveList`).
     public var inside: EditorChoice?
     /// What a row's swipes and context menu say.
@@ -319,6 +353,8 @@ public struct TaskRow: Bridged, Hashable, Sendable, Identifiable {
     public var expanded: Bool?
     /// "Hide steps", "Show steps": what its disclosure does.
     public var disclosure: String?
+    /// "Expanded", "Collapsed": its disclosure's state, for a screen reader.
+    public var disclosureState: String?
     /// "2 of 5": how many of its steps are done or dropped, where they are
     /// not shown under it.
     public var steps: String?

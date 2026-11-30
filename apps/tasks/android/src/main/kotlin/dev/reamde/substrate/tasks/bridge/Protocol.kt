@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** The SHA-256 of this configuration's golden. */
 public object ProtocolFingerprint {
-    public const val VALUE: String = "db73347c78c62165a07bcef54fba9ea1d066b6b3b3ec075052b098c1ff0808a0"
+    public const val VALUE: String = "eaab03987566ee5d4692f8ef050601f9ff6cffc0d101438f2ce4f48a26fd0707"
 }
 
 @Serializable
@@ -229,6 +229,17 @@ public sealed interface ListAction {
 }
 
 @Serializable
+public data class ListNamingWords(
+    val newTitle: String,
+    val renameTitle: String,
+    val field: String,
+    val message: String,
+    val add: String,
+    val rename: String,
+    val cancel: String,
+)
+
+@Serializable
 public data class ListPresentation(
     val selection: ListSelection,
     val title: String,
@@ -253,6 +264,7 @@ public data class ListPresentation(
     val pin: ActionButton<PinAction>? = null,
     val context: String? = null,
     val newListInside: String? = null,
+    val insideNote: String? = null,
     val inside: EditorChoice? = null,
     val rowMenu: TaskMenuWords,
 )
@@ -395,6 +407,7 @@ public data class SidebarPresentation(
     val newList: String,
     val noLists: String? = null,
     val selected: ListSelection? = null,
+    val naming: ListNamingWords,
 )
 
 @Serializable
@@ -408,12 +421,16 @@ public data class SidebarRow(
     val openWords: String,
     val pinned: Boolean,
     val actions: List<ActionButton<ListAction>>,
+    val name: String? = null,
+    val listID: String? = null,
     val parent: String? = null,
     val depth: Long,
     val indent: Long,
     val expanded: Boolean? = null,
     val disclosure: String? = null,
+    val disclosureState: String? = null,
     val newListInside: String? = null,
+    val insideNote: String? = null,
 )
 
 @Serializable(with = StepAction.Serializer::class)
@@ -605,6 +622,7 @@ public data class TaskRow(
     val indent: Long,
     val expanded: Boolean? = null,
     val disclosure: String? = null,
+    val disclosureState: String? = null,
     val steps: String? = null,
     val context: String? = null,
     val stepActions: List<ActionButton<StepAction>>,
@@ -1120,6 +1138,7 @@ public val bridgedSerializers: Map<String, KSerializer<*>> = mapOf(
     "GroupChoice" to GroupChoice.serializer(),
     "GroupSection" to GroupSection.serializer(),
     "ListAction" to ListAction.Serializer,
+    "ListNamingWords" to ListNamingWords.serializer(),
     "ListPresentation" to ListPresentation.serializer(),
     "ListSelection" to ListSelection.Serializer,
     "ListSummary" to ListSummary.serializer(),

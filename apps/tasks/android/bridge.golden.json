@@ -269,6 +269,20 @@
       ]
     },
     {
+      "name": "ListNamingWords",
+      "module": "TasksCore",
+      "kind": "struct",
+      "fields": [
+        {"name": "newTitle", "type": "String"},
+        {"name": "renameTitle", "type": "String"},
+        {"name": "field", "type": "String"},
+        {"name": "message", "type": "String"},
+        {"name": "add", "type": "String"},
+        {"name": "rename", "type": "String"},
+        {"name": "cancel", "type": "String"}
+      ]
+    },
+    {
       "name": "ListPresentation",
       "module": "TasksCore",
       "kind": "struct",
@@ -296,6 +310,7 @@
         {"name": "pin", "type": "ActionButton<PinAction>?"},
         {"name": "context", "type": "String?"},
         {"name": "newListInside", "type": "String?"},
+        {"name": "insideNote", "type": "String?"},
         {"name": "inside", "type": "EditorChoice?"},
         {"name": "rowMenu", "type": "TaskMenuWords"}
       ]
@@ -449,7 +464,8 @@
         {"name": "ungrouped", "type": "[SidebarRow]"},
         {"name": "newList", "type": "String"},
         {"name": "noLists", "type": "String?"},
-        {"name": "selected", "type": "ListSelection?"}
+        {"name": "selected", "type": "ListSelection?"},
+        {"name": "naming", "type": "ListNamingWords"}
       ]
     },
     {
@@ -466,12 +482,16 @@
         {"name": "openWords", "type": "String"},
         {"name": "pinned", "type": "Bool"},
         {"name": "actions", "type": "[ActionButton<ListAction>]"},
+        {"name": "name", "type": "String?"},
+        {"name": "listID", "type": "String?"},
         {"name": "parent", "type": "String?"},
         {"name": "depth", "type": "Int"},
         {"name": "indent", "type": "Int"},
         {"name": "expanded", "type": "Bool?"},
         {"name": "disclosure", "type": "String?"},
-        {"name": "newListInside", "type": "String?"}
+        {"name": "disclosureState", "type": "String?"},
+        {"name": "newListInside", "type": "String?"},
+        {"name": "insideNote", "type": "String?"}
       ]
     },
     {
@@ -749,6 +769,7 @@
         {"name": "indent", "type": "Int"},
         {"name": "expanded", "type": "Bool?"},
         {"name": "disclosure", "type": "String?"},
+        {"name": "disclosureState", "type": "String?"},
         {"name": "steps", "type": "String?"},
         {"name": "context", "type": "String?"},
         {"name": "stepActions", "type": "[ActionButton<StepAction>]"}
