@@ -38,6 +38,22 @@ public extension TasksModel {
         return .write(task, properties: properties)
     }
 
+    /// What closing a task does to the open steps under it, at any depth, in
+    /// the order the tree draws them: each moves to the same standing, done
+    /// or dropped, on the same value where its own move offers it, else on
+    /// its one value; one with several values and not that one is left as it
+    /// is, as is a suggestion. A decision that closes nothing moves none.
+    func closing(_ decision: TaskDecision, of path: String, to value: String) -> [(task: TaskItem, properties: JSONObject)] {
+        guard decision.to == .done || decision.to == .dropped else { return [] }
+        let own: TaskDecision = decision.to == .done ? .complete : .wontDo
+        return descendants(of: path).compactMap { step in
+            guard step.isOpen, let collection = collection(step.kind) else { return nil }
+            let values = step.actions[own]
+            guard let chosen = values.contains(value) ? value : values.count == 1 ? values[0] : nil else { return nil }
+            return (step, [collection.status.property: .string(chosen)])
+        }
+    }
+
     /// A status value by its declared label.
     func label(of value: String, for task: TaskItem) -> String {
         guard let collection = collection(task.kind) else { return value }

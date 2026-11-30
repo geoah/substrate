@@ -40,6 +40,18 @@ is the kit's ([its README](../kit/README.md)):
   collection's readings. A test holds its property names to the closure
   (`Resources/Package/tasks.json`, written by `.mise/closures.py --json`),
   and `dueAt` to the temporal trait's point.
+- **Steps and lists inside lists** (the contract's "Nesting"). A
+  collection's `parent` reading and a group kind's reference to itself put
+  each task under its task and each group under its group: `TasksModel`
+  reads what each is drawn under (a parent gone reads as none, a loop is
+  broken at its lowest id, a step is in its top task's group), `TaskTree`
+  draws a list's tasks and a kind's groups as trees, and `TaskMoves` plans
+  the writes that move them: a move to another list that takes the steps
+  along, a task made a step or a task of its own, a list moved under
+  another, and a list's delete that moves the lists inside it up first.
+  Closing a task closes its open steps in the same write, under the same
+  undo. What the owner hid under a task or a list is this device's, kept
+  in the repository's folder (`collapsed.json`).
 - **`TasksApp`**, the root under `LinkController<TasksApp>`, a
   `LinkedRecordsApp`: its tasks are the kit's `LinkedRecords` over the
   collections that are on and their group kinds, closed and opened again
@@ -82,10 +94,12 @@ is the kit's ([its README](../kit/README.md)):
   the outbox has it (`TasksState.saves`): a write the device could not keep
   is undone and said in the editor, whose Save becomes Retry.
 - **The presenters**: `TasksPresenter` writes every word the screens show
-  (the App menu, the lists column, a list's keyed rows and their menus, the
-  open task with its list and priority as the choices that change them, the
-  delete-list question naming how many tasks go with it, the app's settings
-  sections); `TasksSettings.screen` puts them beside the link's through the
+  (the App menu, the lists column with lists inside lists, a list's keyed
+  rows as a tree with their depth, disclosure, steps done and menus, the
+  open task with its list and priority as the choices that change them and
+  its parent, the delete-list question naming how many tasks go with it and
+  where the lists inside it move, the app's settings sections);
+  `TasksSettings.screen` puts them beside the link's through the
   kit's `SettingsPresenter.screen`. `TaskField` holds the labels the read
   view and the edit view share. `TasksFixtures` is every screen in the
   states the app shows it in.

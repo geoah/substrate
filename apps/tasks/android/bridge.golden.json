@@ -237,6 +237,7 @@
         {"name": "rows", "type": "[SidebarRow]"},
         {"name": "quiet", "type": "[SidebarRow]"},
         {"name": "more", "type": "String?"},
+        {"name": "searchable", "type": "[SidebarRow]"},
         {"name": "busiest", "type": "Int"},
         {"name": "all", "type": "String?"},
         {"name": "reorders", "type": "Bool"}
@@ -287,6 +288,9 @@
         {"name": "empty", "type": "EmptyPresentation?"},
         {"name": "actions", "type": "[ActionButton<ListAction>]"},
         {"name": "pin", "type": "ActionButton<PinAction>?"},
+        {"name": "context", "type": "String?"},
+        {"name": "newListInside", "type": "String?"},
+        {"name": "inside", "type": "EditorChoice?"},
         {"name": "rowMenu", "type": "TaskMenuWords"}
       ]
     },
@@ -455,7 +459,32 @@
         {"name": "open", "type": "Int"},
         {"name": "openWords", "type": "String"},
         {"name": "pinned", "type": "Bool"},
-        {"name": "actions", "type": "[ActionButton<ListAction>]"}
+        {"name": "actions", "type": "[ActionButton<ListAction>]"},
+        {"name": "parent", "type": "String?"},
+        {"name": "depth", "type": "Int"},
+        {"name": "indent", "type": "Int"},
+        {"name": "expanded", "type": "Bool?"},
+        {"name": "disclosure", "type": "String?"},
+        {"name": "newListInside", "type": "String?"}
+      ]
+    },
+    {
+      "name": "StepAction",
+      "module": "TasksCore",
+      "kind": "enum",
+      "cases": [
+        {
+          "name": "addStep",
+          "fields": []
+        },
+        {
+          "name": "indent",
+          "fields": []
+        },
+        {
+          "name": "outdent",
+          "fields": []
+        }
       ]
     },
     {
@@ -548,6 +577,7 @@
         {"name": "detailsTitle", "type": "String"},
         {"name": "details", "type": "[DetailFact]"},
         {"name": "actions", "type": "[ActionButton<TaskAction>]"},
+        {"name": "stepActions", "type": "[ActionButton<StepAction>]"},
         {"name": "edit", "type": "String?"},
         {"name": "approval", "type": "ApprovalLine?"}
       ]
@@ -577,6 +607,12 @@
         },
         {
           "name": "setList",
+          "fields": [
+            {"name": "_0", "type": "String?"}
+          ]
+        },
+        {
+          "name": "setParent",
           "fields": [
             {"name": "_0", "type": "String?"}
           ]
@@ -619,6 +655,7 @@
         {"name": "notes", "type": "EditorText?"},
         {"name": "link", "type": "EditorText?"},
         {"name": "list", "type": "EditorChoice?"},
+        {"name": "parent", "type": "EditorChoice?"},
         {"name": "due", "type": "EditorDue?"},
         {"name": "priority", "type": "EditorChoice?"},
         {"name": "save", "type": "String"},
@@ -637,6 +674,7 @@
         {"name": "notes", "value": "notes"},
         {"name": "link", "value": "link"},
         {"name": "list", "value": "list"},
+        {"name": "parent", "value": "parent"},
         {"name": "due", "value": "due"},
         {"name": "priority", "value": "priority"},
         {"name": "status", "value": "status"},
@@ -700,7 +738,14 @@
         {"name": "editable", "type": "Bool"},
         {"name": "hasNotes", "type": "Bool"},
         {"name": "notes", "type": "String?"},
-        {"name": "spoken", "type": "String"}
+        {"name": "spoken", "type": "String"},
+        {"name": "depth", "type": "Int"},
+        {"name": "indent", "type": "Int"},
+        {"name": "expanded", "type": "Bool?"},
+        {"name": "disclosure", "type": "String?"},
+        {"name": "steps", "type": "String?"},
+        {"name": "context", "type": "String?"},
+        {"name": "stepActions", "type": "[ActionButton<StepAction>]"}
       ]
     },
     {
@@ -846,6 +891,38 @@
           ]
         },
         {
+          "name": "addStep",
+          "fields": [
+            {"name": "_0", "type": "String"}
+          ]
+        },
+        {
+          "name": "setParent",
+          "fields": [
+            {"name": "_0", "type": "String"},
+            {"name": "to", "type": "String?"}
+          ]
+        },
+        {
+          "name": "indent",
+          "fields": [
+            {"name": "_0", "type": "String"}
+          ]
+        },
+        {
+          "name": "outdent",
+          "fields": [
+            {"name": "_0", "type": "String"}
+          ]
+        },
+        {
+          "name": "setExpanded",
+          "fields": [
+            {"name": "_0", "type": "String"},
+            {"name": "_1", "type": "Bool"}
+          ]
+        },
+        {
           "name": "reorderTask",
           "fields": [
             {"name": "_0", "type": "String"},
@@ -869,6 +946,20 @@
           "name": "createList",
           "fields": [
             {"name": "_0", "type": "String"}
+          ]
+        },
+        {
+          "name": "createListInside",
+          "fields": [
+            {"name": "_0", "type": "String"},
+            {"name": "name", "type": "String"}
+          ]
+        },
+        {
+          "name": "moveList",
+          "fields": [
+            {"name": "_0", "type": "String"},
+            {"name": "under", "type": "String?"}
           ]
         },
         {

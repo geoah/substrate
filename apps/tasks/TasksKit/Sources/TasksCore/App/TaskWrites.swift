@@ -41,6 +41,22 @@ struct TaskWrites {
         writes.edit(task.kind, task.recordID, properties: TasksCodec.patch(from: task, to: next, in: collection), seen: task.version)
     }
 
+    /// A change of the tree as the outbox takes it: its creates and patches
+    /// in one write, in order, and each delete in a write of its own after
+    /// them, since a delete replaces its record's writes still waiting.
+    func tree(_ planned: [TreeWrite]) -> [LocalWrite] {
+        var entries: [OutboxEntry] = []
+        var deletes: [LocalWrite] = []
+        for write in planned {
+            switch write.op {
+            case .create: entries += writes.create(write.kind, write.id, properties: write.properties).entries
+            case .patch: entries += writes.change(write.kind, write.id, properties: write.properties, version: write.version).entries
+            case .delete: deletes.append(writes.delete(write.kind, write.id, version: write.version))
+            }
+        }
+        return (entries.isEmpty ? [] : [LocalWrite(entries: entries)]) + deletes
+    }
+
     func delete(_ kind: String, _ id: String, version: Int?) -> LocalWrite {
         writes.delete(kind, id, version: version)
     }

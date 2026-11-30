@@ -55,6 +55,11 @@ public extension TasksApp {
             next.settings = settings
             next.usage = usage
             next.settingsRead = true
+        case let .collapsedRead(collapsed):
+            // What the owner hid before the file was read stays hidden.
+            next.collapsed.formUnion(collapsed)
+        case let .expanded(path, on):
+            if on { next.collapsed.remove(path) } else { next.collapsed.insert(path) }
         // A view telling the state it already holds (a tab bar or a list
         // drawn again) moves nothing, and forgets no tap waiting for its
         // task.
@@ -143,6 +148,7 @@ public extension TasksApp {
         if next.records != previous.records || next.settings != previous.settings || next.selection != previous.selection
             || next.filter != previous.filter || next.pending != previous.pending || next.declarations != previous.declarations
             || next.picked != previous.picked || next.linked.link?.scopes != previous.linked.link?.scopes
+            || next.collapsed != previous.collapsed
         {
             next.revision += 1
         }

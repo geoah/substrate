@@ -9,6 +9,8 @@ public enum TaskField: String, Bridged, Hashable, Sendable, CaseIterable {
     case notes
     case link
     case list
+    /// The task it is a step of.
+    case parent
     case due
     case priority
     case status
@@ -20,6 +22,7 @@ public enum TaskField: String, Bridged, Hashable, Sendable, CaseIterable {
         case .notes: "Notes"
         case .link: "Link"
         case .list: "List"
+        case .parent: "Parent"
         case .due: "Due"
         case .priority: "Priority"
         case .status: "Status"

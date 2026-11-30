@@ -69,6 +69,10 @@ guess and nothing is written under the old name:
 | priority | an `enum` named `priority`; else none                                                                                           |
 | order    | a `decimal` named `position`; else none                                                                                         |
 | group    | the one single (not repeated) `reference` named `list`, `project` or `area` whose `kind` the grant reads; none when there is no such reference or more than one |
+| parent   | the one single (not repeated) `reference` whose `kind` is the collection's own kind; none when there is none or more than one. A collection record's `parent` naming a property that is not such a reference is ignored, as for the other readings |
+
+A reference to the collection's own kind is never a group: a kind is not
+grouped by its own records, which are its steps' parents.
 
 Each collection also says:
 
@@ -110,6 +114,41 @@ Every record of a collection that is not deleted is an item.
   follows. Of four or more, the top two; of two or three, the top one; of
   one, none.
 
+## Nesting
+
+A task may be a step of another, and a group may sit inside another, to
+any depth.
+
+- **A record's parent:** the record its parent reading names, where that
+  is a live record of the same kind the app holds (an item of the same
+  collection, or a group of the same group kind) other than itself; else
+  none, and the record is drawn at the top. A parent that is deleted,
+  out of reach or never existed is none.
+- **A group kind's parent reading:** the one single reference from the
+  group kind to itself (the app's own list's `parent`); none where there is
+  none or several. A group kind the token does not read the declaration of
+  has none. There is no setting for it.
+- **Loops:** where parents lead back to where they started (two devices'
+  moves crossing), the record of the lowest id in the loop has no parent,
+  compared as strings, so every record is drawn once.
+- **A step's group:** a record with a parent is in its top ancestor's
+  group, whatever its own group reference says: `group` in `items` is
+  that one, and so is every count by group. A writer keeps a step in its
+  parent's group; a reader that finds them apart draws the step under its
+  parent.
+- **A list's tree:** a list shows its items as a tree, each section its
+  own (the open items, the closed ones): an item is drawn under its parent
+  where its parent is in the same section, else at the top; siblings in
+  the list's order (the order reading, compared as exact decimals, those
+  with none after, then the path); depth first. A list by due date sorts
+  siblings by due, then the same. Needs you, No date and the suggestions
+  are no list: each item is drawn on its own, at the top.
+- **Groups as a tree:** a collection's groups are drawn the same way,
+  siblings in the group kind's order (below). A group with nothing open of
+  its own is shown where one inside it holds open items.
+- **Steps:** a task's steps are its children that are not suggestions;
+  closed are those done or dropped.
+
 ## Order
 
 - **lateOrUrgent:** dated first, by due ascending (an instant itself; a day
@@ -143,7 +182,23 @@ groups       [{collection, kind, rows: [{group: path|none|missing, open}]}]
 pins         [paths], where a case says it: the preference's pins that show, in
              its order: a record held and not deleted, of the group kind of an
              enabled collection's group reading
+nesting      where a case says it:
+  readings   [{collection, parent: name|null, groups: name|null}]: every
+             candidate, in collections' order: its parent reading, and its
+             group kind's (null where it has no group reading)
+  parents    {path: path}: every item and every group of an enabled
+             collection's group kind that has a parent, and that parent; one
+             absent is at the top
+  lists      [{collection, group: path|none|missing, open: [[path, depth]]}]:
+             one per row of `groups`, in its order: that row's open items of
+             the collection as its list draws them in the owner's order, depth
+             0 at the top
+  steps      {path: [closed, of]}: every item with steps
 ```
+
+Where `groups` says rows are "groups holding open items", a group whose
+tree holds some is one: rows are drawn as the tree, and a row's `open`
+counts its own items alone.
 
 ## Commands
 
@@ -161,7 +216,49 @@ pins         [paths], where a case says it: the preference's pins that show, in
   then `edits`.
 - **Reopening** also sets to `null` each property the move into the current
   state stamps (a machine transition's `stamps`), so a reopened task holds no
-  completion time.
+  completion time. It reopens no step.
+- **Closing a task closes its open steps:** a decision that moves a task to
+  done or dropped (complete, won't do, dismiss) also moves each open item
+  under it, at any depth, to the same standing, after its own patch and in
+  the tree's order (depth first, siblings in the owner's order): the same
+  value where the step's own move to that standing offers it, else its one
+  value; a step with several and not that one is left, as is a suggestion.
+  One patch each, under the same undo.
+
+Commands that move a record in the tree, each its writes in order. A
+patch carries only what changed (a position already where it goes is not
+written); a create names no state; `id` is the one the device chose:
+
+```text
+{addStep: path, name, id}      a new task of the parent's collection under `id`: its
+                               name, its parent, the parent's group, and its position
+                               after the parent's last step
+{move: path, to: group|null}   the app's own task to another list (null: none): on it
+                               the list, `parent` null where it had one, its position
+                               after the last task at the top of that list; then on
+                               each item under it, depth first, the list where its own
+                               differs
+{setParent: path, to: path|null}  a step of `to`, after its last step and in its group;
+                               null: a task of its own after the last at the top of the
+                               group it is drawn in. The group is written where the
+                               record's own differs, on it and on each item under it.
+                               Nothing where `to` is the task or under it, of another
+                               kind, or the collection has no parent reading; a parent
+                               that was gone is only cleared, its position kept
+{createList: name, id, inside: path|null}  a list of the app's own: its name, its
+                               position after the last list inside `inside`, its parent
+{moveList: path, under: path|null}  its parent, its position after the last list there;
+                               nothing where `under` is the list or inside it
+{deleteList: path}             each list whose parent is it, in its order, a patch of
+                               its parent to the deleted list's own (null at the top);
+                               then {op: "delete", path, ifVersion}. Nothing goes with
+                               it but its own tasks: a list's parent does not cascade
+```
+
+A create is `{op: "create", path, properties}`. A parent picker offers
+neither the record nor any record under it. Indent (a step of the
+sibling drawn above it) and outdent (out of its parent, right after it)
+are `setParent` with a place, and no case holds them.
 
 ## Words
 
@@ -190,3 +287,7 @@ takes the singular.
 | A grouping out of reach   | the collection's page keeps the chosen reference marked as chosen and shows `Substrate Tasks needs your approval to read your {group kind plural}.` with `Approve`; a task's group value is `Out of reach` until then, never the reference's label |
 | Lists, ungrouped          | a section `Collections` holding each on collection that groups by nothing, with its open count          |
 | A group kind's label      | its declared label where the token reads its declaration, else its name in words (`area` gives `Area`, `Areas`) |
+| A step's row              | in a list, under its task, indented a step per depth up to four; elsewhere at the top with `in {parent}` on a line of its own, as in a list where its task is not drawn above it; a task with steps not shown under it says `{closed} of {n}`; its disclosure `Hide steps`, `Show steps` |
+| A task's steps            | `Add Step` (its menu and its page), `Indent Task`, `Outdent Task` (its menu in a list; Outdent on a step's page); the editor's `Parent`, `None` and the open tasks of the list chosen, each named with the tasks it is a step of (`Plan the launch › Call the caterer`); a step's page shows `Parent` |
+| Lists inside lists        | under its list, indented as a step is; its disclosure `Hide lists inside`, `Show lists inside`; `New List Inside…`; a list's page `in {path}` and `Inside`, with `Top Level` and every list but itself and those inside it; a list named on its own (pinned, quiet, search, a choice of list) by its path, `Work › Launch` |
+| Deleting a list inside    | after what goes with it, `The list inside it moves up to “{parent}”.` or `The {n} lists inside it move to the top.` |
