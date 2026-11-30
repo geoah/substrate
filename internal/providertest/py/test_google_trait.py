@@ -630,7 +630,9 @@ class _Records:
                     ok = False
             if ok:
                 out.append(row)
-        return {"records": out[:first], "cursor": ""}
+        start = int(after or 0)
+        end = start + first
+        return {"records": out[start:end], "cursor": str(end) if end < len(out) else ""}
 
     def get(self, kind, rid):
         return self.store.get((kind, rid))
@@ -671,6 +673,7 @@ def _cancelled_exception(sref, slot):
 
 RULE = {"recurrence": "RRULE:FREQ=WEEKLY;BYDAY=MO", "at": "2026-09-28T16:15:00Z",
         "summary": "Monday Ops", "status": "confirmed"}
+ZONE = {"timezone": "America/New_York"}
 
 
 class DeletedSeriesTest(unittest.TestCase):
@@ -679,6 +682,7 @@ class DeletedSeriesTest(unittest.TestCase):
     nothing a window read expands."""
 
     def stripped(self, host, sref):
+        # The zone stays: it keys the slots of exceptions still to arrive.
         puts = [props for op, kind, rid, props in host.effects.ops
                 if op == "put" and kind == SERIES and rid == sref]
         self.assertEqual(len(puts), 1, host.effects.ops)
@@ -687,7 +691,7 @@ class DeletedSeriesTest(unittest.TestCase):
         self.assertNotIn("delete", [op for op, *_ in host.effects.ops])
 
     def test_a_tombstoned_master_with_survivors_loses_its_rule(self):
-        series = _series_row("m1", **RULE)
+        series = _series_row("m1", **RULE, **ZONE)
         host = _CalHost([series, _cancelled_exception(series["id"], "20261123T161500Z")])
         cur = {"tombs": [["m1", series["id"]]]}
         self.assertTrue(CAL["_tombstones"](host, ACCT, "work", cur))
@@ -716,6 +720,65 @@ class DeletedSeriesTest(unittest.TestCase):
         self.assertEqual(events, [("put", gone["id"], {"status": "cancelled"})])
         self.stripped(host, series["id"])
 
+    def test_a_failed_question_leaves_that_exception_and_goes_on(self):
+        series = _series_row("m1", **RULE)
+        bad = _cancelled_exception(series["id"], "20261208T170000Z")
+        bad["properties"].update(status="confirmed", eventId="m1_bad")
+        gone = _cancelled_exception(series["id"], "20261215T170000Z")
+        gone["properties"].update(status="confirmed", eventId="m1_gone")
+        host = _CalHost([series, bad, gone])
+
+        def fetch(eid):
+            if eid == "m1_bad":
+                raise RuntimeError("HTTP Error 500")
+            return None
+
+        cur = {"tombs": [["m1", series["id"]]]}
+        self.assertTrue(CAL["_tombstones"](host, ACCT, "work", cur, fetch=fetch))
+        events = [(rid, props) for op, kind, rid, props in host.effects.ops if kind == EVENT]
+        self.assertEqual(events, [(gone["id"], {"status": "cancelled"})])
+        self.assertTrue(any("m1_bad" in line for line in host.logs))
+        self.stripped(host, series["id"])
+
+    def test_survivors_are_asked_about_a_page_at_a_time(self):
+        series = _series_row("m1", **RULE)
+        rows = [series]
+        for day in range(1, 26):
+            ex = _cancelled_exception(series["id"], "202612%02dT170000Z" % day)
+            ex["properties"].update(status="confirmed", eventId="m1_%02d" % day)
+            rows.append(ex)
+        host = _CalHost(rows)
+        asked = []
+        cur = {"tombs": [["m1", series["id"]]]}
+        fetch = lambda eid: asked.append(eid)  # noqa: E731 - every one is gone
+        calls = 0
+        while cur["tombs"]:
+            self.assertTrue(CAL["_tombstones"](host, ACCT, "work", cur, fetch=fetch))
+            calls += 1
+            self.assertLessEqual(len(asked), calls * CAL["TOMB_PAGE"])
+        self.assertEqual(calls, 3)
+        self.assertEqual(len(set(asked)), 25)
+        self.stripped(host, series["id"])
+        self.assertEqual(cur["after"], "")
+
+    def test_a_bounded_read_keeps_a_series_that_ended_before_its_floor(self):
+        floor = "2026-09-01T00:00:00Z"
+        covers = CAL["_read_covers"]
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY"}, floor))
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20261001T000000Z"}, floor))
+        self.assertTrue(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260901"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=WEEKLY;UNTIL=20260831T235959Z"}, floor))
+        self.assertFalse(covers({"recurrence": "RRULE:FREQ=DAILY;COUNT=5"}, floor))
+        self.assertFalse(covers({}, floor))
+        self.assertTrue(covers({}, ""))
+        ended = _series_row("old", recurrence="RRULE:FREQ=WEEKLY;UNTIL=20260101T000000Z")
+        open_ = _series_row("open", **RULE)
+        host = _CalHost([ended, open_])
+        cur = {"stage": "series", "floor": floor, "seen": [], "after": ""}
+        CAL["_sweep"](host, ACCT, "work", cur)
+        self.assertEqual([(op, rid) for op, _k, rid, _p in host.effects.ops],
+                         [("delete", open_["id"])])
+
     def test_a_full_read_strips_a_series_it_never_reads_as_a_master(self):
         series = _series_row("m1", **RULE)
         host = _CalHost([series])
@@ -724,7 +787,41 @@ class DeletedSeriesTest(unittest.TestCase):
                 "originalStartTime": {"dateTime": "2026-11-23T16:15:00Z"}}
         cur = {"syncToken": "", "seen": [], "tombs": []}
         CAL["_stage_events"](host, ACCT, CREF, [item], "UTC", cur, _NoNotes())
+        # Nothing on the page: a walk that stops here strips nothing.
+        self.assertEqual(self.series_puts(host), [])
+        self.assertEqual(cur["candidates"], [series["id"]])
+        CAL["_strip_unread"](host, cur)
         self.stripped(host, series["id"])
+        self.assertEqual(cur["candidates"], [])
+
+    def test_a_full_read_keeps_a_master_read_on_a_later_page(self):
+        series = _series_row("m1", **RULE)
+        host = _CalHost([series])
+        item = {"id": "m1_20261123T161500Z", "status": "cancelled",
+                "recurringEventId": "m1",
+                "originalStartTime": {"dateTime": "2026-11-23T16:15:00Z"}}
+        master = {"id": "m1", "status": "confirmed", "summary": "Monday Ops",
+                  "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"],
+                  "start": {"dateTime": "2026-09-28T16:15:00Z", "timeZone": "UTC"},
+                  "end": {"dateTime": "2026-09-28T16:45:00Z", "timeZone": "UTC"}}
+        cur = {"syncToken": "", "seen": [], "tombs": []}
+        CAL["_stage_events"](host, ACCT, CREF, [item], "UTC", cur, _NoNotes())
+        CAL["_stage_events"](host, ACCT, CREF, [master], "UTC", cur, _NoNotes())
+        self.assertEqual(cur["candidates"], [])
+        CAL["_strip_unread"](host, cur)
+        self.assertTrue(all(p.get("recurrence") for p in self.series_puts(host)))
+
+    def test_a_bounded_full_read_keeps_a_series_that_ended_before_its_floor(self):
+        series = _series_row("m1", **dict(RULE, recurrence="RRULE:FREQ=WEEKLY;UNTIL=20260101T000000Z"))
+        host = _CalHost([series])
+        cur = {"floor": "2026-09-01T00:00:00Z", "candidates": [series["id"]]}
+        CAL["_strip_unread"](host, cur)
+        self.assertEqual(self.series_puts(host), [])
+
+    @staticmethod
+    def series_puts(host):
+        return [props for op, kind, _rid, props in host.effects.ops
+                if op == "put" and kind == SERIES]
 
     def test_a_delta_leaves_a_master_it_did_not_send(self):
         series = _series_row("m1", **RULE)

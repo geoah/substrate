@@ -351,11 +351,12 @@ data:
   #    identity-only shell instead of keeping its rule, so the window read
   #    stops computing occurrences of a meeting Google deleted, and each
   #    survivor not already cancelled is read from Google and written
-  #    `cancelled` when Google no longer has it; a full read strips a stored
-  #    series it never read as a master, and every full read sweeps, a
-  #    requested one too; and an hourly or daily stream is due five minutes
-  #    early, so a run that finished a few seconds after its tick does not
-  #    skip the next one.
+  #    `cancelled` when Google no longer has it; a stripped series keeps its
+  #    zone; after its last page a full read strips a stored series no page
+  #    read as a master; every full read sweeps, a requested one too, and the
+  #    sweep keeps a series that ended before the read's floor; and an hourly
+  #    or daily stream is due five minutes early, so a run that finished a few
+  #    seconds after its tick does not skip the next one.
   version: 57
 ---
 kind: substrate.reamde.dev/core/bundle
@@ -14683,7 +14684,9 @@ data:
 
     A 410 GONE — and only a 410 — means the token died. That drops to a full
     re-read of that ONE calendar under a fresh generation, followed by a sweep
-    of the same calendar retracting what the read did not write.
+    of the same calendar retracting what the read did not write. A requested
+    re-read ("sync now") sweeps the same way. The sweep keeps a series the
+    read's floor could not have returned (`_read_covers`).
 
     A COPY OF THE CALENDAR, in Google's own model. The walk is
     singleEvents=false: a recurring master is one `calendarseries` row
@@ -15239,16 +15242,20 @@ data:
         return "%s_%s" % (sref, _slot(slot))
 
 
-    # What a series shell holds: the kind's required identity and nothing the
-    # read computes occurrences from.
-    SHELL_KEYS = ("account", "calendar", "eventId")
-    # How many exceptions of a deleted master one invocation asks Google about.
-    TOMB_PAGE = 50
+    # What a stripped series keeps: the kind's required identity, and the zone
+    # its exceptions' slots were keyed in (`_slot_zone`), so an exception that
+    # arrives later lands on the row it already has. Nothing the read computes
+    # occurrences from.
+    SHELL_KEYS = ("account", "calendar", "eventId", "timezone")
+    # How many exceptions of a deleted master one invocation asks Google about,
+    # one request each, well inside one invocation's time.
+    TOMB_PAGE = 10
+    TOMB_SECONDS = 25
 
 
     def _strip_to_shell(host, sref, row=None):
-        """Null every property of a stored series row but its identity, so a
-        master Google no longer has computes no occurrence. A delete is not
+        """Null every property of a stored series row but its identity and
+        zone, so a master Google no longer has computes no occurrence. A delete is not
         used: the exceptions' `recurrenceOf` cascades. Returns whether
         anything was staged."""
         if row is None:
@@ -16354,6 +16361,7 @@ data:
         # A read without a sync token is a full read of the calendar.
         full = not cur.get("syncToken")
         mastered = set(cur.get("mastered") or ())
+        candidates = set(cur.get("candidates") or ())
         masters, exceptions, gone, singles = {}, [], [], []
         for item in items:
             eid = str(item.get("id") or "")
@@ -16474,8 +16482,7 @@ data:
             if entry not in tombs:
                 tombs.append(entry)
 
-        # Every master on this page counts as read before the shell pass, so a
-        # full read never strips a master that is on the very page it checks.
+        # Every master on this page counts as read.
         mastered |= {srefs[mid] for mid in masters}
 
         # THE MASTER SHELLS. An exception's `recurrenceOf` is a reference, and a
@@ -16496,14 +16503,13 @@ data:
             # re-read. The put is what is conditional, not the mark.
             seen_ids.add(srefs[mid])
             if srefs[mid] in stored:
-                # A FULL READ is authoritative about masters: one it has not
-                # read as a master by the end of this page, whose stored row
-                # still carries a rule, is a series Google deleted while the
-                # delta that said so was missed or mishandled. It is stripped
-                # to the shell; a master on a later page of this read writes
-                # its content back, because a put merges.
+                # A FULL READ is authoritative about masters, but only once it
+                # has read its LAST page: Google lists exceptions before their
+                # masters, and a walk can stop between two pages. So a stored
+                # series named here is only a candidate; `_strip_unread` strips
+                # the candidates no page read as a master, after the last page.
                 if full and srefs[mid] not in mastered:
-                    _strip_to_shell(host, srefs[mid], stored[srefs[mid]])
+                    candidates.add(srefs[mid])
                 continue
             host.effects.put(SERIES_TYPE, srefs[mid],
                              properties={"account": aid, "calendar": _ref(cref),
@@ -16584,6 +16590,7 @@ data:
             cur["seen"] = []
             cur["seenOverflow"] = True
         cur["mastered"] = sorted(mastered) if full else []
+        cur["candidates"] = sorted(candidates - mastered) if full else []
         cur["tombs"] = tombs
         kept = len(masters) + len(exceptions) + len(singles) - skipped
         return kept, len(gone), skipped
@@ -17104,7 +17111,8 @@ data:
         return {"phase": "plan", "queue": queue, "pageToken": "", "cals": [],
                 "dead": [], "blind": [], "allCals": [], "started": False,
                 "syncToken": "", "pendingToken": "",
-                "seen": [], "mastered": [], "seenOverflow": False, "tombs": [],
+                "seen": [], "mastered": [], "candidates": [],
+                "seenOverflow": False, "tombs": [],
                 "generation": "", "calTz": "", "floor": "",
                 "after": "", "anchor": "", "sweep": False,
                 # `legacy` says the calendar's stored token was minted
@@ -17421,7 +17429,7 @@ data:
                          % (aid, cid, WALK))
                 token_held = ""
             cur.update({"syncToken": token_held, "pageToken": "", "seen": [],
-                        "mastered": [],
+                        "mastered": [], "candidates": [],
                         "seenOverflow": False, "tombs": [], "pendingToken": "",
                         # EVERY full read sweeps: a requested one too, or the
                         # re-read a "sync now" asks for retracts nothing.
@@ -17440,7 +17448,7 @@ data:
                      "re-read" % (aid, cid))
             cur.update({"syncToken": "", "generation": uuid.uuid4().hex,
                         "pageToken": "", "sweep": True, "seen": [],
-                        "mastered": [],
+                        "mastered": [], "candidates": [],
                         "seenOverflow": False, "tombs": [], "pendingToken": ""})
             resp = _get(base, token, _events_path(cid), _params(cur))
         kept, dropped, skipped = _stage_events(
@@ -17458,6 +17466,7 @@ data:
         # The FINAL page, and the only one that carries nextSyncToken. It is
         # HELD, not written: the retractions this read owes come first.
         cur["pendingToken"] = str(resp.get("nextSyncToken") or "")
+        _strip_unread(host, cur)
         cur.update({"phase": "tombstones", "after": "", "stage": ""})
         return {"more": host.page.more(cur)}
 
@@ -17507,12 +17516,27 @@ data:
                                  first=TOMB_PAGE if fetch else 1, after=after)
         survivors = [ent for ent in (page.get("records") or []) if ent.get("id")]
         if fetch:
+            # A failure other than "gone" leaves THAT exception as it is and is
+            # logged: the strip below already takes the series' occurrences off
+            # the day, and failing the run would repeat the same delta forever.
+            # The asking stops at TOMB_SECONDS so the page commits in time; the
+            # next page is listed from the same cursor and skips what this
+            # one cancelled.
+            began = _clock()
             for ent in survivors:
                 held = ent.get("properties") or {}
                 eid = str(held.get("eventId") or "")
                 if not eid or str(held.get("status") or "") == "cancelled":
                     continue
-                item = fetch(eid)
+                if _clock() - began >= TOMB_SECONDS:
+                    return True
+                try:
+                    item = fetch(eid)
+                except Exception as e:  # noqa: BLE001 - logged, the row kept
+                    host.log("google-calendar: could not ask Google about "
+                             "exception %s of %s (%s) — left as it is"
+                             % (eid, mid, _clip(str(e))))
+                    continue
                 if item is None or str(item.get("status") or "") == "cancelled":
                     host.effects.put(EVENT_TYPE, ent["id"],
                                      properties={"status": "cancelled"})
@@ -17535,6 +17559,43 @@ data:
                      "at it — retracted" % (mid, cid))
         cur.update({"tombs": tombs[1:], "after": ""})
         return True
+
+
+    def _strip_unread(host, cur):
+        """After a full read's LAST page: strip every stored series an
+        exception named that no page read as a master, when the read's floor
+        means Google would have returned it (`_read_covers`). A walk that
+        stopped before its last page never reaches here, so it strips
+        nothing."""
+        mastered = set(cur.get("mastered") or ())
+        ids = [i for i in (cur.get("candidates") or ()) if i not in mastered]
+        floor = cur.get("floor") or ""
+        for sref, row in sorted(_rows(host, SERIES_TYPE, ids).items()):
+            if _read_covers((row or {}).get("properties") or {}, floor):
+                if _strip_to_shell(host, sref, row):
+                    host.log("google-calendar: series %s is named by its "
+                             "exceptions but no page of this full read held "
+                             "its master — stripped to its shell" % sref)
+        cur["candidates"] = []
+
+
+    def _read_covers(props, floor):
+        """Whether a full read bounded by `floor` would have returned this
+        stored series had Google still held it, so its absence means it is
+        gone. `timeMin` is a bound on an event's END: a series whose rule ended
+        before the floor is not returned and is not gone, and deleting it would
+        cascade to the history under it. A rule that ends by COUNT, a series
+        of RDATEs alone and a shell carry no end this can read without an
+        expansion, so they are kept unless the read was unbounded."""
+        if not floor:
+            return True
+        rule = str(props.get("recurrence") or "")
+        if not rule or "COUNT=" in rule.upper():
+            return False
+        match = re.search(r"UNTIL=(\d{8})(T\d{6}Z?)?", rule.upper())
+        if not match:
+            return True
+        return match.group(1) >= floor[:10].replace("-", "")
 
 
     def _sweep(host, aid, cid, cur):
@@ -17575,6 +17636,9 @@ data:
         for ent in page.get("records") or []:
             eid = str(ent.get("id") or "")
             if eid and eid not in seen:
+                if kind == SERIES_TYPE and not _read_covers(
+                        ent.get("properties") or {}, cur.get("floor") or ""):
+                    continue
                 host.effects.delete(kind, eid)
         cur["after"] = page.get("cursor") or ""
         if cur["after"]:
