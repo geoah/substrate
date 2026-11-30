@@ -11,26 +11,18 @@ import TasksCore
 /// mark back; any other decision shows its words with Undo; the row only
 /// leaves when the window closes and the write goes. On Needs you a late
 /// task's row also offers where to move it and Won't Do. While suggestions
-/// are picked, a row's leading check picks it. In a list drawn as a tree a
-/// step is indented under its task, a step per depth up to the
-/// presentation's cap, and a task with steps leads with the disclosure that
-/// shows or hides them; hidden, its meta says how many are done. Where its
-/// task is not drawn above it, a step names it on a line of its own. The
-/// card, the dividers and the open task's tint are the list's
-/// (`TaskListView`).
+/// are picked, a row's leading check picks it. A task whose steps are
+/// hidden says in its meta how many are done, and a step whose task is not
+/// drawn above it names it on a line of its own; the nesting itself is the
+/// list's (`DisclosureRows`). The card, the dividers and the open task's
+/// tint are the list's (`TaskListView`).
 struct TaskRowView: View {
     @Environment(TasksShell.self) private var shell
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var markSize = 26
-    /// One step of indent, and the disclosure's width.
-    @ScaledMetric(relativeTo: .body) private var indentStep = 18
-    @ScaledMetric(relativeTo: .body) private var disclosureWidth = 26
     let row: TaskRow
     var open: (() -> Void)?
     var selected = false
-    /// The list is drawn as a tree: every row keeps the disclosure's room,
-    /// so a task with steps and one without line up.
-    var tree = false
     /// When the mark filled: the ring drains from then over the window.
     @State private var markedAt: Date?
 
@@ -130,19 +122,16 @@ struct TaskRowView: View {
     private func line(trailing shown: Bool) -> some View {
         HStack(alignment: .center, spacing: 8) {
             if row.picked != nil { pickMark }
-            if tree { disclosure }
             if let open {
                 Button(action: open) { content }
                     .buttonStyle(.plain)
                     .accessibilityLabel(row.spoken)
                     .accessibilityAction(named: Text(row.toggle ?? ""), toggle)
-                    .disclosureAction(row, shell)
             } else {
                 content
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(row.spoken)
                     .accessibilityAction(named: Text(row.toggle ?? ""), toggle)
-                    .disclosureAction(row, shell)
             }
             if shown {
                 trailing
@@ -155,33 +144,6 @@ struct TaskRowView: View {
             markedAt = pending ? Date() : nil
         }
         .sensoryFeedback(.impact(weight: .light), trigger: row.pending)
-    }
-
-    /// The indent of its depth, then the disclosure where steps are drawn
-    /// under it, or its room where none are.
-    private var disclosure: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: indentStep * CGFloat(row.indent), height: 1)
-            if let expanded = row.expanded {
-                Button {
-                    shell.send(.setExpanded(row.id, !expanded))
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Color.secondary)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .frame(width: disclosureWidth, height: 44)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(row.disclosure ?? "")
-                .accessibilityValue(row.disclosureState ?? "")
-                .animation(.snappy(duration: 0.2), value: expanded)
-            } else {
-                Color.clear.frame(width: disclosureWidth, height: 1)
-            }
-        }
-        .padding(.trailing, -4)
     }
 
     /// The one trailing control: Undo for a decision in its window that is
@@ -380,19 +342,6 @@ struct TaskRowView: View {
     private func toggle() {
         guard row.toggle != nil else { return }
         shell.send(row.standing == .open && !row.pending ? .complete(row.id) : .reopen(row.id))
-    }
-}
-
-private extension View {
-    /// The row's disclosure as an action of its own for a screen reader,
-    /// in the words the disclosure's button says.
-    @ViewBuilder
-    func disclosureAction(_ row: TaskRow, _ shell: TasksShell) -> some View {
-        if let expanded = row.expanded, let words = row.disclosure {
-            accessibilityAction(named: Text(words)) { shell.send(.setExpanded(row.id, !expanded)) }
-        } else {
-            self
-        }
     }
 }
 

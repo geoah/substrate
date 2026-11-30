@@ -16,8 +16,6 @@ import TasksCore
 /// inside leads with the disclosure that shows or hides them.
 struct SidebarView: View {
     @Environment(TasksShell.self) private var shell
-    @ScaledMetric(relativeTo: .body) private var indentStep = 16
-    @ScaledMetric(relativeTo: .body) private var disclosureWidth = 22
     let sidebar: SidebarPresentation
     let link: LinkPresentation<TasksPresentation>
     let app: TasksPresentation
@@ -47,17 +45,13 @@ struct SidebarView: View {
             ForEach(sidebar.sections) { section in
                 Section {
                     let shown = rows(of: section)
-                    ForEach(shown) { row in
-                        rowView(row, tree: search.isEmpty && tree(section)).contextMenu {
-                            if let inside = row.newListInside, let id = row.listID {
-                                Button(inside, systemImage: "folder.badge.plus") {
-                                    naming = ListNaming(id: nil, name: "", inside: id, note: row.insideNote)
-                                }
-                            }
-                            actions(row.actions, of: row)
-                        }
+                    if search.isEmpty, tree(section) {
+                        // Lists inside lists nest as the system nests rows.
+                        nested(shown, reorders: section.reorders)
+                    } else {
+                        ForEach(shown) { row in sectionRow(row) }
+                            .onMove(perform: section.reorders ? { from, to in reorder(shown, from, to) } : nil)
                     }
-                    .onMove(perform: section.reorders ? { from, to in reorder(section, shown, from, to) } : nil)
                     if menu != nil, let all = section.all, !opened.contains(section.id), search.isEmpty {
                         Button(all) { opened.insert(section.id) }
                             .foregroundStyle(.secondary)
@@ -149,12 +143,34 @@ struct SidebarView: View {
         return rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
-    /// A list dropped among the rows shown moves among the lists beside it,
-    /// under the same list: after those of them shown above where it landed.
-    private func reorder(_ section: GroupSection, _ shown: [SidebarRow], _ from: IndexSet, _ to: Int) {
-        guard let source = from.first, let id = shown[source].listID else { return }
-        let siblings = shown.indices.filter { $0 != source && shown[$0].parent == shown[source].parent && shown[$0].listID != nil }
-        shell.send(.reorderList(id, to: siblings.filter { $0 < to }.count))
+    /// A list dropped among the rows beside it, under the same list: after
+    /// those of them that are lists above where it landed.
+    private func reorder(_ siblings: [SidebarRow], _ from: IndexSet, _ to: Int) {
+        guard let source = from.first, let id = siblings[source].listID else { return }
+        let above = siblings.indices.filter { $0 != source && $0 < to && siblings[$0].listID != nil && siblings[$0].parent == siblings[source].parent }
+        shell.send(.reorderList(id, to: above.count))
+    }
+
+    /// A section's rows nested as the system nests rows.
+    private func nested(_ shown: [SidebarRow], reorders: Bool) -> some View {
+        let move: (([String], IndexSet, Int) -> Void)? =
+            reorders ? { ids, from, to in reorder(ids.compactMap { id in shown.first { $0.id == id } }, from, to) } : nil
+        return DisclosureRows<SidebarRow, AnyView>(
+            nodes: RowNode<SidebarRow>.nodes(shown, depth: { $0.depth }), expanded: { $0.expanded },
+            setExpanded: { row, open in shell.send(.setExpanded(row.id, open)) }, move: move,
+            content: { row in AnyView(sectionRow(row)) })
+    }
+
+    /// A group's row in its section, with its menu.
+    private func sectionRow(_ row: SidebarRow) -> some View {
+        rowView(row).contextMenu {
+            if let inside = row.newListInside, let id = row.listID {
+                Button(inside, systemImage: "folder.badge.plus") {
+                    naming = ListNaming(id: nil, name: "", inside: id, note: row.insideNote)
+                }
+            }
+            actions(row.actions, of: row)
+        }
     }
 
     private var selection: Binding<Item?> {
@@ -174,35 +190,8 @@ struct SidebarView: View {
             })
     }
 
-    /// A row's indent and its disclosure, or the disclosure's room. The
-    /// disclosure is a mark the row's tap leaves alone, not a button, in
-    /// the primary colour dimmed: a Mac's sidebar draws a button, and the
-    /// secondary colour, as a background window's, too faint to find.
-    private func disclosure(_ row: SidebarRow) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: indentStep * CGFloat(row.indent), height: 1)
-            if let expanded = row.expanded {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.primary.opacity(0.55))
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .frame(width: disclosureWidth, height: 32)
-                    .contentShape(.rect)
-                    .onTapGesture { shell.send(.setExpanded(row.id, !expanded)) }
-                    .accessibilityElement()
-                    .accessibilityLabel(row.disclosure ?? "")
-                    .accessibilityValue(row.disclosureState ?? "")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { shell.send(.setExpanded(row.id, !expanded)) }
-                    .animation(.snappy(duration: 0.2), value: expanded)
-            } else {
-                Color.clear.frame(width: disclosureWidth, height: 1)
-            }
-        }
-    }
-
     @ViewBuilder
-    private func rowView(_ row: SidebarRow, tree: Bool = false) -> some View {
+    private func rowView(_ row: SidebarRow) -> some View {
         let label = Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).foregroundStyle(Color.primary)
@@ -222,35 +211,31 @@ struct SidebarView: View {
         if menu == nil {
             // A button tints what it holds, so the count is drawn here,
             // grey, rather than as the row's badge.
-            HStack(spacing: 4) {
-                if tree { disclosure(row) }
-                Button {
-                    select(row.selection)
-                } label: {
-                    HStack {
-                        label
-                        Spacer()
-                        if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
-                        if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
+            Button {
+                select(row.selection)
+            } label: {
+                HStack {
+                    label
+                    Spacer()
+                    if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
+                    if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
+                    // A list with lists inside ends in the system's
+                    // disclosure instead, as a mailbox with folders does.
+                    if row.expanded == nil {
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
                     }
                 }
-                .accessibilityValue(row.openWords)
-                .sidebarDisclosureAction(row, shell)
             }
+            .accessibilityValue(row.openWords)
         } else {
             // One element, the selectable row, so VoiceOver selects it as a
-            // tap does; its disclosure is an action of its own.
-            HStack(spacing: 2) {
-                if tree { disclosure(row) }
-                label
-                    .badge(row.open)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(row.openWords)
-                    .accessibilityAddTraits(.isButton)
-                    .sidebarDisclosureAction(row, shell)
-            }
-            .tag(Item.list(row.selection))
+            // tap does.
+            label
+                .badge(row.open)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(row.openWords)
+                .accessibilityAddTraits(.isButton)
+                .tag(Item.list(row.selection))
         }
     }
 
@@ -298,18 +283,6 @@ struct ListNaming: Identifiable, Equatable {
     var inside: String?
     /// What the question says of where a new list inside another goes.
     var note: String?
-}
-
-private extension View {
-    /// A list row's disclosure as an action of its own for a screen reader.
-    @ViewBuilder
-    func sidebarDisclosureAction(_ row: SidebarRow, _ shell: TasksShell) -> some View {
-        if let expanded = row.expanded, let words = row.disclosure {
-            accessibilityAction(named: Text(words)) { shell.send(.setExpanded(row.id, !expanded)) }
-        } else {
-            self
-        }
-    }
 }
 
 extension View {
