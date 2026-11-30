@@ -730,7 +730,7 @@ class DeletedSeriesTest(unittest.TestCase):
 
         def fetch(eid):
             if eid == "m1_bad":
-                raise RuntimeError("HTTP Error 500")
+                raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
             return None
 
         cur = {"tombs": [["m1", series["id"]]]}
@@ -738,6 +738,49 @@ class DeletedSeriesTest(unittest.TestCase):
         events = [(rid, props) for op, kind, rid, props in host.effects.ops if kind == EVENT]
         self.assertEqual(events, [(gone["id"], {"status": "cancelled"})])
         self.assertTrue(any("m1_bad" in line for line in host.logs))
+        self.stripped(host, series["id"])
+
+    def test_a_throttled_question_fails_the_run_so_it_retries(self):
+        series = _series_row("m1", **RULE)
+        ex = _cancelled_exception(series["id"], "20261208T170000Z")
+        ex["properties"].update(status="confirmed", eventId="m1_x")
+        host = _CalHost([series, ex])
+        for code in (429, 503):
+            def fetch(eid, code=code):
+                raise urllib.error.HTTPError("u", code, "x", {}, None)
+            with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError):
+                CAL["_tombstones"](host, ACCT, "work", {"tombs": [["m1", series["id"]]]},
+                                   fetch=fetch)
+        self.assertEqual(host.effects.ops, [])
+
+    def test_the_time_box_goes_on_where_it_stopped(self):
+        series = _series_row("m1", **RULE)
+        rows = [series]
+        for day in range(1, 6):
+            ex = _cancelled_exception(series["id"], "202612%02dT170000Z" % day)
+            ex["properties"].update(status="confirmed", eventId="m1_%02d" % day)
+            rows.append(ex)
+        host = _CalHost(rows)
+        clock = [0.0]
+        real = CAL["_clock"]
+        CAL["_clock"] = lambda: clock[0]
+        asked = []
+
+        def fetch(eid):
+            asked.append(eid)
+            clock[0] += 13           # slow Google, and every one is still live
+            return {"id": eid, "status": "confirmed"}
+
+        cur = {"tombs": [["m1", series["id"]]]}
+        try:
+            for _ in range(10):
+                if not cur["tombs"]:
+                    break
+                CAL["_tombstones"](host, ACCT, "work", cur, fetch=fetch)
+        finally:
+            CAL["_clock"] = real
+        self.assertEqual(cur["tombs"], [])
+        self.assertEqual(sorted(asked), ["m1_%02d" % d for d in range(1, 6)])
         self.stripped(host, series["id"])
 
     def test_survivors_are_asked_about_a_page_at_a_time(self):

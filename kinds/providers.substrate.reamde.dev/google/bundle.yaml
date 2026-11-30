@@ -17516,30 +17516,40 @@ data:
                                  first=TOMB_PAGE if fetch else 1, after=after)
         survivors = [ent for ent in (page.get("records") or []) if ent.get("id")]
         if fetch:
-            # A failure other than "gone" leaves THAT exception as it is and is
-            # logged: the strip below already takes the series' occurrences off
-            # the day, and failing the run would repeat the same delta forever.
-            # The asking stops at TOMB_SECONDS so the page commits in time; the
-            # next page is listed from the same cursor and skips what this
-            # one cancelled.
+            # A refusal about ONE exception (a 400 or 403) leaves that exception
+            # as it is and is logged: the strip below already takes the series'
+            # occurrences off the day, and failing the run on it would repeat
+            # the same delta forever. A 429, a 5xx or a network failure is
+            # Google's or the wire's and raises, so the run retries.
+            # The asking stops at TOMB_SECONDS so the page commits in time. The
+            # rows already asked ride the cursor (`asked`), so the next
+            # invocation, which lists the same page, goes on from there.
             began = _clock()
+            asked = set(cur.get("asked") or ())
             for ent in survivors:
                 held = ent.get("properties") or {}
                 eid = str(held.get("eventId") or "")
-                if not eid or str(held.get("status") or "") == "cancelled":
+                if (not eid or ent["id"] in asked
+                        or str(held.get("status") or "") == "cancelled"):
                     continue
                 if _clock() - began >= TOMB_SECONDS:
+                    cur["asked"] = sorted(asked)
                     return True
+                asked.add(ent["id"])
                 try:
                     item = fetch(eid)
-                except Exception as e:  # noqa: BLE001 - logged, the row kept
-                    host.log("google-calendar: could not ask Google about "
-                             "exception %s of %s (%s) — left as it is"
-                             % (eid, mid, _clip(str(e))))
+                except urllib.error.HTTPError as e:
+                    code = _http_status(e) or 0
+                    if code == 429 or code >= 500:
+                        raise
+                    host.log("google-calendar: Google refused to say whether "
+                             "exception %s of %s exists (%s) — left as it is"
+                             % (eid, mid, code))
                     continue
                 if item is None or str(item.get("status") or "") == "cancelled":
                     host.effects.put(EVENT_TYPE, ent["id"],
                                      properties={"status": "cancelled"})
+            cur["asked"] = []
             if survivors and page.get("cursor"):
                 cur["after"] = page["cursor"]
                 return True
@@ -17557,7 +17567,7 @@ data:
             host.effects.delete(SERIES_TYPE, sref)
             host.log("google-calendar: series %s of %s is gone and nothing points "
                      "at it — retracted" % (mid, cid))
-        cur.update({"tombs": tombs[1:], "after": ""})
+        cur.update({"tombs": tombs[1:], "after": "", "asked": []})
         return True
 
 
