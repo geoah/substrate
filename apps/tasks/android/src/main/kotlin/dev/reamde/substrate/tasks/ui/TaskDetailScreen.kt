@@ -55,8 +55,9 @@ import dev.reamde.substrate.tasks.bridge.TaskPriority
 import dev.reamde.substrate.tasks.bridge.TasksApp
 
 /**
- * The open task: its name, then each fact once under the label the editor gives it, the list and the priority as the choices that change them where they stand,
- * every other property under Details, then what can be done to it. Edit is the top bar's, for the app's own tasks.
+ * The open task: its name, then each fact once under the label the editor gives it (the task it is a step of among them), the list and the priority as the
+ * choices that change them where they stand, every other property under Details, then where it sits among tasks (Add Step, Outdent Task) and what can be done
+ * to it. Edit is the top bar's, for the app's own tasks.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +90,14 @@ internal fun TaskDetailScreen(detail: TaskDetailPresentation, actions: TasksActi
                     detail.details.forEachIndexed { index, fact ->
                         if (index > 0) KitRowDivider()
                         FactRow(fact)
+                    }
+                }
+            }
+            if (detail.stepActions.isNotEmpty()) {
+                KitSection(null) {
+                    detail.stepActions.forEachIndexed { index, action ->
+                        if (index > 0) KitRowDivider()
+                        KitRow(action.title, onClick = { actions.send(command(action.action, detail.id)) })
                     }
                 }
             }

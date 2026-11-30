@@ -1,8 +1,10 @@
 package dev.reamde.substrate.tasks.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,8 +47,9 @@ import dev.reamde.substrate.tasks.bridge.TasksPresentation
 /**
  * The lists: the pinned groups, then a section per group kind, headed by its label with its full reference under it, listing the groups with open tasks, the
  * tasks in no group, those whose group is gone, and how many more hold nothing open; then the collections that group by nothing. Wide, Needs you, Suggestions
- * and No date come first, and each kind shows its busiest groups with "All N…". Each row says how many of its tasks are open; a long press on one of the app's
- * own lists offers its rename and delete.
+ * and No date come first, and each kind shows its busiest groups with "All N…". A group inside another is drawn in under it, and one with groups inside has the
+ * disclosure that shows or hides them. Each row says how many of its tasks are open; a long press on one of the app's own lists offers New List Inside…, its
+ * rename and its delete.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +75,8 @@ internal fun SidebarScreen(
             }
         }
     }
+    val newInside = { row: SidebarRow -> name(ListNaming(null, "", inside = listID(row.id), insideName = row.title)) }
+    val toggle = { row: SidebarRow -> actions.send(TasksApp.Command.SetExpanded(row.id, row.expanded != true)) }
     Scaffold(
         topBar = { TopAppBar(title = { Text(sidebar.title) }) },
         floatingActionButton = {
@@ -85,12 +91,12 @@ internal fun SidebarScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 item { Notices(banner, app.notices, actions) }
                 if (showsNeedsYou) {
-                    items(sidebar.fixed, key = { it.id }) { row -> SidebarRowView(row, row.selection == selected, onOpen = { show(row) }, onAction = {}) }
+                    items(sidebar.fixed, key = { it.id }) { row -> SidebarRowView(row, row.selection == selected, onOpen = { show(row) }) }
                 }
                 if (sidebar.pinned.isNotEmpty()) {
                     item { Heading(sidebar.pinnedTitle, null) }
                     items(sidebar.pinned, key = { "pin-" + it.id }) { row ->
-                        SidebarRowView(row, row.selection == selected, onOpen = { show(row) }, onAction = {})
+                        SidebarRowView(row, row.selection == selected, onOpen = { show(row) })
                     }
                 }
                 for (section in sidebar.sections) {
@@ -103,7 +109,14 @@ internal fun SidebarScreen(
                             else -> section.rows
                         }
                     items(rows, key = { section.id + "-" + it.id }) { row ->
-                        SidebarRowView(row, row.selection == selected, onOpen = { show(row) }, onAction = rowActions(row))
+                        SidebarRowView(
+                            row,
+                            row.selection == selected,
+                            onOpen = { show(row) },
+                            onAction = rowActions(row),
+                            onNewInside = { newInside(row) },
+                            onToggle = { toggle(row) },
+                        )
                     }
                     val more = if (showsNeedsYou) section.all else section.more
                     if (!open && more != null) {
@@ -129,7 +142,7 @@ internal fun SidebarScreen(
                 }
                 if (sidebar.ungrouped.isNotEmpty()) {
                     item { Heading(sidebar.ungroupedTitle, null) }
-                    items(sidebar.ungrouped, key = { it.id }) { row -> SidebarRowView(row, row.selection == selected, onOpen = { show(row) }, onAction = {}) }
+                    items(sidebar.ungrouped, key = { it.id }) { row -> SidebarRowView(row, row.selection == selected, onOpen = { show(row) }) }
                 }
                 // Room for the button floating over the last row.
                 item { Box(Modifier.padding(KitSpacing.block * 2)) }
@@ -147,12 +160,25 @@ private fun Heading(title: String, reference: String?) {
     }
 }
 
-/** A list as a row: its mark, its name, and how many of its tasks are open. */
+/**
+ * A list as a row: its mark, its name, and how many of its tasks are open, drawn in as deep as it sits, with the disclosure of the lists inside it where it has
+ * some; a long press offers New List Inside… and its actions.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SidebarRowView(row: SidebarRow, chosen: Boolean, onOpen: () -> Unit, onAction: (ActionButton<ListAction>) -> Unit) {
+private fun SidebarRowView(
+    row: SidebarRow,
+    chosen: Boolean,
+    onOpen: () -> Unit,
+    onAction: (ActionButton<ListAction>) -> Unit = {},
+    onNewInside: (() -> Unit)? = null,
+    onToggle: (() -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf(false) }
-    Box {
+    val container = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+    val expanded = row.expanded.takeIf { onToggle != null }
+    val inside = row.newListInside.takeIf { onNewInside != null }
+    Box(Modifier.background(container)) {
         ListItem(
             headlineContent = { Text(row.title) },
             supportingContent =
@@ -162,14 +188,32 @@ private fun SidebarRowView(row: SidebarRow, chosen: Boolean, onOpen: () -> Unit,
                         { Text(detail, style = if (detail.count { it == '/' } == 2) referenceStyle else KitText.secondary.style) }
                     },
             leadingContent = { Icon(TasksMarks.symbol(row.symbol), contentDescription = null) },
-            trailingContent = { Text("${row.open}", style = KitText.body.style, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-            colors = ListItemDefaults.colors(containerColor = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface),
+            trailingContent = {
+                // The disclosure before the count, so every row's count lines up at the edge.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (expanded != null && onToggle != null) Disclosure(expanded, row.disclosure.orEmpty(), onToggle)
+                    Text("${row.open}", style = KitText.body.style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = container),
             modifier =
-                Modifier.combinedClickable(onClick = onOpen, onLongClick = { if (row.actions.isNotEmpty()) menu = true }).semantics {
-                    contentDescription = "${row.title}, ${row.openWords}"
-                },
+                Modifier.combinedClickable(onClick = onOpen, onLongClick = { if (row.actions.isNotEmpty() || inside != null) menu = true })
+                    .semantics {
+                        contentDescription = "${row.title}, ${row.openWords}"
+                        if (onToggle != null) disclosure(expanded, row.disclosure, onToggle)
+                    }
+                    .padding(start = indentOf(row.indent)),
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            if (inside != null && onNewInside != null) {
+                DropdownMenuItem(
+                    text = { Text(inside) },
+                    onClick = {
+                        menu = false
+                        onNewInside()
+                    },
+                )
+            }
             for (action in row.actions) {
                 val delete = action.action is ListAction.Delete
                 DropdownMenuItem(

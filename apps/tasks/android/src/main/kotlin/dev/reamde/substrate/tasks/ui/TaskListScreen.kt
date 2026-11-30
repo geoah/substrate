@@ -1,11 +1,13 @@
 package dev.reamde.substrate.tasks.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.MoreVert
@@ -58,11 +61,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.reamde.substrate.kit.bridge.AccessBanner
 import dev.reamde.substrate.kit.bridge.KindStatus
+import dev.reamde.substrate.kit.ui.KitMark
 import dev.reamde.substrate.kit.ui.KitSpacing
 import dev.reamde.substrate.kit.ui.KitText
 import dev.reamde.substrate.kit.ui.brandAccent
@@ -98,6 +103,13 @@ internal fun TaskListScreen(
     selected: String? = null,
 ) {
     var options by remember { mutableStateOf(false) }
+    var placing by remember { mutableStateOf(false) }
+    val close = {
+        options = false
+        placing = false
+    }
+    // The list shown, by the record id its New List Inside… and Inside name.
+    val id = (list.selection as? ListSelection.Group)?.value?.let(::listID)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -127,35 +139,8 @@ internal fun TaskListScreen(
                     if (list.selection != ListSelection.NeedsYou || list.actions.isNotEmpty()) {
                         Box {
                             IconButton(onClick = { options = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "List Options") }
-                            DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                                if (list.selection != ListSelection.NeedsYou) {
-                                    DropdownMenuItem(
-                                        text = { Text(list.toggleClosed) },
-                                        onClick = {
-                                            options = false
-                                            actions.send(TasksApp.Command.Settings(showCompleted(!list.showsClosed)))
-                                        },
-                                    )
-                                }
-                                for (action in list.actions) {
-                                    val chosen = action.action
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                action.title,
-                                                color =
-                                                    if (chosen is ListAction.Delete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        },
-                                        onClick = {
-                                            options = false
-                                            when (chosen) {
-                                                is ListAction.Rename -> name(ListNaming(chosen.value, list.title))
-                                                is ListAction.Delete -> actions.send(TasksApp.Command.DeleteList(chosen.value))
-                                            }
-                                        },
-                                    )
-                                }
+                            DropdownMenu(expanded = options, onDismissRequest = close) {
+                                ListOptions(list, id, placing, place = { placing = true }, close, name, actions)
                             }
                         }
                     }
@@ -174,6 +159,16 @@ internal fun TaskListScreen(
         PullToRefreshBox(isRefreshing = false, onRefresh = { actions.send(TasksApp.Command.Refresh) }, modifier = Modifier.padding(padding)) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item { Notices(banner, app.notices, actions) }
+                list.context?.let { context ->
+                    item(key = "context") {
+                        Text(
+                            context,
+                            style = KitText.secondary.style,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = KitSpacing.content, vertical = KitSpacing.small),
+                        )
+                    }
+                }
                 if (list.chips.isNotEmpty()) item { Chips(list, actions) }
                 list.queue?.let { queue -> item(key = "queue") { CountedRowView(queue, "suggestion", actions) } }
                 list.clear?.let { clear ->
@@ -230,6 +225,86 @@ internal fun TaskListScreen(
             val empty = list.empty
             if (empty != null && list.open.rows.isEmpty() && list.closed.rows.isEmpty() && list.queue == null) Placeholder(empty.title, empty.message)
         }
+    }
+}
+
+/**
+ * A list's options: Show or Hide Completed, then for the app's own list New List Inside…, where it sits (its choices open in the menu's place), its rename and
+ * its delete.
+ */
+@Composable
+private fun ListOptions(
+    list: ListPresentation,
+    id: String?,
+    placing: Boolean,
+    place: () -> Unit,
+    close: () -> Unit,
+    name: (ListNaming) -> Unit,
+    actions: TasksActions,
+) {
+    val inside = list.inside
+    if (placing && inside != null && id != null) {
+        // The top level, or under another list, never itself or one inside it.
+        for (option in inside.options) {
+            DropdownMenuItem(
+                text = { Text(option.title) },
+                trailingIcon = { if (option.id == inside.selected) Icon(KitMark.check.icon, contentDescription = null) },
+                onClick = {
+                    close()
+                    if (option.id != inside.selected) actions.send(TasksApp.Command.MoveList(id, option.id.ifEmpty { null }?.let(::listID)))
+                },
+            )
+        }
+        return
+    }
+    if (list.selection != ListSelection.NeedsYou) {
+        DropdownMenuItem(
+            text = { Text(list.toggleClosed) },
+            onClick = {
+                close()
+                actions.send(TasksApp.Command.Settings(showCompleted(!list.showsClosed)))
+            },
+        )
+    }
+    if (id != null) {
+        list.newListInside?.let { words ->
+            DropdownMenuItem(
+                text = { Text(words) },
+                onClick = {
+                    close()
+                    name(ListNaming(null, "", inside = id, insideName = list.title))
+                },
+            )
+        }
+        inside?.let { choice ->
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(choice.label)
+                        Text(
+                            choice.options.firstOrNull { it.id == choice.selected }?.title.orEmpty(),
+                            style = KitText.secondary.style,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                trailingIcon = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
+                onClick = place,
+            )
+        }
+    }
+    for (action in list.actions) {
+        val chosen = action.action
+        DropdownMenuItem(
+            text = { Text(action.title, color = if (chosen is ListAction.Delete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+            onClick = {
+                close()
+                when (chosen) {
+                    is ListAction.Rename -> name(ListNaming(chosen.value, list.title))
+                    is ListAction.Delete -> actions.send(TasksApp.Command.DeleteList(chosen.value))
+                }
+            },
+        )
     }
 }
 
@@ -304,12 +379,26 @@ internal fun TaskRowView(row: TaskRow, chosen: Boolean, words: TaskMenuWords, ap
     val open = row.standing == KindStatus.Standing.open
     val marked = row.pending || row.standing == KindStatus.Standing.done
     val picked = row.picked
-    Box(Modifier.alpha(if (row.band == TaskBand.later) 0.62f else 1f)) {
+    val expanded = row.expanded
+    val toggle = { actions.send(TasksApp.Command.SetExpanded(row.id, expanded != true)) }
+    val container = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+    Box(Modifier.alpha(if (row.band == TaskBand.later) 0.62f else 1f).background(container)) {
         ListItem(
             leadingContent =
                 picked?.let { on -> { Icon(if (on) TasksMarks.mark(KindStatus.Standing.done) else TasksMarks.mark(KindStatus.Standing.open), null) } },
-            // A suggestion's title takes the row's width; its controls sit on its meta's line.
-            trailingContent = if (row.suggestion) null else ({ Trailing(row, actions, open, marked) }),
+            // A suggestion's title takes the row's width; its controls sit on its meta's line. A task with steps drawn under it has its disclosure beside
+            // its mark.
+            trailingContent =
+                if (row.suggestion) {
+                    null
+                } else {
+                    {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (expanded != null) Disclosure(expanded, row.disclosure.orEmpty(), toggle)
+                            Trailing(row, actions, open, marked)
+                        }
+                    }
+                },
             headlineContent = {
                 Text(
                     row.title,
@@ -320,6 +409,8 @@ internal fun TaskRowView(row: TaskRow, chosen: Boolean, words: TaskMenuWords, ap
             supportingContent =
                 if (
                     row.written != null ||
+                        row.context != null ||
+                        row.steps != null ||
                         row.viewOnly != null ||
                         row.refused != null ||
                         row.pendingWords != null ||
@@ -335,10 +426,19 @@ internal fun TaskRowView(row: TaskRow, chosen: Boolean, words: TaskMenuWords, ap
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.small)) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KitSpacing.small)) {
                                 row.written?.let { Fact(TasksMarks.symbol("suggestion"), it, MaterialTheme.colorScheme.onSurfaceVariant) }
+                                row.context?.let { Text(it, style = KitText.footnote.style, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 row.viewOnly?.let { Text(it, style = KitText.footnote.style, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 row.refused?.let { Text(it, style = KitText.footnote.style, color = MaterialTheme.colorScheme.error) }
                                 if (row.pending) row.pendingWords?.let { Text(it, style = KitText.footnote.style, color = MaterialTheme.brandAccent) }
-                                if (row.due != null || row.priority != null || row.listName != null || row.collection != null || row.hasNotes) Facts(row)
+                                if (
+                                    row.due != null ||
+                                        row.priority != null ||
+                                        row.steps != null ||
+                                        row.listName != null ||
+                                        row.collection != null ||
+                                        row.hasNotes
+                                )
+                                    Facts(row)
                                 if (!row.suggestion && (row.reschedule != null || row.decisions.isNotEmpty())) Decisions(row, actions)
                             }
                             if (row.suggestion) Trailing(row, actions, open, marked)
@@ -347,13 +447,16 @@ internal fun TaskRowView(row: TaskRow, chosen: Boolean, words: TaskMenuWords, ap
                 } else {
                     null
                 },
-            colors = ListItemDefaults.colors(containerColor = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface),
+            colors = ListItemDefaults.colors(containerColor = container),
+            // A step is drawn in under its task, the whole row its target.
             modifier =
                 Modifier.combinedClickable(
-                    onClick = { actions.send(if (picked != null) TasksApp.Command.Picked(row.id) else TasksApp.Command.Open(row.id)) },
-                    onLongClick = { menu = true },
-                    onClickLabel = row.spoken,
-                ),
+                        onClick = { actions.send(if (picked != null) TasksApp.Command.Picked(row.id) else TasksApp.Command.Open(row.id)) },
+                        onLongClick = { menu = true },
+                        onClickLabel = row.spoken,
+                    )
+                    .semantics { disclosure(expanded, row.disclosure, toggle) }
+                    .padding(start = indentOf(row.indent)),
         )
         TaskMenu(menu, dismiss = { menu = false }, row, words, app, actions)
     }
@@ -436,15 +539,18 @@ private fun Decisions(row: TaskRow, actions: TasksActions) {
     }
 }
 
+/** A row's facts on as many lines as they take, so none is cut on a narrow phone or a step drawn far in. */
 @Composable
 private fun Facts(row: TaskRow) {
-    Row(
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(KitSpacing.content),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(KitSpacing.tight),
+        itemVerticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.clearAndSetSemantics { contentDescription = row.spoken },
     ) {
         row.due?.let { Fact(Icons.Rounded.CalendarToday, it.text, TasksMarks.color(it.tone)) }
         row.priority?.let { Fact(TasksMarks.icon(it.priority), it.text, TasksMarks.color(it.priority)) }
+        row.steps?.let { Fact(Icons.Rounded.Checklist, it, MaterialTheme.colorScheme.onSurfaceVariant) }
         row.listName?.let { Fact(Icons.AutoMirrored.Rounded.List, it, MaterialTheme.colorScheme.onSurfaceVariant) }
         row.collection?.let { Fact(TasksMarks.symbol("records"), it, MaterialTheme.colorScheme.onSurfaceVariant) }
         if (row.hasNotes)
@@ -483,14 +589,12 @@ private fun TaskMenu(expanded: Boolean, dismiss: () -> Unit, row: TaskRow, words
                 for (level in words.priorities) {
                     DropdownMenuItem(
                         text = { Text(level.title) },
-                        trailingIcon = {
-                            if ((row.priority?.priority?.name ?: TaskPriority.none.name) == level.id) Icon(dev.reamde.substrate.kit.ui.KitMark.check.icon, null)
-                        },
+                        trailingIcon = { if ((row.priority?.priority?.name ?: TaskPriority.none.name) == level.id) Icon(KitMark.check.icon, null) },
                         onClick = { send(TasksApp.Command.SetPriority(row.id, TaskPriority.valueOf(level.id))) },
                     )
                 }
             words.move ->
-                for (destination in app.sidebar.sections.filter { it.reorders }.flatMap { it.rows + it.quiet }) {
+                for (destination in app.sidebar.sections.filter { it.reorders }.flatMap { it.searchable }) {
                     val list = (destination.selection as? ListSelection.Group)?.value ?: continue
                     DropdownMenuItem(text = { Text(destination.title) }, onClick = { send(TasksApp.Command.Move(row.id, list.substringAfterLast('/'))) })
                 }
@@ -510,6 +614,11 @@ private fun TaskMenu(expanded: Boolean, dismiss: () -> Unit, row: TaskRow, words
                     DropdownMenuItem(text = { Text(words.edit) }, onClick = { send(TasksApp.Command.Edit(row.id)) })
                     DropdownMenuItem(text = { Text(words.priority) }, onClick = { submenu = words.priority })
                     DropdownMenuItem(text = { Text(words.move) }, onClick = { submenu = words.move })
+                }
+                for (step in row.stepActions) {
+                    DropdownMenuItem(text = { Text(step.title) }, onClick = { send(command(step.action, row.id)) })
+                }
+                if (row.editable) {
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(words.delete, color = MaterialTheme.colorScheme.error) },

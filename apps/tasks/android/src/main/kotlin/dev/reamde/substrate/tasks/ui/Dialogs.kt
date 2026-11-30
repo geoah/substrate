@@ -19,7 +19,7 @@ import dev.reamde.substrate.kit.ui.ProblemBox
 import dev.reamde.substrate.tasks.bridge.Confirmation
 import dev.reamde.substrate.tasks.bridge.TasksApp
 
-/** The question asked before something is given up: deleting a list and its tasks. */
+/** The question asked before something is given up: deleting a list and its tasks, and where the lists inside it go. */
 @Composable
 internal fun ConfirmationDialog(confirmation: ConfirmationPresentation<Confirmation>, actions: TasksActions) {
     AlertDialog(
@@ -45,8 +45,11 @@ internal fun ProblemDialog(problem: ProblemPresentation, dismiss: () -> Unit) {
     )
 }
 
-/** A list being named: a new one, or one renamed. What is typed is the field's until it is sent. */
-data class ListNaming(val id: String?, val name: String)
+/**
+ * A list being named: a new one, at the top or inside the list `inside` names by id (`insideName` its name), or one renamed. What is typed is the field's until
+ * it is sent.
+ */
+data class ListNaming(val id: String?, val name: String, val inside: String? = null, val insideName: String? = null)
 
 @Composable
 internal fun ListNamingDialog(naming: ListNaming, dismiss: () -> Unit, actions: TasksActions) {
@@ -58,6 +61,7 @@ internal fun ListNamingDialog(naming: ListNaming, dismiss: () -> Unit, actions: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.medium)) {
                 Text("A task list's name, such as Groceries or Home.")
+                naming.insideName?.let { Text("It goes inside “$it”.") }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
             }
         },
@@ -65,7 +69,14 @@ internal fun ListNamingDialog(naming: ListNaming, dismiss: () -> Unit, actions: 
             TextButton(
                 onClick = {
                     val id = naming.id
-                    actions.send(if (id == null) TasksApp.Command.CreateList(name) else TasksApp.Command.RenameList(id, name))
+                    val inside = naming.inside
+                    actions.send(
+                        when {
+                            id != null -> TasksApp.Command.RenameList(id, name)
+                            inside != null -> TasksApp.Command.CreateListInside(inside, name)
+                            else -> TasksApp.Command.CreateList(name)
+                        }
+                    )
                     dismiss()
                 }
             ) {
