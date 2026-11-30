@@ -95,13 +95,9 @@ public final class WebAuthenticator: BrowserSignIn {
         let gate = ResumeGate<[String: String]>()
         return try await withCheckedThrowingContinuation { continuation in
             gate.set(continuation)
-            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(callbackScheme)) { _, error in
-                // The person closed the sheet, or the receiver's close below.
-                gate.resume(
-                    .failure(
-                        error.map { ($0 as? ASWebAuthenticationSessionError)?.code == .canceledLogin ? Cancelled() : $0 }
-                            ?? Cancelled()))
-            }
+            // The person closed the sheet, or the receiver's close below.
+            let session = ASWebAuthenticationSession(
+                url: url, callback: .customScheme(callbackScheme), completionHandler: Self.sheetClosed(gate))
             session.presentationContextProvider = anchor
             session.prefersEphemeralWebBrowserSession = false
             let waiter = Task {
@@ -136,16 +132,8 @@ public final class WebAuthenticator: BrowserSignIn {
         let returned = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 gate.set(continuation)
-                let session = ASWebAuthenticationSession(url: url, callback: .https(host: host, path: path)) { callback, error in
-                    if let callback {
-                        gate.resume(.success(callback))
-                    } else {
-                        gate.resume(
-                            .failure(
-                                error.map { ($0 as? ASWebAuthenticationSessionError)?.code == .canceledLogin ? Cancelled() : $0 }
-                                    ?? Cancelled()))
-                    }
-                }
+                let session = ASWebAuthenticationSession(
+                    url: url, callback: .https(host: host, path: path), completionHandler: Self.callbackReturned(gate))
                 session.presentationContextProvider = anchor
                 session.prefersEphemeralWebBrowserSession = false
                 holder.session = session
@@ -164,6 +152,33 @@ public final class WebAuthenticator: BrowserSignIn {
         NSApplication.shared.activate()
         #endif
         return try Self.query(returned, redirect: redirect)
+    }
+
+    /// What the session calls when its sheet closes. The system calls it on a
+    /// queue of its own, not the main one, and its type is not Sendable, so a
+    /// closure written inline in this main-actor class would be taken for
+    /// main-actor code and stop the app (Swift 6's executor check) when the
+    /// session ends. Built here, outside the actor, it carries no such check.
+    nonisolated static func sheetClosed(_ gate: ResumeGate<[String: String]>) -> ASWebAuthenticationSession.CompletionHandler {
+        { _, error in gate.resume(.failure(ended(error))) }
+    }
+
+    /// What the session calls with the callback on a claimed redirect, off
+    /// the main queue as `sheetClosed`'s is.
+    nonisolated static func callbackReturned(_ gate: ResumeGate<URL>) -> ASWebAuthenticationSession.CompletionHandler {
+        { callback, error in
+            if let callback {
+                gate.resume(.success(callback))
+            } else {
+                gate.resume(.failure(ended(error)))
+            }
+        }
+    }
+
+    /// A session that ended without a callback: closed by the person (or by
+    /// this class) is a cancel, anything else the error it gave.
+    nonisolated static func ended(_ error: Error?) -> Error {
+        error.map { ($0 as? ASWebAuthenticationSessionError)?.code == .canceledLogin ? Cancelled() : $0 } ?? Cancelled()
     }
 
     /// The query of a callback on the claimed redirect. The system matches
