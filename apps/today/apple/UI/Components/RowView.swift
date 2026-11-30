@@ -24,14 +24,15 @@ struct RowHead: View {
     /// A task's line may be the opening of its description: three lines at
     /// most, whatever the text size. Nil draws every line.
     var lineLimit: Int?
+    @Environment(\.sizes) private var sizes
 
     var body: some View {
         // The icon stands at the middle of the title's first line, on its baseline, whatever the title's size.
-        HStack(alignment: .firstTextBaseline, spacing: TodayLook.lead) {
+        HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
             FirstLineMark(width: iconBox, font: titleFont) {
                 IconView(icon: icon, size: size == .lead ? .lead : .row)
             }
-            VStack(alignment: .leading, spacing: size == .lead ? 4 : TodayLook.DayRow.textGap) {
+            VStack(alignment: .leading, spacing: size == .lead ? 4 : sizes.row.textGap) {
                 Text(title)
                     .font(titleFont)
                     .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
@@ -43,7 +44,7 @@ struct RowHead: View {
                     .accessibilityAddTraits(size == .line ? [] : .isHeader)
                 if let line {
                     Text(line)
-                        .font(size == .line ? TodayLook.Text.second : TodayLook.Text.body)
+                        .font(size == .line ? sizes.text.second : sizes.text.body)
                         .foregroundStyle(.inkSecond)
                         .multilineTextAlignment(.leading)
                         .lineLimit(lineLimit)
@@ -62,16 +63,16 @@ struct RowHead: View {
 
     private var titleFont: Font {
         switch size {
-        case .line: TodayLook.Text.rowTitle
-        case .open: TodayLook.Text.openTitle
-        case .lead: TodayLook.Text.leadTitle
+        case .line: sizes.text.rowTitle
+        case .open: sizes.text.openTitle
+        case .lead: sizes.text.leadTitle
         }
     }
 
     /// The width the icon is given: a kind's glyph is larger on the current item.
     private var iconBox: CGFloat {
-        if case .glyph = icon, size == .lead { return MarkSize.lead.glyphBox }
-        return TodayLook.leadBox
+        if case .glyph = icon, size == .lead { return MarkSize.lead.glyphBox(sizes) }
+        return sizes.leadBox
     }
 }
 
@@ -90,6 +91,7 @@ extension Stripe {
 /// (`PanelSurface`), so a row is seen to open, to close, and to become the
 /// current item.
 struct RowView: View {
+    @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
     var row: Row
     /// Where it stands among the closed rows around it.
@@ -115,15 +117,15 @@ struct RowView: View {
     /// A row with no flag keeps the stripe's room while it is a line, so
     /// every row's icon stands on one line down the list.
     private var insets: EdgeInsets {
-        if isCard { return EdgeInsets(top: TodayLook.inset, leading: TodayLook.inset, bottom: TodayLook.inset, trailing: TodayLook.inset) }
+        if isCard { return EdgeInsets(top: sizes.inset, leading: sizes.inset, bottom: sizes.inset, trailing: sizes.inset) }
         return EdgeInsets(
-            top: TodayLook.gap, leading: row.stripe.flag == nil ? TodayLook.DayRow.leading : 10, bottom: TodayLook.gap,
-            trailing: TodayLook.DayRow.trailing)
+            top: sizes.gap, leading: row.stripe.flag == nil ? sizes.row.leading : 10, bottom: sizes.gap,
+            trailing: sizes.row.trailing)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: TodayLook.DayRow.controlGap) {
+            HStack(alignment: .top, spacing: sizes.row.controlGap) {
                 // The chips stand directly under the words, beside the
                 // trailing control: under it they would wait for its whole
                 // target, a gap on a row with a title and no line.
@@ -131,7 +133,7 @@ struct RowView: View {
                     head
                     // What is done is one closed line, and an open row says its chips in its card.
                     if !isCard, !row.chips.isEmpty, row.state != .done {
-                        ChipsView(chips: row.chips).padding(.leading, TodayLook.leadBox + TodayLook.lead + (row.stripe.flag == nil ? 0 : 10))
+                        ChipsView(chips: row.chips).padding(.leading, sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10))
                             .transition(.face)
                     }
                 }
@@ -141,7 +143,7 @@ struct RowView: View {
         }
         .padding(insets)
         // A closed line shorter than the least height stands in the middle of it.
-        .frame(minHeight: isCard ? nil : TodayLook.DayRow.minimumHeight)
+        .frame(minHeight: isCard ? nil : sizes.row.minimumHeight)
         .rowLine(!isCard && joins.above)
         .panel(isCard ? .card(urgent: isUrgent) : .line(joins))
     }
@@ -157,7 +159,7 @@ struct RowView: View {
             // A row that opens a page opens it; every other opens in place.
             if case let .page(route) = row.trailing { pane.open(route) } else { state.toggle(openID) }
         } label: {
-            HStack(alignment: .top, spacing: TodayLook.DayRow.controlGap) {
+            HStack(alignment: .top, spacing: sizes.row.controlGap) {
                 // Closed, a row with no line of its own says the opening of what it holds.
                 RowHead(
                     icon: .glyph(row.glyph), title: row.title, line: isCard ? (isUrgent ? nil : row.line) : row.line ?? row.opening,
@@ -167,8 +169,8 @@ struct RowView: View {
                 // The chevron is part of what it opens: a tap on it opens the row as a tap on its words does. It
                 // stands at the middle of the title's first line, and ends where a tick's box does on another row.
                 if !isCard, let turn = chevronTurn {
-                    FirstLineMark(width: TodayLook.DayRow.chevron) { RowChevron(turn: turn) }
-                        .padding(.trailing, TodayLook.DayRow.chevronInset)
+                    FirstLineMark(width: sizes.row.chevron) { RowChevron(turn: turn) }
+                        .padding(.trailing, sizes.row.chevronInset)
                         .transition(.face)
                 }
             }
@@ -193,9 +195,9 @@ struct RowView: View {
             }
         } else if case let .tick(button) = row.trailing {
             Text(verbatim: "H")
-                .font(TodayLook.Text.rowTitle)
+                .font(sizes.text.rowTitle)
                 .hidden()
-                .frame(width: TodayLook.target)
+                .frame(width: sizes.target)
                 .overlay { PaneButton(button, small: true) }
                 .transition(.face)
         }
@@ -242,6 +244,7 @@ struct RowBodyView: View {
 /// A task as one line of a list on a page: it opens the task's page, so it
 /// ends with a right chevron.
 struct TaskLineView: View {
+    @Environment(\.sizes) private var sizes
     var line: TaskLine
     var first = true
     /// On a tinted box, where a pill's pale fill would not show.
@@ -256,14 +259,14 @@ struct TaskLineView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     RowHead(icon: .glyph(line.glyph), title: line.title, line: line.line, stripe: line.stripe)
                     if let pill = line.pill {
-                        PillView(pill, onTint: onTint).padding(.leading, TodayLook.leadBox + TodayLook.lead + (line.stripe.flag == nil ? 0 : 10))
+                        PillView(pill, onTint: onTint).padding(.leading, sizes.leadBox + sizes.lead + (line.stripe.flag == nil ? 0 : 10))
                     }
                 }
                 if line.opens != nil { FirstLineMark(width: 20) { RowChevron(turn: .page) } }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, TodayLook.gap)
-            .frame(minHeight: TodayLook.target, alignment: .top)
+            .padding(.vertical, sizes.gap)
+            .frame(minHeight: sizes.target, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

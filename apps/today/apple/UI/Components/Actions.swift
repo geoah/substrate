@@ -142,20 +142,21 @@ struct PaneButton: View {
 /// Under a line of a timeline they are `quiet`: lower and in the second
 /// ink, since there is a pair under every line.
 struct SourceLinksView: View {
+    @Environment(\.sizes) private var sizes
     var links: [SourceLink]
     var quiet = false
 
     @Environment(\.pane) private var pane
 
     var body: some View {
-        HStack(spacing: TodayLook.betweenChips) {
+        HStack(spacing: sizes.betweenChips) {
             ForEach(links) { link in
                 Button {
                     pane.openURL(link.url)
                 } label: {
                     HStack(spacing: quiet ? 4 : 5) {
                         Text(link.title).lineLimit(1)
-                        Image(systemName: Symbol.leaves.systemName).font(TodayLook.font(quiet ? .caption2 : .caption, weight: .bold))
+                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(quiet ? .caption2 : .caption, weight: .bold))
                     }
                 }
                 .buttonStyle(.today(quiet ? .link : .small))
@@ -169,13 +170,14 @@ struct SourceLinksView: View {
 /// A card's one action with what it was made from beside it: "Done" and
 /// then the links, on one line where they fit and on two where they do not.
 struct ActionRow: View {
+    @Environment(\.sizes) private var sizes
     var action: ButtonPresentation?
     var links: [SourceLink]
 
     var body: some View {
         if let action, !links.isEmpty {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: TodayLook.betweenButtons) {
+                HStack(spacing: sizes.betweenButtons) {
                     PaneButton(action)
                     Spacer(minLength: 0)
                     SourceLinksView(links: links)
@@ -201,6 +203,7 @@ struct ActionRow: View {
 /// nothing is written until then, so a tap still takes it back. With
 /// Reduce Motion nothing drains, and the state lasts as long.
 struct FinishingControl: View {
+    @Environment(\.sizes) private var sizes
     var button: ButtonPresentation
     var key: String
     var kind: TodayButtonStyle.Kind
@@ -223,7 +226,7 @@ struct FinishingControl: View {
                     ZStack {
                         ButtonWord(text: button.title, glyph: button.glyph).hidden()
                         HStack(spacing: 6) {
-                            Image(systemName: Symbol.undo.systemName).font(TodayLook.font(.footnote, weight: .bold))
+                            Image(systemName: Symbol.undo.systemName).font(sizes.font(.footnote, weight: .bold))
                             Text("Undo")
                         }
                     }
@@ -246,15 +249,15 @@ struct FinishingControl: View {
         let ink = TodayLook.ink.color
         return Button(action: back) {
             ZStack {
-                TickMark.box.fill(ink.opacity(scheme == .dark ? 0.12 : 0.07))
-                TickMark.box.inset(by: 1.25).trim(from: 0, to: max(0, min(1, left)))
+                TickMark.box(sizes).fill(ink.opacity(scheme == .dark ? 0.12 : 0.07))
+                TickMark.box(sizes).inset(by: 1.25).trim(from: 0, to: max(0, min(1, left)))
                     .stroke(ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 Image(systemName: Symbol.undo.systemName)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: sizes(12), weight: .bold))
                     .foregroundStyle(.ink)
             }
-            .frame(width: TodayLook.tick, height: TodayLook.tick)
-            .frame(minWidth: TodayLook.target, minHeight: TodayLook.target)
+            .frame(width: sizes.tick, height: sizes.tick)
+            .frame(minWidth: sizes.target, minHeight: sizes.target)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -283,6 +286,7 @@ struct FinishingControl: View {
 /// A project named as a chip: its tile and its name. It opens the
 /// project's page, so it is a button with a whole target.
 struct ProjectChipView: View {
+    @Environment(\.sizes) private var sizes
     var chip: ProjectChip
     @Environment(\.pane) private var pane
 
@@ -293,7 +297,7 @@ struct ProjectChipView: View {
             HStack(spacing: 6) {
                 TileView(tile: chip.tile, size: .chip)
                 Text(chip.name)
-                    .font(TodayLook.Text.button)
+                    .font(sizes.text.button)
                     .foregroundStyle(.inkSecond)
                     .lineLimit(1)
                 if chip.suggested { PillView(.suggested) }
@@ -301,7 +305,7 @@ struct ProjectChipView: View {
             .padding(.leading, 4)
             .padding(.trailing, 9)
             .frame(minHeight: 28)
-            .background(TodayLook.ink.color.opacity(0.06), in: RoundedRectangle(cornerRadius: TodayLook.chipRadius, style: .continuous))
+            .background(TodayLook.ink.color.opacity(0.06), in: RoundedRectangle(cornerRadius: sizes.chipRadius, style: .continuous))
             .touchTargetHeight()
         }
         .buttonStyle(.plain)
@@ -312,6 +316,7 @@ struct ProjectChipView: View {
 /// A person named as a chip: the badge and what the chip says. It opens
 /// the person's page.
 struct PersonChipView: View {
+    @Environment(\.sizes) private var sizes
     var chip: PersonChip
     @Environment(\.pane) private var pane
 
@@ -322,14 +327,14 @@ struct PersonChipView: View {
             HStack(spacing: 6) {
                 BadgeView(badge: chip.badge, size: .chip)
                 Text(chip.label)
-                    .font(TodayLook.Text.button)
+                    .font(sizes.text.button)
                     .foregroundStyle(.inkSecond)
                     .lineLimit(1)
             }
             .padding(.leading, 4)
             .padding(.trailing, 9)
             .frame(minHeight: 28)
-            .background(TodayLook.ink.color.opacity(0.06), in: RoundedRectangle(cornerRadius: TodayLook.chipRadius, style: .continuous))
+            .background(TodayLook.ink.color.opacity(0.06), in: RoundedRectangle(cornerRadius: sizes.chipRadius, style: .continuous))
             .touchTargetHeight()
         }
         .buttonStyle(.plain)
@@ -340,11 +345,12 @@ struct PersonChipView: View {
 /// The chips under a title: its project, who it is for, and its state
 /// words, wrapping where the width runs out.
 struct ChipsView: View {
+    @Environment(\.sizes) private var sizes
     var chips: Chips
 
     var body: some View {
         if !chips.isEmpty {
-            WrapLayout(spacing: TodayLook.betweenChips) {
+            WrapLayout(spacing: sizes.betweenChips) {
                 if let project = chips.project { ProjectChipView(chip: project) }
                 ForEach(chips.people) { PersonChipView(chip: $0) }
                 ForEach(chips.pills, id: \.self) { PillView($0).frame(minHeight: 28) }

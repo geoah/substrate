@@ -10,7 +10,11 @@ public struct RootView: View {
     public init() {}
 
     public var body: some View {
+        #if os(macOS)
+        content.environment(Today.links).environment(\.speech, Today.speech).followingTextSize()
+        #else
         content.environment(Today.links).environment(\.speech, Today.speech)
+        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -52,7 +56,7 @@ struct DayRoot: View {
             let lines = link.banner == nil ? app.notices : []
             // With nothing to say there is nothing above the strip: an empty stack there still took the gap
             // between two things of the day, which was the strip's room from the top by accident. The room is
-            // the column's own now (`TodayLook.columnTop`), the same for a card beside the day.
+            // the column's own now (`PaneSizes.columnTop`), the same for a card beside the day.
             if link.banner != nil || !lines.isEmpty || link.status.notice != nil {
                 LinkNotices<TodayApp>(link: link, lines: lines, openStatus: showSettings)
             }
@@ -64,6 +68,15 @@ struct DayRoot: View {
         .environment(\.chatScreen, Today.chatScreen)
         .onChange(of: link.snapshot.phase) { _, _ in Today.sessionChanged() }
         .onChange(of: scenePhase) { _, phase in Today.chatPhase(phase) }
+        #if os(macOS)
+        // A Mac's Settings is in the app's menu, and here, where it is seen.
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: showSettings) { Label(app.words.settings, systemImage: Symbol.settings.systemName) }
+                .help(app.words.settings)
+            }
+        }
+        #endif
         #if os(iOS)
         .sheet(isPresented: $settings) {
             NavigationStack {
@@ -78,8 +91,8 @@ struct DayRoot: View {
 }
 
 extension DayRoot {
-    /// The Mac has Settings in its menu; an iPhone and an iPad reach it
-    /// from a button under the day.
+    /// The Mac has Settings in its menu and in the window's toolbar; an
+    /// iPhone and an iPad reach it from a button under the day.
     private var settingsButton: (() -> Void)? {
         #if os(macOS)
         nil

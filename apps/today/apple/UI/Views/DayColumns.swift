@@ -39,10 +39,13 @@ enum DayColumns: Equatable, Sendable {
     ///     covers: a keyboard that comes up must not change the columns
     ///     under the person typing.
     ///   - chat: whether the screen has a conversation to show in a column.
-    static func fit(width: CGFloat, height: CGFloat, chat: Bool) -> DayColumns {
-        guard chat, height >= leastHeight else { return width >= besideWidth ? .beside : .one }
-        if width >= threeWidth { return .all }
-        if width >= twoWidth { return .chat }
+    ///   - sizes: the sizes the pane is drawn at (`PaneSizes`): each
+    ///     width is the pane's at that scale, so a Mac drawing the day
+    ///     smaller has three columns in a narrower window.
+    static func fit(width: CGFloat, height: CGFloat, chat: Bool, sizes: PaneSizes) -> DayColumns {
+        guard chat, height >= leastHeight else { return width >= besideWidth * sizes.scale ? .beside : .one }
+        if width >= threeWidth * sizes.scale { return .all }
+        if width >= twoWidth * sizes.scale { return .chat }
         return .one
     }
 
@@ -50,31 +53,26 @@ enum DayColumns: Equatable, Sendable {
     var showsChat: Bool { self == .chat || self == .all }
 
     /// Whether a conversation may have a column at all on this platform.
-    /// An iPhone's and an iPad's does. A Mac's stands over the day as a
-    /// sheet, as it did before there were columns.
-    static var chatHasColumn: Bool {
-        #if os(macOS)
-        false
-        #else
-        true
-        #endif
-    }
+    /// Every one's does: a Mac's window wide enough for three has the day,
+    /// the projects and the conversation side by side, as an iPad on its
+    /// side does, and a narrower one has it over the day as a sheet.
+    static let chatHasColumn = true
 
     /// The width of the conversation's column in a window `width` wide: a
     /// little under half beside the day, a little under a third of three,
     /// never narrower than a small iPhone nor wider than is read with ease.
     /// The day, and the projects with it, have the rest.
-    func chatWidth(in width: CGFloat) -> CGFloat {
+    func chatWidth(in width: CGFloat, sizes: PaneSizes) -> CGFloat {
         switch self {
         case .one, .beside: 0
-        case .chat: min(max(width * 0.46, 320), 520)
-        case .all: min(max(width * 0.31, 340), 520)
+        case .chat: min(max(width * 0.46, sizes(320)), sizes(520))
+        case .all: min(max(width * 0.31, sizes(340)), sizes(520))
         }
     }
 
     /// The width of the middle column of three, from what the conversation
     /// leaves (`rest`): somewhat under half of it, so the day is the widest.
-    func sideWidth(in rest: CGFloat) -> CGFloat {
-        self == .all ? min(max(rest * 0.46, 320), 480) : 0
+    func sideWidth(in rest: CGFloat, sizes: PaneSizes) -> CGFloat {
+        self == .all ? min(max(rest * 0.46, sizes(320)), sizes(480)) : 0
     }
 }

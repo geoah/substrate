@@ -15,7 +15,10 @@ struct SubstrateTodayApp: App {
     var body: some Scene {
         #if os(macOS)
         window
-            .commands { UpdateCommands(updates: updates) }
+            .commands {
+                UpdateCommands(updates: updates)
+                TextSizeCommands()
+            }
         Settings {
             SettingsView()
                 .checkingForUpdates { updates.checkNow() }

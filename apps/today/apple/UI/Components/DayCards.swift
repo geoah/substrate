@@ -8,6 +8,7 @@ import TodayCore
 /// each with a tick of its own, then one primary button across the card for
 /// what is still open, with Skip beside it.
 struct RoutineCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: RoutineCard
     /// The row it belongs to: while the whole row is being finished
     /// (`Finishing`), its items wait with it.
@@ -19,7 +20,7 @@ struct RoutineCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             if !card.items.isEmpty { RoutineLinesView(items: card.items, scope: scope) }
             if card.done != nil || card.skip != nil {
-                HStack(spacing: TodayLook.betweenButtons) {
+                HStack(spacing: sizes.betweenButtons) {
                     if let done = card.done { PaneButton(done) }
                     if let skip = card.skip { PaneButton(skip, beside: card.done?.wide == true).fixedSize() }
                 }
@@ -34,6 +35,7 @@ struct RoutineCardView: View {
 /// was logged, and its own tick. Today's routine draws them, and so does
 /// what yesterday left.
 struct RoutineLinesView: View {
+    @Environment(\.sizes) private var sizes
     var items: [RoutineCard.Item]
     /// The row they belong to: while the whole row is being finished
     /// (`Finishing`), its items wait with it.
@@ -78,7 +80,7 @@ struct RoutineLinesView: View {
 
     private func name(_ item: RoutineCard.Item) -> some View {
         Text(item.name)
-            .font(TodayLook.font(.callout, weight: .medium))
+            .font(sizes.font(.callout, weight: .medium))
             .foregroundStyle(struck(item) ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
             .strikethrough(struck(item))
             .multilineTextAlignment(.leading)
@@ -86,19 +88,20 @@ struct RoutineLinesView: View {
 
     @ViewBuilder private func detail(_ item: RoutineCard.Item) -> some View {
         if let text = item.logged ?? item.detail {
-            Text(text).font(TodayLook.font(.callout)).foregroundStyle(.inkSecond)
+            Text(text).font(sizes.font(.callout)).foregroundStyle(.inkSecond)
         }
     }
 }
 
 /// One pill and one sentence, where something has not been updated.
 struct StaleNoteView: View {
+    @Environment(\.sizes) private var sizes
     var note: StaleNote
 
     var body: some View {
         WrapLayout(spacing: 6) {
             PillView(note.pill)
-            Text(note.text).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+            Text(note.text).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -110,6 +113,7 @@ struct StaleNoteView: View {
 /// list for the rest. One alone is named by the row's own line, so only
 /// when it was due is said under it. It acts on a tap: it has no Save.
 struct YesterdayCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: YesterdayCard
     @Environment(\.colorScheme) private var scheme
 
@@ -118,19 +122,19 @@ struct YesterdayCardView: View {
             ForEach(Array(card.items.enumerated()), id: \.element.id) { index, item in
                 VStack(alignment: .leading, spacing: 8) {
                     if card.items.count > 1 {
-                        HStack(alignment: .top, spacing: TodayLook.lead) {
+                        HStack(alignment: .top, spacing: sizes.lead) {
                             GlyphView(glyph: item.glyph)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
+                                Text(item.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let text = item.text {
-                                    Text(text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                                    Text(text).font(sizes.text.second).foregroundStyle(.inkSecond)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
                     } else if let text = item.text {
-                        Text(text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                        Text(text).font(sizes.text.second).foregroundStyle(.inkSecond)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !item.lines.isEmpty { RoutineLinesView(items: item.lines, scope: item.id) }
@@ -153,6 +157,7 @@ struct YesterdayCardView: View {
 /// drawn with what was said and the exchange that followed, and nothing
 /// else. It dims as it fades, and says so from the first day it does.
 struct SuggestedItemView: View {
+    @Environment(\.sizes) private var sizes
     var item: SuggestedItem
     var first = false
     /// False under a row's own head, which has said its title and where it
@@ -165,7 +170,7 @@ struct SuggestedItemView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if headed {
                     RowHead(icon: .glyph(.task), title: item.title, stripe: item.stripe)
-                    Text(item.origin).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+                    Text(item.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !item.links.isEmpty { SourceLinksView(links: item.links) }
@@ -200,12 +205,13 @@ struct SuggestedItemView: View {
 /// its chips, its options, the field "Other" shows, the assistant's one
 /// objection, and its own Save where it is drawn alone.
 struct SuggestedAnswersView: View {
+    @Environment(\.sizes) private var sizes
     var item: SuggestedItem
 
     var body: some View {
         if item.fade.level > 0 {
             Text(item.fade.label)
-                .font(TodayLook.Text.footnote.weight(.medium))
+                .font(sizes.text.footnote.weight(.medium))
                 .foregroundStyle(item.fade.level > 1 ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.cautionWords))
         }
         ChipsView(chips: item.chips)
@@ -214,11 +220,11 @@ struct SuggestedAnswersView: View {
         if let objection = item.objection {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Image(systemName: Glyph.moss.systemName).font(TodayLook.font(.footnote, weight: .semibold)).accessibilityHidden(true)
-                    Text(objection.heading).font(TodayLook.Text.sectionLabel)
+                    Image(systemName: Glyph.moss.systemName).font(sizes.font(.footnote, weight: .semibold)).accessibilityHidden(true)
+                    Text(objection.heading).font(sizes.text.sectionLabel)
                 }
                 .foregroundStyle(.mossWords)
-                Text(objection.line).font(TodayLook.Text.body).foregroundStyle(.ink)
+                Text(objection.line).font(sizes.text.body).foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if let note = objection.note { NoteText(note) }
                 if let ready = objection.ready { ReadyMessageView(message: ready) }
@@ -236,6 +242,7 @@ struct SuggestedAnswersView: View {
 /// stands, which sends it with the answers (`DayScreen` adds it to the
 /// command).
 struct SuggestedOtherField: View {
+    @Environment(\.sizes) private var sizes
     var id: String
     var other: SuggestedItem.Other
 
@@ -246,15 +253,15 @@ struct SuggestedOtherField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             TextField(other.placeholder, text: Binding(get: { state.words[id] ?? "" }, set: { state.words[id] = $0 }), axis: .vertical)
-                .font(TodayLook.Text.body)
+                .font(sizes.text.body)
                 .lineLimit(2 ... 6)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .writes(focused)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .frame(minHeight: TodayLook.target)
-                .background(TodayLook.bed(scheme), in: RoundedRectangle(cornerRadius: TodayLook.bedRadius, style: .continuous))
+                .frame(minHeight: sizes.target)
+                .background(TodayLook.bed(scheme), in: RoundedRectangle(cornerRadius: sizes.bedRadius, style: .continuous))
                 .accessibilityLabel(other.placeholder)
             NoteText(other.note).padding(.horizontal, 6)
         }
@@ -264,16 +271,17 @@ struct SuggestedOtherField: View {
 /// A suggestion the owner answered in words: what was said, and the
 /// exchange with the assistant that followed, in its hue.
 struct SuggestedToldView: View {
+    @Environment(\.sizes) private var sizes
     var told: SuggestedItem.Told
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: Glyph.moss.systemName).font(TodayLook.font(.footnote, weight: .semibold)).accessibilityHidden(true)
-                Text(told.heading).font(TodayLook.Text.sectionLabel)
+                Image(systemName: Glyph.moss.systemName).font(sizes.font(.footnote, weight: .semibold)).accessibilityHidden(true)
+                Text(told.heading).font(sizes.text.sectionLabel)
             }
             .foregroundStyle(.mossWords)
-            Text(told.words).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+            Text(told.words).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
             // The heading has said who was told and the words are above: the exchange is its answer alone.
             if let answer = told.answer {
@@ -281,9 +289,9 @@ struct SuggestedToldView: View {
                 case .waiting:
                     ProgressView().controlSize(.small).frame(minHeight: 22)
                 case .writing, .done:
-                    RecordMarkdownText(answer.text).font(TodayLook.Text.body).foregroundStyle(.ink)
+                    RecordMarkdownText(answer.text).font(sizes.text.body).foregroundStyle(.ink)
                 case .failed:
-                    Text(answer.text).font(TodayLook.Text.body).foregroundStyle(.urgentWords)
+                    Text(answer.text).font(sizes.text.body).foregroundStyle(.urgentWords)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let button = answer.button { PaneButton(button, onTint: true, small: true) }
@@ -303,6 +311,7 @@ struct SuggestedToldView: View {
 /// all of it (`whole`), where a long path or address breaks onto the next
 /// line.
 struct QuoteText: View {
+    @Environment(\.sizes) private var sizes
     var text: String
     var whole = false
 
@@ -313,7 +322,7 @@ struct QuoteText: View {
 
     var body: some View {
         RecordMarkdownText(text)
-            .font(TodayLook.Text.second)
+            .font(sizes.text.second)
             .italic()
             .foregroundStyle(.inkSecond)
             .multilineTextAlignment(.leading)
@@ -326,6 +335,7 @@ struct QuoteText: View {
 /// drawn first, with a button under them that shows all of it in place
 /// and puts it back; with none, all of it is drawn and there is no button.
 struct Folded<Content: View>: View {
+    @Environment(\.sizes) private var sizes
     var brief: Brief?
     /// What keeps this text's state apart from another's.
     var id: String
@@ -353,7 +363,7 @@ struct Folded<Content: View>: View {
                     HStack(spacing: 6) {
                         Text(all ? brief.less : brief.more)
                         Image(systemName: (all ? Symbol.close : Symbol.open).systemName)
-                            .font(TodayLook.font(.caption, weight: .bold))
+                            .font(sizes.font(.caption, weight: .bold))
                             .accessibilityHidden(true)
                     }
                 }
@@ -369,13 +379,14 @@ struct Folded<Content: View>: View {
 /// A task's description, to be read: its Markdown as text, every line of
 /// it, with a record it names as that record's pill.
 struct DetailsText: View {
+    @Environment(\.sizes) private var sizes
     var text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
         RecordMarkdownText(text)
-            .font(TodayLook.Text.body)
+            .font(sizes.text.body)
             .foregroundStyle(.ink)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,11 +396,12 @@ struct DetailsText: View {
 /// What a row that opens a page holds where it leads the day: one line and
 /// one button that opens the page.
 struct PageRowCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: PageRowCard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(card.line).font(TodayLook.Text.body).foregroundStyle(.inkSecond)
+            Text(card.line).font(sizes.text.body).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
             if let saved = card.saved { SavedLine(saved) }
             PaneButton(card.open)
@@ -400,6 +412,7 @@ struct PageRowCardView: View {
 /// An overlap's options, wherever they are drawn. They stay; the chosen
 /// one is filled; a message is sent separately.
 struct OverlapCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: OverlapCard
     /// Its name and state are drawn here, where no row's head says them.
     var titled = true
@@ -409,17 +422,17 @@ struct OverlapCardView: View {
             if titled {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(card.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
+                        Text(card.name).font(sizes.text.rowTitle).foregroundStyle(.ink)
                         Spacer(minLength: 8)
                         PillView(card.pill)
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(card.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
+                        Text(card.name).font(sizes.text.rowTitle).foregroundStyle(.ink)
                         PillView(card.pill)
                     }
                 }
             }
-            Text(card.text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+            Text(card.text).font(sizes.text.second).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
             if !titled { PillView(card.pill) }
             OptionListView(card.options)
@@ -433,6 +446,7 @@ struct OverlapCardView: View {
 /// who set it and when, the text, who else says so, what it took the place
 /// of, then its options with none selected for the owner.
 struct UrgentCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: UrgentCard
     /// The row's own line, where it has one.
     var line: String?
@@ -441,22 +455,22 @@ struct UrgentCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             WrapLayout(spacing: 8) {
                 PillView(.urgent, onTint: true)
-                Text(card.setBy).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+                Text(card.setBy).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let text = card.text ?? line {
-                Text(text).font(TodayLook.font(.callout)).foregroundStyle(.ink)
+                Text(text).font(sizes.font(.callout)).foregroundStyle(.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(card.voices, id: \.self) { voice in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(voice.who).font(TodayLook.Text.button).foregroundStyle(.ink)
-                    Text(voice.says).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                    Text(voice.who).font(sizes.text.button).foregroundStyle(.ink)
+                    Text(voice.says).font(sizes.text.second).foregroundStyle(.inkSecond)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let unchecked = card.unchecked {
-                Text(unchecked).font(TodayLook.Text.second.weight(.medium)).foregroundStyle(.urgentWords)
+                Text(unchecked).font(sizes.text.second.weight(.medium)).foregroundStyle(.urgentWords)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let took = card.took { NoteText(took) }
@@ -474,6 +488,7 @@ struct UrgentCardView: View {
 /// Something marked urgent that waits: who marked it, and its options. A
 /// tap takes effect at once, so nothing is selected for the owner.
 struct MarkedBlockView: View {
+    @Environment(\.sizes) private var sizes
     var block: MarkedBlock
     var title: String?
 
@@ -482,11 +497,11 @@ struct MarkedBlockView: View {
             if let title {
                 WrapLayout(spacing: 8) {
                     PillView(.urgent)
-                    Text(title).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+                    Text(title).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                 }
             }
             if let by = block.by {
-                Text(by).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                Text(by).font(sizes.text.second).foregroundStyle(.inkSecond)
                     .fixedSize(horizontal: false, vertical: true)
             }
             OptionListView(block.options)
@@ -498,6 +513,7 @@ struct MarkedBlockView: View {
 /// A task, open: its chips, what was said, where it was left, its Flag and
 /// When lines, one primary button, and the assistant's box.
 struct TaskCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: TaskCard
     /// The row's chips, where the card has none of its own.
     var chips: Chips = .none
@@ -519,12 +535,12 @@ struct TaskCardView: View {
             if let left = card.left {
                 VStack(alignment: .leading, spacing: 3) {
                     SectionLabel(left.heading)
-                    Text(left.text).font(TodayLook.Text.body).foregroundStyle(.ink)
+                    Text(left.text).font(sizes.text.body).foregroundStyle(.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let deferred = card.deferred {
-                Text(deferred).font(TodayLook.Text.second.weight(.medium)).foregroundStyle(.cautionWords)
+                Text(deferred).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
             }
             if let marked = card.marked { MarkedBlockView(block: marked, title: card.markedTitle) }
             if !card.doors.isEmpty {
@@ -553,16 +569,17 @@ struct TaskCardView: View {
 /// The assistant, about something flagged High that will not be finished:
 /// it says so and asks where it goes, as an option list.
 struct UnfinishedCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: UnfinishedCard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: Glyph.moss.systemName).font(TodayLook.font(.footnote, weight: .semibold)).accessibilityHidden(true)
-                Text(card.heading).font(TodayLook.Text.sectionLabel)
+                Image(systemName: Glyph.moss.systemName).font(sizes.font(.footnote, weight: .semibold)).accessibilityHidden(true)
+                Text(card.heading).font(sizes.text.sectionLabel)
             }
             .foregroundStyle(.mossWords)
-            Text(card.line).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+            Text(card.line).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let left = card.left { NoteText(left) }
             if let project = card.project { ProjectChipView(chip: project) }
@@ -582,6 +599,7 @@ struct UnfinishedCardView: View {
 /// a list with the assistant's option selected, and one button that saves
 /// them all and closes the day.
 struct WrapCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: WrapCard
     @Environment(\.colorScheme) private var scheme
 
@@ -592,12 +610,12 @@ struct WrapCardView: View {
                     ForEach(card.done) { item in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(item.title)
-                                .font(TodayLook.Text.body)
+                                .font(sizes.text.body)
                                 .foregroundStyle(item.done ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
                                 .strikethrough(item.done)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
-                            Text(item.time).font(TodayLook.Text.time).foregroundStyle(.inkSecond)
+                            Text(item.time).font(sizes.text.time).foregroundStyle(.inkSecond)
                         }
                         .stripe(item.stripe, inset: 1, room: 10)
                         .frame(minHeight: 28)
@@ -613,9 +631,9 @@ struct WrapCardView: View {
                 section(card.labels.carry) {
                     ForEach(card.carry) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.title).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
+                            Text(item.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(item.why).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                            Text(item.why).font(sizes.text.second).foregroundStyle(.inkSecond)
                                 .fixedSize(horizontal: false, vertical: true)
                             OptionListView(item.options).padding(.top, 4)
                         }
@@ -630,7 +648,7 @@ struct WrapCardView: View {
             }
             if let tomorrow = card.tomorrow {
                 section(card.labels.tomorrow) {
-                    Text(tomorrow).font(TodayLook.Text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+                    Text(tomorrow).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
                 }
             }
             SaveRowView(row: card.save)
@@ -646,8 +664,8 @@ struct WrapCardView: View {
 
     private func titled(_ item: WrapCard.Titled) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(item.title).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
-            Text(item.line).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+            Text(item.title).font(sizes.text.bodyStrong).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+            Text(item.line).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

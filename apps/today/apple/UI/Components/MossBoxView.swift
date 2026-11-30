@@ -10,6 +10,7 @@ import TodayCore
 /// there with those words sent, and the button before the field opens it
 /// with nothing sent; what was answered in place before stays drawn here.
 struct MossBoxView: View {
+    @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
     var box: MossBox
 
@@ -18,15 +19,15 @@ struct MossBoxView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TodayLook.gap) {
+        VStack(alignment: .leading, spacing: sizes.gap) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: Glyph.moss.systemName).font(TodayLook.font(.subheadline, weight: .semibold))
+                Image(systemName: Glyph.moss.systemName).font(sizes.font(.subheadline, weight: .semibold))
                     .accessibilityHidden(true)
-                Text(box.title).font(TodayLook.Text.button).multilineTextAlignment(.leading)
+                Text(box.title).font(sizes.text.button).multilineTextAlignment(.leading)
             }
             .foregroundStyle(.mossWords)
             if !box.asks.isEmpty {
-                WrapLayout(spacing: TodayLook.betweenButtons) {
+                WrapLayout(spacing: sizes.betweenButtons) {
                     ForEach(box.asks, id: \.self) { ask in
                         PaneButton(ask, onTint: true, instead: sending.map { chat in { chat(ask.title) } })
                     }
@@ -44,7 +45,7 @@ struct MossBoxView: View {
                         }
                     }
                     TextField(box.placeholder, text: $text, axis: .vertical)
-                        .font(TodayLook.Text.body)
+                        .font(sizes.text.body)
                         .lineLimit(1 ... 4)
                         .textFieldStyle(.plain)
                         .focused($focused)
@@ -52,7 +53,7 @@ struct MossBoxView: View {
                         .onSubmit(send)
                         .submitLabel(.send)
                         .padding(.leading, pane.chat != nil && box.chat != nil ? 0 : 14)
-                        .frame(minHeight: TodayLook.target)
+                        .frame(minHeight: sizes.target)
                     IconButton(Symbol.send, label: words.send, look: .filled, action: send)
                 }
                 .background(.card, in: Capsule())
@@ -90,6 +91,7 @@ struct MossBoxView: View {
 /// One exchange with the assistant: what was asked, and its answer as it
 /// arrives, with what it was answered from.
 struct AnswerCardView: View {
+    @Environment(\.sizes) private var sizes
     var answer: AnswerCard
     /// Inside the assistant's box: on its fill, with no surface of its own.
     var inBox = false
@@ -99,7 +101,7 @@ struct AnswerCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(Text(answer.heading + ": ").foregroundStyle(.inkSecond))\(Text(answer.question).foregroundStyle(.ink))")
-                .font(TodayLook.Text.footnote.weight(.semibold))
+                .font(sizes.text.footnote.weight(.semibold))
                 // The owner's words open the card and the answer is its
                 // body: a long message is cut, since they just wrote it.
                 .lineLimit(3)
@@ -108,13 +110,13 @@ struct AnswerCardView: View {
             case .waiting:
                 ProgressView().controlSize(.small).frame(minHeight: 22)
             case .writing, .done:
-                RecordMarkdownText(answer.text).font(TodayLook.Text.body).foregroundStyle(.ink)
+                RecordMarkdownText(answer.text).font(sizes.text.body).foregroundStyle(.ink)
             case .failed:
-                Text(answer.text).font(TodayLook.Text.body).foregroundStyle(.urgentWords)
+                Text(answer.text).font(sizes.text.body).foregroundStyle(.urgentWords)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !answer.sources.isEmpty {
-                WrapLayout(spacing: TodayLook.betweenChips) {
+                WrapLayout(spacing: sizes.betweenChips) {
                     ForEach(answer.sources, id: \.self) { PillView(Pill(.neutral, $0)) }
                 }
             }

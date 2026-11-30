@@ -60,87 +60,11 @@ enum TodayLook {
 
     // MARK: Sizes
 
-    /// From the edge of the screen to a card.
-    static let side: CGFloat = 14
-    /// From the top of a column's room to its first card, in every column
-    /// alike: the day, the projects beside it, the conversation. Where the
-    /// window has no status bar above (an iPhone Duo's panels) it is the
-    /// room from the window's own edge, so it is no less than `side`.
-    static let columnTop: CGFloat = 16
-    /// From a card's edge to what is in it.
-    static let inset: CGFloat = DesignTokens.Spacing.content.points
-    /// Between one card and the next, and above and below a row's text.
-    static let gap: CGFloat = DesignTokens.Spacing.row.points
-    /// Between a glyph, tile or badge and the text beside it.
-    static let lead: CGFloat = DesignTokens.Spacing.group.points
-    static let betweenButtons: CGFloat = DesignTokens.Spacing.medium.points
-    static let betweenChips: CGFloat = DesignTokens.Spacing.small.points
-
-    static let cardRadius: CGFloat = 26
-    static let listRadius: CGFloat = 22
-    static let bedRadius: CGFloat = DesignTokens.Radius.card.points
-    static let optionRadius: CGFloat = 12
-    static let chipRadius: CGFloat = 9
-
-    static let target: CGFloat = DesignTokens.touchTarget
-    /// The box a kind glyph, a tile or a badge leads a row in.
-    static let leadBox: CGFloat = 26
-    /// The least room a clock time takes before a line's words.
-    static let timeColumn: CGFloat = 44
+    /// What stays one width at every scale: a flag's stripe, and a tick's
+    /// ring. Every other size is the pane's at the scale it is drawn at
+    /// (`PaneSizes`).
     static let stripeWidth: CGFloat = 4
-    static let optionMark: CGFloat = 22
-    /// A tick's box, in its 44 point target: its side, its corners, the
-    /// width of its outline, and from its edge to the ring that says how
-    /// much of a routine is logged.
-    static let tick: CGFloat = 26
-    static let tickCorner: CGFloat = 8
     static let tickRing: CGFloat = 2
-    static let tickInset: CGFloat = 6.5
-    /// The widest the pane's one column is drawn, on a wide screen.
-    static let column: CGFloat = 560
-
-    /// The grid every closed line of the day stands on, so a task, a
-    /// routine and a meeting line up down the list: the glyph's box, then
-    /// the words, then what ends the line (a tick or a chevron), which
-    /// ends at the same place on every line.
-    enum DayRow {
-        /// From the surface's edge to the glyph's box, on a line with no flag.
-        static let leading: CGFloat = 20
-        /// From a tick's target to the surface's edge.
-        static let trailing: CGFloat = TodayLook.betweenButtons
-        /// The room a chevron stands in.
-        static let chevron: CGFloat = 20
-        /// From a chevron's room to the line's trailing inset: with it a
-        /// down chevron ends where a tick's ring does, 16 points from the
-        /// surface's edge, and the words of a line with a chevron run
-        /// further than those of a line with a tick.
-        static let chevronInset: CGFloat = 4
-        /// The least a closed line is tall. A shorter one stands in the middle of it.
-        static let minimumHeight: CGFloat = 56
-        /// Between the words and a control or a row of marks under or beside them.
-        static let controlGap: CGFloat = 4
-        /// Between a title and the line under it.
-        static let textGap: CGFloat = 1
-        static let badgeGap: CGFloat = 3
-        /// Two tied meetings stand this close to each other.
-        static let tieGap: CGFloat = 5
-        /// What the line that asks for a choice keeps clear of its band's lower edge.
-        static let askClearance: CGFloat = TodayLook.betweenChips
-    }
-
-    // MARK: Type
-
-    /// A Dynamic Type style, so text grows with the text size. A Mac has no
-    /// text size of its own and its styles are a desktop's, far smaller:
-    /// there the pane is drawn at the sizes an iPhone draws by default, so
-    /// it is one design on every screen.
-    static func font(_ style: Font.TextStyle, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
-        #if os(macOS)
-        Font.system(size: points(style), weight: weight, design: design)
-        #else
-        Font.system(style, design: design, weight: weight)
-        #endif
-    }
 
     /// A style's size at the default text size on an iPhone.
     static func points(_ style: Font.TextStyle) -> CGFloat {
@@ -158,29 +82,135 @@ enum TodayLook {
         @unknown default: 17
         }
     }
+}
+
+/// The pane's sizes and its type at the scale it is drawn at: 1 on an
+/// iPhone and an iPad, whose text size is the system's, and the Mac's
+/// `TextSize` there. A view reads them from its environment (`sizes`),
+/// never from a value of its own or a global, so a new size draws it again
+/// where it stands, with what is open in it and what is typed in it kept.
+struct PaneSizes: Equatable, Sendable {
+    /// What every size is multiplied by.
+    var scale: CGFloat = 1
+
+    /// A size of the pane at this scale, to the half point.
+    func callAsFunction(_ points: CGFloat) -> CGFloat { scale == 1 ? points : (points * scale * 2).rounded() / 2 }
+
+    /// From the edge of the screen to a card.
+    var side: CGFloat { self(14) }
+    /// From the top of a column's room to its first card, in every column
+    /// alike: the day, the projects beside it, the conversation. Where the
+    /// window has no status bar above (an iPhone Duo's panels) it is the
+    /// room from the window's own edge, so it is no less than `side`.
+    var columnTop: CGFloat { self(16) }
+    /// From a card's edge to what is in it.
+    var inset: CGFloat { self(DesignTokens.Spacing.content.points) }
+    /// Between one card and the next, and above and below a row's text.
+    var gap: CGFloat { self(DesignTokens.Spacing.row.points) }
+    /// Between a glyph, tile or badge and the text beside it.
+    var lead: CGFloat { self(DesignTokens.Spacing.group.points) }
+    var betweenButtons: CGFloat { self(DesignTokens.Spacing.medium.points) }
+    var betweenChips: CGFloat { self(DesignTokens.Spacing.small.points) }
+
+    var cardRadius: CGFloat { self(26) }
+    var listRadius: CGFloat { self(22) }
+    var bedRadius: CGFloat { self(DesignTokens.Radius.card.points) }
+    var optionRadius: CGFloat { self(12) }
+    var chipRadius: CGFloat { self(9) }
+
+    var target: CGFloat { self(DesignTokens.touchTarget) }
+    /// The box a kind glyph, a tile or a badge leads a row in.
+    var leadBox: CGFloat { self(26) }
+    /// The least room a clock time takes before a line's words.
+    var timeColumn: CGFloat { self(44) }
+    var optionMark: CGFloat { self(22) }
+    /// A tick's box, in its 44 point target: its side, its corners, and
+    /// from its edge to the ring that says how much of a routine is logged.
+    var tick: CGFloat { self(26) }
+    var tickCorner: CGFloat { self(8) }
+    var tickInset: CGFloat { self(6.5) }
+    /// The widest the pane's one column is drawn, on a wide screen.
+    var column: CGFloat { self(560) }
+
+    var row: DayRow { DayRow(sizes: self) }
+
+    /// The grid every closed line of the day stands on, so a task, a
+    /// routine and a meeting line up down the list: the glyph's box, then
+    /// the words, then what ends the line (a tick or a chevron), which
+    /// ends at the same place on every line.
+    struct DayRow {
+        let sizes: PaneSizes
+
+        /// From the surface's edge to the glyph's box, on a line with no flag.
+        var leading: CGFloat { sizes(20) }
+        /// From a tick's target to the surface's edge.
+        var trailing: CGFloat { sizes.betweenButtons }
+        /// The room a chevron stands in.
+        var chevron: CGFloat { sizes(20) }
+        /// From a chevron's room to the line's trailing inset: with it a
+        /// down chevron ends where a tick's ring does, 16 points from the
+        /// surface's edge, and the words of a line with a chevron run
+        /// further than those of a line with a tick.
+        var chevronInset: CGFloat { sizes(4) }
+        /// The least a closed line is tall. A shorter one stands in the middle of it.
+        var minimumHeight: CGFloat { sizes(56) }
+        /// Between the words and a control or a row of marks under or beside them.
+        let controlGap: CGFloat = 4
+        /// Between a title and the line under it.
+        let textGap: CGFloat = 1
+        let badgeGap: CGFloat = 3
+        /// Two tied meetings stand this close to each other.
+        var tieGap: CGFloat { sizes(5) }
+        /// What the line that asks for a choice keeps clear of its band's lower edge.
+        var askClearance: CGFloat { sizes.betweenChips }
+    }
+
+    // MARK: Type
+
+    /// A Dynamic Type style, so text grows with the text size. A Mac has no
+    /// text size of its own and its styles are a desktop's, far smaller:
+    /// there the pane is drawn at the sizes an iPhone draws by default, so
+    /// it is one design on every screen.
+    func font(_ style: Font.TextStyle, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        #if os(macOS)
+        Font.system(size: TodayLook.points(style) * scale, weight: weight, design: design)
+        #else
+        Font.system(style, design: design, weight: weight)
+        #endif
+    }
+
+    var text: Fonts { Fonts(sizes: self) }
 
     /// What a run of text is in the pane, each a Dynamic Type style so it
     /// grows with the text size.
-    enum Text {
-        static let pageTitle = TodayLook.font(.title, weight: .bold)
-        static let leadTitle = TodayLook.font(.title2, weight: .bold)
-        static let openTitle = TodayLook.font(.title3, weight: .semibold)
-        static let rowTitle = TodayLook.font(.callout, weight: .semibold)
-        static let body = TodayLook.font(.subheadline)
-        static let bodyStrong = TodayLook.font(.subheadline, weight: .medium)
-        static let second = TodayLook.font(.subheadline)
-        static let footnote = TodayLook.font(.footnote)
-        static let sectionLabel = TodayLook.font(.footnote, weight: .semibold)
-        static let button = TodayLook.font(.subheadline, weight: .semibold)
-        static let wideButton = TodayLook.font(.headline, weight: .semibold)
-        static let pill = TodayLook.font(.caption, weight: .semibold)
-        static let time = TodayLook.font(.subheadline, weight: .semibold, design: .rounded).monospacedDigit()
-        static let stripEntry = TodayLook.font(.footnote, weight: .semibold)
-        static let stripSecond = TodayLook.font(.caption, weight: .medium)
-        static let option = TodayLook.font(.subheadline, weight: .medium)
-        static let optionChosen = TodayLook.font(.subheadline, weight: .semibold)
-        static let field = TodayLook.font(.body)
+    struct Fonts {
+        let sizes: PaneSizes
+
+        var pageTitle: Font { sizes.font(.title, weight: .bold) }
+        var leadTitle: Font { sizes.font(.title2, weight: .bold) }
+        var openTitle: Font { sizes.font(.title3, weight: .semibold) }
+        var rowTitle: Font { sizes.font(.callout, weight: .semibold) }
+        var body: Font { sizes.font(.subheadline) }
+        var bodyStrong: Font { sizes.font(.subheadline, weight: .medium) }
+        var second: Font { sizes.font(.subheadline) }
+        var footnote: Font { sizes.font(.footnote) }
+        var sectionLabel: Font { sizes.font(.footnote, weight: .semibold) }
+        var button: Font { sizes.font(.subheadline, weight: .semibold) }
+        var wideButton: Font { sizes.font(.headline, weight: .semibold) }
+        var pill: Font { sizes.font(.caption, weight: .semibold) }
+        var time: Font { sizes.font(.subheadline, weight: .semibold, design: .rounded).monospacedDigit() }
+        var stripEntry: Font { sizes.font(.footnote, weight: .semibold) }
+        var stripSecond: Font { sizes.font(.caption, weight: .medium) }
+        var option: Font { sizes.font(.subheadline, weight: .medium) }
+        var optionChosen: Font { sizes.font(.subheadline, weight: .semibold) }
+        var field: Font { sizes.font(.body) }
     }
+}
+
+extension EnvironmentValues {
+    /// The sizes the pane is drawn at: the Mac's `TextSize` where the app
+    /// sets one (`followingTextSize`), else an iPhone's.
+    @Entry var sizes = PaneSizes()
 }
 
 extension ShapeStyle where Self == Color {

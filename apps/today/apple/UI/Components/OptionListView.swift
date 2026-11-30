@@ -7,6 +7,7 @@ import TodayCore
 /// moves the choice. Choosing hides, moves, closes and sends nothing: a
 /// tap only sends the row's command.
 struct OptionListView: View {
+    @Environment(\.sizes) private var sizes
     var list: OptionList
     /// On the urgent card, whose fill the bed sits on.
     var onTint = false
@@ -36,7 +37,7 @@ struct OptionListView: View {
         .padding(4)
         .background(
             onTint ? TodayLook.urgent.color.opacity(scheme == .dark ? 0.16 : 0.10) : TodayLook.bed(scheme),
-            in: RoundedRectangle(cornerRadius: TodayLook.bedRadius, style: .continuous))
+            in: RoundedRectangle(cornerRadius: sizes.bedRadius, style: .continuous))
     }
 }
 
@@ -44,6 +45,7 @@ struct OptionListView: View {
 /// pill after it, one line saying what choosing it means (on the selected
 /// row and on the assistant's), and the assistant's reason in its hue.
 struct OptionRowView: View {
+    @Environment(\.sizes) private var sizes
     var row: OptionRow
     var mark: OptionList.Mark
     /// Where one option at most is chosen, the fill of the chosen row is
@@ -53,35 +55,35 @@ struct OptionRowView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(alignment: .top, spacing: TodayLook.gap) {
+        HStack(alignment: .top, spacing: sizes.gap) {
             OptionMark(mark: mark, selected: row.selected)
             if let stripe = row.stripe { FlagSwatch(stripe: stripe).padding(.top, 1) }
             if let icon = row.icon { IconView(icon: icon, size: .chip).padding(.top, 1) }
             VStack(alignment: .leading, spacing: 2) {
                 WrapLayout(spacing: 8) {
                     Text(row.name)
-                        .font(row.selected ? TodayLook.Text.optionChosen : TodayLook.Text.option)
+                        .font(row.selected ? sizes.text.optionChosen : sizes.text.option)
                         .foregroundStyle(.ink)
                         .multilineTextAlignment(.leading)
                     if row.suggested { PillView(.suggested) }
                 }
                 if let line = row.line, row.selected || row.suggested {
-                    Text(line).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+                    Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 }
                 if let reason = row.reason, row.suggested {
-                    Text(reason).font(TodayLook.Text.footnote).foregroundStyle(.mossWords)
+                    Text(reason).font(sizes.text.footnote).foregroundStyle(.mossWords)
                 }
                 if let quote = row.quote {
-                    Text(quote).font(TodayLook.Text.footnote).italic().foregroundStyle(.inkSecond)
+                    Text(quote).font(sizes.text.footnote).italic().foregroundStyle(.inkSecond)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(TodayLook.gap)
-        .frame(minHeight: TodayLook.target)
+        .padding(sizes.gap)
+        .frame(minHeight: sizes.target)
         .background {
             if row.selected {
-                let fill = RoundedRectangle(cornerRadius: TodayLook.optionRadius, style: .continuous)
+                let fill = RoundedRectangle(cornerRadius: sizes.optionRadius, style: .continuous)
                     .fill(.card)
                     .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 1.5, y: 1)
                 if let choice { fill.matchedGeometryEffect(id: "chosen", in: choice) } else { fill }
@@ -94,11 +96,12 @@ struct OptionRowView: View {
 /// The mark of an option: round when one can be chosen, square when
 /// several can. Filled when it is the choice.
 struct OptionMark: View {
+    @Environment(\.sizes) private var sizes
     var mark: OptionList.Mark
     var selected: Bool
 
     var body: some View {
-        let side = TodayLook.optionMark
+        let side = sizes.optionMark
         Group {
             switch mark {
             case .round:
@@ -113,7 +116,7 @@ struct OptionMark: View {
                     shape.fill(.action)
                         .overlay {
                             Image(systemName: Symbol.tick.systemName)
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: sizes(12), weight: .bold))
                                 .foregroundStyle(.onAction)
                         }
                 } else {
@@ -130,6 +133,7 @@ struct OptionMark: View {
 /// A line of an open task that opens its option list in place: "Flag",
 /// "Project", "When". Its chevron points down, and up while it is open.
 struct DoorView: View {
+    @Environment(\.sizes) private var sizes
     var door: Door
     @Binding var open: Bool
 
@@ -142,20 +146,20 @@ struct DoorView: View {
             } label: {
                 HStack(spacing: 9) {
                     Text(door.label)
-                        .font(TodayLook.Text.sectionLabel)
+                        .font(sizes.text.sectionLabel)
                         .foregroundStyle(.inkSecond)
                         .frame(minWidth: 54, alignment: .leading)
                     if let stripe = door.stripe { FlagSwatch(stripe: stripe) }
                     if let icon = door.icon { IconView(icon: icon, size: .chip) }
                     Text(door.value)
-                        .font(TodayLook.Text.bodyStrong)
+                        .font(sizes.text.bodyStrong)
                         .foregroundStyle(.ink)
                         .multilineTextAlignment(.leading)
                     ForEach(door.pills, id: \.self) { PillView($0) }
                     Spacer(minLength: 4)
                     RowChevron(turn: open ? .open : .closed)
                 }
-                .frame(minHeight: TodayLook.target)
+                .frame(minHeight: sizes.target)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -177,13 +181,14 @@ struct DoorView: View {
 
 /// A note under a list or a card: one quiet sentence.
 struct NoteText: View {
+    @Environment(\.sizes) private var sizes
     var text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
         Text(text)
-            .font(TodayLook.Text.footnote)
+            .font(sizes.text.footnote)
             .foregroundStyle(.inkSecond)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -206,12 +211,13 @@ struct FlagOptionsView: View {
 /// A message a choice needs, shown ready under its list in the
 /// assistant's hue. Choosing never sends: Send is its own button.
 struct ReadyMessageView: View {
+    @Environment(\.sizes) private var sizes
     var message: ReadyMessage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(message.heading).font(TodayLook.Text.sectionLabel).foregroundStyle(.inkSecond)
-            Text(message.text).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+            Text(message.heading).font(sizes.text.sectionLabel).foregroundStyle(.inkSecond)
+            Text(message.text).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let send = message.send { PaneButton(send).padding(.top, 2) }
             if let note = message.note { NoteText(note) }
@@ -226,10 +232,11 @@ struct ReadyMessageView: View {
 /// The end of a save card: one line saying what was saved and when, and
 /// the one wide button that says what it saves.
 struct SaveRowView: View {
+    @Environment(\.sizes) private var sizes
     var row: SaveRow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: TodayLook.gap) {
+        VStack(alignment: .leading, spacing: sizes.gap) {
             if let saved = row.saved { SavedLine(saved) }
             if let button = row.button { PaneButton(button) }
         }
@@ -238,15 +245,16 @@ struct SaveRowView: View {
 
 /// What was done and when, after an action: a tick and one sentence.
 struct SavedLine: View {
+    @Environment(\.sizes) private var sizes
     var text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: Symbol.tick.systemName).font(TodayLook.font(.caption, weight: .bold)).foregroundStyle(.ink)
+            Image(systemName: Symbol.tick.systemName).font(sizes.font(.caption, weight: .bold)).foregroundStyle(.ink)
                 .accessibilityHidden(true)
-            Text(text).font(TodayLook.Text.footnote.weight(.medium)).foregroundStyle(.inkSecond)
+            Text(text).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

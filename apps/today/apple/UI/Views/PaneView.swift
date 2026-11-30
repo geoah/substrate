@@ -6,6 +6,7 @@ import TodayCore
 /// items in the order they are drawn, with nothing between them: there are
 /// no headers. The field is fixed at the bottom by whoever holds the pane.
 struct PaneView<Header: View>: View {
+    @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     /// Opens Settings, where the system gives the app no menu for it: a
     /// quiet button under the last thing of the day.
@@ -19,11 +20,11 @@ struct PaneView<Header: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: TodayLook.gap) {
+                VStack(alignment: .leading, spacing: sizes.gap) {
                     header()
                     StripView(strip: pane.strip)
                     if let empty = pane.empty {
-                        Text(empty).font(TodayLook.Text.body).foregroundStyle(.inkSecond)
+                        Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .card()
                             .transition(.arrive)
@@ -32,7 +33,7 @@ struct PaneView<Header: View>: View {
                     if let openSettings {
                         Button(action: openSettings) {
                             HStack(spacing: 6) {
-                                Image(systemName: Symbol.settings.systemName).font(TodayLook.font(.footnote, weight: .semibold))
+                                Image(systemName: Symbol.settings.systemName).font(sizes.font(.footnote, weight: .semibold))
                                 Text(words.settings)
                             }
                         }
@@ -41,8 +42,8 @@ struct PaneView<Header: View>: View {
                         .padding(.top, 8)
                     }
                 }
-                .padding(.horizontal, TodayLook.side)
-                .padding(.top, TodayLook.columnTop)
+                .padding(.horizontal, sizes.side)
+                .padding(.top, sizes.columnTop)
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -112,6 +113,7 @@ struct PaneSlot: Identifiable {
 /// drawn as: what is finished leaves, the next takes its place and grows
 /// into the current item, and the rest closes up (`Motion`).
 struct PaneItemsView: View {
+    @Environment(\.sizes) private var sizes
     var items: [PaneItem]
 
     @Environment(PaneViewState.self) private var state
@@ -121,7 +123,7 @@ struct PaneItemsView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(slots) { slot in
                 PaneSlotView(slot: slot)
-                    .padding(.top, slot.joins.above || slot.id == slots.first?.id ? 0 : TodayLook.gap)
+                    .padding(.top, slot.joins.above || slot.id == slots.first?.id ? 0 : sizes.gap)
                     .id(slot.id)
                     .transition(.arrive)
             }

@@ -7,6 +7,7 @@ import TodayCore
 /// the owner changes it; what the assistant suggests is said on the entry
 /// and takes effect only when chosen.
 struct StripView: View {
+    @Environment(\.sizes) private var sizes
     var strip: StripPresentation
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -34,7 +35,7 @@ struct StripView: View {
         .padding(.horizontal, 6)
         .padding(.top, 4)
         .padding(.bottom, 6)
-        .glass(in: RoundedRectangle(cornerRadius: TodayLook.listRadius, style: .continuous))
+        .glass(in: RoundedRectangle(cornerRadius: sizes.listRadius, style: .continuous))
     }
 
     /// Two columns on a phone; one when the text is set very large, so a
@@ -49,10 +50,10 @@ struct StripView: View {
     /// the two buttons under them.
     private var tallHeader: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(strip.title).font(TodayLook.font(.headline, weight: .bold)).foregroundStyle(.ink)
+            Text(strip.title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text(strip.date).font(TodayLook.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond)
+            Text(strip.date).font(sizes.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 PaneButton(strip.allProjects, small: true)
@@ -69,9 +70,9 @@ struct StripView: View {
     /// date does not fit beside the title it goes under it.
     private func header(date: String, stacked: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            let title = Text(strip.title).font(TodayLook.font(.headline, weight: .bold)).foregroundStyle(.ink).lineLimit(1)
+            let title = Text(strip.title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
-            let day = Text(date).font(TodayLook.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond).lineLimit(1)
+            let day = Text(date).font(sizes.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond).lineLimit(1)
             Group {
                 if stacked {
                     VStack(alignment: .leading, spacing: 0) {
@@ -91,7 +92,7 @@ struct StripView: View {
             PaneButton(strip.allProjects, small: true).fixedSize()
             PaneButton(strip.edit, small: true)
         }
-        .frame(minHeight: TodayLook.target)
+        .frame(minHeight: sizes.target)
     }
 }
 
@@ -99,6 +100,7 @@ struct StripView: View {
 /// today stands on it, or what the assistant suggests in its hue. It opens
 /// the project's page.
 struct StripEntryView: View {
+    @Environment(\.sizes) private var sizes
     var entry: StripEntry
     @Environment(\.pane) private var pane
 
@@ -110,21 +112,21 @@ struct StripEntryView: View {
                 TileView(tile: entry.tile, size: .row)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name)
-                        .font(TodayLook.Text.stripEntry)
+                        .font(sizes.text.stripEntry)
                         .foregroundStyle(.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if let suggestion = entry.suggestion {
                         HStack(spacing: 2) {
                             if !entry.tile.suggested {
-                                Image(systemName: Glyph.moss.systemName).font(.system(size: 9, weight: .bold))
+                                Image(systemName: Glyph.moss.systemName).font(.system(size: sizes(9), weight: .bold))
                             }
-                            Text(suggestion).font(TodayLook.Text.stripSecond).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(suggestion).font(sizes.text.stripSecond).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .foregroundStyle(.mossWords)
                     } else if let line = entry.line {
                         // Two lines, as the name has: at a large text size "Nothing for today" does not fit a column on one.
-                        Text(line).font(TodayLook.Text.stripSecond).foregroundStyle(.inkSecond).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(line).font(sizes.text.stripSecond).foregroundStyle(.inkSecond).lineLimit(2).multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: 0)
@@ -133,7 +135,7 @@ struct StripEntryView: View {
             .padding(.vertical, 3)
             .stripe(entry.stripe, inset: 6, room: 8)
             .padding(.leading, 2)
-            .frame(maxWidth: .infinity, minHeight: TodayLook.target, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

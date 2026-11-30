@@ -16,6 +16,7 @@ import TodayCore
 /// the owner does not go to is then struck through, and a tap on it opens
 /// the options again.
 struct MeetingRowView: View {
+    @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
     var meeting: MeetingRow
     /// Where it stands among the closed meetings around it.
@@ -44,7 +45,7 @@ struct MeetingRowView: View {
         // No stack of their own around the two faces: a ZStack around a tall one lays out what it holds a line short.
         Group {
             if isCard {
-                card.padding(TodayLook.inset).transition(.face)
+                card.padding(sizes.inset).transition(.face)
             } else {
                 line.transition(.face)
             }
@@ -123,7 +124,7 @@ struct MeetingRowView: View {
     }
 
     /// The closed line, on the grid every line of the day stands on
-    /// (`TodayLook.DayRow`): the glyph's box, the words, and the chevron
+    /// (`PaneSizes.DayRow`): the glyph's box, the words, and the chevron
     /// that ends the line. The time, the title and how long until it share
     /// one baseline; the glyph, the badges and the chevron stand at the
     /// middle of the title's first line (`FirstLineMark`), however far the
@@ -133,7 +134,7 @@ struct MeetingRowView: View {
         VStack(alignment: .leading, spacing: 0) {
             if textSize.isAccessibilitySize {
                 // At the largest text sizes the time is the first line, and the title has the whole column under it.
-                header(font: TodayLook.Text.time) { startText }
+                header(font: sizes.text.time) { startText }
                 indented { nameText }
                 below
             } else {
@@ -165,17 +166,17 @@ struct MeetingRowView: View {
             }
             if let ask = tie?.ask, paired {
                 indented {
-                    Text(ask).font(TodayLook.Text.second.weight(.medium)).foregroundStyle(.cautionWords)
+                    Text(ask).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
                 }
             }
             if !meeting.off {
                 if let line = meeting.line {
                     indented {
-                        Text(line).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond)
                     }
                 }
                 if let project = meeting.project {
-                    indented(gap: TodayLook.DayRow.controlGap) {
+                    indented(gap: sizes.row.controlGap) {
                         ProjectChipView(chip: project).allowsHitTesting(false)
                     }
                 }
@@ -183,14 +184,14 @@ struct MeetingRowView: View {
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, TodayLook.DayRow.leading)
-        .padding(.trailing, TodayLook.DayRow.trailing)
+        .padding(.leading, sizes.row.leading)
+        .padding(.trailing, sizes.row.trailing)
         // Two that are tied stand closer to each other than to the lines around them.
-        .padding(.top, tie?.second == true ? TodayLook.DayRow.tieGap : TodayLook.gap)
+        .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
         // The line that asks stands clear of the band's lower edge.
         .padding(.bottom, bottomInset)
         // In the middle of the least height: a line of one row of words has as much room above it as below.
-        .frame(minHeight: tie == nil ? TodayLook.DayRow.minimumHeight : TodayLook.target)
+        .frame(minHeight: tie == nil ? sizes.row.minimumHeight : sizes.target)
         // Said as one thing, whichever way it is laid out and whether or not it opens: on the line itself,
         // never on what holds it, where a value would stop the line moving as one thing (`geometryGroup`).
         .accessibilityElement(children: .ignore)
@@ -210,44 +211,45 @@ struct MeetingRowView: View {
     }
 
     private var bottomInset: CGFloat {
-        if let tie, !tie.second { return TodayLook.DayRow.tieGap }
-        return TodayLook.gap + (tie?.ask != nil && paired ? TodayLook.DayRow.askClearance : 0)
+        if let tie, !tie.second { return sizes.row.tieGap }
+        return sizes.gap + (tie?.ask != nil && paired ? sizes.row.askClearance : 0)
     }
 
     /// The first line: the glyph, what `content` says, and the chevron's
     /// room, which is kept where the line has no chevron so every line's
     /// words end at the same place.
-    private func header<Content: View>(font: Font = TodayLook.Text.rowTitle, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            FirstLineMark(width: TodayLook.leadBox, minHeight: TodayLook.leadBox, font: font) {
+    private func header<Content: View>(font: Font? = nil, @ViewBuilder content: () -> Content) -> some View {
+        let font = font ?? sizes.text.rowTitle
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            FirstLineMark(width: sizes.leadBox, minHeight: sizes.leadBox, font: font) {
                 GlyphView(glyph: .meeting, size: .row)
             }
-            .padding(.trailing, TodayLook.lead)
+            .padding(.trailing, sizes.lead)
             content().frame(maxWidth: .infinity, alignment: .leading)
-            FirstLineMark(width: TodayLook.DayRow.chevron, font: font) {
+            FirstLineMark(width: sizes.row.chevron, font: font) {
                 // Two that wait for a choice open as one thing, with one chevron: at the top right of
                 // their band, where every row's is.
                 if opensChoice ? (tie?.second != true || !(tie?.toChoose ?? false)) : !meeting.off {
                     RowChevron(turn: choosing && opensChoice ? .open : .closed)
                 }
             }
-            .padding(.leading, TodayLook.DayRow.controlGap)
-            .padding(.trailing, TodayLook.DayRow.chevronInset)
+            .padding(.leading, sizes.row.controlGap)
+            .padding(.trailing, sizes.row.chevronInset)
         }
     }
 
     /// Under the first line, from where its words begin.
-    private func indented<Content: View>(gap: CGFloat = TodayLook.DayRow.textGap, @ViewBuilder content: () -> Content) -> some View {
+    private func indented<Content: View>(gap: CGFloat? = nil, @ViewBuilder content: () -> Content) -> some View {
         content()
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, TodayLook.leadBox + TodayLook.lead)
-            .padding(.top, gap)
+            .padding(.leading, sizes.leadBox + sizes.lead)
+            .padding(.top, gap ?? sizes.row.textGap)
     }
 
     /// Who is in it and how long until it, where they do not fit beside the title.
     @ViewBuilder private var below: some View {
         if !meeting.people.isEmpty {
-            indented(gap: TodayLook.DayRow.controlGap) { peopleMarks }
+            indented(gap: sizes.row.controlGap) { peopleMarks }
         }
         if let remaining {
             indented { untilText(remaining) }
@@ -259,15 +261,15 @@ struct MeetingRowView: View {
     /// baseline: a column of times down the list, not a second title.
     private var startText: some View {
         Text(meeting.start)
-            .font(TodayLook.Text.time)
+            .font(sizes.text.time)
             .foregroundStyle(.inkSecond)
             .fixedSize()
-            .frame(minWidth: TodayLook.timeColumn, alignment: .leading)
+            .frame(minWidth: sizes.timeColumn, alignment: .leading)
     }
 
     private var nameText: some View {
         Text(meeting.title)
-            .font(TodayLook.Text.rowTitle)
+            .font(sizes.text.rowTitle)
             .foregroundStyle(meeting.off ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
             .strikethrough(meeting.off)
             .fixedSize(horizontal: false, vertical: true)
@@ -277,20 +279,20 @@ struct MeetingRowView: View {
     private var remaining: String? { meeting.off ? nil : meeting.until }
 
     private func untilText(_ value: String) -> some View {
-        Text(value).font(TodayLook.Text.button).foregroundStyle(.ink)
+        Text(value).font(sizes.text.button).foregroundStyle(.ink)
     }
 
     private var peopleMarks: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TodayLook.DayRow.badgeGap) {
+        HStack(alignment: .firstTextBaseline, spacing: sizes.row.badgeGap) {
             ForEach(Array(meeting.people.prefix(3).enumerated()), id: \.offset) { _, badge in
-                FirstLineMark(width: MarkSize.chip.points) { BadgeView(badge: badge, size: .chip) }
+                FirstLineMark(width: MarkSize.chip.points(sizes)) { BadgeView(badge: badge, size: .chip) }
             }
         }
     }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: TodayLook.lead) {
+            HStack(alignment: .top, spacing: sizes.lead) {
                 GlyphView(glyph: .meeting, size: meeting.leads ? .lead : .row).padding(.top, meeting.leads ? 3 : 0)
                 VStack(alignment: .leading, spacing: 2) {
                     ViewThatFits(in: .horizontal) {
@@ -306,7 +308,7 @@ struct MeetingRowView: View {
                     }
                     if let detail = meeting.detail {
                         Text(detail)
-                            .font(TodayLook.Text.second)
+                            .font(sizes.text.second)
                             .foregroundStyle(.inkSecond)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -324,7 +326,7 @@ struct MeetingRowView: View {
 
     private var title: some View {
         Text(meeting.start + " " + meeting.title)
-            .font(meeting.leads ? TodayLook.Text.leadTitle : TodayLook.Text.openTitle)
+            .font(meeting.leads ? sizes.text.leadTitle : sizes.text.openTitle)
             .foregroundStyle(.ink)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -333,13 +335,14 @@ struct MeetingRowView: View {
 
     @ViewBuilder private var until: some View {
         if let until = meeting.until {
-            Text(until).font(TodayLook.Text.button).foregroundStyle(meeting.live ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.ink)).fixedSize()
+            Text(until).font(sizes.text.button).foregroundStyle(meeting.live ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.ink)).fixedSize()
         }
     }
 }
 
 /// A meeting, in full: what to know before it.
 struct MeetingCardView: View {
+    @Environment(\.sizes) private var sizes
     var card: MeetingCard
     /// What keeps this card's ticked points apart from another's.
     var scope: String
@@ -351,7 +354,7 @@ struct MeetingCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             ChipsView(chips: card.chips)
             if let purpose = card.purpose {
-                Text(purpose).font(TodayLook.font(.callout)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+                Text(purpose).font(sizes.font(.callout)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
             if let overlap = card.overlap { OverlapCardView(card: overlap) }
             if !card.tasks.isEmpty {
@@ -365,7 +368,7 @@ struct MeetingCardView: View {
             }
             if let since = card.since {
                 section(card.labels.since) {
-                    Text(since).font(TodayLook.Text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+                    Text(since).font(sizes.text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if !card.said.isEmpty {
@@ -374,7 +377,7 @@ struct MeetingCardView: View {
                         HStack(alignment: .top, spacing: 8) {
                             BadgeView(badge: said.badge, size: .chip)
                             Text(
-                                "\(Text(said.name + " ").font(TodayLook.Text.button).foregroundStyle(.ink))\(Text(said.text).font(TodayLook.Text.second).foregroundStyle(.inkSecond))\(Text(said.time.map { " " + $0 } ?? "").font(TodayLook.Text.footnote).foregroundStyle(.inkSecond))"
+                                "\(Text(said.name + " ").font(sizes.text.button).foregroundStyle(.ink))\(Text(said.text).font(sizes.text.second).foregroundStyle(.inkSecond))\(Text(said.time.map { " " + $0 } ?? "").font(sizes.text.footnote).foregroundStyle(.inkSecond))"
                             )
                             .fixedSize(horizontal: false, vertical: true)
                         }
@@ -388,16 +391,16 @@ struct MeetingCardView: View {
                         Button {
                             state.tick(id)
                         } label: {
-                            HStack(alignment: .top, spacing: TodayLook.gap) {
+                            HStack(alignment: .top, spacing: sizes.gap) {
                                 OptionMark(mark: .square, selected: state.ticked.contains(id))
                                 Text(point)
-                                    .font(TodayLook.Text.body)
+                                    .font(sizes.text.body)
                                     .foregroundStyle(state.ticked.contains(id) ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                             }
-                            .frame(minHeight: TodayLook.target, alignment: .center)
+                            .frame(minHeight: sizes.target, alignment: .center)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -412,17 +415,17 @@ struct MeetingCardView: View {
                             Button {
                                 if let url = reading.url { pane.openURL(url) }
                             } label: {
-                                HStack(spacing: TodayLook.gap) {
+                                HStack(spacing: sizes.gap) {
                                     GlyphView(glyph: .document, size: .chip)
-                                    Text(reading.title).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+                                    Text(reading.title).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                                         .multilineTextAlignment(.leading)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     if let kind = reading.kind {
-                                        Text(kind).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+                                        Text(kind).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                                     }
                                 }
                                 .padding(.horizontal, 12)
-                                .frame(minHeight: TodayLook.target)
+                                .frame(minHeight: sizes.target)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -436,7 +439,7 @@ struct MeetingCardView: View {
             if !card.links.isEmpty { SourceLinksView(links: card.links) }
             if let after = card.after {
                 section(card.labels.after) {
-                    Text(after).font(TodayLook.Text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+                    Text(after).font(sizes.text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let moss = card.moss { MossBoxView(box: moss) }
