@@ -67,7 +67,7 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` is a right chevron, and a tap on the line opens the page. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words |
@@ -366,13 +366,16 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
 
 - **Dense.** A tree costs almost nothing over a flat list: no row gains a column or a line because it holds
   something. Each level is drawn in 20 points.
-- **The fold** (`Disclosure`) takes no room of its own. A task with steps carries it in a short line of words under
-  its own: the system's chevron, small and in the second ink, and the count, "› 1 of 5 steps" folded and "⌄ 1 of 5
-  steps" shown. A project that holds projects carries it at the end of its line, before its page's chevron: "2 ⌄"
-  (`Disclosure.short`). Its whole target is its shape's, not room in the layout. Its name says what a tap does, "Show
+- **The fold** (`Disclosure`) is one arrow at the trailing edge of the line that holds something, the app's one
+  arrow of what opens in place: right while folded, turned down while shown, in the second ink (`FoldArrow`, over
+  `RowChevron`). It is the button, a whole target of its own that no other target reaches into. A task says how many
+  of its steps are done as plain words under its own, "1 of 5 steps"; a project that holds projects says how many
+  beside its arrow while they are folded away, "2" (`Disclosure.short`). The arrow's name says what a tap does, "Show
   steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
-  right arrow shows and the left arrow folds. Everything starts shown, and the device keeps each fold by its key
-  (`PaneViewState.folded`).
+  right arrow key shows and the left one folds. Nothing folds from the leading side. Everything starts shown, and the
+  device keeps each fold by its key (`PaneViewState.folded`).
+- **No arrow says "opens".** Every row can be tapped, so a line that opens a page (a project, a task, a step, a
+  meeting, a group's head) ends with nothing, or with its fold's arrow.
 - **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
   projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
   is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
@@ -382,14 +385,15 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step is one
   low line: a 20-point glyph, its title in the body's size, a line only where it is dated or flagged, and no hairline
   between steps.
-- **A closed row of the day** with steps has the fold under its chips, and the steps under it unless folded
-  (`Row.steps`, which is its card's), as a checklist: each step's 20-point tick under the task's words, its title
-  after it, about 36 points a line, no hairline between them. A tick counts down and is taken back as every tick is;
+- **A closed row of the day** with steps says how many are done under its chips, with the fold's arrow at the end
+  of that line, under the row's tick, and the steps under it unless folded (`Row.steps`, which is its card's), as a
+  checklist: each step's 20-point tick under the task's words in a column a whole target wide and tall, its title
+  after it, every line at least a whole target tall, no hairline between them. No two targets meet. A tick counts down and is taken back as every tick is;
   a step's words open its page. A done step is crossed out and says nothing more. The open card holds the same under
   the label "Steps".
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
-  (`TaskPage.within`), in the second ink with a page's chevron, which opens it.
+  (`TaskPage.within`), in the second ink, which opens it.
 - **A task's page** lists its steps and has "Add a step" (`TaskCard.addStep`): what is typed is the view's until
   Add or Return sends `addStep(task:name:)`, and the field is empty again.
 - **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the

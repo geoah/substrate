@@ -188,17 +188,19 @@ struct ProjectLines: View {
     }
 }
 
-/// A project as a row that opens its page. One at the top of the list is
-/// its full row: its tile, its name and how today stands on it, and what is
-/// new on it. One inside another is one low line, drawn in one step a
+/// A project as a row whose tap opens its page. One at the top of the list
+/// is its full row: its tile, its name and how today stands on it, and what
+/// is new on it. One inside another is one low line, drawn in one step a
 /// level: a small tile, its name and its tally ("0/1"). A project that
-/// holds projects ends its line with how many and their fold ("2 ⌄"); only
-/// the line above a project at the top parts it from the one before.
+/// holds projects ends its line with their fold's arrow, and how many
+/// beside it while they are folded away; only the line above a project at
+/// the top parts it from the one before.
 struct ProjectLineView: View {
     @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state
 
     var body: some View {
         Indented(nesting: line.nesting) {
@@ -211,17 +213,14 @@ struct ProjectLineView: View {
                 .buttonStyle(.plain)
                 .accessibilityValue(line.stripe.spoken)
                 .accessibilityHint("Opens its page")
+                // The fold of the projects inside it ends its line, how many said beside its arrow while they are folded.
                 if let fold = line.nesting.disclosure {
-                    FoldToggle(disclosure: fold).padding(.top, line.compact ? 0 : sizes.gap)
+                    if state.isFolded(fold.key), let short = fold.short {
+                        Text(short).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityHidden(true)
+                            .padding(.top, line.compact ? 0 : sizes.gap + 2)
+                    }
+                    FoldArrow(disclosure: fold)
                 }
-                // The chevron opens the page too; the row's own button already says so.
-                Button {
-                    pane.open(line.opens)
-                } label: {
-                    RowChevron(turn: .page).padding(.top, line.compact ? 0 : sizes.gap + 2).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
             }
         }
         .rowLine(!first && !line.compact)
@@ -263,6 +262,8 @@ struct ProjectLineView: View {
         }
         .stripe(line.stripe, inset: 4, room: 8)
         .padding(.vertical, sizes(7))
+        // One line, a whole target tall.
+        .frame(minHeight: sizes.target)
         .contentShape(Rectangle())
     }
 }
@@ -360,7 +361,6 @@ struct MeetingLines: View {
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         RowHead(icon: .glyph(.meeting), title: line.title, line: line.line)
-                        RowChevron(turn: .page).padding(.top, 2)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, sizes.gap)
@@ -443,8 +443,7 @@ struct TaskPageView: View {
 }
 
 /// The task a step is a step of, above the step's title as the way back
-/// to it: its words in the second ink, left to wrap as far as they run,
-/// and the chevron of a page.
+/// to it: its words in the second ink, left to wrap as far as they run.
 struct WithinLink: View {
     var button: ButtonPresentation
 
@@ -461,7 +460,6 @@ struct WithinLink: View {
                     .foregroundStyle(.inkSecond)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: Symbol.page.systemName).font(sizes.font(.caption2, weight: .bold)).foregroundStyle(.inkQuiet)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .touchTargetHeight()
@@ -530,7 +528,6 @@ struct SuggestedGroupView: View {
             Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
             Spacer(minLength: 4)
             Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
-            if group.opens != nil { RowChevron(turn: .page) }
         }
         .stripe(group.stripe, inset: 4)
         .frame(minHeight: sizes.target)
@@ -628,7 +625,6 @@ struct PlanGroupView: View {
                     Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
                     Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
-                    if group.opens != nil { RowChevron(turn: .page) }
                 }
                 .stripe(group.stripe, inset: 4)
                 .frame(minHeight: sizes.target)

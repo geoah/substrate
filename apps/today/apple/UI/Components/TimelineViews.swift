@@ -22,7 +22,6 @@ struct TimelineLineView: View {
                 } label: {
                     HStack(alignment: .top, spacing: 6) {
                         content
-                        RowChevron(turn: .page)
                     }
                     .frame(minHeight: sizes.target, alignment: .top)
                     .contentShape(Rectangle())
@@ -176,7 +175,7 @@ struct NightView: View {
             HStack(alignment: .top, spacing: 4) {
                 RowHead(icon: .glyph(.night), title: night.title, line: night.headline ?? night.line, size: night.leads ? .lead : .open)
                 if !night.leads {
-                    IconButton(Symbol.close, label: words.close, small: true) {
+                    IconButton(Symbol.open, label: words.close, small: true) {
                         state.toggle("night")
                     }
                 }
@@ -461,7 +460,6 @@ struct HappeningGroupView: View {
             Text(group.name).font(sizes.text.rowTitle).foregroundStyle(.ink)
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            if group.opens != nil { RowChevron(turn: .page) }
         }
         .stripe(group.stripe, inset: 4)
         .frame(minHeight: sizes.target)

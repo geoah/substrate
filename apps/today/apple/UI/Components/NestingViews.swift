@@ -8,6 +8,9 @@ extension PaneSizes {
     var nestStep: CGFloat { self(20) }
     /// The side of a step's tick, and of a project's tile inside another.
     var smallMark: CGFloat { self(20) }
+    /// Above and below a step's words: a step of one line is a whole
+    /// target tall, and so is its tick's column.
+    var stepPad: CGFloat { self(12) }
 }
 
 extension Nesting {
@@ -36,27 +39,11 @@ private struct FoldKeys: ViewModifier {
     }
 }
 
-/// The system's disclosure chevron, small and in the second ink: right
-/// while what a record holds is folded away, turned down while it is shown,
-/// turning as it moves.
-struct DisclosureMark: View {
-    var folded: Bool
-    @Environment(\.sizes) private var sizes
-
-    var body: some View {
-        Image(systemName: Symbol.page.systemName)
-            .font(sizes.font(.footnote, weight: .semibold))
-            .foregroundStyle(.inkSecond)
-            .rotationEffect(.degrees(folded ? 0 : 90))
-            .accessibilityHidden(true)
-    }
-}
-
-/// A task's steps folded away or shown, in the task's own line of words:
-/// the chevron and how many are done, "› 1 of 5 steps". It takes no room
-/// of its own: its whole target is its shape's. Its name says what a tap
-/// does ("Show steps"), its value how many. The device keeps the fold.
-struct FoldButton: View {
+/// The fold of what a project or a task holds, at the trailing edge of its
+/// line: the arrow, right while folded and turned down while shown, in a
+/// whole target of its own. It is the button; its name says what a tap does
+/// ("Show steps"), its value how many. The device keeps the fold.
+struct FoldArrow: View {
     var disclosure: Disclosure
 
     @Environment(PaneViewState.self) private var state
@@ -67,14 +54,9 @@ struct FoldButton: View {
         Button {
             state.fold(disclosure.key, !folded)
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                DisclosureMark(folded: folded)
-                Text(disclosure.count)
-                    .font(sizes.text.footnote)
-                    .foregroundStyle(.inkSecond)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .touchTarget()
+            RowChevron(turn: folded ? .closed : .open)
+                .frame(width: sizes.target, height: sizes.target)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(folded ? disclosure.show : disclosure.hide)
@@ -83,38 +65,21 @@ struct FoldButton: View {
     }
 }
 
-/// The projects inside a project folded away or shown, at the end of its
-/// line: how many and the chevron, "2 ⌄". Its name says what a tap does
-/// ("Show projects inside"), its value how many. The device keeps the fold.
-struct FoldToggle: View {
+/// How many steps of a task are done, said in its line of words: "1 of 5
+/// steps". The fold is the arrow at the end of the task's line.
+struct StepsCount: View {
     var disclosure: Disclosure
-
-    @Environment(PaneViewState.self) private var state
     @Environment(\.sizes) private var sizes
 
     var body: some View {
-        let folded = state.isFolded(disclosure.key)
-        Button {
-            state.fold(disclosure.key, !folded)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(disclosure.short ?? disclosure.count).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
-                DisclosureMark(folded: folded)
-            }
-            .fixedSize()
-            .touchTarget()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(folded ? disclosure.show : disclosure.hide)
-        .accessibilityValue(disclosure.count)
-        .modifier(FoldKeys(key: disclosure.key))
+        Text(disclosure.count).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// A task's steps where the task is drawn: the fold with how many are
-/// done, then, unless folded, each step on a low line of its own with its
-/// tick under the task's words. In a card the label "Steps" stands before
-/// the fold.
+/// A task's steps where the task is drawn: how many are done, with the
+/// fold's arrow at the trailing edge, then, unless folded, each step with
+/// its tick under the task's words. In a card the label "Steps" stands
+/// first.
 struct StepsView: View {
     var steps: Steps
     /// "Steps", over them in a card or on a page; nil under a closed row.
@@ -126,13 +91,13 @@ struct StepsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 if let label { SectionLabel(label) }
-                FoldButton(disclosure: steps.disclosure)
+                StepsCount(disclosure: steps.disclosure)
                 Spacer(minLength: 0)
+                FoldArrow(disclosure: steps.disclosure)
             }
             .padding(.leading, inset)
-            .padding(.bottom, 2)
             ForEach(steps.items.shown(folded: state.folded)) { step in
                 StepLineView(step: step, inset: inset).transition(.unfold)
             }
@@ -140,10 +105,13 @@ struct StepsView: View {
     }
 }
 
-/// One step, low: its tick first, under the words of the task above, then
-/// its words, which open its page, a line only where it is dated or
-/// flagged, and the fold of its own steps. A tick counts down and can be
-/// taken back, as every tick does. No line parts it from the next step.
+/// One step: its tick first, its box under the words of the task above,
+/// then its words, which open its page, a line only where it is dated or
+/// flagged, and how many of its own steps are done, with their fold's
+/// arrow at the end of the line. The tick stands in a column a
+/// whole target wide and tall, and the words' button takes the rest of the
+/// line, so no two targets meet. A tick counts down and can be taken back,
+/// as every tick does. No line parts it from the next step.
 struct StepLineView: View {
     var step: Step
     var inset: CGFloat = 0
@@ -155,38 +123,54 @@ struct StepLineView: View {
     /// Crossed out: done, or finished a moment ago and not yet written.
     private var struck: Bool { step.done || state.phase("task:" + step.id) == .settled }
 
+    /// Where the tick's box stands: under the task's words, one step in a level.
+    private var mark: CGFloat { inset + CGFloat(max(0, step.nesting.indent - 1)) * sizes.nestStep }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
-            // The tick stands on the first line of the words, as a row's does.
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            // The column is as tall as the words' first line and the room above and below it.
             Text(verbatim: "H")
                 .font(sizes.text.bodyStrong)
                 .hidden()
-                .frame(width: sizes.smallMark)
+                .frame(width: sizes.target)
+                .padding(.vertical, sizes.stepPad)
                 .overlay { PaneButton(step.tick, small: true).environment(\.tickSide, sizes.smallMark) }
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Button {
                     pane.open(step.opens)
                 } label: {
-                    Text(step.title)
-                        .font(sizes.text.bodyStrong)
-                        .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                        .strikethrough(struck)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(step.title)
+                            .font(sizes.text.bodyStrong)
+                            .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                            .strikethrough(struck)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let line = step.line {
+                            Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let fold = step.nesting.disclosure { StepsCount(disclosure: fold) }
+                    }
+                    .padding(.vertical, sizes.stepPad)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens its page")
-                if let line = step.line {
-                    Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let fold = step.nesting.disclosure { FoldButton(disclosure: fold) }
+            }
+            // The fold of its own steps, at the end of its line, on the line's first words as the tick is.
+            if let fold = step.nesting.disclosure {
+                Text(verbatim: "H")
+                    .font(sizes.text.bodyStrong)
+                    .hidden()
+                    .frame(width: sizes.target)
+                    .padding(.vertical, sizes.stepPad)
+                    .overlay { FoldArrow(disclosure: fold) }
             }
         }
-        .padding(.leading, inset + CGFloat(max(0, step.nesting.indent - 1)) * sizes.nestStep)
-        .padding(.vertical, sizes(7))
+        // The box stands at `mark`, in the middle of its column.
+        .padding(.leading, mark - (sizes.target - sizes.smallMark) / 2)
     }
 }
 

@@ -169,8 +169,10 @@ struct TickButton: View {
     var body: some View {
         Button(action: action) {
             if side != nil {
-                // Smaller, it keeps its place in a low line and a whole target around it.
-                TickMark(done: done, part: part).touchTarget()
+                // Smaller, its box stands in the room it is given, a whole target that is its alone.
+                TickMark(done: done, part: part)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
             } else {
                 TickMark(done: done, part: part)
                     .frame(minWidth: sizes.target, minHeight: sizes.target)

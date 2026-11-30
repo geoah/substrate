@@ -208,7 +208,7 @@ struct RowView: View {
     @ViewBuilder private var trailing: some View {
         if isCard {
             if !lead {
-                IconButton(Symbol.close, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
+                IconButton(Symbol.open, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
             }
         } else if case let .tick(button) = row.trailing {
             Text(verbatim: "H")
@@ -220,12 +220,12 @@ struct RowView: View {
         }
     }
 
-    /// The chevron a closed row ends with: right where it opens a page,
-    /// down where it opens in place. A row with a tick has none.
+    /// The arrow a closed row ends with where it opens in place. A row
+    /// with a tick has none, and nor has one that opens a page: every row
+    /// may be tapped.
     private var chevronTurn: RowChevron.Turn? {
         switch row.trailing {
-        case .tick: nil
-        case .page: .page
+        case .tick, .page: nil
         case .opens: .closed
         }
     }
@@ -258,9 +258,9 @@ struct RowBodyView: View {
     }
 }
 
-/// A task as one line of a list on a page: it opens the task's page, so it
-/// ends with a right chevron. A task with steps has their fold in a short
-/// line under its words. A step is one low line under its task, drawn in
+/// A task as one line of a list on a page: a tap opens its page. A task
+/// with steps says how many are done under its words, and their fold's
+/// arrow ends its line. A step is one low line under its task, drawn in
 /// one step a level: a small glyph, its title, and a line only where it is
 /// dated or flagged; no hairline parts it from the next step.
 struct TaskLineView: View {
@@ -276,7 +276,15 @@ struct TaskLineView: View {
 
     var body: some View {
         Indented(nesting: line.nesting) {
-            if line.nesting.depth > 0 { step } else { task }
+            HStack(alignment: .top, spacing: 0) {
+                Button(action: open) {
+                    if line.nesting.depth > 0 { step } else { task }
+                }
+                .buttonStyle(.plain)
+                .disabled(line.opens == nil)
+                .accessibilityHint(line.opens == nil ? "" : "Opens its page")
+                if let fold = line.nesting.disclosure { FoldArrow(disclosure: fold) }
+            }
         }
         .rowLine(!first && line.nesting.depth == 0)
     }
@@ -286,62 +294,43 @@ struct TaskLineView: View {
     }
 
     private var task: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: open) {
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        RowHead(icon: .glyph(line.glyph), title: line.title, context: line.context, line: line.line, stripe: line.stripe)
-                        if let pill = line.pill {
-                            PillView(pill, onTint: onTint).padding(.leading, words)
-                        }
-                    }
-                    if line.opens != nil { FirstLineMark(width: 20) { RowChevron(turn: .page) } }
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, sizes.gap)
-                .padding(.bottom, line.nesting.disclosure == nil ? sizes.gap : 2)
-                .frame(minHeight: line.nesting.disclosure == nil ? sizes.target : nil, alignment: .top)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(line.opens == nil)
-            .accessibilityHint(line.opens == nil ? "" : "Opens its page")
-            if let fold = line.nesting.disclosure {
-                FoldButton(disclosure: fold).padding(.leading, 10 + words).padding(.bottom, sizes.gap)
+        VStack(alignment: .leading, spacing: 4) {
+            RowHead(icon: .glyph(line.glyph), title: line.title, context: line.context, line: line.line, stripe: line.stripe)
+            if let fold = line.nesting.disclosure { StepsCount(disclosure: fold).padding(.leading, words) }
+            if let pill = line.pill {
+                PillView(pill, onTint: onTint).padding(.leading, words)
             }
         }
+        .padding(.leading, 10)
+        .padding(.trailing, line.nesting.disclosure == nil ? 10 : 0)
+        .padding(.vertical, sizes.gap)
+        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+        .contentShape(Rectangle())
     }
 
     private var step: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: open) {
-                HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
-                    FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { IconView(icon: .glyph(line.glyph), size: .chip) }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(line.title)
-                            .font(sizes.text.bodyStrong)
-                            .foregroundStyle(line.glyph == .done ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let text = line.line {
-                            Text(text).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if line.opens != nil { FirstLineMark(width: 20, font: sizes.text.bodyStrong) { RowChevron(turn: .page) } }
+        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
+            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { IconView(icon: .glyph(line.glyph), size: .chip) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(line.title)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(line.glyph == .done ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let text = line.line {
+                    Text(text).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, sizes(7))
-                .contentShape(Rectangle())
+                if let fold = line.nesting.disclosure { StepsCount(disclosure: fold) }
             }
-            .buttonStyle(.plain)
-            .disabled(line.opens == nil)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(line.opens == nil ? "" : "Opens its page")
-            if let fold = line.nesting.disclosure {
-                FoldButton(disclosure: fold).padding(.leading, 10 + sizes.smallMark + sizes(8)).padding(.bottom, sizes(6))
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.leading, 10)
+        .padding(.trailing, line.nesting.disclosure == nil ? 10 : 0)
+        .padding(.vertical, sizes(7))
+        // A step is a whole target tall.
+        .frame(minHeight: sizes.target)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

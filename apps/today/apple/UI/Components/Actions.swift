@@ -263,7 +263,7 @@ struct FinishingControl: View {
             }
             .frame(width: side, height: side)
             if tickSide != nil {
-                mark.touchTarget()
+                mark.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
             } else {
                 mark.frame(minWidth: sizes.target, minHeight: sizes.target).contentShape(Rectangle())
             }
