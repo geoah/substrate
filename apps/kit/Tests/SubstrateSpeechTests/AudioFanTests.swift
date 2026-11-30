@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 import Foundation
 import Testing
@@ -52,3 +53,4 @@ private final class Heard: @unchecked Sendable {
     func level(_ l: Float) { lock.withLock { kept.levels.append(l) } }
     var state: State { lock.withLock { kept } }
 }
+#endif

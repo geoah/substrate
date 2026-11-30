@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
 /// What a live session says as it hears: a guess that replaces the one
 /// before it, or words that are final and are never taken back.
 public enum SpeechEvent: Equatable, Sendable {
