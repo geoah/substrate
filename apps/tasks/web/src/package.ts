@@ -3,9 +3,9 @@ import type { Declaration } from "./sources"
 /** The package version this build was written against: the floor its
  * approval asks for, as app.json's `asks` and the closure the Apple and
  * Android builds carry say. A test holds the three together. */
-export const packageVersion = 5
+export const packageVersion = 6
 
-/** The app's own package as version 5 declares it (apps/tasks/package):
+/** The app's own package as version 6 declares it (apps/tasks/package):
  * what the app reads its own kinds by before the server's implementors
  * answer, and where they do not. A test holds it to the contract's copy. */
 export const ownDeclarations: Declaration[] = [
@@ -47,6 +47,14 @@ export const ownDeclarations: Declaration[] = [
           onDelete: "cascade",
           description:
             "the task list it is in; absent when it is in none, which Substrate Tasks shows as its inbox",
+        },
+        parent: {
+          type: "reference",
+          kind: "substrate.reamde.dev/tasks/task",
+          mustExist: true,
+          onDelete: "cascade",
+          description:
+            "the task this one is a step of; absent for a task of its own",
         },
         position: {
           type: "decimal",
@@ -254,6 +262,13 @@ export const ownDeclarations: Declaration[] = [
           description:
             "where the list's work happens, such as an issue tracker's project, a channel or a code repository",
         },
+        parent: {
+          type: "reference",
+          kind: "substrate.reamde.dev/tasks/list",
+          mustExist: true,
+          description:
+            "the task list this one sits under; absent for a list at the top",
+        },
       },
     },
   },
@@ -292,6 +307,11 @@ export const ownDeclarations: Declaration[] = [
           type: "string",
           description:
             "the reference the collection's tasks are grouped by; absent for the app's guess, `-` for none",
+        },
+        parent: {
+          type: "string",
+          description:
+            "the reference read as the task a task is a step of; absent for the app's guess, `-` for none",
         },
         due: {
           type: "string",

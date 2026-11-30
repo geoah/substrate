@@ -25,11 +25,12 @@ public enum TasksCodec {
     /// and whether the assistant checked it, and a list's own priority and
     /// sources. Version 5 adds `originAt`, when what a task was made from
     /// was said, which the maker of a suggestion writes beside `origin`.
+    /// Version 6 adds `parent` on both, a task's steps and a list's lists.
     public static let unwrittenTaskProperties = [
         "origin", "originAt", "people", "notBefore", "deferrals", "prioritySetBy", "priorityReason", "priorityWas", "urgentCheckedAt",
-        "urgentHeldAt", "urgentHeldReason",
+        "urgentHeldAt", "urgentHeldReason", "parent",
     ]
-    public static let unwrittenListProperties = ["description", "status", "priority", "sources"]
+    public static let unwrittenListProperties = ["description", "status", "priority", "sources", "parent"]
 
     /// A create's body: what the task holds, never its state, so a create
     /// sent again after the task was done never moves it back.

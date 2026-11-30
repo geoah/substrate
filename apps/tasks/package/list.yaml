@@ -92,3 +92,17 @@ data:
       repeated: true
       description: where the list's work happens, such as an issue tracker's
         project, a channel or a code repository
+    # `parent` (version 6): the list this one sits under, so a project can
+    # hold projects. Unlike a task's, it does not cascade: deleting a list
+    # never takes the lists under it, and an app moves them up to the
+    # deleted list's own parent first. A parent that is gone reads as none.
+    # A list's tasks stay its own; a list under another holds no tasks of
+    # its parent's. A writer never makes a list its own ancestor; a reader
+    # that meets a cycle anyway draws the list of the lowest id in it at the
+    # top.
+    parent:
+      type: reference
+      kind: substrate.reamde.dev/tasks/list
+      mustExist: true
+      description: the task list this one sits under; absent for a list at
+        the top

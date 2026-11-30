@@ -8,8 +8,10 @@
 #
 # Two kinds:
 #
-#   task   something to do, in a task list or in none (the app's inbox)
-#   list   a named list of the owner's tasks, in their order ("Task list")
+#   task   something to do, in a task list or in none (the app's inbox),
+#          and a step of another task where it has a parent
+#   list   a named list of the owner's tasks, in their order ("Task list"),
+#          and under another list where it has a parent
 #
 # NOT THE `tasks` SAMPLE. `samples.substrate.reamde.dev/tasks` is a template
 # a repository copies under its own authority, with a Linear mapping and
@@ -46,7 +48,11 @@ data:
   # 5: task gains `originAt`, when what it was made from was said or
   # happened: a suggestion's age, which the row's creation time is not for
   # a task written later than its words. Optional, with no default.
-  version: 5
+  # 6: task and list each gain `parent`, so a task holds subtasks and a
+  # list holds lists. A task's parent owns it (cascade); a list's does not.
+  # collection gains `parent`, the reading of another kind's own subtasks.
+  # Optional, with no default.
+  version: 6
 ---
 # ---- the bundle document -----------------------------------------------------
 #
@@ -62,8 +68,9 @@ data:
   authority: substrate.reamde.dev
   package: tasks
   description: >-
-    Your to-do list: tasks with a due day or time and a priority, sorted into
-    task lists in your own order. Substrate Tasks keeps them.
+    Your to-do list: tasks with a due day or time, a priority and steps of
+    their own, sorted into task lists, which can hold lists, in your own order.
+    Substrate Tasks keeps them.
   installs:
     - substrate.reamde.dev/tasks/task
     - substrate.reamde.dev/tasks/list
