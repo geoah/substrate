@@ -95,18 +95,28 @@ public enum TasksPresenter {
         for kind in groupKinds(model) {
             let collections = model.enabled.filter { $0.group?.kind == kind }
             let groups = model.groups.values.filter { $0.kind == kind }
-            // A group is busy where it or a group inside it holds open
-            // tasks; the rest are quiet, each named with where it sits.
-            let busyIDs = Set(groups.filter { (open[$0.id] ?? 0) > 0 }.flatMap { [$0.id] + model.ancestors(of: $0.id) })
-            var busy = model.groupTree(groups.filter { busyIDs.contains($0.id) }, of: kind, collapsed: state.collapsed).map { entry in
-                groupRow(entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false, entry: entry)
+            // A list inside another stays in its tree, the one place it is
+            // drawn by its own name: a top-level group holding open tasks,
+            // itself or in any group inside it, is drawn with every group
+            // inside it, and the rest wait behind "more", each a tree too.
+            let busyRoots = Set(groups.filter { (open[$0.id] ?? 0) > 0 }.map { model.ancestors(of: $0.id).last ?? $0.id })
+            let quietGroups = groups.filter { !busyRoots.contains(model.ancestors(of: $0.id).last ?? $0.id) }
+            let quietIDs = Set(quietGroups.map(\.id))
+            func tree(_ groups: [TaskGroup]) -> [SidebarRow] {
+                model.groupTree(groups, of: kind, collapsed: state.collapsed).map { entry in
+                    groupRow(
+                        entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false,
+                        entry: entry)
+                }
             }
+            var busy = tree(groups.filter { !quietIDs.contains($0.id) })
+            let quiet = tree(quietGroups)
+            // Search names each group with where it sits.
             let flat = model.groupTree(groups, of: kind).map { entry in
                 groupRow(
                     entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false,
                     title: trail(entry.item.id, model: model))
             }
-            let quiet = flat.filter { !busyIDs.contains($0.id) }
             var loose: [SidebarRow] = []
             for collection in collections {
                 let reference = collection.group?.label ?? ""
@@ -134,7 +144,8 @@ public enum TasksPresenter {
             sections.append(
                 GroupSection(
                     id: kind, title: plural, reference: kind, rows: busy, quiet: quiet,
-                    more: quiet.isEmpty ? nil : "\(quiet.count) more with nothing open", searchable: flat + loose, busiest: busiest,
+                    more: quietGroups.isEmpty ? nil : "\(quietGroups.count) more with nothing open", searchable: flat + loose,
+                    busiest: busiest,
                     all: groups.count > busiest ? "All \(groups.count) \(plural.lowercased())…" : nil, reorders: kind == TasksKinds.list))
         }
         let ungrouped = model.enabled.filter { $0.group == nil }.map { collection in

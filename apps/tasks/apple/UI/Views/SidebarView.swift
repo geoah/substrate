@@ -55,7 +55,7 @@ struct SidebarView: View {
                         sectionRow(row, nested: search.isEmpty)
                             .listRowSeparator(inside ? .hidden : .automatic, edges: .top)
                             .listRowSeparator(joined.contains(row.id) ? .hidden : .automatic, edges: .bottom)
-                            // One line, as tight as the system's rows allow.
+                            // One line, as tight as a 44-point target allows.
                             .listRowInsets(.vertical, inside ? 4 : nil)
                     }
                     .onMove(perform: section.reorders ? { from, to in reorder(shown, from, to) } : nil)
@@ -112,10 +112,11 @@ struct SidebarView: View {
                 }
             }
         }
-        // A list inside another is shorter than one at the top.
-        .environment(\.defaultMinListRowHeight, 36)
         .refreshable { shell.send(.refresh) }
         .listNaming($naming, words: sidebar.naming)
+        // A list inside another is one line of 44 points, under the
+        // system's taller default.
+        .environment(\.defaultMinListRowHeight, 44)
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in disclose(right: press.key == .rightArrow) }
     }
 

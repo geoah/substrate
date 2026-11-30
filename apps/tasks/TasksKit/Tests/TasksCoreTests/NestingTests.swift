@@ -249,26 +249,28 @@ struct NestingTests {
     @Test func theSidebarDrawsListsInsideListsAndNamesOneOnItsOwnByItsPath() async throws {
         let (_, harness) = try await loaded(Self.lists, selection: nil)
         var section = try #require(await harness.presentation.sidebar.sections.first)
-        #expect(section.rows.map(\.title) == ["Work", "Launch", "Home"])
-        #expect(section.rows.map(\.depth) == [0, 1, 0])
-        #expect(section.rows.map(\.open) == [0, 1, 1])
-        #expect(section.rows.map(\.expanded) == [true, nil, nil])
+        // Archive holds nothing open and stays under Work all the same: a
+        // list inside another is drawn in its tree, and nowhere else.
+        #expect(section.rows.map(\.title) == ["Work", "Launch", "Archive", "Home"])
+        #expect(section.rows.map(\.depth) == [0, 1, 1, 0])
+        #expect(section.rows.map(\.open) == [0, 1, 0, 1])
+        #expect(section.rows.map(\.expanded) == [true, nil, nil, nil])
         #expect(section.rows[0].disclosure == "Hide lists inside")
-        #expect(section.rows.map(\.disclosureState) == ["Expanded", nil, nil])
-        #expect(section.rows.map(\.listID) == ["work", "launch", "home"])
+        #expect(section.rows.map(\.disclosureState) == ["Expanded", nil, nil, nil])
+        #expect(section.rows.map(\.listID) == ["work", "launch", "archive", "home"])
         #expect(section.rows[0].insideNote == "It goes inside “Work”.")
         // A row titled with where it sits keeps its own name for a rename.
-        #expect(section.quiet.map(\.name) == ["Archive"])
-        #expect(section.quiet.map(\.listID) == ["archive"])
+        let archive = try #require(section.searchable.first { $0.listID == "archive" })
+        #expect([archive.title, archive.name] == ["Work › Archive", "Archive"])
         let naming = await harness.presentation.sidebar.naming
         #expect(
             [naming.newTitle, naming.renameTitle, naming.field, naming.message, naming.add, naming.rename, naming.cancel] == [
                 "New List", "Rename List", "Name", "A task list's name, such as Groceries or Home.", "Add", "Rename", "Cancel",
             ])
-        #expect(section.rows.map(\.parent) == [nil, l("work"), nil])
+        #expect(section.rows.map(\.parent) == [nil, l("work"), l("work"), nil])
         #expect(section.rows.allSatisfy { $0.newListInside == "New List Inside…" })
-        #expect(section.quiet.map(\.title) == ["Work › Archive"])
-        #expect(section.more == "1 more with nothing open")
+        #expect(section.quiet.isEmpty)
+        #expect(section.more == nil)
         #expect(section.searchable.map(\.title) == ["Work", "Work › Launch", "Work › Archive", "Home"])
 
         await harness.send(.setExpanded(l("work"), false))
@@ -281,6 +283,25 @@ struct NestingTests {
 
         await harness.send(.pin(l("launch")))
         #expect(await harness.presentation.sidebar.pinned.map(\.title) == ["Work › Launch"])
+    }
+
+    @Test func aListWithNothingOpenAnywhereInsideWaitsBehindMoreAsItsOwnTree() async throws {
+        let records =
+            Self.lists + [
+                listRecord("old", "Old", position: "3"), listRecord("older", "Older", position: "1", parent: "old"),
+            ]
+        let (_, harness) = try await loaded(records, selection: nil)
+        var section = try #require(await harness.presentation.sidebar.sections.first)
+        #expect(section.rows.map(\.title) == ["Work", "Launch", "Archive", "Home"])
+        #expect(section.quiet.map(\.title) == ["Old", "Older"])
+        #expect(section.quiet.map(\.depth) == [0, 1])
+        #expect(section.quiet.map(\.expanded) == [true, nil])
+        #expect(section.more == "2 more with nothing open")
+
+        await harness.send(.setExpanded(l("old"), false))
+        section = try #require(await harness.presentation.sidebar.sections.first)
+        #expect(section.quiet.map(\.title) == ["Old"])
+        #expect(section.more == "2 more with nothing open")
     }
 
     @Test func aGroupSaysItsStatusOnlyWhereItIsNotOpen() {
@@ -563,8 +584,8 @@ struct NestingTests {
         #expect(collapsed[0].steps == "1 of 3")
         #expect(collapsed[0].expanded == false)
         let sidebar = try #require(fixtures["tasks-sidebar"]?.sidebar.sections.first)
-        #expect(sidebar.rows.map(\.title) == ["Groceries", "Home", "Trip to Lisbon", "Work", "Product launch", "No list"])
-        #expect(sidebar.quiet.map(\.title) == ["Work › Hiring"])
+        #expect(sidebar.rows.map(\.title) == ["Groceries", "Home", "Trip to Lisbon", "Work", "Product launch", "Hiring", "No list"])
+        #expect(sidebar.quiet.isEmpty)
         let folded = try #require(fixtures["tasks-sidebar-collapsed"]?.sidebar.sections.first)
         #expect(folded.rows.map(\.title) == ["Groceries", "Home", "Trip to Lisbon", "Work", "No list"])
         #expect(fixtures["tasks-detail-step"]?.detail?.fields.first { $0.field == .parent }?.value == "Plan the trip")

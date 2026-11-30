@@ -219,9 +219,9 @@ struct TaskRowView: View {
                     .scaleEffect(row.pending ? 1.08 : 1)
             }
             .animation(.bouncy(duration: 0.35), value: row.pending)
-            // A step's row is shorter than the mark's 44 points: its mark
-            // takes the row's whole height and the 44 across.
-            .frame(minWidth: 44, minHeight: compact ? 32 : 44)
+            // 44 points square whatever the glyph: a step's row is exactly
+            // that tall, so its mark's target meets no other row's.
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.borderless)
@@ -333,9 +333,9 @@ struct TaskRowView: View {
             .font(.footnote.weight(.medium))
             .foregroundStyle(Color.secondary)
             .padding(.horizontal, 6)
-            .padding(EdgeInsets(top: 8, leading: 12, bottom: 16, trailing: 12))
+            .padding(EdgeInsets(top: 4, leading: 12, bottom: 16, trailing: 12))
             .contentShape(.rect)
-            .padding(EdgeInsets(top: -8, leading: -12, bottom: -16, trailing: -12))
+            .padding(EdgeInsets(top: -4, leading: -12, bottom: -16, trailing: -12))
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(row.disclosure ?? "")

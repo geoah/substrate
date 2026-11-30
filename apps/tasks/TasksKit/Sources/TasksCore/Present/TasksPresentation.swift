@@ -85,9 +85,8 @@ public struct ListNamingWords: Bridged, Hashable, Sendable {
     public var cancel: String
 }
 
-/// One group kind's groups: those with open tasks, as their tree draws
-/// them, then the tasks in no group and those whose group is gone, then how
-/// many hold nothing open.
+/// One group kind's groups: the trees holding open tasks, then the tasks in
+/// no group and those whose group is gone, then how many hold nothing open.
 public struct GroupSection: Bridged, Hashable, Sendable, Identifiable {
     /// The group kind.
     public var id: String
@@ -95,14 +94,14 @@ public struct GroupSection: Bridged, Hashable, Sendable, Identifiable {
     public var title: String
     /// Its full reference, on a line of its own.
     public var reference: String
-    /// The groups holding open tasks, each under the group it is inside
-    /// (one with nothing open of its own there where one inside it holds
-    /// some), what is inside a group the owner hid left out; then the tasks
-    /// in no group, then those whose group is gone.
+    /// Each top-level group holding open tasks, itself or in a group inside
+    /// it, with every group inside it under it whatever they hold, what is
+    /// inside a group the owner hid left out; then the tasks in no group,
+    /// then those whose group is gone.
     public var rows: [SidebarRow]
-    /// The groups with nothing open anywhere inside them, one under another
-    /// no longer: each named with the groups it is inside ("Work › Old"),
-    /// and "N more with nothing open".
+    /// The top-level groups with nothing open in them or anywhere inside
+    /// them, each as its tree draws it, behind "N more with nothing open"
+    /// (N counting every group there).
     public var quiet: [SidebarRow]
     public var more: String?
     /// Every group of the kind as a search finds them, hidden or not, each

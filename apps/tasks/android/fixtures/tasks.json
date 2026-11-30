@@ -463,46 +463,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -694,6 +655,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -1591,46 +1590,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -1822,6 +1782,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -3023,46 +3021,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -3254,6 +3213,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -4419,46 +4416,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -4650,6 +4608,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -5664,46 +5660,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -5895,6 +5852,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -6815,6 +6810,9 @@
                   }
                 ],
                 "depth": 0,
+                "disclosure": "Hide lists inside",
+                "disclosureState": "Expanded",
+                "expanded": true,
                 "id": "substrate.reamde.dev/tasks/list/work",
                 "indent": 0,
                 "insideNote": "It goes inside “Work”.",
@@ -6851,15 +6849,16 @@
                     "title": "Delete…"
                   }
                 ],
-                "depth": 0,
+                "depth": 1,
                 "id": "substrate.reamde.dev/tasks/list/launch",
-                "indent": 0,
+                "indent": 1,
                 "insideNote": "It goes inside “Product launch”.",
                 "listID": "launch",
                 "name": "Product launch",
                 "newListInside": "New List Inside…",
                 "open": 0,
                 "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
                 "pinned": false,
                 "selection": {
                   "group": {
@@ -6867,7 +6866,7 @@
                   }
                 },
                 "symbol": "list",
-                "title": "Work › Product launch"
+                "title": "Product launch"
               },
               {
                 "actions": [
@@ -6888,15 +6887,16 @@
                     "title": "Delete…"
                   }
                 ],
-                "depth": 0,
+                "depth": 1,
                 "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
+                "indent": 1,
                 "insideNote": "It goes inside “Hiring”.",
                 "listID": "hiring",
                 "name": "Hiring",
                 "newListInside": "New List Inside…",
                 "open": 0,
                 "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
                 "pinned": false,
                 "selection": {
                   "group": {
@@ -6904,7 +6904,7 @@
                   }
                 },
                 "symbol": "list",
-                "title": "Work › Hiring"
+                "title": "Hiring"
               }
             ],
             "reference": "substrate.reamde.dev/tasks/list",
@@ -8012,46 +8012,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -8243,6 +8204,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -9125,46 +9124,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -9356,6 +9316,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -10622,46 +10620,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -10853,6 +10812,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -12126,46 +12123,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -12357,6 +12315,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -13365,46 +13361,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -13596,6 +13553,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -14615,46 +14610,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -14846,6 +14802,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -15743,46 +15737,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -15974,6 +15929,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -17165,46 +17158,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -17396,6 +17350,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -18190,46 +18182,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -18421,6 +18374,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -19210,46 +19201,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -19441,6 +19393,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -20337,46 +20327,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -20568,6 +20519,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -21387,46 +21376,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -21618,6 +21568,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -22822,46 +22810,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -23053,6 +23002,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -24328,46 +24315,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -24559,6 +24507,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -25771,46 +25757,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -26002,6 +25949,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -26999,46 +26984,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -27230,6 +27176,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -28127,46 +28111,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -28358,6 +28303,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -29255,46 +29238,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -30578,46 +30522,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -30809,6 +30714,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -31938,46 +31881,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -32169,6 +32073,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -33068,46 +33010,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -33299,6 +33202,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -34148,46 +34089,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -34379,6 +34281,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],
@@ -35389,46 +35329,7 @@
             "all": "All 6 task lists…",
             "busiest": 5,
             "id": "substrate.reamde.dev/tasks/list",
-            "more": "1 more with nothing open",
-            "quiet": [
-              {
-                "actions": [
-                  {
-                    "action": {
-                      "rename": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Rename…"
-                  },
-                  {
-                    "action": {
-                      "delete": {
-                        "_0": "hiring"
-                      }
-                    },
-                    "title": "Delete…"
-                  }
-                ],
-                "depth": 0,
-                "id": "substrate.reamde.dev/tasks/list/hiring",
-                "indent": 0,
-                "insideNote": "It goes inside “Hiring”.",
-                "listID": "hiring",
-                "name": "Hiring",
-                "newListInside": "New List Inside…",
-                "open": 0,
-                "openWords": "0 open tasks",
-                "pinned": false,
-                "selection": {
-                  "group": {
-                    "_0": "substrate.reamde.dev/tasks/list/hiring"
-                  }
-                },
-                "symbol": "list",
-                "title": "Work › Hiring"
-              }
-            ],
+            "quiet": [],
             "reference": "substrate.reamde.dev/tasks/list",
             "reorders": true,
             "rows": [
@@ -35620,6 +35521,44 @@
                 },
                 "symbol": "list",
                 "title": "Product launch"
+              },
+              {
+                "actions": [
+                  {
+                    "action": {
+                      "rename": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Rename…"
+                  },
+                  {
+                    "action": {
+                      "delete": {
+                        "_0": "hiring"
+                      }
+                    },
+                    "title": "Delete…"
+                  }
+                ],
+                "depth": 1,
+                "id": "substrate.reamde.dev/tasks/list/hiring",
+                "indent": 1,
+                "insideNote": "It goes inside “Hiring”.",
+                "listID": "hiring",
+                "name": "Hiring",
+                "newListInside": "New List Inside…",
+                "open": 0,
+                "openWords": "0 open tasks",
+                "parent": "substrate.reamde.dev/tasks/list/work",
+                "pinned": false,
+                "selection": {
+                  "group": {
+                    "_0": "substrate.reamde.dev/tasks/list/hiring"
+                  }
+                },
+                "symbol": "list",
+                "title": "Hiring"
               },
               {
                 "actions": [],

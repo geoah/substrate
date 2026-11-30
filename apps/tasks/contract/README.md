@@ -155,8 +155,9 @@ any depth.
   siblings by due, then the same. Needs you, No date and the suggestions
   are no list: each item is drawn on its own, at the top.
 - **Groups as a tree:** a collection's groups are drawn the same way,
-  siblings in the group kind's order (below). A group with nothing open of
-  its own is shown where one inside it holds open items.
+  siblings in the group kind's order (below). A top-level group is drawn
+  with every group inside it where it or any of them holds open items; a
+  group inside another is drawn in its tree whatever it holds.
 - **Steps:** a task's steps are its children that are not suggestions;
   closed are those done or dropped.
 
@@ -305,7 +306,7 @@ takes the singular.
 | A group kind's label      | its declared label where the token reads its declaration, else its name in words (`area` gives `Area`, `Areas`) |
 | A step's row              | in a list, under its task, indented a step per depth up to three; elsewhere at the top with `in {parent}` on a line of its own, as in a list where its task is not drawn above it; a task with steps says `{closed} of {n}`, shown or hidden, beside its disclosure; its disclosure `Hide steps`, `Show steps` |
 | A task's steps            | `Add Step` (its menu and its page), `Indent Task`, `Outdent Task` (its menu in a list; Outdent on a step's page); the editor's `Parent`, `None` and the open tasks of the list chosen, each named with the tasks it is a step of (`Plan the launch › Call the caterer`); a step's page shows `Parent` |
-| Lists inside lists        | under its list, indented as a step is; its disclosure `Hide lists inside`, `Show lists inside`; `New List Inside…`; a list's page `in {path}` and `Inside`, with `Top Level` and every list but itself and those inside it, each by its record's id; a list named on its own (pinned, quiet, search, a choice of list) by its path, `Work › Launch`, and renamed from its own name |
+| Lists inside lists        | under its list, indented as a step is, whether it holds open tasks or not: a list inside another is drawn in its tree and nowhere else among the rows; only a top-level list with nothing open in it or in any list inside it waits behind `{n} more with nothing open` (counting every list there), drawn as its own tree; its disclosure `Hide lists inside`, `Show lists inside`; `New List Inside…`; a list's page `in {path}` and `Inside`, with `Top Level` and every list but itself and those inside it, each by its record's id; a list named on its own (pinned, search, a choice of list) by its path, `Work › Launch`, and renamed from its own name |
 | A disclosure's state      | `Expanded`, `Collapsed`, for a screen reader beside `Hide steps` / `Show steps` and `Hide lists inside` / `Show lists inside` |
 | Naming a list             | `New List` or `Rename List`; the field `Name`; `A task list's name, such as Groceries or Home.`, or inside another `It goes inside “{list}”.`; `Add`, `Rename`, `Cancel` |
 | Deleting a list           | counts every task the server's cascade reaches: the tasks whose list it is and every step under them, wherever it sits (`Its {n} tasks are deleted with it.`, `Its {n} tasks, {m} steps among them, are deleted with it.`; `Delete List and {n} Tasks`); then, where lists sit inside it, `Its {n} lists move up to “{parent}”.` or `… move to the top level.` |

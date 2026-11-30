@@ -22,8 +22,9 @@ struct TaskListView: View {
     var body: some View {
         List(selection: selection) { rows }
             .grouped()
-            // A step's row is shorter than a task's.
-            .environment(\.defaultMinListRowHeight, 32)
+            // A step's row is its mark's 44 points, under the system's
+            // taller default.
+            .environment(\.defaultMinListRowHeight, 44)
             .scrollContentBackground(.hidden)
             .background { TasksSymbols.screen }
             .navigationTitle(list.title)
@@ -215,7 +216,8 @@ struct TaskListView: View {
             }
         }
         .listRowBackground(selected ? Color.brandAccent.opacity(0.08) : TasksSymbols.card)
-        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 6))
+        // A step's row is its mark's 44 points and no more.
+        .listRowInsets(EdgeInsets(top: row.depth > 0 ? 0 : 2, leading: 16, bottom: row.depth > 0 ? 0 : 2, trailing: 6))
         .swipeActions(edge: .leading) {
             if row.suggestion, !row.pending, row.decisions.contains(where: { $0.action == .accept }) {
                 Button(list.rowMenu.accept) { shell.send(.accept(row.id)) }.tint(Color.brandAccent)
