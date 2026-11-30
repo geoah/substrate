@@ -123,6 +123,11 @@ public final class Transcriber {
                 module = nil
                 running = .vendor(wire.vendor, hosted: hosted)
             }
+            // Closed on every way out of this start but the one that hands
+            // it to `socket`: a start that throws or is overtaken leaves no
+            // connection to the vendor open.
+            var unclaimed = session
+            defer { unclaimed?.close() }
             guard generation == self.generation else { return }
             try configureSession()
             let format: AVAudioFormat?
@@ -175,13 +180,13 @@ public final class Transcriber {
                 engine.stop()
                 analyzerInput?.finish()
                 await analyzer?.cancelAndFinishNow()
-                session?.close()
                 if state == .idle { await teardown() }
                 return
             }
             self.engine = engine
             self.analyzer = analyzer
             self.socket = session
+            unclaimed = nil
             if let module {
                 results = Task { [weak self] in
                     do {
@@ -254,10 +259,14 @@ public final class Transcriber {
         }
         if let socket {
             // A vendor answers the end of the input with the last words, or
-            // with nothing where the last turn was answered already.
-            await socket.endInput()
+            // with nothing where the last turn was answered already. Sending
+            // the queued audio and the closing frames, and waiting for that
+            // answer, share one deadline: a socket that stalls is closed at
+            // it, and what was heard is kept.
+            Task { await socket.endInput() }
             let deadline = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(2.5))
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                socket.close()
                 self?.wordsDone()
             }
             await withCheckedContinuation { lastWords = $0 }

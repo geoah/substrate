@@ -87,38 +87,31 @@ extension LiveWire {
     /// 24 kHz as base64 in `input_audio_buffer.append`, server-side
     /// turn detection; each turn's words arrive as deltas and then whole.
     static func openAI(_ credential: LiveCredential, language: String?) throws -> LiveWire {
-        let token: String
-        let url: URL
-        var opening: [WireFrame] = []
-        switch credential {
-        case .ownKey(let key):
-            token = key
-            url = URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!
-            var transcription: [String: Any] = ["model": SpeechVendor.openai.liveModel]
-            if let language { transcription["language"] = language }
-            opening.append(
-                .text(
-                    json([
-                        "type": "session.update",
-                        "session": [
-                            "type": "transcription",
-                            "audio": [
-                                "input": [
-                                    "format": ["type": "audio/pcm", "rate": 24000],
-                                    "transcription": transcription,
-                                    "turn_detection": ["type": "server_vad", "silence_duration_ms": 500],
-                                ]
-                            ],
-                        ],
-                    ])))
-        case .minted(let session):
-            // The session's model, language and turn detection are the
-            // minted credential's: the server set them.
-            token = session.token
-            url = try session.socketURL()
+        // A substrate mints no OpenAI live session: OpenAI cannot be told to
+        // end one, so it would run on the operator's key without a bound.
+        guard case .ownKey(let key) = credential else {
+            throw SpeechProblem("The substrate offers no live OpenAI session. Use your own OpenAI key, or another vendor.")
         }
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var transcription: [String: Any] = ["model": SpeechVendor.openai.liveModel]
+        if let language { transcription["language"] = language }
+        let opening: [WireFrame] = [
+            .text(
+                json([
+                    "type": "session.update",
+                    "session": [
+                        "type": "transcription",
+                        "audio": [
+                            "input": [
+                                "format": ["type": "audio/pcm", "rate": 24000],
+                                "transcription": transcription,
+                                "turn_detection": ["type": "server_vad", "silence_duration_ms": 500],
+                            ]
+                        ],
+                    ],
+                ]))
+        ]
+        var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/realtime?intent=transcription")!)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         return LiveWire(
             vendor: .openai, request: request, sampleRate: 24000, opening: opening,
             audio: { .text(json(["type": "input_audio_buffer.append", "audio": $0.base64EncodedString()])) },

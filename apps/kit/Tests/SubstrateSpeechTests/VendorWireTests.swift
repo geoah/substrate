@@ -104,6 +104,12 @@ struct VendorWireTests {
         #expect(throws: SpeechProblem.self) { try LiveWire.make(.minted(session), vendor: .soniox, language: nil) }
     }
 
+    @Test func aMintedOpenAISessionIsRefusedForItsLackOfABound() {
+        let session = HostedSpeech.Session(
+            provider: "openai", model: "gpt-4o-transcribe", url: "wss://api.openai.com/v1/realtime?intent=transcription", token: "ek_1")
+        #expect(throws: SpeechProblem.self) { try LiveWire.make(.minted(session), vendor: .openai, language: nil) }
+    }
+
     @Test func aWAVHoldsItsSamplesAndSaysItsLength() {
         let wav = WAV.encode(pcm16: Data(count: 32000), rate: 16000)
         #expect(wav.count == 44 + 32000)

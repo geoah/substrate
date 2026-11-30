@@ -64,7 +64,9 @@ final class LiveSocket: @unchecked Sendable {
         audioInput.yield(chunk)
     }
 
-    /// Ends the input: the closing frames go after the last audio.
+    /// Ends the input: the closing frames go after the last audio. It waits
+    /// for every queued frame to be sent, as long as a stalled socket takes,
+    /// so a caller that must answer bounds it and `close`s at its deadline.
     func endInput() async {
         audioInput.finish()
         await sender?.value
