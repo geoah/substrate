@@ -874,28 +874,42 @@ public enum TasksPresenter {
         case let .deleteList(id):
             let path = ListSelection.list(id).listPath
             guard let list = model.groups[path] else { return nil }
-            let count = model.tasks.values.filter { $0.kind == TasksKinds.task && $0.list == id }.count
+            // Every task the server's cascade reaches: the list's own, and
+            // every step under them, wherever it sits.
+            let gone = model.deletedWith(list: path)
+            let count = gone.count
+            let steps = gone.filter { model.parents[$0.id] != nil }.count
             let name = list.name.isEmpty ? "this list" : "“\(list.name)”"
             // No promise of a restore: the server's next sweep, within
             // minutes, purges the list and the tasks it owns, and no
             // console page brings a deleted record back.
             var message =
-                switch count {
-                case 0: "The list has no tasks."
-                case 1: "Its 1 task is deleted with it."
-                default: "Its \(count) tasks are deleted with it."
+                switch (count, steps) {
+                case (0, _): "The list has no tasks."
+                case (1, _): "Its 1 task is deleted with it."
+                case (_, 0): "Its \(count) tasks are deleted with it."
+                default: "Its \(count) tasks, \(steps == 1 ? "1 step" : "\(steps) steps") among them, are deleted with it."
                 }
             // The lists inside it are kept, one level up.
             let inside = model.groups.values.filter { $0.kind == list.kind && $0.parent == path }.count
             if inside > 0 {
-                let lists = inside == 1 ? "The list inside it moves" : "The \(inside) lists inside it move"
-                let to = model.parents[path].flatMap { model.groups[$0] }.map { "up to “\($0.name)”" } ?? "to the top"
+                let lists = inside == 1 ? "Its 1 list moves" : "Its \(inside) lists move"
+                let to = model.parents[path].flatMap { model.groups[$0] }.map { "up to “\($0.name)”" } ?? "to the top level"
                 message += " \(lists) \(to)."
             }
             return ConfirmationPresentation(
                 question: confirmation, title: "Delete \(name)?", message: message,
                 confirm: count == 0 ? "Delete List" : count == 1 ? "Delete List and 1 Task" : "Delete List and \(count) Tasks",
                 cancel: "Cancel")
+        case let .deleteTask(path):
+            guard let task = model.tasks[path] else { return nil }
+            let count = model.descendants(of: path).count
+            guard count > 0 else { return nil }
+            let name = task.name.isEmpty ? "this task" : "“\(task.name)”"
+            return ConfirmationPresentation(
+                question: confirmation, title: count == 1 ? "Delete \(name) and its step?" : "Delete \(name) and its \(count) steps?",
+                message: count == 1 ? "Its 1 step is deleted with it." : "Its \(count) steps are deleted with it, wherever they are.",
+                confirm: count == 1 ? "Delete Task and 1 Step" : "Delete Task and \(count) Steps", cancel: "Cancel")
         }
     }
 

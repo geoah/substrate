@@ -300,6 +300,7 @@ public enum TasksFixtures {
         let newStep = present(stepState, children: editor(.new(list: nil, day: nil, parent: trip), in: stepState).map { [key: $0] } ?? [:])
         let inside = present(state(.list("launch")))
         let deleteInside = present(state(.list("work"), confirmation: .deleteList(id: "work")))
+        let deleteSteps = present(state(.list("lisbon"), confirmation: .deleteTask(path: trip)))
         return [
             Fixture(name: "tasks-sidebar", app: lists, screen: .sidebar),
             Fixture(name: "tasks-list", app: lists, screen: .list),
@@ -329,6 +330,7 @@ public enum TasksFixtures {
             Fixture(name: "tasks-new-step", app: newStep, screen: .editor(key)),
             Fixture(name: "tasks-list-inside", app: inside, screen: .list),
             Fixture(name: "tasks-delete-list-inside", app: deleteInside, screen: .confirmation),
+            Fixture(name: "tasks-delete-task-steps", app: deleteSteps, screen: .confirmation),
         ]
     }
 }

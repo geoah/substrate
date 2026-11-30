@@ -197,6 +197,8 @@ public extension TasksApp {
             return changes.isEmpty ? [] : [wrote(LocalWrite(entries: changes.flatMap(\.entries)))]
         case let .deleteTask(path):
             guard let task = model.tasks[path], model.collection(task.kind)?.writable == true else { return [] }
+            // The server takes its steps with it: the owner is told first.
+            guard model.descendants(of: path).isEmpty else { return [.asked(.deleteTask(path: path))] }
             var events: [Event] = undone(path, state) + [wrote(writes.delete(task.kind, task.recordID, version: task.version))]
             if state.openTask == path { events.append(.opened(nil)) }
             return events
@@ -225,6 +227,13 @@ public extension TasksApp {
             guard model.groups[ListSelection.list(id).listPath] != nil else { return [] }
             return [.asked(.deleteList(id: id))]
         case .confirm:
+            if case let .deleteTask(path)? = state.confirmation {
+                // One delete: the server's cascade takes the steps.
+                guard let task = model.tasks[path], model.collection(task.kind)?.writable == true else { return [.answered] }
+                var events: [Event] = [.answered] + undone(path, state) + [wrote(writes.delete(task.kind, task.recordID, version: task.version))]
+                if state.openTask == path { events.append(.opened(nil)) }
+                return events
+            }
             guard case let .deleteList(id)? = state.confirmation, model.groups[ListSelection.list(id).listPath] != nil else { return [.answered] }
             // The lists inside it move up before it goes.
             var events: [Event] = [.answered] + wroteAll(writes.tree(model.deletingList(ListSelection.list(id).listPath)))

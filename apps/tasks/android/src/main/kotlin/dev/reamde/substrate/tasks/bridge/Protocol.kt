@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** The SHA-256 of this configuration's golden. */
 public object ProtocolFingerprint {
-    public const val VALUE: String = "8196c4f92d13ac02c031474ce7b745d88118b08f21b0cc46db63d61d62e32c22"
+    public const val VALUE: String = "db73347c78c62165a07bcef54fba9ea1d066b6b3b3ec075052b098c1ff0808a0"
 }
 
 @Serializable
@@ -92,10 +92,16 @@ public sealed interface Confirmation {
         val id: String,
     ) : Confirmation
 
+    @Serializable
+    public data class DeleteTask(
+        val path: String,
+    ) : Confirmation
+
     public object Serializer : KSerializer<Confirmation> by SwiftEnumSerializer(
         "Confirmation",
         listOf(
             SwiftEnumSerializer.Case("deleteList", DeleteList::class, DeleteList.serializer()),
+            SwiftEnumSerializer.Case("deleteTask", DeleteTask::class, DeleteTask.serializer()),
         ),
     )
 }
