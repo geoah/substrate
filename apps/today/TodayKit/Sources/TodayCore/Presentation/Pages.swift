@@ -127,6 +127,18 @@ public struct ProjectsPage: Codable, Equatable, Sendable {
     }
 }
 
+/// How today stands on a project in a few characters, at the end of its
+/// line: "0/1", said "0 of 1 done".
+public struct Tally: Codable, Equatable, Hashable, Sendable {
+    public var shown: String
+    public var said: String
+
+    public init(shown: String, said: String) {
+        self.shown = shown
+        self.said = said
+    }
+}
+
 /// A project as a row that opens its page.
 public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
@@ -140,11 +152,17 @@ public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var stripe: Stripe
     /// Where it stands in the tree, and the projects inside it.
     public var nesting: Nesting
+    /// One line, as a project inside another stands: a small tile, its
+    /// name and its `tally`, with no line and no news under it.
+    public var compact: Bool
+    /// How today stands on it, at the end of a compact line; nil where
+    /// nothing is on today.
+    public var tally: Tally?
     public var opens: TodayRoute
 
     public init(
         id: String, tile: Tile, name: String, line: String? = nil, news: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
-        nesting: Nesting = .none
+        nesting: Nesting = .none, compact: Bool = false, tally: Tally? = nil
     ) {
         self.id = id
         self.tile = tile
@@ -154,6 +172,8 @@ public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.pill = pill
         self.stripe = stripe
         self.nesting = nesting
+        self.compact = compact
+        self.tally = tally
         opens = .project(id)
     }
 }

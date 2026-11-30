@@ -362,25 +362,31 @@ A project can be inside a project and a task can have steps, to any depth (`pare
 [records](records.md#projects-inside-projects-and-a-tasks-steps-parent) has the rules of reading and writing). A
 list that is a tree is flat in the presentation, in the order drawn: each line has a `Nesting` that says which
 folds it is drawn under, and a view draws it while none of them is folded (`shown(folded:)`), drawn in one step a
-level, to `Nesting.deepest` (four), so a deep tree still fits a phone 320 points wide.
+level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 points wide.
 
-- **The fold** (`Disclosure`) is the system's disclosure chevron, as Files draws a list of folders: right while
-  folded, turned down while shown, turning as it moves. On a page it stands in a column of its own before the row's
-  mark, on the row's first line, and every row of a list that holds a tree keeps that column; a level is drawn in by
-  one column, so a row's chevron stands under the mark of the row it is inside, and a row's hairline starts where
-  its own mark does. Under a task (a closed row of the day, its card, its page) it stands under the words with the
-  count beside it, "1 of 5 steps". A task's line on a page says that count under its words; a project's says "Two
-  projects inside" while they are folded away. Its name says what a tap does, "Show steps" or "Hide steps", "Show
-  projects inside" or "Hide projects inside", and its value is the count. On a Mac the right arrow shows and the
-  left arrow folds. Everything starts shown, and the device keeps each fold by its key (`PaneViewState.folded`).
+- **Dense.** A tree costs almost nothing over a flat list: no row gains a column or a line because it holds
+  something. Each level is drawn in 20 points.
+- **The fold** (`Disclosure`) takes no room of its own. A task with steps carries it in a short line of words under
+  its own: the system's chevron, small and in the second ink, and the count, "› 1 of 5 steps" folded and "⌄ 1 of 5
+  steps" shown. A project that holds projects carries it at the end of its line, before its page's chevron: "2 ⌄"
+  (`Disclosure.short`). Its whole target is its shape's, not room in the layout. Its name says what a tap does, "Show
+  steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
+  right arrow shows and the left arrow folds. Everything starts shown, and the device keeps each fold by its key
+  (`PaneViewState.folded`).
 - **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
-  projects", each followed by what is inside it. A project stands once, in its place.
-- **A project's page** (`ProjectPage.projects`, labelled "Projects inside"): the projects under it as a tree, each
-  with its open tasks ("Three open tasks"), each opening its own page. Its tasks are its own, each followed by its
-  steps (`TaskLine.nesting`); a task's line has the fold of its steps under its words.
+  projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
+  is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
+  its tally, "0/1" (`Tally`, said "0 of 1 done"), with no line under it. Only a project at the top has a hairline
+  above it.
+- **A project's page** (`ProjectPage.projects`, labelled "Projects inside"): the projects under it, compact lines
+  each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step is one
+  low line: a 20-point glyph, its title in the body's size, a line only where it is dated or flagged, and no hairline
+  between steps.
 - **A closed row of the day** with steps has the fold under its chips, and the steps under it unless folded
-  (`Row.steps`, which is its card's): each step's words open its page, and its tick stands where the row's does,
-  with the countdown and the way back every tick has. The open card holds the same under the label "Steps".
+  (`Row.steps`, which is its card's), as a checklist: each step's 20-point tick under the task's words, its title
+  after it, about 36 points a line, no hairline between them. A tick counts down and is taken back as every tick is;
+  a step's words open its page. A done step is crossed out and says nothing more. The open card holds the same under
+  the label "Steps".
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
   (`TaskPage.within`), in the second ink with a page's chevron, which opens it.

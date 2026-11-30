@@ -123,10 +123,18 @@ struct ProjectTreeTests {
         #expect(home.nesting.under.isEmpty)
         #expect(
             home.nesting.disclosure
-                == Disclosure(key: "project:home", count: "Two projects inside", show: "Show projects inside", hide: "Hide projects inside"))
+                == Disclosure(
+                    key: "project:home", count: "Two projects inside", show: "Show projects inside", hide: "Hide projects inside", short: "2"))
+        // A project at the top keeps its line, but says nothing where nothing is on today.
+        #expect(!home.compact && home.line == "0 of 1 done")
+        #expect(all.first { $0.id == "admin" }.map { $0.line == nil && !$0.compact } == true)
         // A flagged project inside one with no flag stands under it, with its stripe: first among its siblings.
+        // A project inside another is one compact line: its name and its tally, no line under it.
         let kitchen = try #require(all.first { $0.id == "kitchen" })
-        #expect(kitchen.nesting.under == ["project:home"] && kitchen.stripe.flag == .low && kitchen.nesting.disclosure?.count == "One project inside")
+        #expect(kitchen.nesting.under == ["project:home"] && kitchen.stripe.flag == .low && kitchen.nesting.disclosure?.short == "1")
+        #expect(kitchen.compact && kitchen.line == nil && kitchen.news == nil && kitchen.tally == nil)
+        let lockdown = try #require(all.first { $0.id == "lockdown" })
+        #expect(lockdown.compact && lockdown.tally == nil)
         let appliances = try #require(all.first { $0.id == "appliances" })
         #expect(appliances.nesting.under == ["project:home", "project:kitchen"] && appliances.nesting.disclosure == nil)
         // Folded, what is inside is not drawn, at any depth.
@@ -156,8 +164,12 @@ struct ProjectTreeTests {
     @Test func aProjectsPageHoldsTheProjectsInsideItWithTheirOpenTasks() throws {
         guard case let .project(home) = present("11:30").page(.project("home")) else { return #expect(Bool(false)) }
         #expect(home.projects.map(\.id) == ["kitchen", "appliances", "garden"])
-        #expect(home.projects.map(\.line) == ["One open task", "One open task", "No open tasks"])
+        // One compact line each; the tally says how today stands where anything is on it.
+        #expect(home.projects.allSatisfy { $0.compact && $0.line == nil })
         #expect(home.projects.map(\.nesting.under) == [[], ["project:kitchen"], []])
+        guard case let .project(planned) = present("11:30", edit: { put(&$0, TodayKinds.task, "t-worktop", ["dueDay": "2026-11-19"]) }).page(.project("home"))
+        else { return #expect(Bool(false)) }
+        #expect(planned.projects.first { $0.id == "kitchen" }?.tally == Tally(shown: "0/1", said: "0 of 1 done"))
         #expect(home.projects.allSatisfy { $0.opens == .project($0.id) } && home.labels.projects == "Projects inside")
         guard case let .project(appliances) = present("11:30").page(.project("appliances")) else { return #expect(Bool(false)) }
         #expect(appliances.projects.isEmpty)
@@ -206,7 +218,8 @@ struct StepTests {
         #expect(steps.items.first { $0.id == "s-pr4" }?.nesting.disclosure?.count == "0 of 1 step")
         // Each has its tick: open, it finishes the step with the countdown every tick has; done, it takes that back.
         let sort = steps.items[0]
-        #expect(sort.done && sort.tick.command == .reopen("s-sort") && sort.tick.role == .primary && sort.line == "Done yesterday at 22:40.")
+        // A done step is crossed out, which says enough: no line under it.
+        #expect(sort.done && sort.tick.command == .reopen("s-sort") && sort.tick.role == .primary && sort.line == nil)
         let first = steps.items[1]
         #expect(!first.done && first.tick.command == .done("s-pr1") && first.tick.command?.finishing == "task:s-pr1" && first.line == "Due today.")
         #expect(first.opens == .task("s-pr1"))
@@ -262,6 +275,8 @@ struct StepTests {
         // Under its task a step says nothing of it: where it stands says so.
         #expect(security.tasks.allSatisfy { $0.context == nil })
         #expect(security.tasks.first { $0.id == "s-sort" }?.glyph == .done && security.tasks.first { $0.id == "s-egress" }?.nesting.depth == 2)
+        // A step says only what dates it or flags it: PR 1 is due today; the done one and the rest say nothing.
+        #expect(security.tasks.filter { $0.nesting.depth > 0 }.map(\.line) == [nil, "Today.", nil, nil, nil, nil])
         // Under "Not today" a step's line that only says so is left out, as its task's is.
         guard case let .project(admin) = present("11:30").page(.project("admin")) else { return #expect(Bool(false)) }
         let passport = try #require(admin.notToday.firstIndex { $0.id == "t-passport" })
@@ -532,10 +547,16 @@ struct StepWriteTests {
         #expect(!parked.contains("t-vigil") && !parked.contains("s-pr4"))
     }
 
-    @Test func eachProjectsOpenTasksAreCountedOnce() {
-        let engine = engine("11:30")
-        for list in engine.day.lists {
-            #expect(engine.openTasks[list.id, default: 0] == engine.day.tasks.filter { $0.list == list.id && $0.isOpen }.count, "\(list.id)")
+    @Test func howTodayStandsOnEachProjectIsCountedInOnePass() {
+        for clock in ["08:30", "11:30"] {
+            let engine = engine(clock)
+            let standings = engine.standings()
+            for list in engine.day.lists {
+                let mine = engine.day.tasks.filter { $0.list == list.id }
+                let done = mine.filter { $0.status == .done && ($0.completedAt.map(engine.isToday) ?? false) }.count
+                let total = engine.todaysTasks.filter { $0.list == list.id }.count + done
+                #expect(standings[list.id, default: .init()].total == total && standings[list.id, default: .init()].done == done, "\(list.id) at \(clock)")
+            }
         }
     }
 

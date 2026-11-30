@@ -19,12 +19,17 @@ public struct Disclosure: Codable, Equatable, Hashable, Sendable {
     public var show: String
     /// Its name while they are shown: "Hide steps".
     public var hide: String
+    /// How many it holds where the control stands at the end of a line,
+    /// beside its chevron: "2". Nil where it stands in a line of words,
+    /// which says `count`.
+    public var short: String?
 
-    public init(key: String, count: String, show: String, hide: String) {
+    public init(key: String, count: String, show: String, hide: String, short: String? = nil) {
         self.key = key
         self.count = count
         self.show = show
         self.hide = hide
+        self.short = short
     }
 }
 
@@ -45,7 +50,7 @@ public struct Nesting: Codable, Equatable, Hashable, Sendable {
 
     /// How deep the indent goes: deeper records keep this one's, so a deep
     /// tree still fits a phone 320 points wide.
-    public static let deepest = 4
+    public static let deepest = 3
 
     /// How far under the list's own records it stands.
     public var depth: Int { under.count }

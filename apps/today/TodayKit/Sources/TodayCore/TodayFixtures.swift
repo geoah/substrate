@@ -695,11 +695,13 @@ public enum TodayFixtures {
 
     /// Two tasks with the long description: one due today, which leads,
     /// and one moved to this morning, whose row has no other line.
-    /// A task typed into the field this morning, on no project yet.
+    /// A task typed into the field this morning, on no project yet, and the
+    /// worktop due today, so a project inside another has a tally.
     static func typed(_ state: inout TodayApp.State) {
         let record = task("m-plumber", "Call the plumber about the sink", created: at("09:12"))
         state.linked.records[RecordFold.key(record.kind, record.id)] = record
         state.notes?.added.append(record.id)
+        state.linked.records[RecordFold.key(taskKind, "t-worktop")]?.properties["dueDay"] = "2026-11-19"
     }
 
     static func longTasks(_ state: inout TodayApp.State) {

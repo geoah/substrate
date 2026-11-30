@@ -17,9 +17,6 @@ public struct DayEngine: Sendable {
     let projects: Tree
     /// Every task under the task it is a step of, siblings by `position`.
     let steps: Tree
-    /// How many open tasks each list holds, by its id: counted once, not
-    /// for each project a page draws.
-    let openTasks: [String: Int]
 
     public init(_ day: Day) {
         self.day = day
@@ -27,11 +24,6 @@ public struct DayEngine: Sendable {
         lists = Tree(day.lists.map { ($0.id, $0.parent) })
         projects = DayEngine.projects(day.lists, lists: lists)
         steps = DayEngine.steps(day.tasks)
-        var open: [String: Int] = [:]
-        for task in day.tasks where task.isOpen {
-            if let list = task.list { open[list, default: 0] += 1 }
-        }
-        openTasks = open
     }
 
     /// The initials each project is drawn by. Two projects never share

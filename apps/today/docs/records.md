@@ -92,9 +92,11 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 
 - The list of projects is a tree: the flagged projects at the top first, in flag order, then the rest by name, each
   followed by what is inside it in the same order. A project stands once, in its place: a flagged one inside one
-  with no flag stands under it, with its stripe.
-- A project's page holds the projects inside it, each with its open tasks ("Three open tasks"), and its own tasks,
-  each with its steps under it. A task of its list that is a step of another task stands under that task.
+  with no flag stands under it, with its stripe. A project inside another is one line with how today stands on it,
+  "0/1"; one at the top says nothing where nothing is on today.
+- A project's page holds the projects inside it, one line each with how today stands on it, and its own tasks, each
+  with its steps under it. A task of its list that is a step of another task stands under that task. A step says only
+  what dates it or flags it.
 - Where a project stands alone (the strip, the priorities page, the suggested tasks' groups, the plan's groups,
   choosing a task's project) it is named with its path, or in the strip with "In Home" under its name.
 - A step is in the day as itself, when it is due, picked or moved to today, and says "In <its task>". It is

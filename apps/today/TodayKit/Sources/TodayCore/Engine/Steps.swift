@@ -47,31 +47,29 @@ extension DayEngine {
         day.list(lists.parents[list.id]).map { "In " + pathName($0) }
     }
 
-    /// The fold of the projects inside one, where it has any drawn.
+    /// The fold of the projects inside one, where it has any drawn: "2"
+    /// and its chevron at the end of its line.
     func projectsInside(_ list: ListItem) -> Disclosure? {
         let inside = projects.children[list.id]?.count ?? 0
         guard inside > 0 else { return nil }
         return Disclosure(
             key: "project:" + list.id, count: Words.things(inside, "project") + " inside", show: "Show projects inside",
-            hide: "Hide projects inside")
+            hide: "Hide projects inside", short: String(inside))
     }
 
-    /// A project and every project inside it, as lines of a tree, `from`
-    /// the project the list starts under (nil for the top).
-    func projectBranch(_ list: ListItem, under top: String? = nil, line: (ListItem) -> String? = { _ in nil }) -> [ProjectLine] {
-        projects.branch(list.id).compactMap { id, _ in
+    /// A project and every project inside it, as lines of a tree, under
+    /// `top`, the project the list starts under (nil for the top). A
+    /// project inside another is a compact line; `compact` makes the first
+    /// one compact too, as a project's page draws the projects inside it.
+    func projectBranch(_ list: ListItem, under top: String? = nil, facts: ProjectFacts, compact: Bool = false) -> [ProjectLine] {
+        projects.branch(list.id).compactMap { id, depth in
             guard let item = day.list(id) else { return nil }
             let above = projects.ancestors(of: id)
             let under = top.map { top in Array(above.prefix { $0 != top }) } ?? above
-            var out = projectLine(item, nesting: Nesting(under: under.reversed().map { "project:" + $0 }, disclosure: projectsInside(item)))
-            if let said = line(item) { out.line = said }
-            return out
+            return projectLine(
+                item, nesting: Nesting(under: under.reversed().map { "project:" + $0 }, disclosure: projectsInside(item)),
+                compact: compact || depth > 0, facts: facts)
         }
-    }
-
-    /// "Three open tasks": how much a project inside another holds.
-    func openCount(_ list: ListItem) -> String {
-        Words.things(openTasks[list.id] ?? 0, "open task")
     }
 
     // MARK: Steps
@@ -129,8 +127,9 @@ extension DayEngine {
         guard let fold = stepsFold(task) else { return nil }
         let items = stepBranch(task).dropFirst().map { step, _ in
             let done = step.status == .done
+            // A step's line is only what dates it or flags it; a done one is crossed out, which says enough.
             return Step(
-                id: step.id, title: step.name, line: done ? doneLine(step) : reason(step), done: done,
+                id: step.id, title: step.name, line: done ? nil : reason(step), done: done,
                 tick: done
                     ? ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(step.id))
                     : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(step.id)),
@@ -144,14 +143,23 @@ extension DayEngine {
         task.completedAt.map { "Done \(isToday($0) ? "at \(clock($0))" : Words.when($0, now: now, calendar))." } ?? "Done."
     }
 
-    /// A task with its steps under it, as lines of a list on a page.
+    /// A task with its steps under it, as lines of a list on a page. A
+    /// step's line says only what dates it or flags it.
     func taskBranch(_ task: TaskItem) -> [TaskLine] {
         stepBranch(task).map { step, depth in
             var line = taskLine(step)
             line.context = nil
             line.nesting = Nesting(under: depth == 0 ? [] : stepKeys(step, under: task), disclosure: stepsFold(step))
+            if depth > 0, !dated(step) { line.line = nil }
             return line
         }
+    }
+
+    /// Whether a task has a date or a flag of its own to say: due, moved
+    /// later, or flagged.
+    func dated(_ task: TaskItem) -> Bool {
+        guard task.isOpen else { return false }
+        return task.dueDay != nil || task.dueAt != nil || (task.notBefore.map { $0 > now } ?? false) || task.shownFlag != nil || task.urgent
     }
 
     // MARK: What a write reaches

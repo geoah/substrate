@@ -183,61 +183,87 @@ struct ProjectLines: View {
     var body: some View {
         let shown = lines.shown(folded: state.folded)
         ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-            ProjectLineView(line: line, first: index == 0, outlined: lines.outlined)
+            ProjectLineView(line: line, first: index == 0)
         }
     }
 }
 
-/// A project as a row that opens its page. In a list that holds projects
-/// inside projects it is a row of a tree: drawn in by its depth, with the
-/// disclosure chevron of the projects inside it before its tile, and, while
-/// they are folded away, how many there are under its words.
+/// A project as a row that opens its page. One at the top of the list is
+/// its full row: its tile, its name and how today stands on it, and what is
+/// new on it. One inside another is one low line, drawn in one step a
+/// level: a small tile, its name and its tally ("0/1"). A project that
+/// holds projects ends its line with how many and their fold ("2 ⌄"); only
+/// the line above a project at the top parts it from the one before.
 struct ProjectLineView: View {
     @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
-    /// The list holds a tree: the row keeps the chevron's column.
-    var outlined = false
     @Environment(\.pane) private var pane
-    @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        OutlineRow(nesting: line.nesting, outlined: outlined, top: sizes.gap) { opens.rowLine(!first) }
+        Indented(nesting: line.nesting) {
+            HStack(alignment: line.compact ? .center : .top, spacing: 6) {
+                Button {
+                    pane.open(line.opens)
+                } label: {
+                    if line.compact { compact } else { full }
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(line.stripe.spoken)
+                .accessibilityHint("Opens its page")
+                if let fold = line.nesting.disclosure {
+                    FoldToggle(disclosure: fold).padding(.top, line.compact ? 0 : sizes.gap)
+                }
+                // The chevron opens the page too; the row's own button already says so.
+                Button {
+                    pane.open(line.opens)
+                } label: {
+                    RowChevron(turn: .page).padding(.top, line.compact ? 0 : sizes.gap + 2).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
+        }
+        .rowLine(!first && !line.compact)
     }
 
-    private var opens: some View {
-        Button {
-            pane.open(line.opens)
-        } label: {
-            HStack(alignment: .top, spacing: sizes.lead) {
-                TileView(tile: line.tile, size: .row)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                    if let pill = line.pill { PillView(pill) }
-                    if let text = line.line {
-                        Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let fold = line.nesting.disclosure, state.isFolded(fold.key) {
-                        Text(fold.count).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let news = line.news {
-                        Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+    private var full: some View {
+        HStack(alignment: .top, spacing: sizes.lead) {
+            TileView(tile: line.tile, size: .row)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                if let pill = line.pill { PillView(pill) }
+                if let text = line.line {
+                    Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                RowChevron(turn: .page).padding(.top, 2)
+                if let news = line.news {
+                    Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .stripe(line.stripe, inset: 2)
-            .padding(.vertical, sizes.gap)
-            .frame(minHeight: sizes.target, alignment: .top)
-            .contentShape(Rectangle())
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(line.stripe.spoken)
-        .accessibilityHint("Opens its page")
+        .stripe(line.stripe, inset: 2)
+        .padding(.vertical, sizes.gap)
+        .frame(minHeight: sizes.target, alignment: .top)
+        .contentShape(Rectangle())
+    }
+
+    private var compact: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
+            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { TileView(tile: line.tile, size: .chip) }
+            Text(line.name).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pill = line.pill { PillView(pill) }
+            Spacer(minLength: 4)
+            if let tally = line.tally {
+                Text(tally.shown).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityLabel(tally.said)
+            }
+        }
+        .stripe(line.stripe, inset: 4, room: 8)
+        .padding(.vertical, sizes(7))
+        .contentShape(Rectangle())
     }
 }
 
@@ -314,7 +340,7 @@ struct TaskLines: View {
         RowList {
             let shown = lines.shown(folded: state.folded)
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-                TaskLineView(line: line, first: index == 0, outlined: lines.outlined)
+                TaskLineView(line: line, first: index == 0)
             }
         }
     }

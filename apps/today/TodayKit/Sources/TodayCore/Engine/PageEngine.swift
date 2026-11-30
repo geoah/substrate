@@ -31,6 +31,7 @@ extension DayEngine: PageMaking {
     }
 
     var prioritiesPage: PrioritiesPage {
+        let standings = standings()
         let adds = day.lists.filter { $0.active && $0.flag == nil && flagSuggestion($0.path)?.flag != nil }
         let rest = day.lists.filter { list in list.active && list.flag == nil && !adds.contains { $0.id == list.id } }
         return PrioritiesPage(
@@ -42,36 +43,63 @@ extension DayEngine: PageMaking {
             // A project inside another is named with the projects it is inside: the list is flat.
             entries: priorities.map { list in
                 PriorityEntry(
-                    id: list.id, tile: tile(list), name: pathName(list), line: stand(list), flag: priorityControl(list),
+                    id: list.id, tile: tile(list), name: pathName(list), line: stand(list, in: standings), flag: priorityControl(list),
                     remove: ButtonPresentation("Remove", role: .destructive, command: .removePriority(project: list.id)), opens: .project(list.id))
             },
             add: OptionList(
                 .square,
                 rest.map { list in
-                    OptionRow(id: list.id, name: pathName(list), line: stand(list), icon: .tile(tile(list)), command: .togglePriority(project: list.id))
+                    OptionRow(
+                        id: list.id, name: pathName(list), line: stand(list, in: standings), icon: .tile(tile(list)),
+                        command: .togglePriority(project: list.id))
                 }), addEmpty: rest.isEmpty ? (day.lists.isEmpty ? "No projects yet." : "Every project is on your list.") : nil)
     }
 
     // MARK: All projects
 
-    func projectLine(_ list: ListItem, nesting: Nesting = .none) -> ProjectLine {
+    /// What a page of projects reads of each, counted once for the page.
+    struct ProjectFacts {
+        var standings: [String: Standing]
+        /// The lists that hold something urgent and open.
+        var urgent: Set<String>
+    }
+
+    func projectFacts() -> ProjectFacts {
+        ProjectFacts(standings: standings(), urgent: Set(day.tasks.filter { $0.urgent && $0.isOpen }.compactMap(\.list)))
+    }
+
+    /// A project as a row that opens its page. A compact one, as a project
+    /// inside another stands, is one line: its name and its tally. A full
+    /// one says how today stands on it, where anything is on today, and
+    /// what is new on it.
+    func projectLine(_ list: ListItem, nesting: Nesting = .none, compact: Bool = false, facts: ProjectFacts? = nil) -> ProjectLine {
+        let facts = facts ?? projectFacts()
+        let pill: Pill? = facts.urgent.contains(list.id) ? .urgent : nil
+        if compact {
+            return ProjectLine(
+                id: list.id, tile: tile(list), name: list.name, pill: pill, stripe: Stripe(list.flag), nesting: nesting, compact: true,
+                tally: tally(list, in: facts.standings))
+        }
         let digest = day.digests.first { $0.key == list.id }
         let fresh = digest.map { digest in dayItems(digest).filter { isNew($0, in: digest) } } ?? []
-        let urgent = day.tasks.contains { $0.list == list.id && $0.urgent && $0.isOpen }
+        let stand = stand(list, in: facts.standings)
         return ProjectLine(
-            id: list.id, tile: tile(list), name: list.name, line: stand(list),
+            id: list.id, tile: tile(list), name: list.name, line: stand == DayEngine.nothingToday ? nil : stand,
             news: fresh.first.map { "New at \(clock($0.at)). \($0.text)" + (fresh.count > 1 ? " And \(Words.low(Words.num(fresh.count - 1))) more." : "") },
-            pill: urgent ? .urgent : nil, stripe: Stripe(list.flag), nesting: nesting)
+            pill: pill, stripe: Stripe(list.flag), nesting: nesting)
     }
 
     /// Every open project as a tree: the flagged ones at the top first, in
     /// flag order, then the rest by name, each followed by the projects
-    /// inside it. A project stands once, in its place.
+    /// inside it, one compact line each. A project stands once, in its
+    /// place.
     var projectsPage: ProjectsPage {
         let roots = projects.roots.compactMap(day.list)
+        let facts = projectFacts()
         return ProjectsPage(
-            priorities: roots.filter { $0.flag != nil }.flatMap { projectBranch($0) },
-            others: roots.filter { $0.flag == nil }.flatMap { projectBranch($0) }, empty: day.lists.isEmpty ? "No projects yet." : nil)
+            priorities: roots.filter { $0.flag != nil }.flatMap { projectBranch($0, facts: facts) },
+            others: roots.filter { $0.flag == nil }.flatMap { projectBranch($0, facts: facts) },
+            empty: day.lists.isEmpty ? "No projects yet." : nil)
     }
 
     // MARK: A project
@@ -95,7 +123,9 @@ extension DayEngine: PageMaking {
                 ? ButtonPresentation("Make it a priority", role: .secondary, command: .togglePriority(project: list.id)) : nil,
             summary: list.summary, urgent: urgent.map(taskLine),
             moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]),
-            projects: (projects.children[list.id] ?? []).compactMap(day.list).flatMap { projectBranch($0, under: list.id, line: openCount) },
+            projects: (projects.children[list.id] ?? []).compactMap(day.list).flatMap {
+                projectBranch($0, under: list.id, facts: projectFacts(), compact: true)
+            },
             tasks: open.flatMap(taskBranch), tasksEmpty: open.isEmpty && doneToday.isEmpty ? "No task of yours here today." : nil,
             done: doneToday.flatMap(taskBranch),
             // Under the label "Not today" a line that only says so again is left out.
