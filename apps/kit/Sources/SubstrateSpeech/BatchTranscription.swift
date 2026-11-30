@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
 /// A recording made into text after the fact, with the owner's own key:
 /// one upload to the vendor, or Soniox's file, transcription and poll.
 public struct OwnKeyTranscription: Sendable {

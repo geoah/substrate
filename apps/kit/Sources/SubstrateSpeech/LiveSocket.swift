@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
 /// One live session with a vendor over a WebSocket: the opening frames,
 /// then audio as it comes, then the closing frames; what the vendor says
 /// arrives as `events`. Audio sent before the socket opens waits in order.

@@ -1,6 +1,7 @@
+import Foundation
+
 #if canImport(AVFoundation)
 @preconcurrency import AVFoundation
-import Foundation
 
 /// The microphone's buffers made into what a consumer reads, on the tap's
 /// own thread: converted once per consumer, each with its own converter,
