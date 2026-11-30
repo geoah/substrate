@@ -11,9 +11,13 @@ import TasksCore
 /// those whose group is gone, and how many more hold nothing open. With the
 /// App menu (iPad, Mac) it opens with Needs you, Suggestions and No date,
 /// shows each kind's busiest groups with "All N…", and ends in Settings.
-/// The app's own task lists are dragged to reorder.
+/// The app's own task lists are dragged to reorder among the lists beside
+/// them. A list inside another is indented under it, and a list with lists
+/// inside leads with the disclosure that shows or hides them.
 struct SidebarView: View {
     @Environment(TasksShell.self) private var shell
+    @ScaledMetric(relativeTo: .body) private var indentStep = 16
+    @ScaledMetric(relativeTo: .body) private var disclosureWidth = 22
     let sidebar: SidebarPresentation
     let link: LinkPresentation<TasksPresentation>
     let app: TasksPresentation
@@ -44,7 +48,14 @@ struct SidebarView: View {
                 Section {
                     let shown = rows(of: section)
                     ForEach(shown) { row in
-                        rowView(row).contextMenu { actions(row.actions) }
+                        rowView(row, tree: search.isEmpty && tree(section)).contextMenu {
+                            if let inside = row.newListInside, let id = row.listID {
+                                Button(inside, systemImage: "folder.badge.plus") {
+                                    naming = ListNaming(id: nil, name: "", inside: id, note: row.insideNote)
+                                }
+                            }
+                            actions(row.actions, of: row)
+                        }
                     }
                     .onMove(perform: section.reorders ? { from, to in reorder(section, shown, from, to) } : nil)
                     if menu != nil, let all = section.all, !opened.contains(section.id), search.isEmpty {
@@ -101,14 +112,32 @@ struct SidebarView: View {
             }
         }
         .refreshable { shell.send(.refresh) }
-        .listNaming($naming)
+        .listNaming($naming, words: sidebar.naming)
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in disclose(right: press.key == .rightArrow) }
     }
 
-    /// A section's rows as this column shows them: what search matches;
-    /// else, wide, the busiest until "All" is chosen; on a phone, those with
-    /// open tasks, and the rest once "more" is.
+    /// Some group of the section sits inside another: every row keeps the
+    /// disclosure's room, so the names line up.
+    private func tree(_ section: GroupSection) -> Bool {
+        section.rows.contains { $0.depth > 0 || $0.expanded != nil }
+    }
+
+    /// Right shows the lists inside the chosen list and Left hides them, as
+    /// a keyboard does in an outline.
+    private func disclose(right: Bool) -> KeyPress.Result {
+        guard case let .group(path)? = sidebar.selected,
+            let row = sidebar.sections.flatMap(\.rows).first(where: { $0.id == path }), let expanded = row.expanded, expanded != right
+        else { return .ignored }
+        shell.send(.setExpanded(path, right))
+        return .handled
+    }
+
+    /// A section's rows as this column shows them: what search matches,
+    /// every group named with what it is inside; else, wide, the busiest
+    /// until "All" is chosen; on a phone, those with open tasks, and the
+    /// rest once "more" is.
     private func rows(of section: GroupSection) -> [SidebarRow] {
-        if !search.isEmpty { return matching(section.rows + section.quiet) }
+        if !search.isEmpty { return matching(section.searchable) }
         let open = opened.contains(section.id)
         if menu != nil { return open ? section.rows + section.quiet : Array(section.rows.prefix(section.busiest)) }
         return open ? section.rows + section.quiet : section.rows
@@ -120,11 +149,12 @@ struct SidebarView: View {
         return rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
+    /// A list dropped among the rows shown moves among the lists beside it,
+    /// under the same list: after those of them shown above where it landed.
     private func reorder(_ section: GroupSection, _ shown: [SidebarRow], _ from: IndexSet, _ to: Int) {
-        guard let source = from.first, let id = shown[source].selection.listID else { return }
-        let lists = shown.filter { $0.selection.listID != nil }
-        let target = min(to > source ? to - 1 : to, max(lists.count - 1, 0))
-        shell.send(.reorderList(id, to: target))
+        guard let source = from.first, let id = shown[source].listID else { return }
+        let siblings = shown.indices.filter { $0 != source && shown[$0].parent == shown[source].parent && shown[$0].listID != nil }
+        shell.send(.reorderList(id, to: siblings.filter { $0 < to }.count))
     }
 
     private var selection: Binding<Item?> {
@@ -144,8 +174,35 @@ struct SidebarView: View {
             })
     }
 
+    /// A row's indent and its disclosure, or the disclosure's room. The
+    /// disclosure is a mark the row's tap leaves alone, not a button, in
+    /// the primary colour dimmed: a Mac's sidebar draws a button, and the
+    /// secondary colour, as a background window's, too faint to find.
+    private func disclosure(_ row: SidebarRow) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: indentStep * CGFloat(row.indent), height: 1)
+            if let expanded = row.expanded {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.primary.opacity(0.55))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: disclosureWidth, height: 32)
+                    .contentShape(.rect)
+                    .onTapGesture { shell.send(.setExpanded(row.id, !expanded)) }
+                    .accessibilityElement()
+                    .accessibilityLabel(row.disclosure ?? "")
+                    .accessibilityValue(row.disclosureState ?? "")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { shell.send(.setExpanded(row.id, !expanded)) }
+                    .animation(.snappy(duration: 0.2), value: expanded)
+            } else {
+                Color.clear.frame(width: disclosureWidth, height: 1)
+            }
+        }
+    }
+
     @ViewBuilder
-    private func rowView(_ row: SidebarRow) -> some View {
+    private func rowView(_ row: SidebarRow, tree: Bool = false) -> some View {
         let label = Label {
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).foregroundStyle(Color.primary)
@@ -165,39 +222,44 @@ struct SidebarView: View {
         if menu == nil {
             // A button tints what it holds, so the count is drawn here,
             // grey, rather than as the row's badge.
-            Button {
-                select(row.selection)
-            } label: {
-                HStack {
-                    label
-                    Spacer()
-                    if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
-                    if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
+            HStack(spacing: 4) {
+                if tree { disclosure(row) }
+                Button {
+                    select(row.selection)
+                } label: {
+                    HStack {
+                        label
+                        Spacer()
+                        if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
+                        if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
+                    }
                 }
+                .accessibilityValue(row.openWords)
+                .sidebarDisclosureAction(row, shell)
             }
-            .accessibilityValue(row.openWords)
         } else {
             // One element, the selectable row, so VoiceOver selects it as a
-            // tap does.
-            label
-                .badge(row.open)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(row.openWords)
-                .accessibilityAddTraits(.isButton)
-                .tag(Item.list(row.selection))
+            // tap does; its disclosure is an action of its own.
+            HStack(spacing: 2) {
+                if tree { disclosure(row) }
+                label
+                    .badge(row.open)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(row.openWords)
+                    .accessibilityAddTraits(.isButton)
+                    .sidebarDisclosureAction(row, shell)
+            }
+            .tag(Item.list(row.selection))
         }
     }
 
     @ViewBuilder
-    private func actions(_ actions: [ActionButton<ListAction>]) -> some View {
+    private func actions(_ actions: [ActionButton<ListAction>], of row: SidebarRow) -> some View {
         ForEach(actions, id: \.self) { action in
             switch action.action {
             case let .rename(id):
-                Button(action.title) {
-                    let title = sidebar.sections.flatMap { $0.rows + $0.quiet }.first { $0.selection.listID == id }?.title ?? ""
-                    naming = ListNaming(id: id, name: title)
-                }
+                Button(action.title) { naming = ListNaming(id: id, name: row.name ?? row.title) }
             case let .delete(id):
                 Button(action.title, role: .destructive) { shell.send(.deleteList(id)) }
             }
@@ -228,38 +290,59 @@ struct ReferenceText: View {
     }
 }
 
-/// A list being named: a new one, or one renamed. What is typed is the
-/// field's until it is sent.
+/// A list being named: a new one, inside the list `inside` names where it
+/// names one, or one renamed. What is typed is the field's until it is sent.
 struct ListNaming: Identifiable, Equatable {
     var id: String?
     var name: String
+    var inside: String?
+    /// What the question says of where a new list inside another goes.
+    var note: String?
 }
 
-extension View {
-    func listNaming(_ naming: Binding<ListNaming?>) -> some View {
-        modifier(ListNamingAlert(naming: naming))
+private extension View {
+    /// A list row's disclosure as an action of its own for a screen reader.
+    @ViewBuilder
+    func sidebarDisclosureAction(_ row: SidebarRow, _ shell: TasksShell) -> some View {
+        if let expanded = row.expanded, let words = row.disclosure {
+            accessibilityAction(named: Text(words)) { shell.send(.setExpanded(row.id, !expanded)) }
+        } else {
+            self
+        }
     }
 }
 
+extension View {
+    func listNaming(_ naming: Binding<ListNaming?>, words: ListNamingWords) -> some View {
+        modifier(ListNamingAlert(naming: naming, words: words))
+    }
+}
+
+/// The question that names a list, in the presentation's words.
 private struct ListNamingAlert: ViewModifier {
     @Environment(TasksShell.self) private var shell
     @Binding var naming: ListNaming?
+    let words: ListNamingWords
 
     func body(content: Content) -> some View {
-        content.alert(naming?.id == nil ? "New List" : "Rename List", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: Binding(get: { naming?.name ?? "" }, set: { naming?.name = $0 }))
-            Button("Cancel", role: .cancel) { naming = nil }
-            Button(naming?.id == nil ? "Add" : "Rename") {
+        content.alert(
+            naming?.id == nil ? words.newTitle : words.renameTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })
+        ) {
+            TextField(words.field, text: Binding(get: { naming?.name ?? "" }, set: { naming?.name = $0 }))
+            Button(words.cancel, role: .cancel) { naming = nil }
+            Button(naming?.id == nil ? words.add : words.rename) {
                 guard let naming else { return }
                 if let id = naming.id {
                     shell.send(.renameList(id, to: naming.name))
+                } else if let inside = naming.inside {
+                    shell.send(.createListInside(inside, name: naming.name))
                 } else {
                     shell.send(.createList(naming.name))
                 }
                 self.naming = nil
             }
         } message: {
-            Text("A task list's name, such as Groceries or Home.")
+            Text(naming?.note ?? words.message)
         }
     }
 }

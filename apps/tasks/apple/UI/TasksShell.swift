@@ -98,4 +98,13 @@ extension AppShell where App == TasksApp {
         case .undo: send(.undo(task))
         }
     }
+
+    /// A task's move among tasks, by what it is.
+    func perform(_ action: StepAction, on task: String) {
+        switch action {
+        case .addStep: send(.addStep(task))
+        case .indent: send(.indent(task))
+        case .outdent: send(.outdent(task))
+        }
+    }
 }

@@ -24,6 +24,8 @@ struct TaskListView: View {
             .scrollContentBackground(.hidden)
             .background { TasksSymbols.screen }
             .navigationTitle(list.title)
+            .subtitled(list.context)
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in disclose(right: press.key == .rightArrow) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 Notices(link: link, app: app).padding(.horizontal)
             }
@@ -38,7 +40,22 @@ struct TaskListView: View {
                 }
             }
             .toolbar { toolbar }
-            .listNaming($naming)
+            .listNaming($naming, words: app.sidebar.naming)
+    }
+
+    /// The list is drawn as a tree: some task has steps here.
+    private var tree: Bool {
+        (list.open.rows + list.closed.rows).contains { $0.depth > 0 || $0.expanded != nil }
+    }
+
+    /// Right shows the open task's steps and Left hides them, as a
+    /// keyboard does in an outline.
+    private func disclose(right: Bool) -> KeyPress.Result {
+        guard let id = app.detail?.id, let row = (list.open.rows + list.closed.rows).first(where: { $0.id == id }),
+            let expanded = row.expanded, expanded != right
+        else { return .ignored }
+        shell.send(.setExpanded(id, right))
+        return .handled
     }
 
     /// On a phone a row is a button that pushes the task; beside a detail
@@ -182,9 +199,9 @@ struct TaskListView: View {
         let selected = app.detail?.id == row.id
         Group {
             if sizeClass == .compact {
-                TaskRowView(row: row, open: { shell.send(.open(task: row.id)) }, selected: selected)
+                TaskRowView(row: row, open: { shell.send(.open(task: row.id)) }, selected: selected, tree: tree)
             } else {
-                TaskRowView(row: row, selected: selected).tag(row.id)
+                TaskRowView(row: row, selected: selected, tree: tree).tag(row.id)
             }
         }
         .listRowBackground(selected ? Color.brandAccent.opacity(0.08) : TasksSymbols.card)
@@ -213,7 +230,7 @@ struct TaskListView: View {
         .contextMenu {
             TaskMenu(
                 task: row.id, standing: row.standing, pending: row.pending, editable: row.editable,
-                priority: row.priority?.priority ?? .none, sidebar: app.sidebar, words: list.rowMenu)
+                priority: row.priority?.priority ?? .none, sidebar: app.sidebar, words: list.rowMenu, steps: row.stepActions)
         }
     }
 
@@ -281,6 +298,23 @@ struct TaskListView: View {
                     }
                     if !list.actions.isEmpty {
                         Divider()
+                        if let id = list.selection.listID {
+                            if let inside = list.newListInside {
+                                Button(inside, systemImage: "folder.badge.plus") { naming = ListNaming(id: nil, name: "", inside: id, note: list.insideNote) }
+                            }
+                            if let choice = list.inside {
+                                Picker(
+                                    selection: Binding(
+                                        get: { choice.selected },
+                                        set: { shell.send(.moveList(id, under: $0.isEmpty ? nil : $0)) })
+                                ) {
+                                    ForEach(choice.options) { Text($0.title).tag($0.id) }
+                                } label: {
+                                    Label(choice.label, systemImage: "folder")
+                                }
+                                .pickerStyle(.menu)
+                            }
+                        }
                         ForEach(list.actions, id: \.self) { action in
                             switch action.action {
                             case let .rename(id):
@@ -309,6 +343,8 @@ struct TaskMenu: View {
     let priority: TaskPriority
     let sidebar: SidebarPresentation
     let words: TaskMenuWords
+    /// Add Step, Indent and Outdent, where the row offers them.
+    var steps: [ActionButton<StepAction>] = []
 
     var body: some View {
         if pending {
@@ -321,6 +357,12 @@ struct TaskMenu: View {
             Button(words.abandon, systemImage: "xmark.circle") { shell.send(.abandon(task)) }
         } else {
             Button(words.reopen, systemImage: "circle") { shell.send(.reopen(task)) }
+        }
+        if !steps.isEmpty {
+            Divider()
+            ForEach(steps, id: \.self) { step in
+                Button(step.title, systemImage: StepSymbols.symbol(step.action)) { shell.perform(step.action, on: task) }
+            }
         }
         if editable { editing }
     }
@@ -339,12 +381,24 @@ struct TaskMenu: View {
         }
         Menu(words.move) {
             Button(InboxWords.title) { shell.send(.move(task, toList: nil)) }
-            ForEach(sidebar.sections.filter(\.reorders).flatMap { ($0.rows + $0.quiet).filter { $0.selection.listID != nil } }) { row in
-                Button(row.title) { shell.send(.move(task, toList: row.selection.listID)) }
+            // Every list, hidden or not, each named with the lists it is in.
+            ForEach(sidebar.sections.filter(\.reorders).flatMap { $0.searchable.filter { $0.listID != nil } }) { row in
+                Button(row.title) { shell.send(.move(task, toList: row.listID)) }
             }
         }
         Divider()
         Button(words.delete, systemImage: "trash", role: .destructive) { shell.send(.deleteTask(task)) }
+    }
+}
+
+/// A step action's mark.
+enum StepSymbols {
+    static func symbol(_ action: StepAction) -> String {
+        switch action {
+        case .addStep: "plus.circle"
+        case .indent: "increase.indent"
+        case .outdent: "decrease.indent"
+        }
     }
 }
 
@@ -447,6 +501,12 @@ extension EnvironmentValues {
 }
 
 private extension View {
+    /// The groups a list sits inside, under its title where it sits in one.
+    @ViewBuilder
+    func subtitled(_ context: String?) -> some View {
+        if let context { navigationSubtitle(context) } else { self }
+    }
+
     /// A row with no list chrome: bare words on the screen.
     func plainRow(top: CGFloat, bottom: CGFloat) -> some View {
         listRowBackground(Color.clear)
