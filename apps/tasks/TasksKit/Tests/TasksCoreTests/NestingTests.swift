@@ -326,12 +326,69 @@ struct NestingTests {
         await harness.send(.deleteList("work"))
         #expect(await harness.presentation.confirmation?.message == "The list has no tasks. Its 2 lists move to the top level.")
         await harness.send(.confirm)
+        // One write, in one batch: the lists inside move up, then the
+        // delete, which the outbox holds back behind a refused move.
         let made = writes(harness)
-        #expect(made.count == 2)
-        #expect(made[0].entries.map(\.recordID) == ["launch", "archive"])
-        #expect(made[0].entries.allSatisfy { $0.method == .patch && $0.properties == ["parent": .null] })
-        #expect(made[1].entries.map(\.method) == [.delete])
-        #expect(made[1].replacing == l("work"))
+        #expect(made.count == 1)
+        let entries = try #require(made.first?.entries)
+        #expect(entries.map(\.recordID) == ["launch", "archive", "work"])
+        #expect(entries.map(\.method) == [.patch, .patch, .delete])
+        #expect(entries.prefix(2).allSatisfy { $0.properties == ["parent": .null] })
+        #expect(entries.allSatisfy { $0.batch == l("work") })
+    }
+
+    @Test func aRefusedMoveOfAListInsideHoldsTheDeleteBack() async throws {
+        let rig = try Rig()
+        let (_, harness) = try await loaded(Self.lists, selection: .list("work"))
+        await harness.send(.deleteList("work"))
+        await harness.send(.confirm)
+        let write = try #require(writes(harness).first)
+        try await rig.outbox.enqueue(write.entries)
+        // The server refuses the first move: nothing after it in the batch
+        // is sent, the delete least of all.
+        rig.server.on { $0.method == "PATCH" ? (422, #"{"error":{"code":"validation","message":"refused"}}"#) : nil }
+        rig.server.on { $0.method == "GET" ? (200, json(listRecord("launch", "Launch", parent: "work"))) : nil }
+        _ = await rig.outbox.flush(rig.client)
+        #expect(rig.server.sent.filter { $0.method == "PATCH" }.count == 1)
+        #expect(!rig.server.sent.contains { $0.method == "DELETE" })
+        #expect(await rig.outbox.entries.map(\.method) == [.patch, .patch, .delete])
+    }
+
+    @Test func aDeleteCountsWhatTheCascadeReachesByEachRecordsOwnParent() async throws {
+        // Two tasks that name each other: the tree draws b under a, yet
+        // deleting b takes a with it on the server.
+        let (_, harness) = try await loaded(
+            [listRecord("home", "Home"), taskRecord("a", "A", list: "home", parent: "b"), taskRecord("b", "B", list: "home", parent: "a")],
+            selection: .list("home"))
+        #expect(await harness.presentation.list?.open.rows.map(\.depth) == [0, 1])
+        await harness.send(.deleteTask(t("b")))
+        #expect(await harness.presentation.confirmation?.title == "Delete “B” and its step?")
+        await harness.send(.dismissConfirmation)
+        await harness.send(.deleteList("home"))
+        #expect(await harness.presentation.confirmation?.message == "Its 2 tasks, 2 steps among them, are deleted with it.")
+    }
+
+    @Test func aDeletedTasksStepsGoWithItWhileADeletedListsListsStay() async throws {
+        let (_, harness) = try await loaded(Self.trip, selection: .list("home"))
+        await harness.send(.deleteTask(t("trip")))
+        await harness.send(.confirm)
+        // The delete waits in the outbox; its steps are not shown as tasks
+        // of their own meanwhile.
+        #expect(await harness.presentation.list?.open.rows.map(\.title) == ["Water the plants"])
+        let model = TasksModel(
+            declarations: try TasksPackage.bundled().declarations,
+            records: [
+                listRecord("work", "Work"), listRecord("launch", "Launch", parent: "work"),
+                taskRecord("trip", "Plan the trip", list: "work"), taskRecord("pack", "Pack", list: "work", parent: "trip"),
+                taskRecord("bag", "Buy a bag", list: "work", parent: "pack"),
+            ].map { record in
+                var record = record
+                if ["work", "trip"].contains(record.id) { record.deletedAt = "2026-11-03T09:00:00Z" }
+                return record
+            }, grant: Grants(TasksManifest.scopes), calendar: calendar)
+        #expect(model.tasks.isEmpty)
+        #expect(model.groups.keys.sorted() == [l("launch")])
+        #expect(model.parents[l("launch")] == nil)
     }
 
     @Test func deletingATaskWithStepsAsksFirstAndWritesOneDelete() async throws {

@@ -636,6 +636,58 @@
         "position": "1",
         "status": "open"
       }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t21",
+      "version": 1,
+      "createdAt": "2026-11-03T09:00:00Z",
+      "properties": {
+        "name": "Old plan",
+        "title": "Old plan",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "position": "8",
+        "status": "open"
+      },
+      "deletedAt": "2026-11-09T08:00:00Z"
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/task",
+      "id": "t20",
+      "version": 1,
+      "createdAt": "2026-11-03T10:00:00Z",
+      "properties": {
+        "name": "Book the ferry",
+        "title": "Book the ferry",
+        "list": "substrate.reamde.dev/tasks/list/l3",
+        "parent": "substrate.reamde.dev/tasks/task/t21",
+        "position": "1",
+        "status": "open"
+      }
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l11",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Gone",
+        "title": "Gone",
+        "position": "7"
+      },
+      "deletedAt": "2026-11-09T08:00:00Z"
+    },
+    {
+      "kind": "substrate.reamde.dev/tasks/list",
+      "id": "l10",
+      "version": 1,
+      "createdAt": "2026-10-01T08:00:00Z",
+      "properties": {
+        "name": "Side project",
+        "title": "Side project",
+        "position": "6",
+        "parent": "substrate.reamde.dev/tasks/list/l11"
+      }
     }
   ],
   "expect": {

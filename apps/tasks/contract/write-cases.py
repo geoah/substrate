@@ -401,6 +401,13 @@ CASES["nesting"] = {
         task("u2", "2026-11-02T11:00:00Z", "Buy the paint", list=L("l3"), parent=T("u1"), position="4"),
         task("t12", "2026-11-02T12:00:00Z", "Oil the gate", list=L("l3"), parent=T("t12"), position="5"),
         task("t13", "2026-11-03T08:00:00Z", "Close the loop", list=L("l6"), position="1"),
+        # A task held deleted takes its step with it, which the server's
+        # cascade will delete; a list held deleted leaves the list inside it
+        # at the top.
+        {**task("t21", "2026-11-03T09:00:00Z", "Old plan", list=L("l3"), position="8"), "deletedAt": "2026-11-09T08:00:00Z"},
+        task("t20", "2026-11-03T10:00:00Z", "Book the ferry", list=L("l3"), parent=T("t21"), position="1"),
+        {**lst("l11", "Gone", "7"), "deletedAt": "2026-11-09T08:00:00Z"},
+        lst("l10", "Side project", "6", parent=L("l11")),
     ],
     "expect": {
         "collections": [OWN_COLLECTION],

@@ -198,7 +198,7 @@ public extension TasksApp {
         case let .deleteTask(path):
             guard let task = model.tasks[path], model.collection(task.kind)?.writable == true else { return [] }
             // The server takes its steps with it: the owner is told first.
-            guard model.descendants(of: path).isEmpty else { return [.asked(.deleteTask(path: path))] }
+            guard model.cascade(of: path).isEmpty else { return [.asked(.deleteTask(path: path))] }
             var events: [Event] = undone(path, state) + [wrote(writes.delete(task.kind, task.recordID, version: task.version))]
             if state.openTask == path { events.append(.opened(nil)) }
             return events

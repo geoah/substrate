@@ -149,6 +149,9 @@ public struct TaskCollection: Hashable, Sendable {
     public var priority: String? { readings.priority }
     public var order: String? { readings.order }
     public var parent: String? { readings.parent }
+    /// The parent reference takes a record's steps with it when it is
+    /// deleted (`onDelete: cascade`).
+    public var cascades: Bool { parent.flatMap { declaration.property($0)?["onDelete"]?.text } == "cascade" }
 
     /// "Tasks", "Chores": what a sentence calls the collection.
     public var label: String { declaration.pluralLabel }

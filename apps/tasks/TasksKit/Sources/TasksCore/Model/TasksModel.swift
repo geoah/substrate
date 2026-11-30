@@ -58,11 +58,19 @@ public struct TasksModel: Equatable, Sendable {
     }
 
     /// The model of `records` (deleted ones are absent) under `grant`, each
-    /// kind read by its declaration in `declarations`.
-    public init(declarations: [TaskKindDeclaration], records: some Collection<Record>, grant: Grants, calendar: Calendar) {
+    /// kind read by its declaration in `declarations`. `deleting` names the
+    /// records this device deleted whose delete has not landed: with a
+    /// record held deleted, each takes its steps with it where the parent
+    /// reference cascades, so a step never shows as a task of its own while
+    /// the server's cascade is on its way.
+    public init(
+        declarations: [TaskKindDeclaration], records: some Collection<Record>, grant: Grants, calendar: Calendar,
+        deleting: Set<String> = []
+    ) {
         var byKind: [String: TaskKindDeclaration] = [:]
         for declaration in declarations where byKind[declaration.identity] == nil { byKind[declaration.identity] = declaration }
         let live = records.filter { $0.deletedAt == nil }
+        let gone = deleting.union(records.filter { $0.deletedAt != nil }.map(\.reference.path))
         var held: [String: Record] = [:]
         for record in live { held[record.reference.path] = record }
 
@@ -104,6 +112,21 @@ public struct TasksModel: Equatable, Sendable {
                 let group = Self.group(record, declaration: byKind[record.kind])
                 groups[group.id] = group
             }
+        }
+        // A step whose parent is deleted goes with it where the reference
+        // cascades, at any depth, by what each record holds.
+        if !gone.isEmpty {
+            let cascades = Set(enabled.values.filter { $0.cascades }.map(\.kind))
+            var going: [String: Bool] = [:]
+            func goes(_ path: String, _ seen: Set<String>) -> Bool {
+                if let known = going[path] { return known }
+                guard let task = tasks[path], cascades.contains(task.kind), let up = task.parent, !seen.contains(up) else { return false }
+                let answer = gone.contains(up) || goes(up, seen.union([path]))
+                going[path] = answer
+                return answer
+            }
+            let hidden = tasks.keys.filter { goes($0, []) }
+            for path in hidden { tasks[path] = nil }
         }
         self.init(
             collections: collections, tasks: tasks, groups: groups, preference: chosen, declarations: byKind, calendar: calendar,

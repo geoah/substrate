@@ -131,6 +131,16 @@ any depth.
 - **Loops:** where parents lead back to where they started (two devices'
   moves crossing), the record of the lowest id in the loop has no parent,
   compared as strings, so every record is drawn once.
+- **A parent that is deleted:** where the parent reference cascades
+  (`onDelete: cascade`, as a task's does) and names a record held
+  deleted, the record is gone with it, at any depth: it is no item and
+  counts nowhere, since the server's cascade deletes it. A platform
+  counts as deleted, too, a record whose delete waits on the device. A
+  parent that does not cascade (a list's) and is deleted reads as none.
+- **What a delete reaches:** a task's delete takes every task whose own
+  parent reference names it, and theirs, followed by what each record
+  holds rather than by the tree drawn, so a loop the tree breaks is
+  counted too; a list's takes its own tasks and what their deletes reach.
 - **A step's group:** a record with a parent is in its top ancestor's
   group, whatever its own group reference says: `group` in `items` is
   that one, and so is every count by group. A writer keeps a step in its

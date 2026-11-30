@@ -41,20 +41,27 @@ struct TaskWrites {
         writes.edit(task.kind, task.recordID, properties: TasksCodec.patch(from: task, to: next, in: collection), seen: task.version)
     }
 
-    /// A change of the tree as the outbox takes it: its creates and patches
-    /// in one write, in order, and each delete in a write of its own after
-    /// them, since a delete replaces its record's writes still waiting.
+    /// A change of the tree as the outbox takes it: one write, in order. A
+    /// delete alone replaces its record's writes still waiting. A delete
+    /// that other writes lead to (a list's, after the lists inside it move
+    /// up) goes in their batch, after them: the outbox sends a batch in
+    /// order and holds the rest of it behind a write it refused, so the
+    /// delete never lands while a list still names it.
     func tree(_ planned: [TreeWrite]) -> [LocalWrite] {
         var entries: [OutboxEntry] = []
-        var deletes: [LocalWrite] = []
         for write in planned {
             switch write.op {
             case .create: entries += writes.create(write.kind, write.id, properties: write.properties).entries
             case .patch: entries += writes.change(write.kind, write.id, properties: write.properties, version: write.version).entries
-            case .delete: deletes.append(writes.delete(write.kind, write.id, version: write.version))
+            case .delete:
+                let delete = writes.delete(write.kind, write.id, version: write.version)
+                guard !entries.isEmpty else { return [delete] }
+                let batch = LocalWrite.batch(write.kind, write.id)
+                for index in entries.indices { entries[index].batch = batch }
+                entries += delete.entries
             }
         }
-        return (entries.isEmpty ? [] : [LocalWrite(entries: entries)]) + deletes
+        return entries.isEmpty ? [] : [LocalWrite(entries: entries)]
     }
 
     func delete(_ kind: String, _ id: String, version: Int?) -> LocalWrite {

@@ -88,17 +88,38 @@ public extension TasksModel {
     }
 
     /// Every task deleting a list of the app's own takes with it: the tasks
-    /// whose own reference names it, and every step under them, at any
-    /// depth, wherever it sits. A list's parent does not cascade, so no
-    /// list goes with it, nor the tasks of the lists inside it.
+    /// whose own reference names it, and every task the server's cascade
+    /// reaches from them. A list's parent does not cascade, so no list goes
+    /// with it, nor the tasks of the lists inside it.
     func deletedWith(list path: String) -> [TaskItem] {
         let own = tasks.values.filter { $0.kind == TasksKinds.task && ($0.heldGroup ?? $0.group) == .record(path) }
         var out: [String: TaskItem] = [:]
         for task in own {
             out[task.id] = task
-            for step in descendants(of: task.id) { out[step.id] = step }
+            for step in cascade(of: task.id) { out[step.id] = step }
         }
         return Array(out.values)
+    }
+
+    /// Every task the server's cascade reaches when `path` is deleted: the
+    /// tasks whose own parent reference names it, and theirs, at any depth,
+    /// by what each record holds rather than by the tree drawn, so a loop
+    /// the tree breaks is followed too, and each task once.
+    func cascade(of path: String) -> [TaskItem] {
+        var under: [String: [TaskItem]] = [:]
+        for task in tasks.values {
+            if let up = task.parent { under[up, default: []].append(task) }
+        }
+        var seen: Set<String> = [path]
+        var waiting = [path]
+        var out: [TaskItem] = []
+        while let at = waiting.popLast() {
+            for step in under[at] ?? [] where seen.insert(step.id).inserted {
+                out.append(step)
+                waiting.append(step.id)
+            }
+        }
+        return out
     }
 
     /// A task's steps that count, the suggestions under it aside: how many

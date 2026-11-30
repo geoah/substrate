@@ -252,7 +252,12 @@ public struct TasksApp: LinkedRecordsApp {
     public func model(_ state: TasksState, calendar: Calendar) -> TasksModel {
         TasksModel(
             declarations: state.declarations + closure, records: state.records.values, grant: Self.grant(state.linked.link),
-            calendar: calendar)
+            calendar: calendar, deleting: Self.deleting(state))
+    }
+
+    /// The records this device deleted whose delete waits in the outbox.
+    static func deleting(_ state: TasksState) -> Set<String> {
+        Set(state.linked.queue.filter { !$0.parked && ($0.method == .delete || $0.method == .purge) }.map(\.key))
     }
 
     static func grant(_ link: LinkSnapshot?) -> Grants {

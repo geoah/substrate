@@ -83,22 +83,28 @@ public enum TasksPresenter {
                 pinned: false, actions: []),
         ]
         let pins = Set(model.pins)
+        // Every group's open tasks, counted in one pass over the tasks.
+        var open: [String: Int] = [:]
+        for task in model.tasks.values where task.isOpen {
+            if case let .record(path)? = task.group { open[path, default: 0] += 1 }
+        }
         let pinned = model.pins.compactMap { model.groups[$0] }.map { group in
-            groupRow(group, model: model, pinned: true, detailed: true, title: trail(group.id, model: model))
+            groupRow(group, model: model, open: open[group.id] ?? 0, pinned: true, detailed: true, title: trail(group.id, model: model))
         }
         var sections: [GroupSection] = []
         for kind in groupKinds(model) {
             let collections = model.enabled.filter { $0.group?.kind == kind }
             let groups = model.groups.values.filter { $0.kind == kind }
-            let open = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, model.tasks(in: .group($0.id)).filter(\.isOpen).count) })
             // A group is busy where it or a group inside it holds open
             // tasks; the rest are quiet, each named with where it sits.
             let busyIDs = Set(groups.filter { (open[$0.id] ?? 0) > 0 }.flatMap { [$0.id] + model.ancestors(of: $0.id) })
             var busy = model.groupTree(groups.filter { busyIDs.contains($0.id) }, of: kind, collapsed: state.collapsed).map { entry in
-                groupRow(entry.item, model: model, pinned: pins.contains(entry.item.id), detailed: false, entry: entry)
+                groupRow(entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false, entry: entry)
             }
             let flat = model.groupTree(groups, of: kind).map { entry in
-                groupRow(entry.item, model: model, pinned: pins.contains(entry.item.id), detailed: false, title: trail(entry.item.id, model: model))
+                groupRow(
+                    entry.item, model: model, open: open[entry.item.id] ?? 0, pinned: pins.contains(entry.item.id), detailed: false,
+                    title: trail(entry.item.id, model: model))
             }
             let quiet = flat.filter { !busyIDs.contains($0.id) }
             var loose: [SidebarRow] = []
@@ -169,9 +175,9 @@ public enum TasksPresenter {
     /// its own, titled `title` (its name with the groups it is inside, where
     /// it sits on its own and that says where).
     static func groupRow(
-        _ group: TaskGroup, model: TasksModel, pinned: Bool, detailed: Bool, entry: TreeEntry<TaskGroup>? = nil, title: String? = nil
+        _ group: TaskGroup, model: TasksModel, open: Int, pinned: Bool, detailed: Bool, entry: TreeEntry<TaskGroup>? = nil,
+        title: String? = nil
     ) -> SidebarRow {
-        let open = model.tasks(in: .group(group.id)).filter(\.isOpen).count
         let own = group.kind == TasksKinds.list
         let kindLabel = model.declarations[group.kind]?.label ?? kindDisplayName(group.kind)
         let detail: String? =
@@ -897,7 +903,7 @@ public enum TasksPresenter {
             // every step under them, wherever it sits.
             let gone = model.deletedWith(list: path)
             let count = gone.count
-            let steps = gone.filter { model.parents[$0.id] != nil }.count
+            let steps = gone.filter { $0.parent != nil }.count
             let name = list.name.isEmpty ? "this list" : "“\(list.name)”"
             // No promise of a restore: the server's next sweep, within
             // minutes, purges the list and the tasks it owns, and no
@@ -922,7 +928,9 @@ public enum TasksPresenter {
                 cancel: "Cancel")
         case let .deleteTask(path):
             guard let task = model.tasks[path] else { return nil }
-            let count = model.descendants(of: path).count
+            // What the server's cascade reaches, by each record's own
+            // parent: a loop the tree breaks is counted too.
+            let count = model.cascade(of: path).count
             guard count > 0 else { return nil }
             let name = task.name.isEmpty ? "this task" : "“\(task.name)”"
             return ConfirmationPresentation(
