@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.126.0](https://github.com/geoah/substrate/compare/v0.125.0...v0.126.0) (2026-11-30)
+
+
+### Added
+
+* **today:** the microphone listens on the device, a tap or a hold, with the keyboard down ([3dd28b1](https://github.com/geoah/substrate/commit/3dd28b104392cd28aa8e04240da4d3634c5b774e))
+
+
+### Fixed
+
+* **console:** avoid a stale transaction when focusing Markdown in Safari ([#1546](https://github.com/geoah/substrate/issues/1546)) ([595b5e8](https://github.com/geoah/substrate/commit/595b5e8d9c629a63fdb671ea1a479e09e8efe4f2))
+
 ## [0.125.0](https://github.com/geoah/substrate/compare/v0.124.1...v0.125.0) (2026-11-26)
 
 
