@@ -69,8 +69,8 @@ data:
   package: tasks
   description: >-
     Your to-do list: tasks with a due day or time, a priority and steps of
-    their own, sorted into task lists, which can hold lists, in your own
-    order. Substrate Tasks keeps them.
+    their own, sorted into task lists, which can hold lists, in your own order.
+    Substrate Tasks keeps them.
   installs:
     - substrate.reamde.dev/tasks/task
     - substrate.reamde.dev/tasks/list
