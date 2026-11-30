@@ -142,6 +142,9 @@ public struct StripEntry: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
     public var name: String
+    /// The project it is inside, where it is inside one: "In Home",
+    /// "In Home › Kitchen". Said in full above its name.
+    public var context: String?
     /// How today stands: "1 of 2 done". Absent when `suggestion` is said.
     public var line: String?
     /// What the assistant suggests, in its hue with the sparkles glyph: "to
@@ -152,10 +155,13 @@ public struct StripEntry: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The project's page, or the priorities page for a suggested addition.
     public var opens: TodayRoute
 
-    public init(id: String, tile: Tile, name: String, line: String?, suggestion: String? = nil, stripe: Stripe, opens: TodayRoute) {
+    public init(
+        id: String, tile: Tile, name: String, context: String? = nil, line: String?, suggestion: String? = nil, stripe: Stripe, opens: TodayRoute
+    ) {
         self.id = id
         self.tile = tile
         self.name = name
+        self.context = context
         self.line = line
         self.suggestion = suggestion
         self.stripe = stripe
@@ -202,6 +208,9 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var glyph: Glyph
     public var title: String
+    /// A step of a task that is drawn on its own: the task it is a step of,
+    /// "In Triage the Vigil findings".
+    public var context: String?
     /// Why it matters now, or what it holds.
     public var line: String?
     /// The opening words of what the open row shows in full under its
@@ -215,12 +224,13 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var body: RowBody
 
     public init(
-        id: String, glyph: Glyph, title: String, line: String? = nil, opening: String? = nil, stripe: Stripe = .none, state: State,
-        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody
+        id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, opening: String? = nil, stripe: Stripe = .none,
+        state: State, chips: Chips = .none, trailing: Trailing = .opens, body: RowBody
     ) {
         self.id = id
         self.glyph = glyph
         self.title = title
+        self.context = context
         self.line = line
         self.opening = opening
         self.stripe = stripe
@@ -228,6 +238,13 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.chips = chips
         self.trailing = trailing
         self.body = body
+    }
+}
+
+public extension Row {
+    /// A task's steps, which a closed row unfolds under its head.
+    var steps: Steps? {
+        if case let .task(card) = body { card.steps } else { nil }
     }
 }
 

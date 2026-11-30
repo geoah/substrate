@@ -71,13 +71,47 @@ public extension TodayApp {
                     wrote(writes.correction(task, said, id: writes.writes.newID()))
                     ask(.task(task.id), said)
                 } else {
-                    wrote(writes.answer(task, answer))
+                    // Closed, it closes its open steps with it, in the same write.
+                    let steps = answer == .task ? [] : engine.openSteps(task).map { writes.status($0, answer == .done ? .done : .abandoned) }
+                    wrote(steps.isEmpty ? writes.answer(task, answer) : writes.together(task, steps: steps, then: writes.answer(task, answer)))
                     if answer == .done { notes.suggestedDone = (notes.suggestedDone ?? []).union([task.id]) }
                 }
                 counts[index] += 1
                 drafts.suggested[task.id] = nil
             }
             notes.suggestedSaved = counts
+        }
+
+        /// A task closed, done or dropped, and its steps still open with
+        /// it, in one write. A suggested step is left as it is. Returns
+        /// the steps it closed.
+        /// - Parameter closed: what this command closed already: each is
+        ///   written once.
+        @discardableResult
+        func close(_ task: TaskItem, _ status: TaskItem.Status, closed: Set<String> = []) -> [TaskItem] {
+            let steps = engine.openSteps(task).filter { !closed.contains($0.id) }
+            wrote(writes.close(task, status, steps: steps))
+            return steps
+        }
+
+        /// Tasks dropped together, in whatever order they come: each one
+        /// that none of the others reaches (the lowest id of a loop) is
+        /// closed with all its open steps in one write, so a step's refusal
+        /// holds its task's close. Answers every task closed.
+        func drop(_ tasks: [TaskItem]) -> Set<String> {
+            var reached: [String: Set<String>] = [:]
+            for task in tasks { reached[task.id] = Set(engine.reached(task).map(\.id)) }
+            let tops = tasks.filter { task in
+                !tasks.contains { other in
+                    other.id != task.id && reached[other.id]?.contains(task.id) == true
+                        && !(reached[task.id]?.contains(other.id) == true && task.id < other.id)
+                }
+            }
+            var closed: Set<String> = []
+            for task in tops where closed.insert(task.id).inserted {
+                closed.formUnion(close(task, .abandoned, closed: closed).map(\.id))
+            }
+            return closed
         }
 
         func move(_ task: TaskItem, option: String) {
@@ -188,7 +222,9 @@ public extension TodayApp {
             let picked = engine.pickedForToday
             let left = engine.leftTasks.filter { engine.leftChoice($0) != nil }
             guard !picked.isEmpty || !left.isEmpty else { break }
-            // Where each thing yesterday left goes: today, tomorrow, or closed as not done.
+            // Where each thing yesterday left goes: today, tomorrow, or closed as not done. What is dropped is
+            // closed first, each top-most task with its steps in one write, whatever order they come in.
+            _ = drop(left.filter { engine.leftChoice($0) == "drop" })
             for task in left {
                 guard let option = engine.leftChoice(task) else { continue }
                 var change: JSONObject = [:]
@@ -202,7 +238,6 @@ public extension TodayApp {
                         change["notBefore"] = TodayWrites.stamp(day.startOfTomorrow)
                         change["deferrals"] = .number(Decimal(task.deferrals + 1))
                     }
-                case "drop": change = ["status": "abandoned"]
                 default: break
                 }
                 if !change.isEmpty { wrote(writes.change(task, change)) }
@@ -279,15 +314,23 @@ public extension TodayApp {
             guard let task = day.task(id) else { break }
             let suggestion = engine.listSuggestion(task.path)
             settle(suggestion, accept: suggestion?.list == project)
-            wrote(writes.project(task, project))
+            // A step sits in its task's list: its steps move with it, one patch each, in the task's write.
+            let steps = engine.reached(task).filter { $0.list != project }.map { writes.project($0, project) }
+            wrote(writes.together(task, steps: steps, then: writes.project(task, project)))
         case let .done(id):
             guard let task = day.task(id) else { break }
-            wrote(writes.status(task, .done))
-            notes.doneAt = (notes.doneAt ?? [:]).merging([id: now]) { _, new in new }
+            let steps = close(task, .done)
+            for done in [task] + steps { notes.doneAt = (notes.doneAt ?? [:]).merging([done.id: now]) { _, new in new } }
         case let .reopen(id):
             guard let task = day.task(id) else { break }
+            // Its steps stay as they are: what was closed with it is opened one by one.
             wrote(writes.status(task, .open))
             notes.doneAt?[id] = nil
+        case let .addStep(id, name):
+            let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let task = day.task(id), !typed.isEmpty, day.discovery.steps else { break }
+            let after = engine.steps.children[id]?.compactMap { day.task($0)?.position }.max()
+            wrote(writes.step(typed, of: task, id: writes.writes.newID(), after: after))
 
         // MARK: Urgent
         case let .urgent(id, choice):
@@ -331,11 +374,14 @@ public extension TodayApp {
             drafts.carry[id] = option
         case .saveWrap:
             var moves: [JSONValue] = []
+            func chosen(_ task: TaskItem) -> String { drafts.carry[task.id] ?? notes.carried[task.id] ?? "tomorrow" }
+            // What is dropped closes its open steps with it, whatever was chosen for a step: each is written once,
+            // in its top-most task's write, and none is carried to tomorrow as well.
+            let dropped = drop(engine.carrying.filter { chosen($0) == "drop" })
             for task in engine.carrying {
-                let pick = drafts.carry[task.id] ?? notes.carried[task.id] ?? "tomorrow"
+                let pick = dropped.contains(task.id) ? "drop" : chosen(task)
                 switch pick {
                 case "drop":
-                    wrote(writes.status(task, .abandoned))
                     moves.append(.object(["task": .string(task.path), "to": "dropped"]))
                 case "nextweek":
                     let monday = engine.whenOptions.first { $0.id == "nextweek" }?.notBefore ?? day.startOfTomorrow

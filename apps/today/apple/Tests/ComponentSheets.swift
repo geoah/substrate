@@ -179,9 +179,8 @@ enum ComponentSheets {
             Case(caption: "On the current item") {
                 HStack(spacing: 12) { ForEach([Glyph.task, .meeting, .routine], id: \.self) { GlyphView(glyph: $0, size: .lead) } }
             }
-            Case(caption: "Chevrons: a page, in place, open") {
+            Case(caption: "The arrow of what folds in place: folded, open") {
                 HStack(spacing: 16) {
-                    RowChevron(turn: .page)
                     RowChevron(turn: .closed)
                     RowChevron(turn: .open)
                 }

@@ -41,7 +41,9 @@ the day has one a day, and each task, project, person and meeting has its own,
 for as long as it lives ([Asking the assistant](docs/seam.md#asking-the-assistant)). The
 priorities, the list of projects, a project, a person, a meeting, a task,
 the plan and the suggested tasks are pages; everything else opens in place.
-A row of the day that opens a page ends with a right chevron.
+Every row can be tapped, so a row that opens a page draws no arrow to say so;
+what opens or folds in place ends its line with one arrow, right while closed
+and turned down while open.
 
 A task's and a routine's closed row ends with a tick, and a task's flag is
 its colour stripe alone: the flag is changed from the opened row. Finishing
@@ -99,6 +101,18 @@ The rules are the engine's, and a test pins each:
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
 - **No durations.** Only real times: when something starts, how long until it.
+- **A project stands once, in its place.** A project inside another is under
+  it in the list of projects, which is a tree, and on its page with how many
+  tasks it has open; where it stands alone (the strip, the priorities, the
+  suggested tasks, choosing a task's project) it is named with its path,
+  "Home › Kitchen renovation". A parent that is gone reads as none, and a
+  cycle is broken at its lowest id, so nothing is drawn twice or lost.
+- **A step goes with its task.** A task's steps stand under it, "2 of 5
+  steps", and fold away; the device keeps the fold. A step in the day is
+  itself and says its task. Ticking a task closes its open steps with it,
+  under its one way back; opening it again opens none. A step is added on its
+  task's page, in its task's list, and moving a task moves its steps
+  ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).
 - **A line says where it came from and opens it.** A line of what is happening, of the night or of a
   project's timeline is written from a record (a message, a mail, an issue, an invitation). Under its words
   are the links out: its page at the source ("Slack", "Gmail") once that is read, and the record itself. It

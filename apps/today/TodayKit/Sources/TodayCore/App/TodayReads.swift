@@ -52,12 +52,18 @@ enum TodayReads {
                 guard let record else { continue }
                 found.present.append(kind)
                 let properties = record["properties"]?.object ?? [:]
-                if kind == TodayKinds.task { found.taskMoves = properties["notBefore"] != nil }
+                if kind == TodayKinds.task {
+                    found.taskMoves = properties["notBefore"] != nil
+                    found.taskParent = properties["parent"] != nil
+                }
                 if kind == TodayKinds.list { found.listPriority = properties["priority"] != nil }
             }
         }
         found.present.sort()
-        if !found.present.contains(TodayKinds.task) { found.taskMoves = false }
+        if !found.present.contains(TodayKinds.task) {
+            found.taskMoves = false
+            found.taskParent = false
+        }
         if !found.present.contains(TodayKinds.list) { found.listPriority = false }
         // A trait the repository does not hold answers 404: no series then.
         found.series = ((try? await client.implementors(of: TodayKinds.series)) ?? []).map(\.identity).sorted()

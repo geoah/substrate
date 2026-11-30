@@ -152,8 +152,9 @@ struct PriorityEntryView: View {
 
 // MARK: All projects
 
-/// Every project in one list: the ones the owner flagged first, in flag
-/// order, then the rest by name.
+/// Every project as a tree: the ones the owner flagged first, in flag
+/// order, then the rest by name, each with the projects inside it under
+/// it, which fold away.
 struct ProjectsPageView: View {
     var page: ProjectsPage
     /// Beside the day on a wide screen, where the strip's edit button is
@@ -164,59 +165,106 @@ struct ProjectsPageView: View {
         if titled { PageTitle(title: page.title) }
         if let empty = page.empty { PageText(empty, quiet: true) }
         if !page.priorities.isEmpty {
-            PageSection(label: page.prioritiesTitle) {
-                ForEach(Array(page.priorities.enumerated()), id: \.element.id) { index, line in
-                    ProjectLineView(line: line, first: index == 0)
-                }
-            }
+            PageSection(label: page.prioritiesTitle) { ProjectLines(lines: page.priorities) }
         }
         if !page.others.isEmpty {
-            PageSection(label: page.othersTitle) {
-                ForEach(Array(page.others.enumerated()), id: \.element.id) { index, line in
-                    ProjectLineView(line: line, first: index == 0)
-                }
-            }
+            PageSection(label: page.othersTitle) { ProjectLines(lines: page.others) }
         }
     }
 }
 
-/// A project as a row that opens its page.
+/// Projects as a tree of rows that open their pages: what a folded one
+/// holds is not drawn.
+struct ProjectLines: View {
+    var lines: [ProjectLine]
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        let shown = lines.shown(folded: state.folded)
+        ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
+            ProjectLineView(line: line, first: index == 0)
+        }
+    }
+}
+
+/// A project as a row whose tap opens its page. One at the top of the list
+/// is its full row: its tile, its name and how today stands on it, and what
+/// is new on it. One inside another is one low line, drawn in one step a
+/// level: a small tile, its name and its tally ("0/1"). A project that
+/// holds projects ends its line with their fold's arrow, and how many
+/// beside it while they are folded away; only the line above a project at
+/// the top parts it from the one before.
 struct ProjectLineView: View {
     @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        Button {
-            pane.open(line.opens)
-        } label: {
-            HStack(alignment: .top, spacing: sizes.lead) {
-                TileView(tile: line.tile, size: .row)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                    if let pill = line.pill { PillView(pill) }
-                    if let text = line.line {
-                        Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let news = line.news {
-                        Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+        Indented(nesting: line.nesting) {
+            HStack(alignment: line.compact ? .center : .top, spacing: 6) {
+                Button {
+                    pane.open(line.opens)
+                } label: {
+                    if line.compact { compact } else { full }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                RowChevron(turn: .page).padding(.top, 2)
+                .buttonStyle(.plain)
+                .accessibilityValue(line.stripe.spoken)
+                .accessibilityHint("Opens its page")
+                // The fold of the projects inside it ends its line, how many said beside its arrow while they are folded.
+                if let fold = line.nesting.disclosure {
+                    if state.isFolded(fold.key), let short = fold.short {
+                        Text(short).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityHidden(true)
+                            .padding(.top, line.compact ? 0 : sizes.gap + 2)
+                    }
+                    FoldArrow(disclosure: fold)
+                }
             }
-            .stripe(line.stripe, inset: 2)
-            .padding(.vertical, sizes.gap)
-            .frame(minHeight: sizes.target, alignment: .top)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .rowLine(!first)
-        .accessibilityValue(line.stripe.spoken)
-        .accessibilityHint("Opens its page")
+        .rowLine(!first && !line.compact)
+    }
+
+    private var full: some View {
+        HStack(alignment: .top, spacing: sizes.lead) {
+            TileView(tile: line.tile, size: .row)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                if let pill = line.pill { PillView(pill) }
+                if let text = line.line {
+                    Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let news = line.news {
+                    Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .stripe(line.stripe, inset: 2)
+        .padding(.vertical, sizes.gap)
+        .frame(minHeight: sizes.target, alignment: .top)
+        .contentShape(Rectangle())
+    }
+
+    private var compact: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
+            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { TileView(tile: line.tile, size: .chip) }
+            Text(line.name).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let pill = line.pill { PillView(pill) }
+            Spacer(minLength: 4)
+            if let tally = line.tally {
+                Text(tally.shown).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityLabel(tally.said)
+            }
+        }
+        .stripe(line.stripe, inset: 4, room: 8)
+        .padding(.vertical, sizes(7))
+        // One line, a whole target tall.
+        .frame(minHeight: sizes.target)
+        .contentShape(Rectangle())
     }
 }
 
@@ -250,6 +298,9 @@ struct ProjectPageView: View {
                 .background(.urgentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         if let moss = page.moss { MossBoxView(box: moss) }
+        if !page.projects.isEmpty {
+            PageSection(label: page.labels.projects) { ProjectLines(lines: page.projects) }
+        }
         PageSection(label: page.labels.tasks) {
             if page.tasks.isEmpty {
                 if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
@@ -279,13 +330,17 @@ struct ProjectPageView: View {
     }
 }
 
-/// Tasks as a list of rows that open their pages.
+/// Tasks as a list of rows that open their pages, each task's steps under
+/// it: what a folded one holds is not drawn.
 struct TaskLines: View {
     var lines: [TaskLine]
 
+    @Environment(PaneViewState.self) private var state
+
     var body: some View {
         RowList {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            let shown = lines.shown(folded: state.folded)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
                 TaskLineView(line: line, first: index == 0)
             }
         }
@@ -306,7 +361,6 @@ struct MeetingLines: View {
                 } label: {
                     HStack(alignment: .top, spacing: 8) {
                         RowHead(icon: .glyph(.meeting), title: line.title, line: line.line)
-                        RowChevron(turn: .page).padding(.top, 2)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, sizes.gap)
@@ -367,6 +421,8 @@ struct TaskPageView: View {
     var page: TaskPage
 
     var body: some View {
+        // The task it is a step of, above its title, and the way to it.
+        if let within = page.within { WithinLink(button: within) }
         PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe)
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
@@ -383,6 +439,33 @@ struct TaskPageView: View {
         } else {
             TaskCardView(card: page.card, scope: "page:" + page.id)
         }
+    }
+}
+
+/// The task a step is a step of, above the step's title as the way back
+/// to it: its words in the second ink, left to wrap as far as they run.
+struct WithinLink: View {
+    var button: ButtonPresentation
+
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        Button {
+            if let route = button.opens { pane.open(route) }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(button.title)
+                    .font(sizes.text.sectionLabel)
+                    .foregroundStyle(.inkSecond)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .touchTargetHeight()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens its page")
     }
 }
 
@@ -445,7 +528,6 @@ struct SuggestedGroupView: View {
             Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
             Spacer(minLength: 4)
             Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
-            if group.opens != nil { RowChevron(turn: .page) }
         }
         .stripe(group.stripe, inset: 4)
         .frame(minHeight: sizes.target)
@@ -543,7 +625,6 @@ struct PlanGroupView: View {
                     Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
                     Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
-                    if group.opens != nil { RowChevron(turn: .page) }
                 }
                 .stripe(group.stripe, inset: 4)
                 .frame(minHeight: sizes.target)

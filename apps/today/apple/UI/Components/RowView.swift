@@ -17,6 +17,8 @@ struct RowHead: View {
 
     var icon: Icon
     var title: String
+    /// What it is inside, said under the title: "In Triage the Vigil findings".
+    var context: String? = nil
     var line: String?
     var stripe: Stripe = .none
     var size: Size = .line
@@ -42,6 +44,13 @@ struct RowHead: View {
                     // The same words at another size are the same words growing, not one title over another.
                     .contentTransition(.interpolate)
                     .accessibilityAddTraits(size == .line ? [] : .isHeader)
+                if let context {
+                    Text(context)
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let line {
                     Text(line)
                         .font(size == .line ? sizes.text.second : sizes.text.body)
@@ -102,6 +111,9 @@ struct RowView: View {
 
     private var openID: String { "row:" + row.id }
 
+    /// Where the words of a closed line start: past the glyph, and the stripe's room.
+    private var textStart: CGFloat { sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10) }
+
     var isCard: Bool { row.state == .now || state.isOpen(openID) }
 
     private var lead: Bool { row.state == .now }
@@ -133,11 +145,15 @@ struct RowView: View {
                     head
                     // What is done is one closed line, and an open row says its chips in its card.
                     if !isCard, !row.chips.isEmpty, row.state != .done {
-                        ChipsView(chips: row.chips).padding(.leading, sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10))
+                        ChipsView(chips: row.chips).padding(.leading, textStart)
                             .transition(.face)
                     }
                 }
                 trailing
+            }
+            // A closed task's steps unfold under it, each with its tick where the row's is; open, its card holds them.
+            if !isCard, row.state != .done, let steps = row.steps {
+                StepsView(steps: steps, inset: textStart).padding(.top, -6).transition(.face)
             }
             if isCard { RowBodyView(row: row).transition(.unfold) }
         }
@@ -162,8 +178,9 @@ struct RowView: View {
             HStack(alignment: .top, spacing: sizes.row.controlGap) {
                 // Closed, a row with no line of its own says the opening of what it holds.
                 RowHead(
-                    icon: .glyph(row.glyph), title: row.title, line: isCard ? (isUrgent ? nil : row.line) : row.line ?? row.opening,
-                    stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, lineLimit: lineLimit
+                    icon: .glyph(row.glyph), title: row.title, context: row.context,
+                    line: isCard ? (isUrgent ? nil : row.line) : row.line ?? row.opening, stripe: row.stripe,
+                    size: isCard ? (lead ? .lead : .open) : .line, struck: struck, lineLimit: lineLimit
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // The chevron is part of what it opens: a tap on it opens the row as a tap on its words does. It
@@ -191,7 +208,7 @@ struct RowView: View {
     @ViewBuilder private var trailing: some View {
         if isCard {
             if !lead {
-                IconButton(Symbol.close, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
+                IconButton(Symbol.open, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
             }
         } else if case let .tick(button) = row.trailing {
             Text(verbatim: "H")
@@ -203,12 +220,12 @@ struct RowView: View {
         }
     }
 
-    /// The chevron a closed row ends with: right where it opens a page,
-    /// down where it opens in place. A row with a tick has none.
+    /// The arrow a closed row ends with where it opens in place. A row
+    /// with a tick has none, and nor has one that opens a page: every row
+    /// may be tapped.
     private var chevronTurn: RowChevron.Turn? {
         switch row.trailing {
-        case .tick: nil
-        case .page: .page
+        case .tick, .page: nil
         case .opens: .closed
         }
     }
@@ -241,8 +258,11 @@ struct RowBodyView: View {
     }
 }
 
-/// A task as one line of a list on a page: it opens the task's page, so it
-/// ends with a right chevron.
+/// A task as one line of a list on a page: a tap opens its page. A task
+/// with steps says how many are done under its words, and their fold's
+/// arrow ends its line. A step is one low line under its task, drawn in
+/// one step a level: a small glyph, its title, and a line only where it is
+/// dated or flagged; no hairline parts it from the next step.
 struct TaskLineView: View {
     @Environment(\.sizes) private var sizes
     var line: TaskLine
@@ -251,28 +271,66 @@ struct TaskLineView: View {
     var onTint = false
     @Environment(\.pane) private var pane
 
+    /// Where its words start: past the glyph, and the stripe's room.
+    private var words: CGFloat { sizes.leadBox + sizes.lead + (line.stripe.flag == nil ? 0 : 10) }
+
     var body: some View {
-        Button {
-            if let route = line.opens { pane.open(route) }
-        } label: {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    RowHead(icon: .glyph(line.glyph), title: line.title, line: line.line, stripe: line.stripe)
-                    if let pill = line.pill {
-                        PillView(pill, onTint: onTint).padding(.leading, sizes.leadBox + sizes.lead + (line.stripe.flag == nil ? 0 : 10))
-                    }
+        Indented(nesting: line.nesting) {
+            HStack(alignment: .top, spacing: 0) {
+                Button(action: open) {
+                    if line.nesting.depth > 0 { step } else { task }
                 }
-                if line.opens != nil { FirstLineMark(width: 20) { RowChevron(turn: .page) } }
+                .buttonStyle(.plain)
+                .disabled(line.opens == nil)
+                .accessibilityHint(line.opens == nil ? "" : "Opens its page")
+                if let fold = line.nesting.disclosure { FoldArrow(disclosure: fold) }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, sizes.gap)
-            .frame(minHeight: sizes.target, alignment: .top)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(line.opens == nil)
-        .rowLine(!first)
-        .accessibilityHint(line.opens == nil ? "" : "Opens its page")
+        .rowLine(!first && line.nesting.depth == 0)
+    }
+
+    private func open() {
+        if let route = line.opens { pane.open(route) }
+    }
+
+    private var task: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            RowHead(icon: .glyph(line.glyph), title: line.title, context: line.context, line: line.line, stripe: line.stripe)
+            if let fold = line.nesting.disclosure { StepsCount(disclosure: fold).padding(.leading, words) }
+            if let pill = line.pill {
+                PillView(pill, onTint: onTint).padding(.leading, words)
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, line.nesting.disclosure == nil ? 10 : 0)
+        .padding(.vertical, sizes.gap)
+        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+        .contentShape(Rectangle())
+    }
+
+    private var step: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
+            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { IconView(icon: .glyph(line.glyph), size: .chip) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(line.title)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(line.glyph == .done ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let text = line.line {
+                    Text(text).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+                }
+                if let fold = line.nesting.disclosure { StepsCount(disclosure: fold) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, line.nesting.disclosure == nil ? 10 : 0)
+        .padding(.vertical, sizes(7))
+        // A step is a whole target tall.
+        .frame(minHeight: sizes.target)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -32,6 +32,10 @@ own against the kit.
   between its command and its record.
 - **Whether what is done is shown.** The header of "Earlier today" shows or hides its entries. The device
   keeps the choice across launches, and it starts shown.
+- **What a project or a task holds, folded away.** A `Disclosure`'s key ("task:<id>", "project:<id>") is folded
+  or not, the same wherever the record is drawn: in the day, on a project's page, on the task's own. The device
+  keeps the folds across launches, and everything starts shown
+  ([below](#projects-inside-projects-and-a-tasks-steps)).
 - **Whether what waits is shown.** Within ten minutes of a meeting the rows of the stretch are folded into
   one line, "Morning medication, the vendor check and two more wait until you are out." (`ParkedLine`). The
   line holds the rows it folds (`rows`) and opens in place to them: a view draws them under it as rows of the
@@ -57,13 +61,13 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `PanePresentation`                                           | The day: `strip`, `items` in the order drawn, `ground`, `composer`, `answer`                            |
 | `PaneItem`                                                   | One thing in the timeline: night, earlier, happening, row, meeting, parked, unfinished, note            |
 | `ParkedLine`                                                 | What waits while a meeting leads: the things in bold (`what`), the rest of the sentence, and the `rows` it folds, which it opens to |
-| `StripPresentation`, `StripEntry`                            | The strip: title, date, the flagged projects, "All projects" and the edit icon button                   |
+| `StripPresentation`, `StripEntry`                            | The strip: title, date, the flagged projects, "All projects" and the edit icon button. An entry inside another project says so under its name (`context`, "In Home") |
 | `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it"                                             |
 | `EarlierPresentation`                                        | "Earlier today": a header with a count, and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` is a right chevron, and a tap on the line opens the page. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words |
@@ -77,6 +81,8 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `MossBox`, `AnswerCard`                                      | The assistant's box about one thing, and one exchange with it as it arrives. Its exchanges are the thing's conversation, the ones kept from earlier days included ([Asking the assistant](#asking-the-assistant)) |
 | `ComposerPresentation`, `ChatDoor`                           | "Add or ask", and the day's conversation as the chat's own screen opens it ([below](#the-days-conversation-and-a-things)) |
 | `PagePresentation`                                           | One of: `PrioritiesPage`, `ProjectsPage`, `ProjectPage`, `PersonPage`, `MeetingPage`, `TaskPage`, `PlanPage`, `SuggestedPage`, `MissingPage` |
+| `Nesting`, `Disclosure`                                      | Where a line of a tree stands: the folds it is drawn under (`under`), its depth and its `indent`, and the fold of what it holds, with its count ("2 of 5 steps") and its names ("Show steps", "Hide steps") |
+| `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn (a closed row's, its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
 | `ProjectPage.TimelineGroup`, `TimelineGroup.Section`         | A project's timeline: one group a day, whose `label` says the day once, and in it one section for each place its lines came from, with that place as its `source` ([below](#a-projects-timeline)) |
 | `SuggestedPage`, `SuggestedPage.Group`                       | The suggested tasks as a page: one save card for each project, six of a group drawn until `more` is pressed |
 | `PlanPage.Left`                                              | A task yesterday left, the first section of the plan page: its own list, nothing selected until chosen  |
@@ -350,6 +356,54 @@ and stand on one grid (`PaneSizes.DayRow`):
   line says itself to VoiceOver as one thing: its time, title, who is in it by the initials shown, how long
   until it, its line and whether the owner goes.
 
+## Projects inside projects and a task's steps
+
+A project can be inside a project and a task can have steps, to any depth (`parent`, tasks 6;
+[records](records.md#projects-inside-projects-and-a-tasks-steps-parent) has the rules of reading and writing). A
+list that is a tree is flat in the presentation, in the order drawn: each line has a `Nesting` that says which
+folds it is drawn under, and a view draws it while none of them is folded (`shown(folded:)`), drawn in one step a
+level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 points wide.
+
+- **Dense.** A tree costs almost nothing over a flat list: no row gains a column or a line because it holds
+  something. Each level is drawn in 20 points.
+- **The fold** (`Disclosure`) is one arrow at the trailing edge of the line that holds something, the app's one
+  arrow of what opens in place: right while folded, turned down while shown, in the second ink (`FoldArrow`, over
+  `RowChevron`). It is the button, a whole target of its own that no other target reaches into. A task says how many
+  of its steps are done as plain words under its own, "1 of 5 steps"; a project that holds projects says how many
+  beside its arrow while they are folded away, "2" (`Disclosure.short`). The arrow's name says what a tap does, "Show
+  steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
+  right arrow key shows and the left one folds. Nothing folds from the leading side. Everything starts shown, and the
+  device keeps each fold by its key (`PaneViewState.folded`).
+- **No arrow says "opens".** Every row can be tapped, so a line that opens a page (a project, a task, a step, a
+  meeting, a group's head) ends with nothing, or with its fold's arrow.
+- **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
+  projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
+  is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
+  its tally, "0/1" (`Tally`, said "0 of 1 done"), with no line under it. Only a project at the top has a hairline
+  above it.
+- **A project's page** (`ProjectPage.projects`, labelled "Projects inside"): the projects under it, compact lines
+  each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step is one
+  low line: a 20-point glyph, its title in the body's size, a line only where it is dated or flagged, and no hairline
+  between steps.
+- **A closed row of the day** with steps says how many are done under its chips, with the fold's arrow at the end
+  of that line, under the row's tick, and the steps under it unless folded (`Row.steps`, which is its card's), as a
+  checklist: each step's 20-point tick under the task's words in a column a whole target wide and tall, its title
+  after it, every line at least a whole target tall, no hairline between them. No two targets meet. A tick counts down and is taken back as every tick is;
+  a step's words open its page. A done step is crossed out and says nothing more. The open card holds the same under
+  the label "Steps".
+- **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
+  under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
+  (`TaskPage.within`), in the second ink, which opens it.
+- **A task's page** lists its steps and has "Add a step" (`TaskCard.addStep`): what is typed is the view's until
+  Add or Return sends `addStep(task:name:)`, and the field is empty again.
+- **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the
+  task's, so one way back covers all of it.
+
+The gallery draws them from the core's own day (`nested-…`): the list of projects unfolded and folded, a
+project's page with the projects inside it and a task with its steps, the day with a task's steps unfolded and
+folded, a task's page with its steps and the field, a step's page, and choosing a task's project from the tree,
+at an iPhone's size, an iPad's and a Mac's, in light and in dark, and at 320 points wide.
+
 ## The widgets' day
 
 A home-screen widget draws a second, much smaller value: `GlanceDay`, the day at one instant, in
@@ -426,7 +480,8 @@ engine gains without a turn fails there.
 | `planPick`, `planFlag`, `planOverlap`, `planSend`, `planLeft`, `planReset`, `planSave`      | The plan page: a draft until `planSave`                                                |
 | `decideOverlap(_:option:)`                                                                  | An overlap outside the plan; takes effect at once                                      |
 | `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once                                              |
-| `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action; where an unfinished thing goes                                        |
+| `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes |
+| `addStep(task:name:)`                                                                       | "Add a step" on a task's page: a task under it, in its list                            |
 | `urgent(task:_:)`                                                                           | Take it now, leave it here, not urgent                                                 |
 | `setPriority(project:_:)`, `togglePriority(project:)`, `removePriority(project:)`           | The priorities page, and a project's own page                                          |
 | `carry(task:option:)`, `saveWrap`                                                           | The wrap: a draft until `saveWrap`                                                     |
@@ -468,7 +523,8 @@ one: it sends `button.command` or `row.command`.
 over the invented day at a fixed time: waking (and waking where logging has stopped), the routine, before the
 call, the catch-up with the night leading, the suggested tasks (a dismissal the assistant objects to, "Other"
 picked, one answered in words, and a backlog of over a hundred),
-the plan's row and a plan draft, working at 11:30, a flag list open, the interrupt, before a meeting, in a
+the plan's row and a plan draft, working at 11:30, a flag list open, projects inside projects and a task's steps
+(`today-nested`, with a task typed today whose project is chosen from the tree), the interrupt, before a meeting, in a
 meeting, the gap with something marked urgent and held, the same with the assistant unreachable, the evening,
 the wrap, an answer in place, and an empty repository. A gallery draws `fixture.app.pane`, and
 `fixture.app.page(route)` for each of `fixture.routes`.

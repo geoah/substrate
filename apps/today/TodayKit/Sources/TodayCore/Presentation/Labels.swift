@@ -28,12 +28,15 @@ public struct MeetingLabels: Codable, Equatable, Hashable, Sendable {
 
 /// The labels over the parts of a project's and a person's page.
 public struct PageLabels: Codable, Equatable, Hashable, Sendable {
+    public var projects = "Projects inside"
     public var tasks = "Tasks"
     public var done = "Done"
     public var notToday = "Not today"
     public var suggested = "Suggested"
     public var meetings = "Meetings today"
     public var timeline = "Timeline"
+    /// Over a task's steps, on its page and in its card.
+    public var steps = "Steps"
 
     public init() {}
 }

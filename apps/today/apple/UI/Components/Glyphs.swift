@@ -5,12 +5,10 @@ import TodayCore
 /// inside a button's shape, or as the chevron of a row.
 enum Symbol: String, Sendable {
     case back = "chevron.backward"
-    /// Opens a page.
+    /// What opens in place, closed: `RowChevron` turns it down while open.
     case page = "chevron.right"
-    /// Opens in place.
+    /// Open in place: closes it.
     case open = "chevron.down"
-    /// Open: closes in place.
-    case close = "chevron.up"
     case flag = "flag"
     case dismiss = "xmark"
     case settings = "gearshape"
@@ -166,11 +164,12 @@ struct FirstLineMark<Mark: View>: View {
     }
 }
 
-/// The chevron of a row: right for a page, down for what opens in place,
-/// up while it is open. No other arrow is drawn anywhere.
+/// The arrow of what opens and folds in place, at the trailing edge of its
+/// line: right while folded, turned down while open, turning as it moves,
+/// in the second ink. Every row may be tapped, so nothing draws an arrow
+/// only to say it opens a page. No other arrow is drawn anywhere.
 struct RowChevron: View {
     enum Turn {
-        case page
         case closed
         case open
     }
@@ -179,18 +178,11 @@ struct RowChevron: View {
     @Environment(\.sizes) private var sizes
 
     var body: some View {
-        Image(systemName: symbol.systemName)
+        Image(systemName: Symbol.page.systemName)
             .font(sizes.font(.footnote, weight: .semibold))
-            .foregroundStyle(.inkQuiet)
+            .foregroundStyle(.inkSecond)
+            .rotationEffect(.degrees(turn == .open ? 90 : 0))
             .frame(width: sizes(20), height: sizes(20))
             .accessibilityHidden(true)
-    }
-
-    private var symbol: Symbol {
-        switch turn {
-        case .page: .page
-        case .closed: .open
-        case .open: .close
-        }
     }
 }

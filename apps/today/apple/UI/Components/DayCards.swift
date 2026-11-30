@@ -362,8 +362,10 @@ struct Folded<Content: View>: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(all ? brief.less : brief.more)
-                        Image(systemName: (all ? Symbol.close : Symbol.open).systemName)
+                        // The one arrow of what opens in place: right, turned down while open.
+                        Image(systemName: Symbol.page.systemName)
                             .font(sizes.font(.caption, weight: .bold))
+                            .rotationEffect(.degrees(all ? 90 : 0))
                             .accessibilityHidden(true)
                     }
                 }
@@ -543,6 +545,12 @@ struct TaskCardView: View {
                 Text(deferred).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
             }
             if let marked = card.marked { MarkedBlockView(block: marked, title: card.markedTitle) }
+            if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
+            if let field = card.addStep {
+                // Where it has no steps yet, the field is where they begin, under the same label.
+                if card.steps == nil { SectionLabel(card.stepsLabel) }
+                StepFieldView(field: field)
+            }
             if !card.doors.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(card.doors) { door in

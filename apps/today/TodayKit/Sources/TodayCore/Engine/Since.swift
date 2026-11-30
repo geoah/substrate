@@ -177,9 +177,15 @@ extension DayEngine {
         var lines: [(at: Date, line: EarlierPresentation.Line)] = []
         // A suggestion answered "Already done" is finished, but not something done today.
         let answered = day.notes.suggestedDone ?? []
+        var done: [(task: TaskItem, at: Date)] = []
         for task in day.tasks where task.status == .done && !answered.contains(task.id) {
             // Marked here a moment ago: the server's stamp has not come back yet.
             guard let at = task.completedAt ?? day.notes.doneAt?[task.id], isToday(at), at <= now else { continue }
+            done.append((task, at))
+        }
+        // A step finished with its task is in that task's row, not a row of its own.
+        let finished = Set(done.map(\.task.id))
+        for (task, at) in done where !steps.ancestors(of: task.id).contains(where: finished.contains) {
             entries.append((at, .row(doneRow(task, at: at))))
         }
         for row in todaysRoutines {

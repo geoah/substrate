@@ -781,15 +781,26 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The urgent pill, or Suggested on one the assistant suggests for today.
     public var pill: Pill?
     public var stripe: Stripe
+    /// The task it is a step of, where it is drawn on its own and not under
+    /// it: "In Triage the Vigil findings".
+    public var context: String?
+    /// Where it stands under the task it is a step of, where it is drawn
+    /// under it, and its own steps.
+    public var nesting: Nesting
     public var opens: TodayRoute?
 
-    public init(id: String, glyph: Glyph = .task, title: String, line: String? = nil, pill: Pill? = nil, stripe: Stripe = .none, opens: TodayRoute?) {
+    public init(
+        id: String, glyph: Glyph = .task, title: String, line: String? = nil, pill: Pill? = nil, stripe: Stripe = .none, context: String? = nil,
+        nesting: Nesting = .none, opens: TodayRoute?
+    ) {
         self.id = id
         self.glyph = glyph
         self.title = title
         self.line = line
         self.pill = pill
         self.stripe = stripe
+        self.context = context
+        self.nesting = nesting
         self.opens = opens
     }
 }
@@ -832,6 +843,13 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// the source ("Slack"), and the record itself. Empty where it was made
     /// from nothing: the owner typed it.
     public var links: [SourceLink] = []
+    /// Its steps, under the label `stepsLabel`; nil where it has none.
+    public var steps: Steps?
+    /// "Steps".
+    public var stepsLabel = PageLabels().steps
+    /// "Add a step", on its own page while it is open and the repository's
+    /// tasks can hold steps.
+    public var addStep: StepField?
 
     public init(
         id: String, chips: Chips = .none, details: String? = nil, brief: Brief? = nil, left: Left? = nil, deferred: String? = nil,
@@ -892,6 +910,13 @@ public struct UrgentCard: Codable, Equatable, Sendable, Identifiable {
     /// the source ("Slack"), and the record itself. Empty where it was made
     /// from nothing: the owner typed it.
     public var links: [SourceLink] = []
+    /// Its steps, under the label `stepsLabel`; nil where it has none.
+    public var steps: Steps?
+    /// "Steps".
+    public var stepsLabel = PageLabels().steps
+    /// "Add a step", on its own page while it is open and the repository's
+    /// tasks can hold steps.
+    public var addStep: StepField?
 
     public init(
         id: String, setBy: String, text: String? = nil, voices: [Voice] = [], unchecked: String? = nil, took: String? = nil,

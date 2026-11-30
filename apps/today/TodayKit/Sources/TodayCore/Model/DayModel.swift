@@ -16,6 +16,10 @@ public struct ListItem: Equatable, Sendable {
     public var flag: Flag?
     public var active: Bool
     public var summary: String?
+    /// The list's id this one sits under (`parent`, tasks 6): a project
+    /// inside a project. As written: `DayEngine.lists` says where it is
+    /// drawn.
+    public var parent: String?
     public var version: Int
 
     public var path: String { "\(TodayKinds.list)/\(id)" }
@@ -27,6 +31,7 @@ public struct ListItem: Equatable, Sendable {
         flag = record["priority"]?.text.flatMap(Flag.init(rawValue:))
         active = (record["status"]?.text ?? "active") == "active"
         summary = record["description"]?.text
+        parent = record["parent"]?.referenceID
         version = record.version
     }
 }
@@ -42,6 +47,12 @@ public struct TaskItem: Equatable, Sendable {
     public var details: String?
     /// The list's id.
     public var list: String?
+    /// The task's id this one is a step of (`parent`, tasks 6). As written:
+    /// `DayEngine.steps` says where it is drawn.
+    public var parent: String?
+    /// Where it stands among the tasks with its parent (`position`, a
+    /// decimal written as a string): a step's order.
+    public var position: Decimal?
     public var dueDay: CivilDay?
     public var dueAt: Date?
     /// High, Medium or Low; nil for none, and for urgent (see `urgent`).
@@ -80,6 +91,8 @@ public struct TaskItem: Equatable, Sendable {
         name = record["name"]?.text ?? "Untitled task"
         details = record["description"]?.text
         list = record["list"]?.referenceID
+        parent = record["parent"]?.referenceID
+        position = record["position"]?.decimal ?? record["position"]?.text.flatMap { Decimal(string: $0, locale: Locale(identifier: "en_US_POSIX")) }
         dueDay = record["dueDay"]?.text.flatMap(CivilDay.init)
         dueAt = record["dueAt"]?.text.flatMap(Timestamp.parse)
         let priority = record["priority"]?.text ?? "none"

@@ -156,6 +156,7 @@ struct ButtonWord: View {
 /// point target.
 struct TickButton: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.tickSide) private var side
     /// What a tap does, for VoiceOver: the mark has no word of its own.
     var label: String
     var done: Bool
@@ -167,9 +168,16 @@ struct TickButton: View {
 
     var body: some View {
         Button(action: action) {
-            TickMark(done: done, part: part)
-                .frame(minWidth: sizes.target, minHeight: sizes.target)
-                .contentShape(Rectangle())
+            if side != nil {
+                // Smaller, its box stands in the room it is given, a whole target that is its alone.
+                TickMark(done: done, part: part)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            } else {
+                TickMark(done: done, part: part)
+                    .frame(minWidth: sizes.target, minHeight: sizes.target)
+                    .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.35)
@@ -184,21 +192,27 @@ struct TickButton: View {
 /// logged drawn in it, or a filled box with the tick.
 struct TickMark: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.tickSide) private var tickSide
     var done: Bool
     var part: Double?
 
-    /// The box every state of a tick is drawn in, the countdown's too.
-    static func box(_ sizes: PaneSizes) -> RoundedRectangle { RoundedRectangle(cornerRadius: sizes.tickCorner, style: .continuous) }
+    /// The box every state of a tick is drawn in, the countdown's too, at
+    /// `side` where it is drawn smaller.
+    static func box(_ sizes: PaneSizes, side: CGFloat? = nil) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: side.map { sizes.tickCorner * $0 / sizes.tick } ?? sizes.tickCorner, style: .continuous)
+    }
+
+    private var side: CGFloat { tickSide ?? sizes.tick }
 
     var body: some View {
         ZStack {
             if done {
-                Self.box(sizes).fill(.action)
+                Self.box(sizes, side: tickSide).fill(.action)
                 Image(systemName: Symbol.tick.systemName)
-                    .font(.system(size: sizes(13), weight: .bold))
+                    .font(.system(size: sizes(13) * side / sizes.tick, weight: .bold))
                     .foregroundStyle(.onAction)
             } else {
-                Self.box(sizes).strokeBorder(.inkSecond, lineWidth: TodayLook.tickRing)
+                Self.box(sizes, side: tickSide).strokeBorder(.inkSecond, lineWidth: TodayLook.tickRing)
                 if let part {
                     // How much is logged: a ring inside the box, from the top, clockwise, over its own faint track.
                     Circle().stroke(TodayLook.ink.color.opacity(0.16), lineWidth: 2.5).padding(sizes.tickInset)
@@ -209,7 +223,7 @@ struct TickMark: View {
                 }
             }
         }
-        .frame(width: sizes.tick, height: sizes.tick)
+        .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
 }

@@ -9,10 +9,21 @@ public struct DayEngine: Sendable {
     public let day: Day
     /// Each project's initials, by the list's id: no two alike.
     let initials: [String: String]
+    /// Every list under the list it names (`parent`), the closed ones too:
+    /// what a project's path is read from.
+    let lists: Tree
+    /// The open projects as the pages draw them: each under the nearest
+    /// open project above it, siblings in flag order and then by name.
+    let projects: Tree
+    /// Every task under the task it is a step of, siblings by `position`.
+    let steps: Tree
 
     public init(_ day: Day) {
         self.day = day
         initials = DayEngine.initials(day.lists)
+        lists = Tree(day.lists.map { ($0.id, $0.parent) })
+        projects = DayEngine.projects(day.lists, lists: lists)
+        steps = DayEngine.steps(day.tasks)
     }
 
     /// The initials each project is drawn by. Two projects never share

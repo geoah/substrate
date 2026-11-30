@@ -50,6 +50,9 @@ extension EnvironmentValues {
     @Entry var drawsGlass = true
     /// What each icon button is called, from the presentation.
     @Entry var words = ControlWords()
+    /// A tick's side where it is drawn smaller than a row's: a step's.
+    /// Its target stays a whole one, by its shape (`touchTarget`).
+    @Entry var tickSide: CGFloat?
     /// The ground the screen stands on, so an edge can fade into it.
     @Entry var ground = Ground.working
     /// The chat's own screen, where the app has one.
@@ -212,6 +215,7 @@ struct FinishingControl: View {
     @Environment(PaneViewState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.tickSide) private var tickSide
     @State private var left = 1.0
 
     private var phase: Finishing.Phase { state.phase(key) ?? .settled }
@@ -247,18 +251,22 @@ struct FinishingControl: View {
     /// mark stays where it is from empty through the count to filled.
     private var ring: some View {
         let ink = TodayLook.ink.color
+        let side = tickSide ?? sizes.tick
         return Button(action: back) {
-            ZStack {
-                TickMark.box(sizes).fill(ink.opacity(scheme == .dark ? 0.12 : 0.07))
-                TickMark.box(sizes).inset(by: 1.25).trim(from: 0, to: max(0, min(1, left)))
+            let mark = ZStack {
+                TickMark.box(sizes, side: tickSide).fill(ink.opacity(scheme == .dark ? 0.12 : 0.07))
+                TickMark.box(sizes, side: tickSide).inset(by: 1.25).trim(from: 0, to: max(0, min(1, left)))
                     .stroke(ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 Image(systemName: Symbol.undo.systemName)
-                    .font(.system(size: sizes(12), weight: .bold))
+                    .font(.system(size: sizes(12) * side / sizes.tick, weight: .bold))
                     .foregroundStyle(.ink)
             }
-            .frame(width: sizes.tick, height: sizes.tick)
-            .frame(minWidth: sizes.target, minHeight: sizes.target)
-            .contentShape(Rectangle())
+            .frame(width: side, height: side)
+            if tickSide != nil {
+                mark.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            } else {
+                mark.frame(minWidth: sizes.target, minHeight: sizes.target).contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
     }

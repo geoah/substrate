@@ -18,10 +18,11 @@ extension DayEngine {
     }
 
     /// Everything that could be for today: every open task not hidden past
-    /// today, but the ones yesterday left, which have their own section.
+    /// today, but the ones yesterday left, which have their own section,
+    /// and the steps of a task, which are planned with it.
     var candidates: [TaskItem] {
         let left = Set(leftTasks.map(\.id))
-        return day.tasks.filter { $0.isOpen && !hidden($0) && !left.contains($0.id) }
+        return day.tasks.filter { $0.isOpen && !hidden($0) && !left.contains($0.id) && !isStep($0) }
     }
 
     /// A task put on today: moved to it, carried to it by yesterday's
@@ -111,7 +112,7 @@ extension DayEngine {
             }
             let restTicked = rest.filter(\.ticked).count
             return PlanPage.Group(
-                id: list?.id ?? "none", tile: list.map { tile($0) }, name: list?.name ?? "On no project",
+                id: list?.id ?? "none", tile: list.map { tile($0) }, name: list.map(pathName) ?? "On no project",
                 count: count > 0 ? "\(count) today" : first.isEmpty ? "nothing today" : "\(first.count) suggested", stripe: Stripe(list?.flag),
                 opens: list.map { .project($0.id) },
                 meetings: meetings.isEmpty ? nil : "Meetings today: \(Words.list(meetings.map { "\($0.title) at \(clock($0.start))" })).",

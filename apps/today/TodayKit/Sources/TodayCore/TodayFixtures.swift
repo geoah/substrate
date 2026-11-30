@@ -50,10 +50,11 @@ public enum TodayFixtures {
     public static let discovery = Discovery(
         present: TodayKinds.linkable.sorted(), series: [scheduleKind, routineKind].sorted(), calendars: [eventKind])
 
-    static func list(_ id: String, _ name: String, _ flag: String? = nil, summary: String? = nil) -> Record {
+    static func list(_ id: String, _ name: String, _ flag: String? = nil, summary: String? = nil, parent: String? = nil) -> Record {
         var properties: [String: JSONValue] = ["name": .string(name), "status": "active"]
         if let flag { properties["priority"] = .string(flag) }
         if let summary { properties["description"] = .string(summary) }
+        if let parent { properties["parent"] = .string("\(listKind)/\(parent)") }
         return Record(id: id, kind: listKind, properties: properties, version: 1, createdAt: stamp(at("09:00", day: -60)))
     }
 
@@ -334,6 +335,9 @@ public enum TodayFixtures {
             list("hiring", "Hiring", "medium"), list("ghorgs", "GitHub orgs", "medium"), list("security", "Security hardening"),
             list("northfield", "Northfield bring-up"), list("bastion", "Bastion"), list("tally", "Tally"), list("home", "Home"),
             list("admin", "Paperwork"),
+            // Projects inside projects: two inside Home, one inside that, and one inside Security hardening.
+            list("kitchen", "Kitchen renovation", "low", parent: "home"), list("garden", "Garden", parent: "home"),
+            list("appliances", "Appliances", parent: "kitchen"), list("lockdown", "Cluster lockdown", parent: "security"),
         ]
         out += names.sorted { $0.key < $1.key }.map { contact($0.key, $0.value) }
         let early = at("18:00", day: -7)
@@ -372,7 +376,11 @@ public enum TodayFixtures {
                 "p-feedback", "Give Peter the interview feedback", list: "hiring", flag: "medium", people: ["peter"], created: at("10:00", day: -1),
                 why: "The debrief is Friday at 21:00."),
             task("t-contrib", "Reply to a contributor on PR 31", list: "tally", flag: "low", created: early, why: "Not work hours."),
+            task("t-rollout", "Roll out the lockdown policy to staging", list: "lockdown", created: early),
+            task("t-worktop", "Choose the worktop", list: "kitchen", created: early),
+            task("t-dishwasher", "Compare three dishwashers", list: "appliances", created: early),
         ]
+        out += steps
         // The thirteen suggested tasks, each with the assistant's answer.
         let suggested: [(String, String, String?, String, [String], Date, String, String, String?)] = [
             (
@@ -513,6 +521,33 @@ public enum TodayFixtures {
                     "raise": ["Tomas sent core PR 4127 with no words. It reads as a review request."], "after": "The scorecard is due before Friday's debrief.",
                 ], version: 1))
         return out
+    }
+
+    /// Tasks with steps (tasks 6): the Vigil triage in today's order has
+    /// five, one done yesterday, one of them due today and one with a step
+    /// of its own; the passport renewal has three, one done.
+    static var steps: [Record] {
+        func step(_ id: String, _ name: String, of parent: String, list: String, _ position: Int, extra: [String: JSONValue] = [:]) -> Record {
+            var extra = extra
+            extra["parent"] = .string("\(taskKind)/\(parent)")
+            extra["position"] = .string(String(position))
+            return task(id, name, list: list, created: at("02:12"), extra: extra)
+        }
+        return [
+            step(
+                "s-sort", "Sort the findings into one ticket", of: "t-vigil", list: "security", 1,
+                extra: ["status": "done", "completedAt": ts("22:40", day: -1)]),
+            step("s-pr1", "Review lockdown PR 1", of: "t-vigil", list: "security", 2, extra: ["dueDay": "2026-11-19"]),
+            step("s-pr2", "Review lockdown PR 2", of: "t-vigil", list: "security", 3),
+            step("s-pr3", "Review lockdown PR 3", of: "t-vigil", list: "security", 4),
+            step("s-pr4", "Review lockdown PR 4", of: "t-vigil", list: "security", 5),
+            step("s-egress", "Ask Patrick about the egress rule", of: "s-pr4", list: "security", 1),
+            step(
+                "s-photo", "Get a new passport photo", of: "t-passport", list: "admin", 1,
+                extra: ["status": "done", "completedAt": ts("10:00", day: -3)]),
+            step("s-oldpassport", "Find the old passport", of: "t-passport", list: "admin", 2),
+            step("s-appointment", "Book the appointment", of: "t-passport", list: "admin", 3),
+        ]
     }
 
     /// The open requests: what the assistant suggests on the priorities.
@@ -660,6 +695,15 @@ public enum TodayFixtures {
 
     /// Two tasks with the long description: one due today, which leads,
     /// and one moved to this morning, whose row has no other line.
+    /// A task typed into the field this morning, on no project yet, and the
+    /// worktop due today, so a project inside another has a tally.
+    static func typed(_ state: inout TodayApp.State) {
+        let record = task("m-plumber", "Call the plumber about the sink", created: at("09:12"))
+        state.linked.records[RecordFold.key(record.kind, record.id)] = record
+        state.notes?.added.append(record.id)
+        state.linked.records[RecordFold.key(taskKind, "t-worktop")]?.properties["dueDay"] = "2026-11-19"
+    }
+
     static func longTasks(_ state: inout TodayApp.State) {
         let tasks = [
             task(
@@ -903,6 +947,12 @@ public enum TodayFixtures {
             fixture("today-flag-open", at: "11:30") { $0.drafts.held["p-vendor"] = .high },
             // A description of three paragraphs: its opening words in the day, all of it on the task's page.
             fixture("today-long-description", at: "11:30", routes: [.task("t-ledger"), .task("t-archive")], edit: longTasks),
+            // Projects inside projects and a task's steps: the list of projects as a tree, a project with the projects
+            // inside it, a task with its steps and a step of a step; and a task typed today, whose project is chosen
+            // from the tree.
+            fixture(
+                "today-nested", at: "11:30",
+                routes: [.projects, .project("home"), .project("security"), .project("admin"), .task("t-vigil"), .task("s-egress")], edit: typed),
             fixture("today-interrupt", at: "11:40", routes: [.project("extapi"), .task("inc-2")]),
             fixture("today-premeet", at: "14:12", routes: [.meeting("tomas")]),
             fixture("today-meeting", at: "14:25"),

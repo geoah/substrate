@@ -60,6 +60,18 @@ private func stored(_ kind: String, _ id: String, _ properties: String, version:
     #"{"id":"\#(id)","kind":"\#(kind)","properties":\#(properties),"version":\#(version)}"#
 }
 
+/// Whether a scripted rule refuses still: the owner's retry finds the
+/// server taking it.
+private final class Refusing: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var on: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// A create's `ifVersion: 0` met a row.
 private let taken = #"{"error":{"code":"conflict","message":"version conflict: ifVersion 0, stored 2"}}"#
 
@@ -193,6 +205,93 @@ struct OutboxTests {
         let parked = try #require(await outbox.parked.first)
         try await outbox.discard(parked.id)
         #expect(await outbox.entries.isEmpty)
+    }
+
+    /// One write that reaches several records goes in one batch, as a task
+    /// closed with its steps does: it never goes past a record's own parked
+    /// write, and that record's later writes never go past it.
+    @Test func aWriteInABatchWaitsBehindAParkedWriteOfItsRecordInAnotherBatch() async throws {
+        let server = ScriptedServer()
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.name: required"]}}"#
+        server.answer("PUT", path(entryKind, "step"), 422, refused)
+        server.on { $0.method == "PATCH" || $0.method == "PUT" ? (200, answered(2)) : nil }
+        let outbox = try openOutbox()
+        // The step's own create is refused and parks under its own batch.
+        try await outbox.enqueue([entry(.put, entryKind, "step", batch: "step")])
+        _ = await outbox.flush(writer(server))
+        #expect(await outbox.parked.map(\.recordID) == ["step"])
+        // The task closed with the step: the step's patch waits behind the parked create, and the task's behind it.
+        try await outbox.enqueue([
+            entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "other", batch: "other", properties: ["status": "done"]),
+        ])
+        _ = await outbox.flush(writer(server))
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "step"))"))
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"))
+        #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "other"))"))
+        #expect(await outbox.entries.map(\.recordID) == ["step", "step", "task"])
+    }
+
+    /// What a parked write holds goes once the owner retries it and it
+    /// lands, or discards it: a refusal never holds a batch for good.
+    @Test func aBatchHeldBehindAnotherRecordsParkedWriteGoesOnceThatIsRetriedOrDiscarded() async throws {
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.name: required"]}}"#
+        for recovery in ["retry", "discard"] {
+            let server = ScriptedServer()
+            let refusing = Refusing()
+            server.on { $0.method == "PUT" && $0.path == path(entryKind, "step") && refusing.on ? (422, refused) : nil }
+            server.on { $0.method == "PATCH" || $0.method == "PUT" ? (200, answered(2)) : nil }
+            let outbox = try openOutbox()
+            try await outbox.enqueue([entry(.put, entryKind, "step", batch: "step")])
+            _ = await outbox.flush(writer(server))
+            try await outbox.enqueue([
+                entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+                entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            ])
+            _ = await outbox.flush(writer(server))
+            #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"), "held: \(recovery)")
+            let parked = try #require(await outbox.parked.first)
+            if recovery == "retry" {
+                refusing.on = false
+                try await outbox.retry(parked.id)
+            } else {
+                try await outbox.discard(parked.id)
+            }
+            guard case .sent = await outbox.flush(writer(server)) else {
+                Issue.record("not sent after \(recovery)")
+                continue
+            }
+            #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "step"))"), "\(recovery)")
+            #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"), "\(recovery)")
+            #expect(await outbox.entries.isEmpty, "\(recovery)")
+        }
+    }
+
+    @Test func aRecordsLaterWriteWaitsBehindItsWriteParkedInAnotherRecordsBatch() async throws {
+        let server = ScriptedServer()
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.status: not allowed"]}}"#
+        server.answer("PATCH", path(entryKind, "step"), 422, refused)
+        server.on { $0.method == "PATCH" ? (200, answered(2)) : nil }
+        let outbox = try openOutbox()
+        // The task's close parks on its step: neither the task nor the step's own later write goes.
+        try await outbox.enqueue([
+            entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "step", batch: "step", properties: ["name": "Renamed"]),
+            entry(.patch, entryKind, "task", batch: "rename", properties: ["name": "Renamed"]),
+        ])
+        guard case .refused = await outbox.flush(writer(server)) else {
+            Issue.record("not refused")
+            return
+        }
+        #expect(server.methodsAndPaths.filter { $0 == "PATCH \(path(entryKind, "step"))" }.count == 1)
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"))
+        #expect(await outbox.entries.map(\.recordID) == ["step", "task", "step", "task"])
+        // A write outside any batch keeps to itself: it goes whatever is parked of its record.
+        try await outbox.enqueue([entry(.patch, entryKind, "step", properties: ["note": "x"])])
+        _ = await outbox.flush(writer(server))
+        #expect(server.methodsAndPaths.filter { $0 == "PATCH \(path(entryKind, "step"))" }.count == 2)
     }
 
     @Test func aRefusedTokenStopsTheRunAndAsksToSignInKeepingEverything() async throws {

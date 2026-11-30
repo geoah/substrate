@@ -6,23 +6,58 @@ import SubstrateCore
 extension DayEngine {
     // MARK: The strip
 
+    /// How today stands on a project: what is on today, how much of it is
+    /// done, and, before the plan is saved, how many are suggested for it.
+    struct Standing: Equatable {
+        var done = 0
+        var total = 0
+        var suggested = 0
+    }
+
+    /// How today stands on every project, counted in one pass over the
+    /// tasks: a page of projects reads each from here, not by filtering
+    /// every task for each one.
+    func standings() -> [String: Standing] {
+        var out: [String: Standing] = [:]
+        for task in todaysTasks {
+            if let list = task.list { out[list, default: Standing()].total += 1 }
+        }
+        for task in day.tasks where task.status == .done && (task.completedAt.map(isToday) ?? false) {
+            guard let list = task.list else { continue }
+            out[list, default: Standing()].done += 1
+            out[list, default: Standing()].total += 1
+        }
+        if !planSaved {
+            for task in day.tasks where task.isOpen && !hidden(task) && !isStep(task) && suggestedForToday(task) {
+                if let list = task.list { out[list, default: Standing()].suggested += 1 }
+            }
+        }
+        return out
+    }
+
+    static let nothingToday = "Nothing for today"
+
     /// How today stands on a project, in a few words.
-    func stand(_ list: ListItem) -> String {
-        let mine = day.tasks.filter { $0.list == list.id }
-        let today = todaysTasks.filter { $0.list == list.id }
-        let done = mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
-        let total = today.count + done.count
-        if total > 0 { return "\(done.count) of \(total) done" }
-        let suggested = mine.filter { $0.isOpen && !hidden($0) && suggestedForToday($0) }.count
-        if !planSaved, suggested > 0 { return "\(suggested) suggested" }
-        return "Nothing for today"
+    func stand(_ list: ListItem, in standings: [String: Standing]? = nil) -> String {
+        let standing = (standings ?? self.standings())[list.id] ?? Standing()
+        if standing.total > 0 { return "\(standing.done) of \(standing.total) done" }
+        if !planSaved, standing.suggested > 0 { return "\(standing.suggested) suggested" }
+        return DayEngine.nothingToday
+    }
+
+    /// How today stands on a project in a few characters: "0/1". Nil where
+    /// nothing is on today.
+    func tally(_ list: ListItem, in standings: [String: Standing]) -> Tally? {
+        guard let standing = standings[list.id], standing.total > 0 else { return nil }
+        return Tally(shown: "\(standing.done)/\(standing.total)", said: "\(standing.done) of \(standing.total) done")
     }
 
     var strip: StripPresentation {
+        let standings = standings()
         var entries = priorities.map { list -> StripEntry in
             let change = flagSuggestion(list.path)?.flag
             return StripEntry(
-                id: list.id, tile: tile(list), name: list.name, line: change == nil ? stand(list) : nil,
+                id: list.id, tile: tile(list), name: list.name, context: within(list), line: change == nil ? stand(list, in: standings) : nil,
                 suggestion: change.flatMap { $0 == list.flag ? nil : "to \($0.word)" }, stripe: Stripe(list.flag), opens: .project(list.id))
         }
         // A project the assistant suggests adding is an entry of its own:
@@ -31,7 +66,7 @@ extension DayEngine {
             guard let suggestion = flagSuggestion(list.path), let flag = suggestion.flag else { continue }
             entries.append(
                 StripEntry(
-                    id: list.id, tile: tile(list, suggested: true), name: list.name, line: nil, suggestion: "add as \(flag.word)",
+                    id: list.id, tile: tile(list, suggested: true), name: list.name, context: within(list), line: nil, suggestion: "add as \(flag.word)",
                     stripe: Stripe(flag, suggested: true), opens: .priorities))
         }
         return StripPresentation(
