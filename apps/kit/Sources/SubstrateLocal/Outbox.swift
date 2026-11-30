@@ -241,19 +241,42 @@ public actor Outbox {
     }
 
     /// The entries a flush would try now: not parked, and not behind a
-    /// parked write of their batch.
+    /// parked write of their batch or of their record (`Holds`).
     private var sendable: Int {
-        var held = Set<String>()
+        var holds = Holds()
         var count = 0
         for entry in file.entries {
-            if let batch = entry.batch, held.contains(batch) { continue }
-            if entry.parked {
-                if let batch = entry.batch { held.insert(batch) }
+            if holds.holds(entry) || entry.parked {
+                holds.hold(entry)
                 continue
             }
             count += 1
         }
         return count
+    }
+
+    /// What a write waits behind, in queue order. A batch waits behind a
+    /// write of it that is parked or held. A write in a batch also waits
+    /// behind an earlier one of the same record, in any batch, that is
+    /// parked or held, and then holds the rest of its own batch: one write
+    /// that reaches several records (a task closed with its steps, in the
+    /// task's batch) never goes past a step's own parked write, and a
+    /// step's later write never goes past it. A write outside any batch
+    /// keeps to itself, as a guarded edit always has.
+    private struct Holds {
+        var batches = Set<String>()
+        var records = Set<String>()
+
+        func holds(_ entry: OutboxEntry) -> Bool {
+            guard let batch = entry.batch else { return false }
+            return batches.contains(batch) || records.contains(entry.key)
+        }
+
+        mutating func hold(_ entry: OutboxEntry) {
+            guard let batch = entry.batch else { return }
+            batches.insert(batch)
+            records.insert(entry.key)
+        }
     }
 
     // MARK: Queueing
@@ -541,16 +564,15 @@ public actor Outbox {
         return state
     }
 
-    /// The first entry not tried in this run whose batch nothing parked or
-    /// earlier holds back.
+    /// The first entry not tried in this run that nothing parked or earlier
+    /// holds back (`Holds`).
     private func next(skipping tried: Set<UUID>) -> OutboxEntry? {
-        var held = Set<String>()
+        var holds = Holds()
         for entry in file.entries {
-            if let batch = entry.batch, held.contains(batch) { continue }
-            if entry.parked || tried.contains(entry.id) {
-                // A write tried and still here was refused or parked: the
-                // rest of its batch waits.
-                if let batch = entry.batch { held.insert(batch) }
+            // A write tried and still here was refused or parked: the rest of its batch, and its record's later
+            // writes, wait.
+            if holds.holds(entry) || entry.parked || tried.contains(entry.id) {
+                holds.hold(entry)
                 continue
             }
             return entry

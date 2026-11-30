@@ -195,6 +195,58 @@ struct OutboxTests {
         #expect(await outbox.entries.isEmpty)
     }
 
+    /// One write that reaches several records goes in one batch, as a task
+    /// closed with its steps does: it never goes past a record's own parked
+    /// write, and that record's later writes never go past it.
+    @Test func aWriteInABatchWaitsBehindAParkedWriteOfItsRecordInAnotherBatch() async throws {
+        let server = ScriptedServer()
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.name: required"]}}"#
+        server.answer("PUT", path(entryKind, "step"), 422, refused)
+        server.on { $0.method == "PATCH" || $0.method == "PUT" ? (200, answered(2)) : nil }
+        let outbox = try openOutbox()
+        // The step's own create is refused and parks under its own batch.
+        try await outbox.enqueue([entry(.put, entryKind, "step", batch: "step")])
+        _ = await outbox.flush(writer(server))
+        #expect(await outbox.parked.map(\.recordID) == ["step"])
+        // The task closed with the step: the step's patch waits behind the parked create, and the task's behind it.
+        try await outbox.enqueue([
+            entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "other", batch: "other", properties: ["status": "done"]),
+        ])
+        _ = await outbox.flush(writer(server))
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "step"))"))
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"))
+        #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "other"))"))
+        #expect(await outbox.entries.map(\.recordID) == ["step", "step", "task"])
+    }
+
+    @Test func aRecordsLaterWriteWaitsBehindItsWriteParkedInAnotherRecordsBatch() async throws {
+        let server = ScriptedServer()
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.status: not allowed"]}}"#
+        server.answer("PATCH", path(entryKind, "step"), 422, refused)
+        server.on { $0.method == "PATCH" ? (200, answered(2)) : nil }
+        let outbox = try openOutbox()
+        // The task's close parks on its step: neither the task nor the step's own later write goes.
+        try await outbox.enqueue([
+            entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            entry(.patch, entryKind, "step", batch: "step", properties: ["name": "Renamed"]),
+            entry(.patch, entryKind, "task", batch: "rename", properties: ["name": "Renamed"]),
+        ])
+        guard case .refused = await outbox.flush(writer(server)) else {
+            Issue.record("not refused")
+            return
+        }
+        #expect(server.methodsAndPaths.filter { $0 == "PATCH \(path(entryKind, "step"))" }.count == 1)
+        #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"))
+        #expect(await outbox.entries.map(\.recordID) == ["step", "task", "step", "task"])
+        // A write outside any batch keeps to itself: it goes whatever is parked of its record.
+        try await outbox.enqueue([entry(.patch, entryKind, "step", properties: ["note": "x"])])
+        _ = await outbox.flush(writer(server))
+        #expect(server.methodsAndPaths.filter { $0 == "PATCH \(path(entryKind, "step"))" }.count == 2)
+    }
+
     @Test func aRefusedTokenStopsTheRunAndAsksToSignInKeepingEverything() async throws {
         let server = ScriptedServer()
         server.on { _ in (401, #"{"error":{"code":"auth","message":"invalid token"}}"#) }
