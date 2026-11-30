@@ -60,6 +60,18 @@ private func stored(_ kind: String, _ id: String, _ properties: String, version:
     #"{"id":"\#(id)","kind":"\#(kind)","properties":\#(properties),"version":\#(version)}"#
 }
 
+/// Whether a scripted rule refuses still: the owner's retry finds the
+/// server taking it.
+private final class Refusing: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = true
+
+    var on: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// A create's `ifVersion: 0` met a row.
 private let taken = #"{"error":{"code":"conflict","message":"version conflict: ifVersion 0, stored 2"}}"#
 
@@ -219,6 +231,41 @@ struct OutboxTests {
         #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"))
         #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "other"))"))
         #expect(await outbox.entries.map(\.recordID) == ["step", "step", "task"])
+    }
+
+    /// What a parked write holds goes once the owner retries it and it
+    /// lands, or discards it: a refusal never holds a batch for good.
+    @Test func aBatchHeldBehindAnotherRecordsParkedWriteGoesOnceThatIsRetriedOrDiscarded() async throws {
+        let refused = #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.name: required"]}}"#
+        for recovery in ["retry", "discard"] {
+            let server = ScriptedServer()
+            let refusing = Refusing()
+            server.on { $0.method == "PUT" && $0.path == path(entryKind, "step") && refusing.on ? (422, refused) : nil }
+            server.on { $0.method == "PATCH" || $0.method == "PUT" ? (200, answered(2)) : nil }
+            let outbox = try openOutbox()
+            try await outbox.enqueue([entry(.put, entryKind, "step", batch: "step")])
+            _ = await outbox.flush(writer(server))
+            try await outbox.enqueue([
+                entry(.patch, entryKind, "step", batch: "task", properties: ["status": "done"]),
+                entry(.patch, entryKind, "task", batch: "task", properties: ["status": "done"]),
+            ])
+            _ = await outbox.flush(writer(server))
+            #expect(!server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"), "held: \(recovery)")
+            let parked = try #require(await outbox.parked.first)
+            if recovery == "retry" {
+                refusing.on = false
+                try await outbox.retry(parked.id)
+            } else {
+                try await outbox.discard(parked.id)
+            }
+            guard case .sent = await outbox.flush(writer(server)) else {
+                Issue.record("not sent after \(recovery)")
+                continue
+            }
+            #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "step"))"), "\(recovery)")
+            #expect(server.methodsAndPaths.contains("PATCH \(path(entryKind, "task"))"), "\(recovery)")
+            #expect(await outbox.entries.isEmpty, "\(recovery)")
+        }
     }
 
     @Test func aRecordsLaterWriteWaitsBehindItsWriteParkedInAnotherRecordsBatch() async throws {
