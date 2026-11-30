@@ -12,8 +12,8 @@ import SubstrateChatCore
 /// apart, so the composer can draw the guess dimmed.
 @MainActor
 @Observable
-final class Dictation {
-    enum State: Equatable {
+public final class Dictation {
+    public enum State: Equatable, Sendable {
         case idle
         /// Asking for access, or downloading the speech model.
         case preparing(String)
@@ -21,13 +21,13 @@ final class Dictation {
         case finishing
     }
 
-    private(set) var state = State.idle
-    private(set) var finalized = ""
-    private(set) var volatile = ""
+    public private(set) var state = State.idle
+    public private(set) var finalized = ""
+    public private(set) var volatile = ""
     /// The input's loudness, 0 to 1, for the meter.
-    private(set) var level: Float = 0
+    public private(set) var level: Float = 0
     /// Why listening stopped or never started, in a sentence.
-    var problem: String?
+    public var problem: String?
 
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var analyzer: SpeechAnalyzer?
@@ -37,11 +37,13 @@ final class Dictation {
     @ObservationIgnored private var routeChange: NSObjectProtocol?
     @ObservationIgnored private var generation = 0
 
-    var active: Bool { state != .idle }
-    var heard: String { finalized + volatile }
+    public init() {}
+
+    public var active: Bool { state != .idle }
+    public var heard: String { finalized + volatile }
 
     /// Starts listening in `localeID`'s language, else the device's.
-    func start(localeID: String?) async {
+    public func start(localeID: String?) async {
         guard state == .idle else { return }
         generation += 1
         let generation = generation
@@ -135,7 +137,7 @@ final class Dictation {
     /// Stops listening and answers everything heard, finalized within a
     /// second and a half; what is still a guess then is kept as heard.
     @discardableResult
-    func stop() async -> String {
+    public func stop() async -> String {
         guard state == .listening || state != .idle else { return heard }
         generation += 1
         state = .finishing
@@ -164,7 +166,7 @@ final class Dictation {
     }
 
     /// Stops without waiting for the last words.
-    func cancel() {
+    public func cancel() {
         generation += 1
         Task {
             await analyzer?.cancelAndFinishNow()
@@ -220,7 +222,7 @@ final class Dictation {
 
     /// Two runs of heard words, a space between them unless one is there or
     /// the second opens with punctuation.
-    static func join(_ head: String, _ tail: String) -> String {
+    public static func join(_ head: String, _ tail: String) -> String {
         guard let last = head.last, let first = tail.first else { return head + tail }
         if last.isWhitespace || first.isWhitespace || ",.;:!?)".contains(first) { return head + tail }
         return head + " " + tail

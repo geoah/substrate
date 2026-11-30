@@ -1,3 +1,4 @@
+import SubstrateChatUI
 import SubstrateUI
 import SwiftUI
 import TodayCore
@@ -8,6 +9,11 @@ import TodayCore
 /// own screen, what is sent opens the day's conversation there, under
 /// everything said earlier in the day, and the button before the field
 /// opens it with nothing sent; a drawing answers in place over the field.
+///
+/// The microphone listens on the device, with the keyboard down: a tap
+/// starts and a second tap ends it, a hold listens until it is let go. What
+/// is heard goes into the field, and Send beside the microphone sends it, so
+/// a thing can be said, said again and sent without the keyboard.
 struct ComposerBar: View {
     var composer: ComposerPresentation
     var answer: AnswerCard?
@@ -15,6 +21,9 @@ struct ComposerBar: View {
     @Environment(\.pane) private var pane
     @Environment(\.words) private var words
     @State private var text = ""
+    @State private var dictation = Dictation()
+    /// The listening was begun by a hold, and ends when it is let go.
+    @State private var held = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -30,7 +39,7 @@ struct ComposerBar: View {
                 .glass(in: RoundedRectangle(cornerRadius: TodayLook.listRadius, style: .continuous), dense: true)
                 .transition(.arrive)
             }
-            if let notKept = composer.notKept {
+            if let notKept = dictation.problem ?? composer.notKept {
                 Text(notKept).font(TodayLook.Text.footnote).foregroundStyle(.urgentWords)
                     .padding(.horizontal, 14)
                     .transition(.unfold)
@@ -44,20 +53,24 @@ struct ComposerBar: View {
                 } else {
                     IconButton(Symbol.add, label: words.add, action: submit)
                 }
-                TextField(composer.placeholder, text: $text, axis: .vertical)
-                    .font(TodayLook.Text.field)
-                    .lineLimit(1 ... 4)
-                    .textFieldStyle(.plain)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .submitLabel(.done)
-                    .frame(minHeight: TodayLook.target)
-                if trimmed.isEmpty {
-                    // Dictation is the keyboard's: the button puts the
-                    // cursor in the field, where the system's microphone is.
-                    IconButton(Symbol.dictate, label: words.dictate, look: .filled) { focused = true }
+                if dictation.active {
+                    heard
                 } else {
+                    TextField(composer.placeholder, text: $text, axis: .vertical)
+                        .font(TodayLook.Text.field)
+                        .lineLimit(1 ... 4)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onSubmit(submit)
+                        .submitLabel(.done)
+                        .frame(minHeight: TodayLook.target)
+                }
+                // Always here, in one place: a hold that starts the
+                // listening must still be this view when it is let go.
+                microphone
+                if !trimmed.isEmpty, !dictation.active {
                     IconButton(Symbol.send, label: words.send, look: .filled, action: submit)
+                        .transition(.opacity)
                 }
             }
             .padding(.horizontal, 5)
@@ -66,9 +79,80 @@ struct ComposerBar: View {
         }
         .padding(.horizontal, TodayLook.side - 2)
         .padding(.bottom, 6)
+        .animation(.snappy(duration: 0.2), value: dictation.active)
+        .animation(.snappy(duration: 0.2), value: trimmed.isEmpty)
+        .onDisappear { dictation.cancel() }
+    }
+
+    /// What the field holds and what is being heard after it, the guess
+    /// still dimmed, in the field's place while the microphone listens.
+    private var heard: some View {
+        let before = trimmed
+        let said = Dictation.join(before, dictation.finalized)
+        let guess = dictation.volatile
+        return Group {
+            if said.isEmpty, guess.isEmpty {
+                Text(waiting).foregroundStyle(.inkSecond)
+            } else {
+                Text(said) + Text(guess).foregroundStyle(.inkSecond)
+            }
+        }
+        .font(TodayLook.Text.field)
+        .lineLimit(1 ... 4)
+        .frame(maxWidth: .infinity, minHeight: TodayLook.target, alignment: .leading)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var waiting: String {
+        if case let .preparing(why) = dictation.state { return why }
+        return words.listening
+    }
+
+    /// Filled while it is the bar's one action (the field is empty) and
+    /// while it listens; beside Send it is quiet. Listening, a tap ends it.
+    private var microphone: some View {
+        let listening = dictation.active
+        let symbol = listening ? (held ? "waveform" : Symbol.tick.systemName) : Symbol.dictate.systemName
+        let look: IconButton.Look = listening || trimmed.isEmpty ? .filled : .quiet
+        return IconFace(symbol: symbol, look: look)
+            .symbolEffect(.variableColor.iterative, isActive: listening && held)
+            .tapOrHold(
+                holds: !listening,
+                tap: { Task { await micTapped() } },
+                holdBegan: {
+                    held = true
+                    Task { await startListening() }
+                },
+                holdEnded: { Task { await finishListening() } }
+            )
+            .accessibilityLabel(listening ? words.doneListening : words.dictate)
+            .accessibilityHint(listening ? "" : words.holdToTalk)
     }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func micTapped() async {
+        if dictation.active {
+            await finishListening()
+        } else {
+            held = false
+            await startListening()
+        }
+    }
+
+    private func startListening() async {
+        focused = false
+        await dictation.start(localeID: nil)
+    }
+
+    /// What was heard joins the field; the keyboard stays down, so the
+    /// microphone can be pressed again for more, or Send tapped.
+    private func finishListening() async {
+        guard dictation.active else { return }
+        let heard = await dictation.stop()
+        held = false
+        text = Dictation.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     private func submit() {
         guard !trimmed.isEmpty else {

@@ -46,6 +46,12 @@ public struct ControlWords: Codable, Equatable, Hashable, Sendable {
     public var send = "Send"
     public var add = "Add"
     public var dictate = "Dictate"
+    /// The microphone while it listens: a tap ends the listening.
+    public var doneListening = "Done listening"
+    /// The field while the microphone listens and nothing is heard yet.
+    public var listening = "Listening…"
+    /// How the microphone is held, for VoiceOver.
+    public var holdToTalk = "Hold to talk, and let go to stop"
     /// The door to the day's conversation with the assistant.
     public var chat = "Today's conversation"
     /// The button before a box's field, which opens the thing's conversation.
