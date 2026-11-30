@@ -1,4 +1,5 @@
 import Foundation
+import SubstrateAPI
 import SubstrateCore
 import SubstrateLocal
 import SubstrateRuntime
@@ -288,7 +289,7 @@ struct StepTests {
         guard case let .task(sort) = present("11:30").page(.task("s-sort")) else { return #expect(Bool(false)) }
         #expect(sort.card.addStep == nil)
         guard
-            case let .task(old) = present("11:30", edit: { $0.discovery = Discovery(present: TodayKinds.linkable.sorted(), taskParent: false) })
+            case let .task(old) = present("11:30", edit: { $0.discovery = TodayCore.Discovery(present: TodayKinds.linkable.sorted(), taskParent: false) })
                 .page(.task("t-vigil"))
         else { return #expect(Bool(false)) }
         #expect(old.card.addStep == nil && old.card.steps != nil)
@@ -360,7 +361,7 @@ struct StepWriteTests {
         await harness.send(.addStep(task: "t-vigil", name: "   "))
         #expect(entries(harness).isEmpty)
         let old = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
-        await load(old, "11:30") { $0.discovery = Discovery(present: TodayKinds.linkable.sorted(), taskParent: false) }
+        await load(old, "11:30") { $0.discovery = TodayCore.Discovery(present: TodayKinds.linkable.sorted(), taskParent: false) }
         await old.send(.addStep(task: "t-vigil", name: "Check the second alert"))
         #expect(entries(old).isEmpty)
     }
@@ -458,6 +459,79 @@ struct StepWriteTests {
         #expect(closed.sorted() == ["s-appointment", "s-oldpassport", "t-passport"])
     }
 
+    @Test func whatIsDroppedTogetherIsOneWriteOfItsTopMostTaskInEitherOrder() async throws {
+        // The step yesterday left comes before its task, then after it: either way the task's write closes both.
+        for stepFirst in [true, false] {
+            let plan = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+            await load(plan, "08:30") { state in
+                for id in ["s-oldpassport", "t-passport"] { put(&state, TodayKinds.task, id, ["dueDay": "2026-11-18"]) }
+                let key = RecordFold.key(TodayKinds.task, "s-oldpassport")
+                state.linked.records[key]?.createdAt = stepFirst ? "2026-09-01T09:00:00Z" : "2026-11-19T09:00:00Z"
+            }
+            let engine = DayEngine(TodayPresenter.day(await plan.state, now: TodayFixtures.at("08:30"), calendar: TodayFixtures.calendar))
+            #expect(engine.leftTasks.map(\.id).filter { ["s-oldpassport", "t-passport"].contains($0) }.first == (stepFirst ? "s-oldpassport" : "t-passport"))
+            await plan.send(.planLeft("s-oldpassport", option: "drop"))
+            await plan.send(.planLeft("t-passport", option: "drop"))
+            await plan.send(.planSave)
+            let closes = saved(plan).filter { $0.entries.contains { $0.properties == ["status": "abandoned"] } }
+            #expect(closes.count == 1, "step first: \(stepFirst)")
+            #expect(Set(closes.first?.entries.map(\.recordID) ?? []) == ["s-oldpassport", "s-appointment", "t-passport"])
+            #expect(closes.first?.entries.last?.recordID == "t-passport")
+            #expect(closes.first?.entries.allSatisfy { $0.batch == LocalWrite.batch(TodayKinds.task, "t-passport") } == true)
+        }
+        // On the wrap, the step on today and its task dropped, in either order: one write, the task's.
+        for stepFirst in [true, false] {
+            let wrap = ControllerHarness(TodayFixtures.app, environment: environment("22:15"), performsEffects: false)
+            await load(wrap, "22:15") { state in
+                let key = RecordFold.key(TodayKinds.task, "s-pr1")
+                state.linked.records[key]?.properties["priority"] = stepFirst ? "high" : "none"
+            }
+            await wrap.send(.carry(task: "s-pr1", option: "drop"))
+            await wrap.send(.carry(task: "t-vigil", option: "drop"))
+            await wrap.send(.saveWrap)
+            let closes = saved(wrap).filter { $0.entries.contains { $0.properties == ["status": "abandoned"] } }
+            #expect(closes.count == 1 && closes.first?.entries.last?.recordID == "t-vigil", "step first: \(stepFirst)")
+            #expect(closes.first?.entries.contains { $0.recordID == "s-pr1" } == true)
+        }
+    }
+
+    /// The close goes through a real outbox: a step the server refuses parks,
+    /// and the task's close waits behind it; a step's own write parked
+    /// earlier holds the close too.
+    @Test func aTasksCloseWaitsInTheOutboxBehindARefusedStep() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        await harness.send(.done("t-vigil"))
+        let close = try #require(saved(harness).first)
+        func flushed(refusing step: String, first: [OutboxEntry] = []) async throws -> [String] {
+            let server = ScriptedServer()
+            server.answer(
+                "PATCH", "/api/v1/\(TodayKinds.task)/\(step)", 422,
+                #"{"error":{"code":"validation","message":"substrate: validation failed","problems":["props.status: not allowed"]}}"#)
+            server.on { _ in (200, #"{"id":"x","kind":"k","properties":{},"version":2}"#) }
+            var client = SubstrateClient(server: URL(string: "http://localhost:8080")!, token: "substrate_tok_test", transport: server)
+            client.pause = { _ in }
+            let outbox = Outbox(folder: try RepositoryFolder(root: temporaryFolder("today")))
+            if !first.isEmpty {
+                try await outbox.enqueue(first)
+                _ = await outbox.flush(client)
+            }
+            try await outbox.enqueue(close.entries)
+            _ = await outbox.flush(client)
+            return server.methodsAndPaths.filter { $0.hasPrefix("PATCH") }.compactMap { $0.split(separator: "/").last.map(String.init) }
+        }
+        // The server refuses a step's close: the task's close never goes.
+        let refused = try await flushed(refusing: "s-pr3")
+        #expect(refused.contains("s-pr3") && !refused.contains("t-vigil"))
+        // A step's own rename, refused earlier and parked in its own batch: the close waits behind it, the task's too.
+        let rename = OutboxEntry(
+            method: .patch, kind: TodayKinds.task, recordID: "s-egress", properties: ["name": "Ask Patrick"],
+            batch: LocalWrite.batch(TodayKinds.task, "s-egress"))
+        let parked = try await flushed(refusing: "s-egress", first: [rename])
+        #expect(parked.filter { $0 == "s-egress" }.count == 1, "only the rename was tried")
+        #expect(!parked.contains("t-vigil") && !parked.contains("s-pr4"))
+    }
+
     @Test func eachProjectsOpenTasksAreCountedOnce() {
         let engine = engine("11:30")
         for list in engine.day.lists {
@@ -467,7 +541,7 @@ struct StepWriteTests {
 
     @Test func whatAnEarlierBuildKeptOfTheRepositoryIsAskedAgain() throws {
         let kept = try JSONDecoder().decode(
-            Discovery.self,
+            TodayCore.Discovery.self,
             from: Data(#"{"present":[],"series":[],"calendars":[],"taskMoves":true,"listPriority":true,"known":[],"at":0}"#.utf8))
         #expect(kept.taskParent == nil && !kept.steps)
         var fresh = kept

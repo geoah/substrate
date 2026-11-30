@@ -108,7 +108,10 @@ Writing:
   is. It is one write, in the task's batch, the deepest steps first and the task last: the outbox keeps it in one
   save and sends a batch in order, holding the rest behind a write it refuses, so the task is never closed while a
   step it closes is left open. One way back covers all of it: the countdown is the task's, and nothing is written
-  until it ends. A step dropped with its task is written once. Opening the task again opens none of its steps.
+  until it ends. The outbox also holds the write behind any earlier write of a step it reaches that is parked, and
+  holds a step's later writes behind it. What is dropped together, on the plan or the wrap, is closed in one write
+  for each task that none of the others reaches (the lowest id of a loop), with all its open steps, whatever order
+  they come in; each is written once. Opening the task again opens none of its steps.
 - **What a write reaches follows each task's own `parent`**, with a visited set, not the tree drawn: closing or
   moving either of two tasks that name each other reaches both, though the tree draws one under the other.
 - **A step is added on its task's page** ("Add a step"): a task created with `name`, `parent` the task's path, `list`
