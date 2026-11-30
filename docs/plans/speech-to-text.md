@@ -39,7 +39,8 @@ operator pays for reaches an app.
     Keychain and sent to that vendor alone.
 - Three vendors, each live and in batch: **OpenAI** (Realtime transcription
   and `/v1/audio/transcriptions`), **ElevenLabs** (Scribe realtime and
-  Scribe), **Soniox** (real-time and async).
+  Scribe), **Soniox** (real-time and async). Through the substrate, OpenAI
+  is batch only: its live session cannot be bounded (below).
 
 ## Words
 
@@ -68,15 +69,17 @@ fall back to the device.
   text. The server reads the length from the WAV header, reserves that many
   minutes against the day's allowance before the call and settles after it.
 - `POST /api/v1/speech/sessions` mints a vendor credential for one live
-  session: OpenAI's realtime client secret, ElevenLabs' single-use
-  `realtime_scribe` token, Soniox's temporary API key. The app streams to
-  the vendor directly: the server never carries live audio, which keeps the
-  latency the vendor's and the server's work one request. The server
-  cannot see how long the session ran, so it reserves the session's ceiling
-  (the operator's `maxLiveSeconds` at the vendor's price) and settles at
-  it, and passes the same ceiling to the vendor where it takes one, so the
-  vendor ends the session there. The allowance overcounts, as it always
-  may, and never undercounts.
+  session: ElevenLabs' single-use `realtime_scribe` token or Soniox's
+  temporary API key. The app streams to the vendor directly: the server
+  never carries live audio, which keeps the latency the vendor's and the
+  server's work one request. The server cannot see how long the session
+  ran, so it reserves the session's ceiling (the operator's
+  `maxLiveSeconds` at the vendor's price), settles at it, and passes the
+  same ceiling to the vendor, which ends the session there. The allowance
+  overcounts, as it always may, and never undercounts. OpenAI's realtime
+  client secret bounds only when a session may open, not how long it runs,
+  so the ceiling would not hold and the server mints none on OpenAI: its
+  live path is the owner's own key.
 
 Only an unscoped token (a sign-in, or an app approved `full`, as Chat and
 Today are) may call them. The routes and the operator file are documented

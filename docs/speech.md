@@ -10,7 +10,9 @@ file; the vendor keys stay on the server. There are two ways in:
 - **A live session.** The server asks the vendor for a short-lived
   credential and hands it to the app, which streams audio to the vendor
   directly. The server never handles live audio, and the operator's key
-  never reaches the app.
+  never reaches the app. Only ElevenLabs and Soniox serve one: the server
+  mints a session only where the vendor closes it at the length the server
+  asks (see [what a call costs](#what-a-call-costs)).
 
 Both are charged to the repository's daily allowance, under the slot
 `speech`, the way every operator-paid call is.
@@ -22,14 +24,13 @@ speech:
   openai:
     apiKey: {file: /run/secrets/openai}   # or {env: NAME}; never the key itself
     batchModel: gpt-4o-mini-transcribe    # required
-    liveModel: gpt-4o-transcribe          # optional: absent offers no live sessions
     centsPerMinute: "0.6"                 # required, US cents per minute of audio
-    maxLiveSeconds: 600                   # optional, default 600, at most 3600
   elevenlabs:
     apiKey: {env: OPERATOR_ELEVENLABS_KEY}
     batchModel: scribe_v2
-    liveModel: scribe_v2_realtime
+    liveModel: scribe_v2_realtime         # optional: absent offers no live sessions
     centsPerMinute: "0.67"
+    maxLiveSeconds: 600                   # optional, default 600, at most 3600
   soniox:
     apiKey: {file: /run/secrets/soniox}
     batchModel: stt-async-v5
@@ -41,9 +42,10 @@ budget:
 
 The entries are keyed by vendor: `openai`, `elevenlabs` and `soniox`. The
 server refuses to boot on any other vendor, an unknown key, a missing
-`batchModel` or `centsPerMinute`, or a `maxLiveSeconds` outside 1 to 3600, as
-it refuses the rest of the file. Each vendor's endpoints are fixed in the
-binary (`internal/speech`), every one https, so the file names no host.
+`batchModel` or `centsPerMinute`, a `maxLiveSeconds` outside 1 to 3600, or a
+`liveModel` on `openai`, as it refuses the rest of the file. Each vendor's
+endpoints are fixed in the binary (`internal/speech`), every one https, so
+the file names no host.
 
 ## What a call costs
 
@@ -57,9 +59,13 @@ binary (`internal/speech`), every one https, so the file names no host.
   at that price once the vendor minted the credential, however short the
   session the app then runs. The server never sees the session's audio, so
   it cannot learn how long it ran: the allowance overcounts, as it always
-  may, and never undercounts. A mint that failed settles at nothing. Where
-  the vendor takes a session limit (ElevenLabs and Soniox), the server asks
-  it to close the session at `maxLiveSeconds`; OpenAI takes none.
+  may, and never undercounts. A mint that failed settles at nothing. That
+  price is a ceiling only because the vendor ends the session there: the
+  mint asks ElevenLabs and Soniox to close it at `maxLiveSeconds`. OpenAI's
+  client secret bounds only when a session may open, and the session runs
+  on after it, so the server mints no live session on OpenAI. An app that
+  wants OpenAI live uses the owner's own key, and otherwise listens on the
+  device or sends the recording whole.
 
 A call past the day's allowance answers `403 guard` with the reason `quota`.
 
@@ -71,10 +77,11 @@ full access; a scoped app token is refused with `403 forbidden`. They are the
 
 `GET /api/v1/speech` lists the vendors the operator pays for, empty where it
 pays for none. `liveModel` and `maxLiveSeconds` are absent on a vendor that
-offers no live sessions.
+offers no live sessions, which `openai` never does.
 
 ```json
-{"providers": [{"id": "openai", "batchModel": "gpt-4o-mini-transcribe", "liveModel": "gpt-4o-transcribe", "maxLiveSeconds": 600}]}
+{"providers": [{"id": "openai", "batchModel": "gpt-4o-mini-transcribe"},
+  {"id": "soniox", "batchModel": "stt-async-v5", "liveModel": "stt-rt-v5", "maxLiveSeconds": 600}]}
 ```
 
 `POST /api/v1/speech/transcriptions?provider=openai&language=en` takes the
@@ -100,12 +107,12 @@ vendor's:
 
 | Vendor | `url` | `token` | `sampleRate` |
 | --- | --- | --- | --- |
-| `openai` | `wss://api.openai.com/v1/realtime?intent=transcription` | An `Authorization: Bearer` header on the WebSocket request. The session's model, language and turn detection are already set; audio goes in `input_audio_buffer.append`. | 24000 |
 | `elevenlabs` | `wss://api.elevenlabs.io/v1/speech-to-text/realtime?…`, with the model, the token, `audio_format=pcm_16000`, `commit_strategy=vad` and the language already in its query | Already in `url`; single use. | 16000 |
 | `soniox` | `wss://stt-rt.soniox.com/transcribe-websocket` | An `Authorization: Bearer` header on the WebSocket request; single use. The first message names `model` and the language hints. | 16000 |
 
-An unknown provider answers `404 not_found`, a session on a vendor with no
-`liveModel` and audio that is not such a WAV file `422 validation`. A vendor
+An unknown provider answers `404 not_found`. A session on `openai` or on a
+vendor with no `liveModel`, and audio that is not such a WAV file, answer
+`422 validation`; the refusal of an `openai` session says why. A vendor
 that refused the operator's key answers `503 unavailable` with the reason
 `key_refused`; one out of credit, rate limiting or failing answers `503
 unavailable`.

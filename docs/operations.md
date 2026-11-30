@@ -1050,8 +1050,10 @@ file the server behaves as the section above says. With it:
   on the operator's key, a recording sent whole or a live session the app
   streams to the vendor with a short-lived credential the server mints.
   A recording is charged at its length, a live session at its longest,
-  `maxLiveSeconds`, because the server never sees its audio
-  ([speech to text](speech.md)).
+  `maxLiveSeconds`, because the server never sees its audio. The vendor
+  closes a session at that length, so only `elevenlabs` and `soniox` take a
+  `liveModel`: OpenAI cannot be told to end one, and a `liveModel` under
+  `openai` is refused at boot ([speech to text](speech.md)).
 - `GET /api/v1/operator/defaults` answers each slot, its source, whether the
   operator offers it, and today's allowance, and discovery lists the
   `operatorDefaults` feature ([operator defaults](api.md#operator-defaults)).
@@ -1092,11 +1094,11 @@ functionSecrets:
     consumers: [websearch, webscrape]          # the functions that receive the key
     pricePerCall: {websearch: "0.1", webscrape: "0.1"}   # US cents, one per consumer
 speech:                            # keyed by vendor: openai, elevenlabs, soniox
-  openai:
-    apiKey: {file: /run/secrets/openai}
-    batchModel: gpt-4o-mini-transcribe
-    liveModel: gpt-4o-transcribe   # optional; absent offers no live sessions
-    centsPerMinute: "0.6"          # US cents per minute of audio
+  soniox:
+    apiKey: {file: /run/secrets/soniox}
+    batchModel: stt-async-v5
+    liveModel: stt-rt-v5           # optional; absent offers no live sessions; never on openai
+    centsPerMinute: "0.2"          # US cents per minute of audio
     maxLiveSeconds: 600            # optional; at most 3600
 budget:
   centsPerDay: 200                 # the allowance in US cents: per repository, everything operator-paid

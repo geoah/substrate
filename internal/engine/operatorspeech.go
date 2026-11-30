@@ -17,7 +17,10 @@ package engine
 //     the server never sees the session's audio and cannot learn how long it
 //     ran. The ledger overcounts, as it always may. A mint that failed
 //     settles at nothing: no credential reached the client, so no audio can
-//     have been streamed on it.
+//     have been streamed on it. The ceiling holds only because the vendor
+//     closes the session at it, so a session is minted only on a vendor whose
+//     mint takes that length (speech.LiveVendors), whatever a hand-built
+//     Config names.
 
 import (
 	"context"
@@ -89,6 +92,12 @@ func speechCents(entry *operatordefaults.Speech, seconds float64) float64 {
 	return math.Ceil(seconds/60*perMinute - allowanceEpsilon)
 }
 
+// offersLive reports whether entry serves live sessions: it names a live
+// model, on a vendor that closes a session at the length its mint asks.
+func offersLive(entry *operatordefaults.Speech) bool {
+	return entry.LiveModel != "" && slices.Contains(speech.LiveVendors(), entry.ID)
+}
+
 // SpeechProviders answers the vendors the operator pays for, sorted.
 func (ds *dataset) SpeechProviders(context.Context) (substrate.SpeechProviders, error) {
 	out := substrate.SpeechProviders{Providers: []substrate.SpeechProvider{}}
@@ -99,7 +108,7 @@ func (ds *dataset) SpeechProviders(context.Context) (substrate.SpeechProviders, 
 	for _, id := range slices.Sorted(maps.Keys(op.Speech)) {
 		e := op.Speech[id]
 		p := substrate.SpeechProvider{ID: id, BatchModel: e.BatchModel}
-		if e.LiveModel != "" {
+		if offersLive(e) {
 			p.LiveModel, p.MaxLiveSeconds = e.LiveModel, e.MaxLiveSeconds
 		}
 		out.Providers = append(out.Providers, p)
@@ -143,6 +152,10 @@ func (ds *dataset) OpenSpeechSession(ctx context.Context, in substrate.SpeechSes
 	entry, err := ds.speechEntry(in.Provider)
 	if err != nil {
 		return nil, err
+	}
+	if !slices.Contains(speech.LiveVendors(), entry.ID) {
+		return nil, fmt.Errorf("%w: %s pays for no live sessions on %q, only for recordings sent whole: the vendor cannot be told to end a session, so one would run on the operator's key without a bound",
+			substrate.ErrValidation, ds.siteName(), entry.ID)
 	}
 	if entry.LiveModel == "" {
 		return nil, fmt.Errorf("%w: %s pays for no live sessions on %q, only for recordings sent whole",

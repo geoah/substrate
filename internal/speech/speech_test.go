@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -276,51 +277,37 @@ func TestTranscribeRefusesBeforeTheVendor(t *testing.T) {
 	}
 }
 
-func TestOpenAIMintsAClientSecret(t *testing.T) {
-	c := client(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/realtime/client_secrets" || r.Header.Get("Authorization") != "Bearer "+testKey {
-			t.Errorf("%s", r.URL.Path)
-		}
-		var body struct {
-			ExpiresAfter struct {
-				Anchor  string `json:"anchor"`
-				Seconds int    `json:"seconds"`
-			} `json:"expires_after"`
-			Session struct {
-				Type  string `json:"type"`
-				Audio struct {
-					Input struct {
-						Format struct {
-							Type string `json:"type"`
-							Rate int    `json:"rate"`
-						} `json:"format"`
-						Transcription struct {
-							Model    string `json:"model"`
-							Language string `json:"language"`
-						} `json:"transcription"`
-						TurnDetection *struct {
-							Type string `json:"type"`
-						} `json:"turn_detection"`
-					} `json:"input"`
-				} `json:"audio"`
-			} `json:"session"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		in := body.Session.Audio.Input
-		if body.ExpiresAfter.Anchor != "created_at" || body.ExpiresAfter.Seconds != 60 || body.Session.Type != "transcription" ||
-			in.Format.Type != "audio/pcm" || in.Format.Rate != 24000 || in.Transcription.Model != "gpt-4o-transcribe" ||
-			in.Transcription.Language != "de" || in.TurnDetection == nil || in.TurnDetection.Type != "server_vad" {
-			t.Errorf("body %+v", body)
-		}
-		_, _ = io.WriteString(w, `{"value":"ek_fixture","expires_at":1893456000,"session":{}}`)
+// A live session is minted only where the vendor closes it at the length
+// asked: OpenAI cannot be told to, and a length under a second is none to
+// either vendor that can. Neither reaches a vendor.
+func TestMintLiveRefusesASessionWithNoBound(t *testing.T) {
+	var calls atomic.Int32
+	c := client(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "{}", http.StatusTeapot)
 	}))
-	s, err := c.MintLive(t.Context(), OpenAI, testKey, "gpt-4o-transcribe", "de-AT", 600)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		vendor     string
+		maxSeconds int
+		want       string
+	}{
+		{OpenAI, 600, "openai cannot be told to end a live session"},
+		{ElevenLabs, 0, "it is at least 1"},
+		{Soniox, -1, "it is at least 1"},
+		{"deepgram", 600, "is not a vendor this binary speaks"},
+	} {
+		_, err := c.MintLive(t.Context(), tc.vendor, testKey, "a-model", "", tc.maxSeconds)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s for %d seconds: %v, want %q", tc.vendor, tc.maxSeconds, err, tc.want)
+		}
 	}
-	if s.Token != "ek_fixture" || s.URL != "wss://api.openai.com/v1/realtime?intent=transcription" ||
-		s.SampleRate != 24000 || !s.ExpiresAt.Equal(time.Unix(1893456000, 0)) || s.Model != "gpt-4o-transcribe" {
-		t.Fatalf("%+v", s)
+	if calls.Load() != 0 {
+		t.Fatalf("the vendor was called %d times", calls.Load())
+	}
+	for _, v := range LiveVendors() {
+		if !slices.Contains(Vendors(), v) {
+			t.Fatalf("live vendor %q is not a vendor", v)
+		}
 	}
 }
 

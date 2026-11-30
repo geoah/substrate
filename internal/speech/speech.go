@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +34,13 @@ const (
 
 // Vendors lists every vendor id, sorted.
 func Vendors() []string { return []string{ElevenLabs, OpenAI, Soniox} }
+
+// LiveVendors lists the vendors a live session is minted on, sorted: those
+// whose mint takes a length the vendor itself closes the session at. OpenAI
+// is not one: its client secret bounds only when a session may open, and the
+// session it opens runs on, so a credential minted on a key the client does
+// not pay for could stream on it without end.
+func LiveVendors() []string { return []string{ElevenLabs, Soniox} }
 
 // The REST origin of each vendor. A Client's Base replaces it for a test.
 var origins = map[string]string{
@@ -130,24 +138,29 @@ func (c *Client) Transcribe(ctx context.Context, vendor, key, model string, wav 
 }
 
 // MintLive mints a credential for one live session on vendor's live model,
-// valid for its first connection only where the vendor can say so, and asks
-// the vendor to close the session after maxSeconds where it can. Minting
+// valid for its first connection only where the vendor can say so, which
+// the vendor closes after maxSeconds. A vendor that cannot be told to close
+// it (one not in LiveVendors) and a length under a second are refused before
+// any vendor is called: both vendors read an absent length as none. Minting
 // costs nothing at the vendor; the session's audio does.
 func (c *Client) MintLive(ctx context.Context, vendor, key, model, language string, maxSeconds int) (Session, error) {
+	if !slices.Contains(LiveVendors(), vendor) {
+		if slices.Contains(Vendors(), vendor) {
+			return Session{}, fmt.Errorf("speech: %s cannot be told to end a live session, so none is minted on it", vendor)
+		}
+		return Session{}, fmt.Errorf("speech: %q is not a vendor this binary speaks", vendor)
+	}
+	if maxSeconds < 1 {
+		return Session{}, fmt.Errorf("speech: a live session's length is %d seconds; it is at least 1", maxSeconds)
+	}
 	lang, err := primaryLanguage(language)
 	if err != nil {
 		return Session{}, err
 	}
-	switch vendor {
-	case OpenAI:
-		return c.openaiMint(ctx, key, model, lang)
-	case ElevenLabs:
+	if vendor == ElevenLabs {
 		return c.elevenlabsMint(ctx, key, model, lang, maxSeconds)
-	case Soniox:
-		return c.sonioxMint(ctx, key, model, maxSeconds)
-	default:
-		return Session{}, fmt.Errorf("speech: %q is not a vendor this binary speaks", vendor)
 	}
+	return c.sonioxMint(ctx, key, model, maxSeconds)
 }
 
 // reLanguage is a BCP 47 tag's shape, loosely: a primary language subtag

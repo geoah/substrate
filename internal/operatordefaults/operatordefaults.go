@@ -628,6 +628,10 @@ func (d *speechDoc) validate(id, dir string) (*Speech, error) {
 	if e.LiveModel != "" && !reModelID.MatchString(e.LiveModel) {
 		return nil, fmt.Errorf("liveModel %q is not a model id", e.LiveModel)
 	}
+	if e.LiveModel != "" && !slices.Contains(speech.LiveVendors(), id) {
+		return nil, fmt.Errorf("liveModel: %s cannot be told to end a live session, so one would run on the operator's key without a bound; live sessions are offered on %s",
+			id, strings.Join(speech.LiveVendors(), " and "))
+	}
 	if d.CentsPerMinute == nil {
 		return nil, errors.New("centsPerMinute is required: every operator-paid minute is priced")
 	}

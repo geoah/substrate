@@ -17,22 +17,15 @@ import (
 // The live endpoints each vendor's session opens. They are the vendor's own
 // and never move, whatever Client.Base says.
 const (
-	openaiLiveURL     = "wss://api.openai.com/v1/realtime?intent=transcription"
 	elevenlabsLiveURL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime"
 	sonioxLiveURL     = "wss://stt-rt.soniox.com/transcribe-websocket"
 )
 
-// The PCM rate each vendor's live session is opened at: OpenAI's realtime
-// audio is 24 kHz only, and the other two are asked for 16 kHz.
+// The PCM rate each vendor's live session is opened at.
 const (
-	openaiLiveRate     = 24000
 	elevenlabsLiveRate = 16000
 	sonioxLiveRate     = 16000
 )
-
-// openaiSecretSeconds is how long an OpenAI client secret opens a session
-// for; the session, once open, runs on.
-const openaiSecretSeconds = 60
 
 // elevenlabsTokenLife is how long an ElevenLabs single-use token lives, as
 // the vendor states it; its answer carries no expiry.
@@ -102,57 +95,6 @@ func (c *Client) openaiTranscribe(ctx context.Context, key, model string, wav []
 		return "", fmt.Errorf("speech: %s answered no text", OpenAI)
 	}
 	return *out.Text, nil
-}
-
-// openaiTurnDetection is the turn detection an OpenAI transcription session
-// opens with: the server's voice detection, closing a turn after half a
-// second of silence, except on the models that take none.
-func openaiTurnDetection(model string) any {
-	if strings.HasPrefix(model, "gpt-live-transcribe") || strings.HasPrefix(model, "gpt-realtime-whisper") {
-		return nil
-	}
-	return map[string]any{"type": "server_vad", "silence_duration_ms": 500}
-}
-
-func (c *Client) openaiMint(ctx context.Context, key, model, lang string) (Session, error) {
-	transcription := map[string]any{"model": model}
-	if lang != "" {
-		transcription["language"] = lang
-	}
-	req, err := jsonRequest(ctx, c.base(OpenAI)+"/v1/realtime/client_secrets", map[string]any{
-		"expires_after": map[string]any{"anchor": "created_at", "seconds": openaiSecretSeconds},
-		"session": map[string]any{
-			"type": "transcription",
-			"audio": map[string]any{"input": map[string]any{
-				"format":         map[string]any{"type": "audio/pcm", "rate": openaiLiveRate},
-				"transcription":  transcription,
-				"turn_detection": openaiTurnDetection(model),
-			}},
-		},
-	})
-	if err != nil {
-		return Session{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	body, _, err := c.do(call{vendor: OpenAI, key: key, req: req})
-	if err != nil {
-		return Session{}, err
-	}
-	var out struct {
-		Value     string `json:"value"`
-		ExpiresAt int64  `json:"expires_at"`
-	}
-	if err := decode(OpenAI, body, &out); err != nil {
-		return Session{}, err
-	}
-	if out.Value == "" {
-		return Session{}, fmt.Errorf("speech: %s answered no client secret", OpenAI)
-	}
-	expires := time.Unix(out.ExpiresAt, 0).UTC()
-	if out.ExpiresAt == 0 {
-		expires = c.now().Add(openaiSecretSeconds * time.Second).UTC()
-	}
-	return Session{URL: openaiLiveURL, Token: out.Value, ExpiresAt: expires, SampleRate: openaiLiveRate, Model: model}, nil
 }
 
 // --- ElevenLabs ---------------------------------------------------------------

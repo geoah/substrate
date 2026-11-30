@@ -60,13 +60,13 @@ speech:
   openai:
     apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}
     batchModel: gpt-4o-mini-transcribe
-    liveModel: gpt-4o-transcribe
     centsPerMinute: "0.6"
-    maxLiveSeconds: 300
   soniox:
     apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}
     batchModel: stt-async-v5
+    liveModel: stt-rt-v5
     centsPerMinute: 0.2
+    maxLiveSeconds: 300
 budget:
   centsPerDay: 200
   repositories:
@@ -127,11 +127,11 @@ func TestParseReadsSpeech(t *testing.T) {
 	}
 	oa, sx := c.Speech["openai"], c.Speech["soniox"]
 	if oa == nil || oa.APIKey.Value() != "anthropic-fixture" || oa.BatchModel != "gpt-4o-mini-transcribe" ||
-		oa.LiveModel != "gpt-4o-transcribe" || oa.CentsPerMinute != "0.6" || oa.MaxLiveSeconds != 300 || oa.BaseURL != "" {
-		t.Fatalf("openai = %+v", oa)
+		oa.LiveModel != "" || oa.CentsPerMinute != "0.6" || oa.MaxLiveSeconds != DefaultMaxLiveSeconds || oa.BaseURL != "" {
+		t.Fatalf("openai = %+v, want no live model and the default length", oa)
 	}
-	if sx == nil || sx.LiveModel != "" || sx.CentsPerMinute != "0.2" || sx.MaxLiveSeconds != DefaultMaxLiveSeconds {
-		t.Fatalf("soniox = %+v, want no live model and the default length", sx)
+	if sx == nil || sx.LiveModel != "stt-rt-v5" || sx.CentsPerMinute != "0.2" || sx.MaxLiveSeconds != 300 {
+		t.Fatalf("soniox = %+v", sx)
 	}
 }
 
@@ -197,7 +197,8 @@ func TestParseRefuses(t *testing.T) {
 		{"an inline speech key", "  soniox:\n    apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}", "  soniox:\n    apiKey: sk-inline-fixture", "never the key itself"},
 		{"an unknown key in a speech entry", "    maxLiveSeconds: 300\n", "    maxLiveSeconds: 300\n    baseURL: https://stt.example.com\n", "field baseURL not found"},
 		{"a live session past the cap", "maxLiveSeconds: 300", "maxLiveSeconds: 3601", "maxLiveSeconds is a whole number of seconds from 1 to 3600"},
-		{"a model id that is no id", "liveModel: gpt-4o-transcribe", "liveModel: gpt 4o", `liveModel "gpt 4o" is not a model id`},
+		{"a model id that is no id", "liveModel: stt-rt-v5", "liveModel: stt rt", `liveModel "stt rt" is not a model id`},
+		{"a live model on a vendor that cannot end a session", "    batchModel: gpt-4o-mini-transcribe\n", "    batchModel: gpt-4o-mini-transcribe\n    liveModel: gpt-4o-transcribe\n", "speech.openai: liveModel: openai cannot be told to end a live session"},
 		{"an oauth client without its id", "    clientId: 1234.apps.example.com\n", "", "clientId is required"},
 		{"a package that is not an identity", "  - providers.substrate.reamde.dev/google\n", "  - google\n", `"google" is not a package identity`},
 	}

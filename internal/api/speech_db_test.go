@@ -3,9 +3,11 @@ package api
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -35,9 +37,10 @@ func speechWAV(seconds int) []byte {
 	return b
 }
 
-// speechVendor stands in for OpenAI's speech endpoints: a transcription
-// answers "hello" unless refuse is set, when it answers a 400, and a client
-// secret answers a fixed one.
+// speechVendor stands in for OpenAI's transcription and Soniox's temporary
+// key: a transcription answers "hello" unless refuse is set, when it answers
+// a 400, and a temporary key asked with a 30-second session limit answers a
+// fixed one.
 func speechVendor(t *testing.T, refuse *atomic.Bool, calls *atomic.Int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,8 +56,16 @@ func speechVendor(t *testing.T, refuse *atomic.Bool, calls *atomic.Int32) *httpt
 				return
 			}
 			_, _ = io.WriteString(w, `{"text":"hello"}`)
-		case "/v1/realtime/client_secrets":
-			_, _ = io.WriteString(w, `{"value":"ek_fixture","expires_at":1893456000}`)
+		case "/v1/auth/temporary-api-key":
+			var body struct {
+				MaxSessionDurationSeconds int `json:"max_session_duration_seconds"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.MaxSessionDurationSeconds != 30 {
+				http.Error(w, `{"message":"want a 30-second session limit"}`, http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"api_key":"temp:fixture","expires_at":"2026-11-30T10:01:00Z"}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -93,9 +104,10 @@ func (e *dbEnv) speechSpend(t *testing.T) int64 {
 }
 
 // A recording is transcribed on the operator's key and charged at its length;
-// a live session is charged at its longest; a recording the vendor refused
-// costs nothing; and a call past the allowance is refused with `quota`
-// before the vendor sees it.
+// a live session is charged at its longest, which the vendor is asked to
+// close it at; a recording the vendor refused costs nothing; a session on a
+// vendor that cannot be told to end one is never minted; and a call past the
+// allowance is refused with `quota` before the vendor sees it.
 //
 // Serial: the fake vendor is on loopback, which the server's dial gate
 // refuses unless the process environment allows it, and t.Setenv is
@@ -107,6 +119,8 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 	srv := speechVendor(t, &refuse, &calls)
 	cfg := &operatordefaults.Config{
 		Speech: map[string]*operatordefaults.Speech{
+			// A live model the file would refuse on this vendor, which a
+			// hand-built Config may still name.
 			"openai": {
 				ID: "openai", APIKey: operatordefaults.NewSecret("operator-speech-fixture"),
 				BatchModel: "gpt-4o-mini-transcribe", LiveModel: "gpt-4o-transcribe",
@@ -115,7 +129,12 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 			},
 			"soniox": {
 				ID: "soniox", APIKey: operatordefaults.NewSecret("operator-speech-fixture"),
-				BatchModel: "stt-async-v5", CentsPerMinute: "0.2", MaxLiveSeconds: 600, BaseURL: srv.URL,
+				BatchModel: "stt-async-v5", LiveModel: "stt-rt-v5",
+				CentsPerMinute: "60", MaxLiveSeconds: 30, BaseURL: srv.URL,
+			},
+			"elevenlabs": {
+				ID: "elevenlabs", APIKey: operatordefaults.NewSecret("operator-speech-fixture"),
+				BatchModel: "scribe_v2", CentsPerMinute: "0.67", MaxLiveSeconds: 600, BaseURL: srv.URL,
 			},
 		},
 		Budget: operatordefaults.Budget{CentsPerDay: 40},
@@ -127,9 +146,10 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 	rec := env.do(t, http.MethodGet, "/api/v1/speech", env.token, nil)
 	wantStatus(t, rec, http.StatusOK)
 	list := decodeJSON[substrate.SpeechProviders](t, rec)
-	if len(list.Providers) != 2 || list.Providers[0] != (substrate.SpeechProvider{
-		ID: "openai", BatchModel: "gpt-4o-mini-transcribe", LiveModel: "gpt-4o-transcribe", MaxLiveSeconds: 30,
-	}) || list.Providers[1] != (substrate.SpeechProvider{ID: "soniox", BatchModel: "stt-async-v5"}) {
+	if len(list.Providers) != 3 ||
+		list.Providers[0] != (substrate.SpeechProvider{ID: "elevenlabs", BatchModel: "scribe_v2"}) ||
+		list.Providers[1] != (substrate.SpeechProvider{ID: "openai", BatchModel: "gpt-4o-mini-transcribe"}) ||
+		list.Providers[2] != (substrate.SpeechProvider{ID: "soniox", BatchModel: "stt-async-v5", LiveModel: "stt-rt-v5", MaxLiveSeconds: 30}) {
 		t.Fatalf("providers = %+v", list.Providers)
 	}
 
@@ -153,11 +173,26 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 	}
 	refuse.Store(false)
 
+	// OpenAI's session runs on past any length the server charged, so none
+	// is minted on it, and the refusal says why.
+	before := calls.Load()
 	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "openai", "language": "en"})
+	wantErrorCode(t, rec, http.StatusUnprocessableEntity, codeValidation)
+	if msg := decodeJSON[substrate.ErrorEnvelope](t, rec).Error.Message; !strings.Contains(msg, "cannot be told to end a session") {
+		t.Fatalf("refusal = %q, want the reason", msg)
+	}
+	if calls.Load() != before {
+		t.Fatal("the vendor was called for a session it cannot bound")
+	}
+	if spent := env.speechSpend(t); spent != 3 {
+		t.Fatalf("spent %d cents after a refused session, want 3", spent)
+	}
+
+	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "soniox", "language": "en"})
 	wantStatus(t, rec, http.StatusCreated)
 	session := decodeJSON[substrate.SpeechSession](t, rec)
-	if session.Token != "ek_fixture" || session.URL != "wss://api.openai.com/v1/realtime?intent=transcription" ||
-		session.MaxSeconds != 30 || session.SampleRate != 24000 || session.Model != "gpt-4o-transcribe" || session.ExpiresAt.IsZero() {
+	if session.Token != "temp:fixture" || session.URL != "wss://stt-rt.soniox.com/transcribe-websocket" ||
+		session.MaxSeconds != 30 || session.SampleRate != 16000 || session.Model != "stt-rt-v5" || session.ExpiresAt.IsZero() {
 		t.Fatalf("session = %+v", session)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc == "" {
@@ -169,8 +204,8 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 
 	// 33 of 40: the next session's 30 does not fit, and the vendor is not
 	// asked.
-	before := calls.Load()
-	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "openai"})
+	before = calls.Load()
+	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "soniox"})
 	wantStatus(t, rec, http.StatusForbidden)
 	if p := decodeJSON[substrate.ErrorEnvelope](t, rec).Error; p.Code != codeGuard || p.Reason != substrate.ReasonQuota {
 		t.Fatalf("refusal = %+v, want guard with quota", p)
@@ -179,7 +214,7 @@ func TestSpeechChargesTheOperatorsAllowance(t *testing.T) {
 		t.Fatal("the vendor was called past the allowance")
 	}
 
-	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "soniox"})
+	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "elevenlabs"})
 	wantErrorCode(t, rec, http.StatusUnprocessableEntity, codeValidation)
 	rec = env.do(t, http.MethodPost, "/api/v1/speech/sessions", env.token, map[string]any{"provider": "deepgram"})
 	wantErrorCode(t, rec, http.StatusNotFound, codeNotFound)
