@@ -6,6 +6,7 @@ import TodayCore
 /// the right, and under it one card that says, once, the icon of the thing
 /// and its title. Nothing opens a panel inside a panel.
 struct PageScaffold<Content: View, Bottom: View>: View {
+    @Environment(\.sizes) private var sizes
     /// The one icon button a page may have at the right of its bar.
     var trailing: ButtonPresentation?
     /// Nil where the page stands beside the day and has nowhere to go back to.
@@ -25,11 +26,11 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 if carded {
                     VStack(alignment: .leading, spacing: 12, content: content).card()
                 } else {
-                    VStack(alignment: .leading, spacing: TodayLook.gap, content: content)
+                    VStack(alignment: .leading, spacing: sizes.gap, content: content)
                 }
             }
-            .padding(.horizontal, TodayLook.side)
-            .padding(.top, back == nil && trailing == nil ? TodayLook.columnTop : 10)
+            .padding(.horizontal, sizes.side)
+            .padding(.top, back == nil && trailing == nil ? sizes.columnTop : 10)
             .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -64,6 +65,7 @@ struct PageScaffold<Content: View, Bottom: View>: View {
 /// glyph) and its name, with a line above it only when that line is
 /// information, and the flag's stripe on the leading edge.
 struct PageTitle<Trailing: View>: View {
+    @Environment(\.sizes) private var sizes
     var eyebrow: String?
     var icon: Icon?
     var title: String
@@ -73,12 +75,12 @@ struct PageTitle<Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let eyebrow {
-                Text(eyebrow).font(TodayLook.Text.sectionLabel).foregroundStyle(.inkSecond)
+                Text(eyebrow).font(sizes.text.sectionLabel).foregroundStyle(.inkSecond)
             }
-            HStack(alignment: .top, spacing: TodayLook.lead) {
+            HStack(alignment: .top, spacing: sizes.lead) {
                 if let icon { IconView(icon: icon, size: .page).padding(.top, 1) }
                 Text(title)
-                    .font(TodayLook.Text.pageTitle)
+                    .font(sizes.text.pageTitle)
                     .foregroundStyle(.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -113,6 +115,7 @@ struct PageSection<Content: View>: View {
 
 /// A sentence of a page.
 struct PageText: View {
+    @Environment(\.sizes) private var sizes
     var text: String
     var quiet = false
 
@@ -123,7 +126,7 @@ struct PageText: View {
 
     var body: some View {
         Text(text)
-            .font(TodayLook.Text.body)
+            .font(sizes.text.body)
             .foregroundStyle(quiet ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)

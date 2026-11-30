@@ -186,16 +186,15 @@ extension View {
 /// A card: white on every ground (dark on the closing one), rounded, with
 /// its inset and a soft shadow.
 struct CardSurface: ViewModifier {
-    var radius = TodayLook.cardRadius
-    var inset = TodayLook.inset
     /// The urgent card: its fill and outline are the urgent red's.
     var urgent = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizes) private var sizes
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
         content
-            .padding(inset)
+            .padding(sizes.inset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if urgent {
@@ -211,13 +210,15 @@ struct CardSurface: ViewModifier {
 /// A surface over the ground that is not a card: a list of rows, a closed
 /// line.
 struct SoftSurface: ViewModifier {
-    var radius = TodayLook.listRadius
+    /// Its corners; nil is a list's (`PaneSizes.listRadius`).
+    var radius: CGFloat?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizes) private var sizes
 
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TodayLook.soft(scheme), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background(TodayLook.soft(scheme), in: RoundedRectangle(cornerRadius: radius ?? sizes.listRadius, style: .continuous))
     }
 }
 
@@ -246,9 +247,11 @@ struct PanelSurface: ViewModifier {
     }
 
     var kind: Kind
-    /// A closed line's corners where it joins nothing.
-    var radius = TodayLook.listRadius
+    /// A closed line's corners where it joins nothing; nil is a list's
+    /// (`PaneSizes.listRadius`).
+    var radius: CGFloat?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizes) private var sizes
 
     func body(content: Content) -> some View {
         let shape = UnevenRoundedRectangle(cornerRadii: radii, style: .continuous)
@@ -269,9 +272,10 @@ struct PanelSurface: ViewModifier {
         switch kind {
         case .card:
             return RectangleCornerRadii(
-                topLeading: TodayLook.cardRadius, bottomLeading: TodayLook.cardRadius, bottomTrailing: TodayLook.cardRadius,
-                topTrailing: TodayLook.cardRadius)
+                topLeading: sizes.cardRadius, bottomLeading: sizes.cardRadius, bottomTrailing: sizes.cardRadius,
+                topTrailing: sizes.cardRadius)
         case let .line(joins):
+            let radius = radius ?? sizes.listRadius
             let top = joins.above ? 0 : radius
             let bottom = joins.below ? 0 : radius
             return RectangleCornerRadii(topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top)
@@ -311,10 +315,10 @@ struct GlassSurface<S: InsettableShape>: ViewModifier {
 
 extension View {
     func card(urgent: Bool = false) -> some View { modifier(CardSurface(urgent: urgent)) }
-    func soft(radius: CGFloat = TodayLook.listRadius) -> some View { modifier(SoftSurface(radius: radius)) }
+    func soft(radius: CGFloat? = nil) -> some View { modifier(SoftSurface(radius: radius)) }
     func glass(in shape: some InsettableShape, dense: Bool = false) -> some View { modifier(GlassSurface(shape: shape, dense: dense)) }
     /// A line while closed, a card while open, on one surface (`PanelSurface`).
-    func panel(_ kind: PanelSurface.Kind, radius: CGFloat = TodayLook.listRadius) -> some View {
+    func panel(_ kind: PanelSurface.Kind, radius: CGFloat? = nil) -> some View {
         modifier(PanelSurface(kind: kind, radius: radius))
     }
 
@@ -335,13 +339,14 @@ struct RowLine: ViewModifier {
 
 /// A section's label on a page: plain words above a group of rows.
 struct SectionLabel: View {
+    @Environment(\.sizes) private var sizes
     var text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
         Text(text)
-            .font(TodayLook.Text.sectionLabel)
+            .font(sizes.text.sectionLabel)
             .foregroundStyle(.inkSecond)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)

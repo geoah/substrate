@@ -30,6 +30,9 @@ struct TodaySettingsScreen: View {
                     MossSettingsSection(moss: moss, send: { shell.send($0) }, edit: { editing = $0 })
                 }
                 SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
+                #if os(macOS)
+                TextSizeSection(words: shell.presentation.app?.words ?? ControlWords())
+                #endif
                 ForEach(screen.sections) { section in
                     SettingsSectionView(section) { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }
                 }
@@ -44,6 +47,50 @@ struct TodaySettingsScreen: View {
         }
     }
 }
+
+#if os(macOS)
+/// How large the Mac draws the day (`TextSize`): this device's choice,
+/// taken at once.
+struct TextSizeSection: View {
+    var words: ControlWords
+    @AppStorage(TextSize.key) private var textSize = TextSize.standard.rawValue
+
+    var body: some View {
+        Section {
+            Picker(words.textSize, selection: $textSize) {
+                ForEach(TextSize.allCases) { size in Text(size.label(words)).tag(size.rawValue) }
+            }
+            .pickerStyle(.segmented)
+        } footer: {
+            Text(words.textSizeFooter)
+        }
+    }
+}
+
+/// The View menu's three text size items, with the keys a Mac app's are on.
+public struct TextSizeCommands: Commands {
+    @AppStorage(TextSize.key) private var textSize = TextSize.standard.rawValue
+    private let words = ControlWords()
+
+    public init() {}
+
+    public var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            let size = TextSize(rawValue: textSize) ?? .standard
+            Button(words.textBigger) { if let bigger = size.bigger { textSize = bigger.rawValue } }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(size.bigger == nil)
+            Button(words.textSmaller) { if let smaller = size.smaller { textSize = smaller.rawValue } }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(size.smaller == nil)
+            Button(words.textActual) { textSize = TextSize.standard.rawValue }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(size == .standard)
+            Divider()
+        }
+    }
+}
+#endif
 
 /// The assistant's standing instructions: each in full, with who wrote it,
 /// a switch and Edit. A switch and a saved edit take effect at once.

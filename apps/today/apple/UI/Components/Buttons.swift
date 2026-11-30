@@ -38,10 +38,11 @@ struct TodayButtonStyle: ButtonStyle {
     var left: Double?
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.sizes) private var sizes
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(kind == .wide || kind == .beside ? TodayLook.Text.wideButton : kind == .link ? TodayLook.Text.sectionLabel : TodayLook.Text.button)
+            .font(kind == .wide || kind == .beside ? sizes.text.wideButton : kind == .link ? sizes.text.sectionLabel : sizes.text.button)
             .multilineTextAlignment(.center)
             .foregroundStyle(left == nil ? words : .ink)
             .padding(.horizontal, kind == .link ? 10 : kind == .small ? 13 : kind == .beside ? 20 : 16)
@@ -70,7 +71,7 @@ struct TodayButtonStyle: ButtonStyle {
         case .wide, .beside: 52
         case .small: 34
         case .link: 26
-        default: TodayLook.target
+        default: sizes.target
         }
     }
 
@@ -131,15 +132,16 @@ extension ButtonStyle where Self == TodayButtonStyle {
 /// A button's word with the glyph of what it does before it, or the right
 /// chevron after it when it opens a page.
 struct ButtonWord: View {
+    @Environment(\.sizes) private var sizes
     var text: String
     var glyph: Glyph?
     var opensPage = false
 
     var body: some View {
         HStack(spacing: 6) {
-            if let glyph { Image(systemName: glyph.systemName).font(TodayLook.font(.footnote, weight: .bold)) }
+            if let glyph { Image(systemName: glyph.systemName).font(sizes.font(.footnote, weight: .bold)) }
             Text(text)
-            if opensPage { Image(systemName: Symbol.page.systemName).font(TodayLook.font(.caption, weight: .bold)) }
+            if opensPage { Image(systemName: Symbol.page.systemName).font(sizes.font(.caption, weight: .bold)) }
         }
     }
 }
@@ -153,6 +155,7 @@ struct ButtonWord: View {
 /// box, drawn as far round as it is logged. The mark is 26 points in a 44
 /// point target.
 struct TickButton: View {
+    @Environment(\.sizes) private var sizes
     /// What a tap does, for VoiceOver: the mark has no word of its own.
     var label: String
     var done: Bool
@@ -165,7 +168,7 @@ struct TickButton: View {
     var body: some View {
         Button(action: action) {
             TickMark(done: done, part: part)
-                .frame(minWidth: TodayLook.target, minHeight: TodayLook.target)
+                .frame(minWidth: sizes.target, minHeight: sizes.target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -180,32 +183,33 @@ struct TickButton: View {
 /// The mark of a tick (`TickButton`): an empty box, a box with how much is
 /// logged drawn in it, or a filled box with the tick.
 struct TickMark: View {
+    @Environment(\.sizes) private var sizes
     var done: Bool
     var part: Double?
 
     /// The box every state of a tick is drawn in, the countdown's too.
-    static var box: RoundedRectangle { RoundedRectangle(cornerRadius: TodayLook.tickCorner, style: .continuous) }
+    static func box(_ sizes: PaneSizes) -> RoundedRectangle { RoundedRectangle(cornerRadius: sizes.tickCorner, style: .continuous) }
 
     var body: some View {
         ZStack {
             if done {
-                Self.box.fill(.action)
+                Self.box(sizes).fill(.action)
                 Image(systemName: Symbol.tick.systemName)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: sizes(13), weight: .bold))
                     .foregroundStyle(.onAction)
             } else {
-                Self.box.strokeBorder(.inkSecond, lineWidth: TodayLook.tickRing)
+                Self.box(sizes).strokeBorder(.inkSecond, lineWidth: TodayLook.tickRing)
                 if let part {
                     // How much is logged: a ring inside the box, from the top, clockwise, over its own faint track.
-                    Circle().stroke(TodayLook.ink.color.opacity(0.16), lineWidth: 2.5).padding(TodayLook.tickInset)
+                    Circle().stroke(TodayLook.ink.color.opacity(0.16), lineWidth: 2.5).padding(sizes.tickInset)
                     Circle().trim(from: 0, to: max(0, min(1, part)))
                         .stroke(.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .padding(TodayLook.tickInset)
+                        .padding(sizes.tickInset)
                 }
             }
         }
-        .frame(width: TodayLook.tick, height: TodayLook.tick)
+        .frame(width: sizes.tick, height: sizes.tick)
         .accessibilityHidden(true)
     }
 }
@@ -260,6 +264,7 @@ struct IconButton: View {
 /// An icon button's face (`IconButton`), for a control that takes more than
 /// a tap: the glyph in its circle, inside a 44 point target.
 struct IconFace: View {
+    @Environment(\.sizes) private var sizes
     var symbol: String
     var small = false
     var look: IconButton.Look = .quiet
@@ -272,7 +277,7 @@ struct IconFace: View {
             .foregroundStyle(look == .filled ? AnyShapeStyle(.onAction) : AnyShapeStyle(.ink))
             .frame(width: side, height: side)
             .background(Circle().fill(fill))
-            .frame(minWidth: TodayLook.target, minHeight: TodayLook.target)
+            .frame(minWidth: sizes.target, minHeight: sizes.target)
             .contentShape(Rectangle())
     }
 

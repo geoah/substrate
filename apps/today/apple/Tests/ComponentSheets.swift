@@ -42,6 +42,7 @@ enum ComponentSheets {
     }
 
     struct Sheet<Content: View>: View {
+        @Environment(\.sizes) private var sizes
         @ViewBuilder var content: () -> Content
         @State private var state = PaneViewState(showsDone: true)
 
@@ -49,7 +50,7 @@ enum ComponentSheets {
             ZStack(alignment: .top) {
                 GroundView(ground: .working)
                 VStack(alignment: .leading, spacing: 14, content: content)
-                    .padding(TodayLook.side)
+                    .padding(sizes.side)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .environment(state)

@@ -6,15 +6,16 @@ import TodayCore
 struct TileView: View {
     var tile: Tile
     var size: MarkSize = .row
+    @Environment(\.sizes) private var sizes
 
     var body: some View {
         Text(tile.initials)
-            .font(.system(size: size.letters, weight: .bold, design: .rounded))
+            .font(.system(size: size.letters(sizes), weight: .bold, design: .rounded))
             .tracking(0.2)
             .foregroundStyle(tile.suggested ? AnyShapeStyle(.ink) : AnyShapeStyle(.onAction))
-            .frame(width: size.points, height: size.points)
+            .frame(width: size.points(sizes), height: size.points(sizes))
             .background {
-                let shape = RoundedRectangle(cornerRadius: size.corner, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: size.corner(sizes), style: .continuous)
                 if tile.suggested { shape.strokeBorder(.ink, lineWidth: 1.5) } else { shape.fill(.action) }
             }
             .accessibilityHidden(true)
@@ -27,12 +28,13 @@ struct TileView: View {
 struct BadgeView: View {
     var badge: Badge
     var size: MarkSize = .row
+    @Environment(\.sizes) private var sizes
 
     var body: some View {
         Text(badge.initials)
-            .font(.system(size: size.letters, weight: .bold, design: .rounded))
+            .font(.system(size: size.letters(sizes), weight: .bold, design: .rounded))
             .foregroundStyle(.ink)
-            .frame(width: size.points, height: size.points)
+            .frame(width: size.points(sizes), height: size.points(sizes))
             .background(Circle().fill(TodayLook.ink.color.opacity(0.11)))
             .accessibilityHidden(true)
     }

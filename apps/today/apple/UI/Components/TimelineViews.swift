@@ -10,6 +10,7 @@ import TodayCore
 /// opens that page. What it was written from is a row of small links under
 /// its words, in the words' column.
 struct TimelineLineView: View {
+    @Environment(\.sizes) private var sizes
     var line: TimelineLine
     @Environment(\.pane) private var pane
 
@@ -23,7 +24,7 @@ struct TimelineLineView: View {
                         content
                         RowChevron(turn: .page)
                     }
-                    .frame(minHeight: TodayLook.target, alignment: .top)
+                    .frame(minHeight: sizes.target, alignment: .top)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -36,17 +37,17 @@ struct TimelineLineView: View {
     }
 
     private var content: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TodayLook.gap) {
-            Text(line.time).font(TodayLook.Text.time).foregroundStyle(.inkSecond)
-                .frame(minWidth: TodayLook.timeColumn, alignment: .leading)
+        HStack(alignment: .firstTextBaseline, spacing: sizes.gap) {
+            Text(line.time).font(sizes.text.time).foregroundStyle(.inkSecond)
+                .frame(minWidth: sizes.timeColumn, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(Text(line.who.map { $0 + " " } ?? "").fontWeight(.semibold))\(Text(line.text))")
-                    .font(TodayLook.Text.body)
+                    .font(sizes.text.body)
                     .foregroundStyle(.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 if let quote = line.quote {
-                    Text(quote).font(TodayLook.Text.second).italic().foregroundStyle(.inkSecond)
+                    Text(quote).font(sizes.text.second).italic().foregroundStyle(.inkSecond)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let source = line.source { PillView(source) }
@@ -61,12 +62,13 @@ struct TimelineLineView: View {
 /// the time takes is kept by the time itself, drawn unseen, so the two
 /// stay on one edge at every text size.
 struct UnderTime<Content: View>: View {
+    @Environment(\.sizes) private var sizes
     var time: String
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TodayLook.gap) {
-            Text(time).font(TodayLook.Text.time).frame(minWidth: TodayLook.timeColumn).hidden().accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: sizes.gap) {
+            Text(time).font(sizes.text.time).frame(minWidth: sizes.timeColumn).hidden().accessibilityHidden(true)
             content().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -78,6 +80,7 @@ struct UnderTime<Content: View>: View {
 /// whose source is read and named, moves the others and is not swapped
 /// for them.
 struct ProjectTimelineView: View {
+    @Environment(\.sizes) private var sizes
     var groups: [ProjectPage.TimelineGroup]
 
     private enum Entry: Identifiable {
@@ -111,7 +114,7 @@ struct ProjectTimelineView: View {
             ForEach(entries) { entry in
                 switch entry {
                 case let .day(_, label, first):
-                    Text(label).font(TodayLook.Text.button).foregroundStyle(.ink)
+                    Text(label).font(sizes.text.button).foregroundStyle(.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, first ? 4 : 16)
                         .accessibilityAddTraits(.isHeader)
@@ -130,6 +133,7 @@ struct ProjectTimelineView: View {
 /// with the moon glyph; it opens in place to what happened since the day
 /// before ended, by project.
 struct NightView: View {
+    @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
     var night: NightPresentation
 
@@ -143,7 +147,7 @@ struct NightView: View {
         // their own: a ZStack around a tall face lays out what it holds a line short.
         Group {
             if isOpen {
-                card.padding(TodayLook.inset).transition(.face)
+                card.padding(sizes.inset).transition(.face)
             } else {
                 line.transition(.face)
             }
@@ -153,18 +157,18 @@ struct NightView: View {
 
     private var line: some View {
         OpensInPlace(id: "night") {
-            HStack(alignment: .top, spacing: TodayLook.lead) {
+            HStack(alignment: .top, spacing: sizes.lead) {
                 GlyphView(glyph: .night, size: .chip).padding(.top, 1)
                 Text(night.line)
-                    .font(night.unread ? TodayLook.Text.bodyStrong : TodayLook.Text.body)
+                    .font(night.unread ? sizes.text.bodyStrong : sizes.text.body)
                     .foregroundStyle(.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, TodayLook.gap)
-        .frame(minHeight: TodayLook.target)
+        .padding(.vertical, sizes.gap)
+        .frame(minHeight: sizes.target)
     }
 
     private var card: some View {
@@ -180,7 +184,7 @@ struct NightView: View {
             if let coverage = night.coverage { NoteText(coverage) }
             if let stale = night.stale { StaleNoteView(note: stale) }
             if let empty = night.empty {
-                Text(empty).font(TodayLook.Text.body).foregroundStyle(.inkSecond)
+                Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
             }
             ForEach(night.groups) { group in
                 VStack(alignment: .leading, spacing: 4) {
@@ -200,6 +204,7 @@ struct NightView: View {
 /// One project's night: its tile and name, how much is new, its latest
 /// line, and the lines under it once opened.
 struct NightItemView: View {
+    @Environment(\.sizes) private var sizes
     var item: NightItem
     var first = true
 
@@ -213,28 +218,28 @@ struct NightItemView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         if let tile = item.tile { TileView(tile: tile, size: .row) }
-                        Text(item.name).font(TodayLook.Text.rowTitle).foregroundStyle(item.seen ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                        Text(item.name).font(sizes.text.rowTitle).foregroundStyle(item.seen ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
                             .multilineTextAlignment(.leading)
                         if let pill = item.pill { PillView(pill) }
                         Spacer(minLength: 4)
-                        Text(item.count).font(TodayLook.Text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
+                        Text(item.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
                     }
                     .stripe(item.stripe, inset: 2)
                     if !item.seen || state.isOpen(openID) {
-                        Text(item.text).font(TodayLook.Text.body).foregroundStyle(item.seen ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                        Text(item.text).font(sizes.text.body).foregroundStyle(item.seen ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            .frame(minHeight: TodayLook.target)
+            .frame(minHeight: sizes.target)
             if state.isOpen(openID) {
                 // One view that arrives, with the spacing of the list it stands in: a transition on several
                 // views at once lays them out as its own.
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(item.lines) { TimelineLineView(line: $0) }
                     if let decision = item.decision { decisionView(decision) }
-                    WrapLayout(spacing: TodayLook.betweenButtons) {
+                    WrapLayout(spacing: sizes.betweenButtons) {
                         if let gotIt = item.gotIt { PaneButton(gotIt) }
                         if let open = item.open { PaneButton(open) }
                     }
@@ -250,7 +255,7 @@ struct NightItemView: View {
 
     private func decisionView(_ decision: NightDecision) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(decision.question).font(TodayLook.Text.bodyStrong).foregroundStyle(.ink)
+            Text(decision.question).font(sizes.text.bodyStrong).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
             OptionListView(decision.options)
             if let chosen = decision.chosen { SavedLine(chosen) }
@@ -266,6 +271,7 @@ struct NightItemView: View {
 /// time. All in one order, by when it happened. What is done unfolds from
 /// under the header, and the day below moves to make room.
 struct EarlierView: View {
+    @Environment(\.sizes) private var sizes
     var earlier: EarlierPresentation
 
     @Environment(PaneViewState.self) private var state
@@ -276,14 +282,14 @@ struct EarlierView: View {
                 state.show(done: !state.showsDone)
             } label: {
                 HStack(spacing: 8) {
-                    Text(earlier.title).font(TodayLook.font(.subheadline, weight: .semibold)).foregroundStyle(.inkSecond)
+                    Text(earlier.title).font(sizes.font(.subheadline, weight: .semibold)).foregroundStyle(.inkSecond)
                     Spacer(minLength: 8)
-                    Text(earlier.count).font(TodayLook.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond)
+                    Text(earlier.count).font(sizes.font(.footnote, weight: .medium)).foregroundStyle(.inkSecond)
                         .contentTransition(.numericText())
                     RowChevron(turn: state.showsDone ? .open : .closed)
                 }
                 .padding(.horizontal, 6)
-                .frame(minHeight: TodayLook.target)
+                .frame(minHeight: sizes.target)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -291,7 +297,7 @@ struct EarlierView: View {
             if state.showsDone {
                 ForEach(EarlierSlot.slots(of: earlier.entries, open: state.opened)) { slot in
                     EarlierSlotView(slot: slot)
-                        .padding(.top, slot.joins.above ? 0 : TodayLook.gap)
+                        .padding(.top, slot.joins.above ? 0 : sizes.gap)
                         .transition(.unfold)
                 }
             }
@@ -348,14 +354,15 @@ struct EarlierSlotView: View {
 /// open it where there is one. Lines that follow each other share a
 /// surface.
 struct EarlierLineView: View {
+    @Environment(\.sizes) private var sizes
     var line: EarlierPresentation.Line
     var joins = Joins()
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: TodayLook.gap) {
-            Text(line.time).font(TodayLook.Text.time).foregroundStyle(.inkSecond)
-                .frame(minWidth: TodayLook.timeColumn, alignment: .leading)
-            Text(line.text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+        HStack(alignment: .firstTextBaseline, spacing: sizes.gap) {
+            Text(line.time).font(sizes.text.time).foregroundStyle(.inkSecond)
+                .frame(minWidth: sizes.timeColumn, alignment: .leading)
+            Text(line.text).font(sizes.text.second).foregroundStyle(.inkSecond)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -373,6 +380,7 @@ struct EarlierLineView: View {
 /// Closed it is one line; open, every project that has something with its
 /// lines under it, and nothing folded inside.
 struct HappeningView: View {
+    @Environment(\.sizes) private var sizes
     var happening: HappeningPresentation
 
     @Environment(PaneViewState.self) private var state
@@ -380,11 +388,11 @@ struct HappeningView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             OpensInPlace(id: "happening") {
-                HStack(alignment: .center, spacing: TodayLook.lead) {
+                HStack(alignment: .center, spacing: sizes.lead) {
                     if let tile = happening.tile { TileView(tile: tile, size: .row) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(
-                            "\(Text(happening.time.map { $0 + " " } ?? "").font(TodayLook.Text.time.weight(.bold)).foregroundStyle(.ink))\(Text(happening.line).font(TodayLook.Text.body).foregroundStyle(happening.quiet ? Color.inkSecond : Color.ink))"
+                            "\(Text(happening.time.map { $0 + " " } ?? "").font(sizes.text.time.weight(.bold)).foregroundStyle(.ink))\(Text(happening.line).font(sizes.text.body).foregroundStyle(happening.quiet ? Color.inkSecond : Color.ink))"
                         )
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -393,8 +401,8 @@ struct HappeningView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, TodayLook.gap)
-            .frame(minHeight: TodayLook.target)
+            .padding(.vertical, sizes.gap)
+            .frame(minHeight: sizes.target)
             .soft()
             if state.isOpen("happening") { card.transition(.arrive) }
         }
@@ -422,6 +430,7 @@ struct HappeningView: View {
 /// the project's page: stripe, tile and name, and no pill. What is on no
 /// project has a header that opens nothing: its name alone.
 struct HappeningGroupView: View {
+    @Environment(\.sizes) private var sizes
     var group: HappeningGroup
     var first = true
     @Environment(\.pane) private var pane
@@ -449,13 +458,13 @@ struct HappeningGroupView: View {
     private var header: some View {
         HStack(spacing: 8) {
             if let tile = group.tile { TileView(tile: tile, size: .row) }
-            Text(group.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
+            Text(group.name).font(sizes.text.rowTitle).foregroundStyle(.ink)
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 4)
             if group.opens != nil { RowChevron(turn: .page) }
         }
         .stripe(group.stripe, inset: 4)
-        .frame(minHeight: TodayLook.target)
+        .frame(minHeight: sizes.target)
     }
 }
 
@@ -464,22 +473,23 @@ struct HappeningGroupView: View {
 /// was written from. Something marked urgent that the
 /// assistant holds back carries the urgent pill and its options.
 struct HappeningItemView: View {
+    @Environment(\.sizes) private var sizes
     var item: HappeningItem
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: TodayLook.gap) {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.gap) {
                 Text(item.time)
-                    .font(item.isNew ? TodayLook.Text.time.weight(.bold) : TodayLook.Text.time)
+                    .font(item.isNew ? sizes.text.time.weight(.bold) : sizes.text.time)
                     .foregroundStyle(item.isNew ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
-                    .frame(minWidth: TodayLook.timeColumn, alignment: .trailing)
+                    .frame(minWidth: sizes.timeColumn, alignment: .trailing)
                 VStack(alignment: .leading, spacing: 2) {
                     if let pill = item.pill { PillView(pill) }
-                    Text(item.text).font(TodayLook.Text.body).foregroundStyle(.ink)
+                    Text(item.text).font(sizes.text.body).foregroundStyle(.ink)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                     if let source = item.source {
-                        Text(source).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+                        Text(source).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -501,6 +511,7 @@ struct HappeningItemView: View {
 /// with its tick and its own way to open. So a routine can be logged and a
 /// task ticked in the minutes before a meeting.
 struct ParkedLineView: View {
+    @Environment(\.sizes) private var sizes
     var line: ParkedLine
 
     @Environment(PaneViewState.self) private var state
@@ -524,7 +535,7 @@ struct ParkedLineView: View {
                 if open {
                     ForEach(PaneSlot.slots(of: line.rows.map(PaneItem.row), open: state.opened)) { slot in
                         PaneSlotView(slot: slot)
-                            .padding(.top, slot.joins.above ? 0 : TodayLook.gap)
+                            .padding(.top, slot.joins.above ? 0 : sizes.gap)
                             .transition(.unfold)
                     }
                 }
@@ -535,7 +546,7 @@ struct ParkedLineView: View {
     private var sentence: some View {
         HStack(alignment: .top, spacing: 8) {
             Text("\(Text(line.what).fontWeight(.semibold).foregroundStyle(.ink))\(Text(" " + line.rest).foregroundStyle(.inkSecond))")
-                .font(TodayLook.Text.body)
+                .font(sizes.text.body)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -549,17 +560,18 @@ struct ParkedLineView: View {
 /// One quiet line of the day, with a way back to what it names where it
 /// has one.
 struct NoteLineView: View {
+    @Environment(\.sizes) private var sizes
     var note: NoteLine
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(note.text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+            Text(note.text).font(sizes.text.second).foregroundStyle(.inkSecond)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let button = note.button { PaneButton(button, small: true) }
         }
         .padding(.horizontal, 6)
-        .frame(minHeight: note.button == nil ? 0 : TodayLook.target)
+        .frame(minHeight: note.button == nil ? 0 : sizes.target)
     }
 }

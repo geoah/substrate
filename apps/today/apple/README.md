@@ -51,8 +51,12 @@ The rules the guide gives hold in the views, not in each screen:
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
 - Colour is `TodayLook`'s and nothing else names one. The mock-up is light only; the dark values are
   `TodayLook`'s second column, chosen so words stay at 4.5:1 and the three flags stay apart in lightness.
-- Text is a Dynamic Type style through `TodayLook.font`. On a Mac, which has no text size of its own, the
-  pane is drawn at the sizes an iPhone draws by default, so it is one design on every screen.
+- Text is a Dynamic Type style through `PaneSizes.font`, and each view reads its type and every size from
+  its environment (`sizes`), never from a global. On a Mac, which has no text size of its own, the pane is
+  drawn at the sizes an iPhone draws by default, so it is one design on every screen, or smaller: Settings
+  and the View menu (⌘+, ⌘−, ⌘0) choose a `TextSize`, which scales the type and every size alike, and the
+  widths the columns change at with them. A new size draws each view again where it stands, so the page
+  that is open and the conversation, with what is typed in it, stay.
 
 On a screen 900 points wide or more the day keeps its column and the page a route names opens beside it; with
 no page open the list of projects stands there.

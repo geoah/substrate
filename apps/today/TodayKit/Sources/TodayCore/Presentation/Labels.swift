@@ -57,6 +57,17 @@ public struct ControlWords: Codable, Equatable, Hashable, Sendable {
     /// The button before a box's field, which opens the thing's conversation.
     public var conversation = "Open the conversation"
     public var settings = "Settings"
+    /// How large a Mac draws the pane, chosen in Settings and from the View
+    /// menu: the setting's name, each size's, and the menu's three items.
+    public var textSize = "Text size"
+    public var textSizeDefault = "Default"
+    public var textSizeSmaller = "Smaller"
+    public var textSizeSmallest = "Smallest"
+    public var textSizeFooter =
+        "Default is the size an iPhone draws the day at. Smaller sizes fit more of it in the window, and leave room for the conversation beside it."
+    public var textBigger = "Make Text Bigger"
+    public var textSmaller = "Make Text Smaller"
+    public var textActual = "Actual Size"
 
     public init() {}
 }

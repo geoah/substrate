@@ -28,6 +28,7 @@ struct DayScreen<Notices: View>: View {
     /// The chat's own screen; none where a gallery draws.
     @Environment(\.chatScreen) private var chatScreen
     @Environment(\.chatColumn) private var chatColumn
+    @Environment(\.sizes) private var sizes
     /// The conversation that was asked for: over the day as a sheet where
     /// the day has the window to itself, and in the conversation's column
     /// where there is one, in place of the day's own until it is closed.
@@ -82,8 +83,8 @@ struct DayScreen<Notices: View>: View {
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil)
-            let chatWidth = columns.chatWidth(in: proxy.size.width)
+            let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil, sizes: sizes)
+            let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
             ZStack {
                 // One ground under every column: the conversation stands on it as a card, as a page does, and
                 // the window is one place from edge to edge.
@@ -91,7 +92,7 @@ struct DayScreen<Notices: View>: View {
                 HStack(spacing: 0) {
                     layout(
                         page, beside: columns == .beside || columns == .all,
-                        side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth) : nil,
+                        side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth, sizes: sizes) : nil,
                         // The conversation's column has the chat's own field: the day needs none under it.
                         field: !columns.showsChat
                     )
@@ -201,8 +202,7 @@ struct DayScreen<Notices: View>: View {
 
     /// The day's own conversation, which the conversation's column shows
     /// while nothing else was asked for. Nil where the screen has no chat
-    /// (a drawing, a fixture), and on a Mac, whose conversations stand over
-    /// the day as a sheet: the columns then are the day and a page alone.
+    /// (a drawing, a fixture): the columns then are the day and a page alone.
     private var dayDoor: ChatDoor? {
         chatColumn && chatScreen != nil ? app.pane.composer.chat : nil
     }
@@ -261,7 +261,7 @@ struct DayScreen<Notices: View>: View {
     private func chatColumn(day: ChatDoor) -> some View {
         // What was asked for of the day's own conversation is the day's conversation: nothing to close back to.
         let thing = asking.flatMap { $0.door.scope == day.scope ? nil : $0 }
-        let card = RoundedRectangle(cornerRadius: TodayLook.cardRadius, style: .continuous)
+        let card = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
         // The column's one navigation stack, for as long as the column is there: a conversation takes another's
         // place inside it. A stack made with each conversation, while the keyboard a question was typed on was
         // leaving, kept the keyboard's room, and the chat's field stood half way up the column.
@@ -281,8 +281,8 @@ struct DayScreen<Notices: View>: View {
         .background(.card)
         .clipShape(card)
         .cardShadow()
-        .padding(.top, TodayLook.columnTop)
-        .padding([.horizontal, .bottom], TodayLook.side)
+        .padding(.top, sizes.columnTop)
+        .padding([.horizontal, .bottom], sizes.side)
         // To the window's own bottom edge, as the day's ground goes: the room a keyboard takes is still kept.
         .ignoresSafeArea(.container, edges: .bottom)
     }

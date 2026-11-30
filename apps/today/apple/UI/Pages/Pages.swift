@@ -87,6 +87,7 @@ struct PrioritiesPageView: View {
 /// One priority on its page: stripe, tile, name, how today stands, the
 /// flag icon button and Remove.
 struct PriorityEntryView: View {
+    @Environment(\.sizes) private var sizes
     var entry: PriorityEntry
     var first = false
 
@@ -120,18 +121,18 @@ struct PriorityEntryView: View {
         Button {
             if let route = entry.opens { pane.open(route) }
         } label: {
-            HStack(alignment: .center, spacing: TodayLook.lead) {
+            HStack(alignment: .center, spacing: sizes.lead) {
                 TileView(tile: entry.tile, size: .row)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                    Text(entry.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
                     if let line = entry.line {
-                        Text(line).font(TodayLook.Text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
                     }
                 }
                 Spacer(minLength: 0)
             }
             .stripe(entry.flag.stripe, inset: 2)
-            .frame(maxWidth: .infinity, minHeight: TodayLook.target, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -181,6 +182,7 @@ struct ProjectsPageView: View {
 
 /// A project as a row that opens its page.
 struct ProjectLineView: View {
+    @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
     @Environment(\.pane) private var pane
@@ -189,17 +191,17 @@ struct ProjectLineView: View {
         Button {
             pane.open(line.opens)
         } label: {
-            HStack(alignment: .top, spacing: TodayLook.lead) {
+            HStack(alignment: .top, spacing: sizes.lead) {
                 TileView(tile: line.tile, size: .row)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(line.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                    Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
                     if let pill = line.pill { PillView(pill) }
                     if let text = line.line {
-                        Text(text).font(TodayLook.Text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let news = line.news {
-                        Text(news).font(TodayLook.Text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -207,8 +209,8 @@ struct ProjectLineView: View {
                 RowChevron(turn: .page).padding(.top, 2)
             }
             .stripe(line.stripe, inset: 2)
-            .padding(.vertical, TodayLook.gap)
-            .frame(minHeight: TodayLook.target, alignment: .top)
+            .padding(.vertical, sizes.gap)
+            .frame(minHeight: sizes.target, alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -292,6 +294,7 @@ struct TaskLines: View {
 
 /// Meetings as a list of rows that open their pages.
 struct MeetingLines: View {
+    @Environment(\.sizes) private var sizes
     var lines: [MeetingLine]
     @Environment(\.pane) private var pane
 
@@ -306,8 +309,8 @@ struct MeetingLines: View {
                         RowChevron(turn: .page).padding(.top, 2)
                     }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, TodayLook.gap)
-                    .frame(minHeight: TodayLook.target, alignment: .top)
+                    .padding(.vertical, sizes.gap)
+                    .frame(minHeight: sizes.target, alignment: .top)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -360,13 +363,14 @@ struct MeetingPageView: View {
 }
 
 struct TaskPageView: View {
+    @Environment(\.sizes) private var sizes
     var page: TaskPage
 
     var body: some View {
         PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe)
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
-            Text(suggestion.origin).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+            Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
             if let quote = suggestion.quote { QuoteText(quote, whole: true) }
             if let told = suggestion.told {
@@ -405,6 +409,7 @@ struct SuggestedPageView: View {
 /// each suggestion with its options, the button that draws the rest, what
 /// was answered in words, and the group's own Save.
 struct SuggestedGroupView: View {
+    @Environment(\.sizes) private var sizes
     var group: SuggestedPage.Group
 
     @Environment(\.pane) private var pane
@@ -437,13 +442,13 @@ struct SuggestedGroupView: View {
     private var header: some View {
         HStack(spacing: 8) {
             if let tile = group.tile { TileView(tile: tile, size: .row) }
-            Text(group.name).font(TodayLook.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+            Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
             Spacer(minLength: 4)
-            Text(group.count).font(TodayLook.Text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
+            Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
             if group.opens != nil { RowChevron(turn: .page) }
         }
         .stripe(group.stripe, inset: 4)
-        .frame(minHeight: TodayLook.target)
+        .frame(minHeight: sizes.target)
         .accessibilityElement(children: .combine)
         .accessibilityValue(group.stripe.spoken)
         .accessibilityAddTraits(.isHeader)
@@ -456,6 +461,7 @@ struct SuggestedGroupView: View {
 /// today, grouped by project. A draft until it is saved, and saving keeps
 /// only what was ticked.
 struct PlanPageView: View {
+    @Environment(\.sizes) private var sizes
     var plan: PlanPage
 
     @Environment(PaneViewState.self) private var state
@@ -490,8 +496,8 @@ struct PlanPageView: View {
             PageSection(label: plan.overlapsTitle) {
                 ForEach(plan.overlaps) { overlap in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(overlap.name).font(TodayLook.Text.rowTitle).foregroundStyle(.ink)
-                        Text(overlap.text).font(TodayLook.Text.second).foregroundStyle(.inkSecond)
+                        Text(overlap.name).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                        Text(overlap.text).font(sizes.text.second).foregroundStyle(.inkSecond)
                             .fixedSize(horizontal: false, vertical: true)
                         OptionListView(overlap.options).padding(.top, 2)
                     }
@@ -508,8 +514,8 @@ struct PlanPageView: View {
         ForEach(plan.sent, id: \.self) { SavedLine($0) }
         if let note = plan.note {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: Glyph.moss.systemName).font(TodayLook.font(.footnote, weight: .semibold)).accessibilityHidden(true)
-                Text(note).font(TodayLook.Text.second).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: Glyph.moss.systemName).font(sizes.font(.footnote, weight: .semibold)).accessibilityHidden(true)
+                Text(note).font(sizes.text.second).fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(.mossWords)
         }
@@ -519,6 +525,7 @@ struct PlanPageView: View {
 /// One project's part of the plan: its header, which opens the project,
 /// then what could be for today.
 struct PlanGroupView: View {
+    @Environment(\.sizes) private var sizes
     var group: PlanPage.Group
 
     @Environment(PaneViewState.self) private var state
@@ -533,32 +540,32 @@ struct PlanGroupView: View {
             } label: {
                 HStack(spacing: 8) {
                     if let tile = group.tile { TileView(tile: tile, size: .row) }
-                    Text(group.name).font(TodayLook.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                    Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(group.count).font(TodayLook.Text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
+                    Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
                     if group.opens != nil { RowChevron(turn: .page) }
                 }
                 .stripe(group.stripe, inset: 4)
-                .frame(minHeight: TodayLook.target)
+                .frame(minHeight: sizes.target)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(group.opens == nil)
             .accessibilityValue(group.stripe.spoken)
             if let meetings = group.meetings {
-                Text(meetings).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+                Text(meetings).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
             }
             if let empty = group.empty, group.items.isEmpty {
-                Text(empty).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond)
+                Text(empty).font(sizes.text.footnote).foregroundStyle(.inkSecond)
             }
             ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
                 PlanItemView(item: item, first: index == 0)
             }
             if !group.more.isEmpty, let title = group.moreTitle {
                 OpensInPlace(id: moreID) {
-                    Text(title).font(TodayLook.Text.button).foregroundStyle(.inkSecond)
+                    Text(title).font(sizes.text.button).foregroundStyle(.inkSecond)
                 }
-                .frame(minHeight: TodayLook.target)
+                .frame(minHeight: sizes.target)
                 if state.isOpen(moreID) {
                     ForEach(Array(group.more.enumerated()), id: \.element.id) { index, item in
                         PlanItemView(item: item, first: index == 0).transition(.unfold)
@@ -591,6 +598,7 @@ struct PlanLeftView: View {
 /// One thing that could be for today: a square to tick, its reason, and
 /// the flag icon button. Nothing moves on a tick.
 struct PlanItemView: View {
+    @Environment(\.sizes) private var sizes
     var item: PlanPage.Item
     var first = true
 
@@ -606,28 +614,28 @@ struct PlanItemView: View {
                 Button {
                     pane.send(item.toggle)
                 } label: {
-                    HStack(alignment: .top, spacing: TodayLook.gap) {
+                    HStack(alignment: .top, spacing: sizes.gap) {
                         OptionMark(mark: .square, selected: item.ticked)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
-                                .font(TodayLook.Text.rowTitle)
+                                .font(sizes.text.rowTitle)
                                 .foregroundStyle(item.ticked ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                             if item.suggested { PillView(.suggested) }
                             if let why = item.why {
-                                Text(why).font(TodayLook.Text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                                Text(why).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             if let line = item.line {
-                                Text(line).font(TodayLook.Text.footnote).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                                Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .stripe(item.flag.stripe, inset: 0, room: 12)
-                    .frame(minHeight: TodayLook.target, alignment: .top)
+                    .frame(minHeight: sizes.target, alignment: .top)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -649,11 +657,12 @@ struct PlanItemView: View {
 /// The plan's bar, in place of the field: one line that says exactly what
 /// Save does, then the button.
 struct PlanBar: View {
+    @Environment(\.sizes) private var sizes
     var plan: PlanPage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(plan.barLine).font(TodayLook.Text.second).foregroundStyle(.ink)
+            Text(plan.barLine).font(sizes.text.second).foregroundStyle(.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
             PaneButton(plan.save)
@@ -662,7 +671,7 @@ struct PlanBar: View {
         .padding(8)
         .padding(.top, 4)
         .glass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), dense: true)
-        .padding(.horizontal, TodayLook.side - 2)
+        .padding(.horizontal, sizes.side - 2)
         .padding(.bottom, 6)
     }
 }

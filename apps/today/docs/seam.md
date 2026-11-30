@@ -310,10 +310,10 @@ Today, today + chat, today + projects + chat."
   section and make something that blends more nicely?" It was a panel of the system's page colour from the
   window's top to its bottom, parted from the day by a hairline. The ground now lies under every column, and
   the conversation stands on it as a page beside the day does: the card's fill, corners and shadow
-  (`containerBackground` gives the navigation stack the card's fill), `TodayLook.side` from the window's
+  (`containerBackground` gives the navigation stack the card's fill), `PaneSizes.side` from the window's
   edges and from the column beside it, and no line. It is light or dark as the ground says, with the day's
   cards, so it is dark on the closing ground whatever the system's mode; its tint stays the chat's own.
-- **Every column's first card stands at one height** (`TodayLook.columnTop`): the strip, the projects beside
+- **Every column's first card stands at one height** (`PaneSizes.columnTop`): the strip, the projects beside
   the day and the conversation. The strip had stood 10 points under a page's card, by the gap an empty
   stack of notices took above it; the day's screen now puts notices there only when there is one.
 - **A Mac keeps the sheet.** `EnvironmentValues.chatColumn` is false there (`DayColumns.chatHasColumn`):
@@ -329,7 +329,7 @@ the conversation.
 
 The owner, 26 November, on the list of meetings: "the alignment of all elements here is really bad, line
 height, font sizes, vertical alignment etc". A task, a routine and a meeting are closed lines of one list,
-and stand on one grid (`TodayLook.DayRow`):
+and stand on one grid (`PaneSizes.DayRow`):
 
 - **Three columns down the list.** The glyph's box starts 20 points from the surface's edge (10 after a
   flag's stripe) and is 26 wide; the words start 12 points after it, a meeting's time as a task's title;

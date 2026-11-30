@@ -17,6 +17,7 @@ import TodayCore
 /// is heard goes into the field, and Send beside the microphone sends it, so
 /// a thing can be said, said again and sent without the keyboard.
 struct ComposerBar: View {
+    @Environment(\.sizes) private var sizes
     var composer: ComposerPresentation
     var answer: AnswerCard?
 
@@ -39,16 +40,16 @@ struct ComposerBar: View {
                 .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(14)
-                .glass(in: RoundedRectangle(cornerRadius: TodayLook.listRadius, style: .continuous), dense: true)
+                .glass(in: RoundedRectangle(cornerRadius: sizes.listRadius, style: .continuous), dense: true)
                 .transition(.arrive)
             }
             if dictation.active, dictation.problem == nil, let notice = dictation.notice {
-                Text(notice).font(TodayLook.Text.footnote).foregroundStyle(.secondary)
+                Text(notice).font(sizes.text.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                     .transition(.unfold)
             }
             if let notKept = dictation.problem ?? composer.notKept {
-                Text(notKept).font(TodayLook.Text.footnote).foregroundStyle(.urgentWords)
+                Text(notKept).font(sizes.text.footnote).foregroundStyle(.urgentWords)
                     .padding(.horizontal, 14)
                     .transition(.unfold)
             }
@@ -65,13 +66,13 @@ struct ComposerBar: View {
                     heard
                 } else {
                     TextField(composer.placeholder, text: $text, axis: .vertical)
-                        .font(TodayLook.Text.field)
+                        .font(sizes.text.field)
                         .lineLimit(1 ... 4)
                         .textFieldStyle(.plain)
                         .focused($focused)
                         .onSubmit(submit)
                         .submitLabel(.done)
-                        .frame(minHeight: TodayLook.target)
+                        .frame(minHeight: sizes.target)
                 }
                 // Always here, in one place: a hold that starts the
                 // listening must still be this view when it is let go.
@@ -85,7 +86,7 @@ struct ComposerBar: View {
             .frame(minHeight: 54)
             .glass(in: Capsule(), dense: true)
         }
-        .padding(.horizontal, TodayLook.side - 2)
+        .padding(.horizontal, sizes.side - 2)
         .padding(.bottom, 6)
         .animation(.snappy(duration: 0.2), value: dictation.active)
         .animation(.snappy(duration: 0.2), value: trimmed.isEmpty)
@@ -105,9 +106,9 @@ struct ComposerBar: View {
                 Text(said) + Text(guess).foregroundStyle(.inkSecond)
             }
         }
-        .font(TodayLook.Text.field)
+        .font(sizes.text.field)
         .lineLimit(1 ... 4)
-        .frame(maxWidth: .infinity, minHeight: TodayLook.target, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
         .accessibilityAddTraits(.updatesFrequently)
     }
 

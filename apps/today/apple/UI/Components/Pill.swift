@@ -4,6 +4,7 @@ import TodayCore
 /// A capsule with one state word, and at most one glyph before it. One size
 /// and one shape everywhere; it says a state and is never tapped.
 struct PillView: View {
+    @Environment(\.sizes) private var sizes
     var pill: Pill
     /// On the urgent card itself, where the pale fill would not show.
     var onTint = false
@@ -20,16 +21,16 @@ struct PillView: View {
         HStack(spacing: 3) {
             if let glyph {
                 Image(systemName: glyph.systemName)
-                    .font(.system(size: mark, weight: .semibold))
+                    .font(.system(size: mark * sizes.scale, weight: .semibold))
             }
             Text(pill.word)
-                .font(TodayLook.Text.pill)
+                .font(sizes.text.pill)
                 .lineLimit(1)
         }
         .foregroundStyle(words)
         .padding(.leading, glyph == nil ? 8 : 6)
         .padding(.trailing, 8)
-        .frame(minHeight: height)
+        .frame(minHeight: height * sizes.scale)
         .background(fill, in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .combine)

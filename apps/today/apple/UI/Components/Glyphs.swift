@@ -67,7 +67,9 @@ enum MarkSize {
     case page
 
     /// A tile's or a badge's side.
-    var points: CGFloat {
+    func points(_ sizes: PaneSizes) -> CGFloat { sizes(basePoints) }
+
+    private var basePoints: CGFloat {
         switch self {
         case .chip: 20
         case .row, .lead: 26
@@ -75,7 +77,9 @@ enum MarkSize {
         }
     }
 
-    var letters: CGFloat {
+    func letters(_ sizes: PaneSizes) -> CGFloat { sizes(baseLetters) }
+
+    private var baseLetters: CGFloat {
         switch self {
         case .chip: 9
         case .row, .lead: 11
@@ -84,7 +88,9 @@ enum MarkSize {
     }
 
     /// A tile's corners: barely rounded, so it never reads as a circle.
-    var corner: CGFloat {
+    func corner(_ sizes: PaneSizes) -> CGFloat { sizes(baseCorner) }
+
+    private var baseCorner: CGFloat {
         switch self {
         case .chip: 3
         case .row, .lead: 4
@@ -93,7 +99,9 @@ enum MarkSize {
     }
 
     /// A glyph's size inside its box.
-    var glyph: CGFloat {
+    func glyph(_ sizes: PaneSizes) -> CGFloat { sizes(baseGlyph) }
+
+    private var baseGlyph: CGFloat {
         switch self {
         case .chip: 14
         case .row: 20
@@ -104,7 +112,7 @@ enum MarkSize {
 
     /// The box a bare glyph is drawn in: a tile's or a badge's side, or a
     /// little more than the glyph where the glyph is larger.
-    var glyphBox: CGFloat { max(glyph + 4, points) }
+    func glyphBox(_ sizes: PaneSizes) -> CGFloat { max(glyph(sizes) + 4, points(sizes)) }
 }
 
 /// A kind's glyph in the box rows line up on: bare, with no fill and no
@@ -113,12 +121,13 @@ enum MarkSize {
 struct GlyphView: View {
     var glyph: Glyph
     var size: MarkSize = .row
+    @Environment(\.sizes) private var sizes
 
     var body: some View {
         Image(systemName: glyph.systemName)
-            .font(.system(size: size.glyph, weight: .regular))
+            .font(.system(size: size.glyph(sizes), weight: .regular))
             .foregroundStyle(tint)
-            .frame(width: size.glyphBox, height: size.glyphBox)
+            .frame(width: size.glyphBox(sizes), height: size.glyphBox(sizes))
             .accessibilityHidden(true)
     }
 
@@ -135,17 +144,18 @@ struct GlyphView: View {
 /// beyond `width` and `minHeight`. Only for marks that say nothing to
 /// VoiceOver: a control goes beside the words, not in here.
 struct FirstLineMark<Mark: View>: View {
+    @Environment(\.sizes) private var sizes
     var width: CGFloat
     /// The least room it takes down the row: a glyph's box, so a line of
     /// one row of words is as tall as its glyph.
     var minHeight: CGFloat = 0
-    /// The font of the words it stands beside.
-    var font: Font = TodayLook.Text.rowTitle
+    /// The font of the words it stands beside; nil is a row's title's.
+    var font: Font?
     @ViewBuilder var mark: () -> Mark
 
     var body: some View {
         Text(verbatim: "H")
-            .font(font)
+            .font(font ?? sizes.text.rowTitle)
             .fixedSize()
             .hidden()
             .frame(width: width)
@@ -166,12 +176,13 @@ struct RowChevron: View {
     }
 
     var turn: Turn
+    @Environment(\.sizes) private var sizes
 
     var body: some View {
         Image(systemName: symbol.systemName)
-            .font(TodayLook.font(.footnote, weight: .semibold))
+            .font(sizes.font(.footnote, weight: .semibold))
             .foregroundStyle(.inkQuiet)
-            .frame(width: 20, height: 20)
+            .frame(width: sizes(20), height: sizes(20))
             .accessibilityHidden(true)
     }
 
