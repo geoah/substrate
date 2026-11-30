@@ -8,7 +8,8 @@ import TasksCore
 /// Lists retain native selection, swipe actions and manual reordering. The
 /// rows sit in one card per section, hairlines between them: To Do and Done
 /// in a list; on Needs you one card per band under its heading, the chips
-/// above and the Later band faded under a fold.
+/// above and the Later band faded under a fold. A task's steps are compact
+/// rows under it with no hairline among them, one under the whole group.
 struct TaskListView: View {
     @Environment(TasksShell.self) private var shell
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -21,6 +22,8 @@ struct TaskListView: View {
     var body: some View {
         List(selection: selection) { rows }
             .grouped()
+            // A step's row is shorter than a task's.
+            .environment(\.defaultMinListRowHeight, 32)
             .scrollContentBackground(.hidden)
             .background { TasksSymbols.screen }
             .navigationTitle(list.title)
@@ -41,11 +44,6 @@ struct TaskListView: View {
             }
             .toolbar { toolbar }
             .listNaming($naming, words: app.sidebar.naming)
-    }
-
-    /// The list is drawn as a tree: some task has steps here.
-    private var tree: Bool {
-        (list.open.rows + list.closed.rows).contains { $0.depth > 0 || $0.expanded != nil }
     }
 
     /// Right shows the open task's steps and Left hides them, as a
@@ -131,12 +129,7 @@ struct TaskListView: View {
             }
         } else if !list.open.rows.isEmpty {
             Section {
-                if tree {
-                    nested(list.open.rows, reorders: list.reorders)
-                } else {
-                    ForEach(list.open.rows) { row in rowView(row) }
-                        .onMove(perform: reorder)
-                }
+                card(list.open.rows, move: reorder)
             } header: {
                 if list.showsClosed, !list.closed.rows.isEmpty {
                     heading(list.openTitle, count: nil, note: list.orderNote)
@@ -147,7 +140,7 @@ struct TaskListView: View {
         }
         if list.showsClosed, !list.closed.rows.isEmpty {
             Section {
-                nested(list.closed.rows, reorders: false)
+                card(list.closed.rows, move: nil)
             } header: {
                 heading(list.closedTitle, count: list.closed.rows.count, note: nil)
             }
@@ -196,6 +189,19 @@ struct TaskListView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// A section's rows, each step under its task: no hairline above a step,
+    /// and the one under its group's last row starts at the task's name.
+    private func card(_ rows: [TaskRow], move: ((IndexSet, Int) -> Void)?) -> some View {
+        let joined = Set(zip(rows, rows.dropFirst()).filter { $0.1.depth > 0 }.map(\.0.id))
+        return ForEach(rows) { row in
+            rowView(row)
+                .listRowSeparator(row.depth > 0 ? .hidden : .automatic, edges: .top)
+                .listRowSeparator(joined.contains(row.id) ? .hidden : .automatic, edges: .bottom)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+        .onMove(perform: move)
+    }
+
     /// A row of its section's card that opens its task, beside its round
     /// mark; the open task's row is washed with the accent.
     @ViewBuilder
@@ -204,10 +210,8 @@ struct TaskListView: View {
         Group {
             if sizeClass == .compact {
                 TaskRowView(row: row, open: { shell.send(.open(task: row.id)) }, selected: selected)
-                    .padding(tree && row.expanded == nil ? Self.disclosureRoom : EdgeInsets())
             } else {
                 TaskRowView(row: row, selected: selected).tag(row.id)
-                    .padding(tree && row.expanded == nil ? Self.disclosureRoom : EdgeInsets())
             }
         }
         .listRowBackground(selected ? Color.brandAccent.opacity(0.08) : TasksSymbols.card)
@@ -240,17 +244,6 @@ struct TaskListView: View {
         }
     }
 
-    /// What the system's disclosure takes from a row on a phone and an iPad:
-    /// the chevron's width at its trailing end, and the few points its label
-    /// starts further in. A task with no steps in a tree keeps the same, so
-    /// every name starts and every round mark stands in one column. A Mac's
-    /// disclosure leads the row.
-    #if os(iOS)
-    static let disclosureRoom = EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 32)
-    #else
-    static let disclosureRoom = EdgeInsets()
-    #endif
-
     /// Dragging, only where the order is the owner's.
     private var reorder: ((IndexSet, Int) -> Void)? {
         guard list.reorders else { return nil }
@@ -260,31 +253,6 @@ struct TaskListView: View {
     private func move(_ from: IndexSet, _ to: Int) {
         guard let source = from.first else { return }
         shell.send(.reorderTask(list.open.rows[source].id, to: to > source ? to - 1 : to))
-    }
-
-    /// Rows as their tree draws them, nested as the system nests rows: its
-    /// chevron, its indent, its expanded state for VoiceOver.
-    private func nested(_ rows: [TaskRow], reorders: Bool) -> some View {
-        let move: (([String], IndexSet, Int) -> Void)? = reorders ? { siblings, from, to in moveAmong(siblings, from, to) } : nil
-        return DisclosureRows<TaskRow, AnyView>(
-            nodes: RowNode<TaskRow>.nodes(rows, depth: { $0.depth }), expanded: { $0.expanded },
-            setExpanded: { row, open in shell.send(.setExpanded(row.id, open)) }, move: move,
-            content: { row in AnyView(rowView(row)) })
-    }
-
-    /// A step dragged among the steps beside it, as the index among the
-    /// rows drawn the command takes: just before the sibling it lands
-    /// before, or after the last of them.
-    private func moveAmong(_ siblings: [String], _ from: IndexSet, _ to: Int) {
-        guard let source = from.first else { return }
-        let moved = siblings[source]
-        let others = siblings.filter { $0 != moved }
-        let drawn = list.open.rows.map(\.id).filter { $0 != moved }
-        let at = to > source ? to - 1 : to
-        guard let last = others.last else { return }
-        let index =
-            at < others.count ? drawn.firstIndex(of: others[at]) ?? drawn.count : (drawn.firstIndex(of: last) ?? drawn.count - 1) + 1
-        shell.send(.reorderTask(moved, to: index))
     }
 
     /// The order, as Settings offers it: one choice for every list.

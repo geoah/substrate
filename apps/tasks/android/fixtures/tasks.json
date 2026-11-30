@@ -26556,7 +26556,7 @@
               "id": "substrate.reamde.dev/tasks/task/trip",
               "indent": 0,
               "pending": false,
-              "spoken": "Plan the trip",
+              "spoken": "Plan the trip, 1 of 3 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -26566,6 +26566,7 @@
                   "title": "Add Step"
                 }
               ],
+              "steps": "1 of 3",
               "suggestion": false,
               "title": "Plan the trip",
               "toggle": "Mark as Done"
@@ -26589,7 +26590,7 @@
                 "priority": "high",
                 "text": "High"
               },
-              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High",
+              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High, 0 of 1 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -26605,6 +26606,7 @@
                   "title": "Outdent Task"
                 }
               ],
+              "steps": "0 of 1",
               "suggestion": false,
               "title": "Find a hotel near the old town",
               "toggle": "Mark as Done"
@@ -30133,7 +30135,7 @@
               "id": "substrate.reamde.dev/tasks/task/trip",
               "indent": 0,
               "pending": false,
-              "spoken": "Plan the trip",
+              "spoken": "Plan the trip, 1 of 3 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -30143,6 +30145,7 @@
                   "title": "Add Step"
                 }
               ],
+              "steps": "1 of 3",
               "suggestion": false,
               "title": "Plan the trip",
               "toggle": "Mark as Done"
@@ -30166,7 +30169,7 @@
                 "priority": "high",
                 "text": "High"
               },
-              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High",
+              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High, 0 of 1 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -30182,6 +30185,7 @@
                   "title": "Outdent Task"
                 }
               ],
+              "steps": "0 of 1",
               "suggestion": false,
               "title": "Find a hotel near the old town",
               "toggle": "Mark as Done"
@@ -31491,7 +31495,7 @@
               "id": "substrate.reamde.dev/tasks/task/trip",
               "indent": 0,
               "pending": false,
-              "spoken": "Plan the trip",
+              "spoken": "Plan the trip, 1 of 3 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -31501,6 +31505,7 @@
                   "title": "Add Step"
                 }
               ],
+              "steps": "1 of 3",
               "suggestion": false,
               "title": "Plan the trip",
               "toggle": "Mark as Done"
@@ -31524,7 +31529,7 @@
                 "priority": "high",
                 "text": "High"
               },
-              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High",
+              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High, 0 of 1 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -31540,6 +31545,7 @@
                   "title": "Outdent Task"
                 }
               ],
+              "steps": "0 of 1",
               "suggestion": false,
               "title": "Find a hotel near the old town",
               "toggle": "Mark as Done"
@@ -32721,7 +32727,7 @@
               "id": "substrate.reamde.dev/tasks/task/release",
               "indent": 0,
               "pending": false,
-              "spoken": "Write the press release",
+              "spoken": "Write the press release, 0 of 1 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -32731,6 +32737,7 @@
                   "title": "Add Step"
                 }
               ],
+              "steps": "0 of 1",
               "suggestion": false,
               "title": "Write the press release",
               "toggle": "Mark as Done"
@@ -34939,7 +34946,7 @@
               "id": "substrate.reamde.dev/tasks/task/trip",
               "indent": 0,
               "pending": false,
-              "spoken": "Plan the trip",
+              "spoken": "Plan the trip, 1 of 3 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -34949,6 +34956,7 @@
                   "title": "Add Step"
                 }
               ],
+              "steps": "1 of 3",
               "suggestion": false,
               "title": "Plan the trip",
               "toggle": "Mark as Done"
@@ -34972,7 +34980,7 @@
                 "priority": "high",
                 "text": "High"
               },
-              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High",
+              "spoken": "Find a hotel near the old town, due Thu, Nov 5, priority High, 0 of 1 steps done",
               "standing": "open",
               "stepActions": [
                 {
@@ -34988,6 +34996,7 @@
                   "title": "Outdent Task"
                 }
               ],
+              "steps": "0 of 1",
               "suggestion": false,
               "title": "Find a hotel near the old town",
               "toggle": "Mark as Done"

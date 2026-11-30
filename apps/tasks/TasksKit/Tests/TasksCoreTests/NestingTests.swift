@@ -59,7 +59,9 @@ struct NestingTests {
         #expect(rows.map(\.expanded) == [true, true, nil, nil, nil])
         #expect(rows.map(\.disclosure) == ["Hide steps", "Hide steps", nil, nil, nil])
         #expect(rows.map(\.disclosureState) == ["Expanded", "Expanded", nil, nil, nil])
-        #expect(rows.allSatisfy { $0.steps == nil && $0.context == nil })
+        // How far each task's steps are, shown or hidden.
+        #expect(rows.map(\.steps) == ["1 of 3", "0 of 1", nil, nil, nil])
+        #expect(rows.allSatisfy { $0.context == nil })
         // A new step anywhere; Indent where a sibling is drawn above, and
         // Outdent where it is a step.
         #expect(
@@ -93,7 +95,7 @@ struct NestingTests {
         #expect(closed[0].stepActions.isEmpty)
     }
 
-    @Test func aDeepTreeIsIndentedNoDeeperThanFourSteps() async throws {
+    @Test func aDeepTreeIsIndentedNoDeeperThanThreeSteps() async throws {
         let records =
             [listRecord("home", "Home")]
             + (0 ..< 7).map { depth in
@@ -102,7 +104,7 @@ struct NestingTests {
         let (_, harness) = try await loaded(records, selection: .list("home"))
         let rows = try #require(await harness.presentation.list?.open.rows)
         #expect(rows.map(\.depth) == [0, 1, 2, 3, 4, 5, 6])
-        #expect(rows.map(\.indent) == [0, 1, 2, 3, 4, 4, 4])
+        #expect(rows.map(\.indent) == [0, 1, 2, 3, 3, 3, 3])
     }
 
     @Test func aStepIsNamedWithItsTaskWhereTheColumnIsNoList() async throws {
@@ -279,6 +281,13 @@ struct NestingTests {
 
         await harness.send(.pin(l("launch")))
         #expect(await harness.presentation.sidebar.pinned.map(\.title) == ["Work › Launch"])
+    }
+
+    @Test func aGroupSaysItsStatusOnlyWhereItIsNotOpen() {
+        let active = TaskGroup(recordID: "a", name: "A", status: "Active", standing: .open)
+        let held = TaskGroup(recordID: "h", name: "H", status: "On hold", standing: .proposed)
+        let shipped = TaskGroup(recordID: "s", name: "S", status: "Shipped", standing: .done)
+        #expect([active, held, shipped].map(TasksPresenter.shownStatus) == [nil, "On hold", "Shipped"])
     }
 
     @Test func aListsPageSaysWhereItSitsAndWhereItCanMove() async throws {

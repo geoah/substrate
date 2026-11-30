@@ -14,7 +14,7 @@ public enum TasksPresenter {
     public static let pathSeparator = " › "
     /// The deepest a row is indented: one deeper is drawn at this indent, so
     /// a deep tree still fits a phone.
-    public static let maxIndent = 4
+    public static let maxIndent = 3
 
     public static func present(_ input: PresenterInput<TasksApp>, app: TasksApp) -> TasksPresentation {
         let state = input.state
@@ -180,8 +180,8 @@ public enum TasksPresenter {
     ) -> SidebarRow {
         let own = group.kind == TasksKinds.list
         let kindLabel = model.declarations[group.kind]?.label ?? kindDisplayName(group.kind)
-        let detail: String? =
-            if detailed { [kindLabel, group.status].compactMap { $0 }.joined(separator: " · ") } else { group.status }
+        let status = shownStatus(group)
+        let detail: String? = if detailed { [kindLabel, status].compactMap { $0 }.joined(separator: " · ") } else { status }
         let depth = entry?.depth ?? 0
         let expanded = entry.flatMap { $0.hasChildren ? $0.expanded : nil }
         return SidebarRow(
@@ -191,6 +191,12 @@ public enum TasksPresenter {
             name: group.name.isEmpty ? "Untitled" : group.name, listID: own ? group.recordID : nil, parent: entry?.under, depth: depth,
             indent: min(depth, maxIndent), expanded: expanded, disclosure: expanded.map { $0 ? "Hide lists inside" : "Show lists inside" },
             disclosureState: disclosureState(expanded), newListInside: own ? "New List Inside…" : nil, insideNote: own ? insideNote(group) : nil)
+    }
+
+    /// A group's status where it says something: not where it stands open,
+    /// as every list at work does ("Active").
+    static func shownStatus(_ group: TaskGroup) -> String? {
+        group.standing == .open ? nil : group.status
     }
 
     /// A group's or a task's name with what it is inside: "Work › Launch".
@@ -260,7 +266,7 @@ public enum TasksPresenter {
             let group = model.groups[path]
             title = group.map { $0.name.isEmpty ? "Untitled" : $0.name } ?? "List"
             let kindLabel = group.flatMap { model.declarations[$0.kind]?.label } ?? group.map { kindDisplayName($0.kind) }
-            detail = [kindLabel, group?.status].compactMap { $0 }.joined(separator: " · ")
+            detail = [kindLabel, group.flatMap(shownStatus)].compactMap { $0 }.joined(separator: " · ")
             if let group, group.kind == TasksKinds.list {
                 actions = [ActionButton("Rename List…", .rename(group.recordID)), ActionButton("Delete List…", .delete(group.recordID))]
                 newListInside = "New List Inside…"
@@ -445,7 +451,9 @@ public enum TasksPresenter {
         drawn.expanded = expanded
         drawn.disclosure = expanded.map { $0 ? "Hide steps" : "Show steps" }
         drawn.disclosureState = disclosureState(expanded)
-        if expanded != true, let steps = model.steps(of: task.id) { drawn.steps = "\(steps.closed) of \(steps.of)" }
+        // How far its steps are, beside the control that shows or hides
+        // them, whether they are shown or not.
+        if let steps = model.steps(of: task.id) { drawn.steps = "\(steps.closed) of \(steps.of)" }
         if let parent, entry?.under != parent { drawn.context = "in \(model.tasks[parent].map { $0.name.isEmpty ? "Untitled task" : $0.name } ?? "")" }
         // What moves it among tasks: a new step of it, and in a list's tree
         // a step of the task above it, or out of the one it is under.

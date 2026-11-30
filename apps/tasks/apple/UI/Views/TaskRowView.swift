@@ -11,15 +11,19 @@ import TasksCore
 /// mark back; any other decision shows its words with Undo; the row only
 /// leaves when the window closes and the write goes. On Needs you a late
 /// task's row also offers where to move it and Won't Do. While suggestions
-/// are picked, a row's leading check picks it. A task whose steps are
-/// hidden says in its meta how many are done, and a step whose task is not
-/// drawn above it names it on a line of its own; the nesting itself is the
-/// list's (`DisclosureRows`). The card, the dividers and the open task's
-/// tint are the list's (`TaskListView`).
+/// are picked, a row's leading check picks it. A task with steps starts
+/// its meta with how many are done, and that is the control that shows or
+/// hides them; a step is a compact row indented under its task, and a step
+/// whose task is not drawn above it names it on a line of its own. The
+/// card, the dividers and the open task's tint are the list's
+/// (`TaskListView`).
 struct TaskRowView: View {
     @Environment(TasksShell.self) private var shell
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var markSize = 26
+    @ScaledMetric(relativeTo: .subheadline) private var stepMarkSize = 20
+    @ScaledMetric(relativeTo: .body) private var indentStep = 20
+    @ScaledMetric(relativeTo: .footnote) private var chevronWidth = 11
     let row: TaskRow
     var open: (() -> Void)?
     var selected = false
@@ -119,20 +123,20 @@ struct TaskRowView: View {
         .accessibilityAddTraits(row.picked == true ? .isSelected : [])
     }
 
+    /// A step: one compact line under its task, its meta only where it has
+    /// a day, a priority or steps of its own.
+    private var compact: Bool { row.depth > 0 }
+
     private func line(trailing shown: Bool) -> some View {
         HStack(alignment: .center, spacing: 8) {
             if row.picked != nil { pickMark }
-            if let open {
-                Button(action: open) { content }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(row.spoken)
-                    .accessibilityAction(named: Text(row.toggle ?? ""), toggle)
-            } else {
-                content
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(row.spoken)
-                    .accessibilityAction(named: Text(row.toggle ?? ""), toggle)
-            }
+            // The words open the task; a control among them (the steps'
+            // toggle, a late task's decisions) takes its own taps first.
+            // The indent grows with the text, but not so far at the largest
+            // sizes that a step's words have no room left.
+            content
+                .padding(.leading, CGFloat(row.indent) * min(indentStep, 28))
+                .opening(open)
             if shown {
                 trailing
                     .fixedSize()
@@ -206,16 +210,18 @@ struct TaskRowView: View {
                             .stroke(Color.brandAccent.opacity(0.55), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
-                    .frame(width: markSize + 10, height: markSize + 10)
+                    .frame(width: (compact ? stepMarkSize : markSize) + 10, height: (compact ? stepMarkSize : markSize) + 10)
                 }
                 Image(systemName: row.pending || row.standing == .done ? "checkmark.circle.fill" : TasksSymbols.mark(row.standing))
-                    .font(.system(size: markSize))
+                    .font(.system(size: compact ? stepMarkSize : markSize))
                     .foregroundStyle(row.pending || row.standing == .done ? Color.brandAccent : Color.secondary)
                     .contentTransition(.symbolEffect(.replace))
                     .scaleEffect(row.pending ? 1.08 : 1)
             }
             .animation(.bouncy(duration: 0.35), value: row.pending)
-            .frame(minWidth: 44, minHeight: 44)
+            // A step's row is shorter than the mark's 44 points: its mark
+            // takes the row's whole height and the 44 across.
+            .frame(minWidth: 44, minHeight: compact ? 32 : 44)
             .contentShape(.rect)
         }
         .buttonStyle(.borderless)
@@ -223,9 +229,33 @@ struct TaskRowView: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: compact ? 2 : 5) {
+            summary
+            if showsMeta {
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 6) { metaItems }
+                    } else {
+                        ChipsFlow(spacing: 0, lineSpacing: 6) { metaItems }
+                    }
+                }
+                .padding(.top, compact ? 0 : 2)
+            }
+            if hasDecisions {
+                decisions.padding(.top, 6)
+            }
+        }
+        .padding(.vertical, compact ? 5 : 8)
+        .frame(maxWidth: .infinity, minHeight: compact ? 32 : 44, alignment: .leading)
+        .animation(.snappy(duration: 0.25), value: row.pending)
+    }
+
+    /// The title and the lines under it, one element that reads the whole
+    /// row and opens it.
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: compact ? 2 : 5) {
             Text(row.title)
-                .font(.body.weight(.medium))
+                .font(compact ? .subheadline : .body.weight(.medium))
                 .foregroundStyle(isOpen && !row.pending ? Color.primary : Color.secondary)
                 .strikethrough(!isOpen || row.pending)
                 .fixedSize(horizontal: false, vertical: true)
@@ -251,37 +281,65 @@ struct TaskRowView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let notes = row.notes, !row.suggestion {
+            if let notes = row.notes, !row.suggestion, !compact {
                 Text(notes)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .strikethrough(!isOpen || row.pending)
                     .lineLimit(1)
             }
-            if isOpen || row.suggestion, hasChips {
-                Group {
-                    if typeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 6) { chips }
-                    } else {
-                        ChipsFlow(spacing: 0, lineSpacing: 6) { chips }
-                    }
-                }
-                .padding(.top, 2)
-            }
-            if hasDecisions {
-                decisions.padding(.top, 6)
-            }
         }
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(.rect)
-        .animation(.snappy(duration: 0.25), value: row.pending)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.spoken)
+        .accessibilityOpening(open)
+        .accessibilityAction(named: Text(row.toggle ?? ""), toggle)
     }
 
     private var isOpen: Bool { row.standing == .open || row.standing == .proposed }
 
+    /// The meta line: the steps' toggle wherever the row has one, the rest
+    /// while the task is open.
+    private var showsMeta: Bool { row.expanded != nil || ((isOpen || row.suggestion) && hasChips) }
+
     private var hasChips: Bool {
         row.due != nil || row.priority != nil || row.listName != nil || row.collection != nil || row.steps != nil
+    }
+
+    @ViewBuilder
+    private var metaItems: some View {
+        if let expanded = row.expanded {
+            stepsToggle(expanded)
+        }
+        if isOpen || row.suggestion {
+            // What the row's label already says, drawn.
+            chips.accessibilityHidden(true)
+        }
+    }
+
+    /// How far the steps are, and the control that shows or hides them:
+    /// "› 1 of 3" while they are hidden, "⌄ 1 of 3" while shown. Its taps
+    /// reach past the glyphs, as far as the row allows, without moving them.
+    private func stepsToggle(_ expanded: Bool) -> some View {
+        Button {
+            shell.send(.setExpanded(row.id, !expanded))
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption2.weight(.bold))
+                    .frame(width: chevronWidth)
+                if let steps = row.steps { Text(steps) }
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Color.secondary)
+            .padding(.horizontal, 6)
+            .padding(EdgeInsets(top: 8, leading: 12, bottom: 16, trailing: 12))
+            .contentShape(.rect)
+            .padding(EdgeInsets(top: -8, leading: -12, bottom: -16, trailing: -12))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(row.disclosure ?? "")
+        .accessibilityValue([row.steps, row.disclosureState].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var hasDecisions: Bool { row.reschedule != nil || (!row.suggestion && !row.decisions.isEmpty) }
@@ -291,7 +349,7 @@ struct TaskRowView: View {
         if let due = row.due {
             Chip(text: due.text, symbol: "clock", color: dueColor(due.tone), emphasis: due.tone == .overdue)
         }
-        if let steps = row.steps {
+        if row.expanded == nil, let steps = row.steps {
             Chip(text: steps, symbol: "checklist", color: .secondary, emphasis: false)
         }
         if let priority = row.priority {
@@ -342,6 +400,20 @@ struct TaskRowView: View {
     private func toggle() {
         guard row.toggle != nil else { return }
         shell.send(row.standing == .open && !row.pending ? .complete(row.id) : .reopen(row.id))
+    }
+}
+
+extension View {
+    /// A tap that opens the row, where a tap opens it (a phone); beside a
+    /// detail column a tap is the list's selection, and nothing here takes it.
+    @ViewBuilder
+    fileprivate func opening(_ open: (() -> Void)?) -> some View {
+        if let open { contentShape(.rect).onTapGesture(perform: open) } else { self }
+    }
+
+    @ViewBuilder
+    fileprivate func accessibilityOpening(_ open: (() -> Void)?) -> some View {
+        if let open { accessibilityAddTraits(.isButton).accessibilityAction(.default, open) } else { self }
     }
 }
 

@@ -12,10 +12,14 @@ import TasksCore
 /// App menu (iPad, Mac) it opens with Needs you, Suggestions and No date,
 /// shows each kind's busiest groups with "All N…", and ends in Settings.
 /// The app's own task lists are dragged to reorder among the lists beside
-/// them. A list inside another is indented under it, and a list with lists
-/// inside leads with the disclosure that shows or hides them.
+/// them. A list inside another is one line indented under it, with no
+/// hairline among them, and a list with lists inside ends in its count and
+/// the chevron that shows or hides them.
 struct SidebarView: View {
     @Environment(TasksShell.self) private var shell
+    @ScaledMetric(relativeTo: .body) private var indentStep = 20
+    @ScaledMetric(relativeTo: .body) private var nestedIcon = 20
+    @ScaledMetric(relativeTo: .footnote) private var chevronWidth = 14
     let sidebar: SidebarPresentation
     let link: LinkPresentation<TasksPresentation>
     let app: TasksPresentation
@@ -45,13 +49,16 @@ struct SidebarView: View {
             ForEach(sidebar.sections) { section in
                 Section {
                     let shown = rows(of: section)
-                    if search.isEmpty, tree(section) {
-                        // Lists inside lists nest as the system nests rows.
-                        nested(shown, reorders: section.reorders)
-                    } else {
-                        ForEach(shown) { row in sectionRow(row) }
-                            .onMove(perform: section.reorders ? { from, to in reorder(shown, from, to) } : nil)
+                    let joined = Set(zip(shown, shown.dropFirst()).filter { search.isEmpty && $0.1.depth > 0 }.map(\.0.id))
+                    ForEach(shown) { row in
+                        let inside = search.isEmpty && row.depth > 0
+                        sectionRow(row, nested: search.isEmpty)
+                            .listRowSeparator(inside ? .hidden : .automatic, edges: .top)
+                            .listRowSeparator(joined.contains(row.id) ? .hidden : .automatic, edges: .bottom)
+                            // One line, as tight as the system's rows allow.
+                            .listRowInsets(.vertical, inside ? 4 : nil)
                     }
+                    .onMove(perform: section.reorders ? { from, to in reorder(shown, from, to) } : nil)
                     if menu != nil, let all = section.all, !opened.contains(section.id), search.isEmpty {
                         Button(all) { opened.insert(section.id) }
                             .foregroundStyle(.secondary)
@@ -105,15 +112,11 @@ struct SidebarView: View {
                 }
             }
         }
+        // A list inside another is shorter than one at the top.
+        .environment(\.defaultMinListRowHeight, 36)
         .refreshable { shell.send(.refresh) }
         .listNaming($naming, words: sidebar.naming)
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in disclose(right: press.key == .rightArrow) }
-    }
-
-    /// Some group of the section sits inside another: every row keeps the
-    /// disclosure's room, so the names line up.
-    private func tree(_ section: GroupSection) -> Bool {
-        section.rows.contains { $0.depth > 0 || $0.expanded != nil }
     }
 
     /// Right shows the lists inside the chosen list and Left hides them, as
@@ -151,19 +154,11 @@ struct SidebarView: View {
         shell.send(.reorderList(id, to: above.count))
     }
 
-    /// A section's rows nested as the system nests rows.
-    private func nested(_ shown: [SidebarRow], reorders: Bool) -> some View {
-        let move: (([String], IndexSet, Int) -> Void)? =
-            reorders ? { ids, from, to in reorder(ids.compactMap { id in shown.first { $0.id == id } }, from, to) } : nil
-        return DisclosureRows<SidebarRow, AnyView>(
-            nodes: RowNode<SidebarRow>.nodes(shown, depth: { $0.depth }), expanded: { $0.expanded },
-            setExpanded: { row, open in shell.send(.setExpanded(row.id, open)) }, move: move,
-            content: { row in AnyView(sectionRow(row)) })
-    }
-
-    /// A group's row in its section, with its menu.
-    private func sectionRow(_ row: SidebarRow) -> some View {
-        rowView(row).contextMenu {
+    /// A group's row in its section, with its menu: indented under the list
+    /// it sits in while the section draws its tree; search names each by
+    /// its path at the top level.
+    private func sectionRow(_ row: SidebarRow, nested: Bool) -> some View {
+        rowView(row, nested: nested).contextMenu {
             if let inside = row.newListInside, let id = row.listID {
                 Button(inside, systemImage: "folder.badge.plus") {
                     naming = ListNaming(id: nil, name: "", inside: id, note: row.insideNote)
@@ -191,11 +186,18 @@ struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: SidebarRow) -> some View {
+    private func rowView(_ row: SidebarRow, nested: Bool = false) -> some View {
+        // A list inside another is one line: a smaller icon, its name, and
+        // its status beside the name where it says something.
+        let inside = nested && row.depth > 0
         let label = Label {
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.title).foregroundStyle(Color.primary)
-                if let detail = row.detail, !detail.isEmpty {
+                if inside, let detail = row.detail, !detail.isEmpty {
+                    Text("\(Text(row.title).foregroundStyle(Color.primary))  \(Text(detail).font(.footnote).foregroundStyle(Color.secondary))")
+                } else {
+                    Text(row.title).foregroundStyle(Color.primary)
+                }
+                if !inside, let detail = row.detail, !detail.isEmpty {
                     if KindReference(detail) != nil {
                         ReferenceText(reference: detail)
                     } else {
@@ -206,37 +208,80 @@ struct SidebarView: View {
                 }
             }
         } icon: {
-            Image(systemName: TasksSymbols.symbol(row.symbol)).foregroundStyle(Color.brandAccent)
+            Image(systemName: TasksSymbols.symbol(row.symbol))
+                .font(inside ? .system(size: nestedIcon * 0.65) : nil)
+                .foregroundStyle(Color.brandAccent)
         }
+        .padding(.leading, nested ? CGFloat(row.indent) * min(indentStep, 28) : 0)
+        // The hairline under lists inside another starts at that list's
+        // name, where the label's own would start at theirs.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.listRowSeparatorLeading] - (inside ? CGFloat(row.indent) * min(indentStep, 28) : 0) }
         if menu == nil {
+            let folds = nested && row.expanded != nil
             // A button tints what it holds, so the count is drawn here,
             // grey, rather than as the row's badge.
-            Button {
+            let main = Button {
                 select(row.selection)
             } label: {
                 HStack {
                     label
                     Spacer()
                     if row.pinned { Image(systemName: "pin").font(.caption).foregroundStyle(.secondary) }
-                    if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
-                    // A list with lists inside ends in the system's
-                    // disclosure instead, as a mailbox with folders does.
-                    if row.expanded == nil {
+                    if !folds {
+                        if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
                     }
                 }
+                .contentShape(.rect)
             }
             .accessibilityValue(row.openWords)
+            if let expanded = row.expanded, folds {
+                // Two controls in one row: each takes only its own taps.
+                HStack(spacing: 4) {
+                    main.buttonStyle(.plain)
+                    fold(row, expanded)
+                }
+            } else {
+                main
+            }
         } else {
-            // One element, the selectable row, so VoiceOver selects it as a
-            // tap does.
-            label
-                .badge(row.open)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(row.openWords)
-                .accessibilityAddTraits(.isButton)
-                .tag(Item.list(row.selection))
+            HStack(spacing: 4) {
+                // One element, the selectable row, so VoiceOver selects it as
+                // a tap does.
+                label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(row.openWords)
+                    .accessibilityAddTraits(.isButton)
+                if nested, let expanded = row.expanded { fold(row, expanded) }
+            }
+            .badge(nested && row.expanded != nil ? 0 : row.open)
+            .tag(Item.list(row.selection))
         }
+    }
+
+    /// A list's count with the chevron that shows or hides the lists inside
+    /// it, "3 ⌄", in the accent where a plain row's chevron is grey.
+    private func fold(_ row: SidebarRow, _ expanded: Bool) -> some View {
+        Button {
+            shell.send(.setExpanded(row.id, !expanded))
+        } label: {
+            HStack(spacing: 6) {
+                if row.open > 0 { Text(row.open, format: .number).foregroundStyle(Color.secondary) }
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.brandAccent)
+                    .frame(width: chevronWidth)
+            }
+            .frame(minWidth: 44, alignment: .trailing)
+            // Its taps reach the row's height without making the row taller.
+            .padding(.vertical, 12)
+            .contentShape(.rect)
+            .padding(.vertical, -12)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(row.disclosure ?? "")
+        .accessibilityValue(row.disclosureState ?? "")
     }
 
     @ViewBuilder
