@@ -142,7 +142,20 @@ public enum TasksPresenter {
         return SidebarPresentation(
             title: "Lists", fixed: fixed, search: labels.isEmpty ? "Search" : "Search \(joinWords(labels))", pinnedTitle: "Pinned",
             pinned: pinned, sections: sections, ungroupedTitle: "Collections", ungrouped: ungrouped, newList: "New List",
-            noLists: ownLists && model.arrangedLists.isEmpty ? "No lists yet. Add one to sort your tasks." : nil, selected: state.selection)
+            noLists: ownLists && model.arrangedLists.isEmpty ? "No lists yet. Add one to sort your tasks." : nil, selected: state.selection,
+            naming: ListNamingWords(
+                newTitle: "New List", renameTitle: "Rename List", field: "Name", message: "A task list's name, such as Groceries or Home.",
+                add: "Add", rename: "Rename", cancel: "Cancel"))
+    }
+
+    /// What the question naming a new list inside `group` says.
+    static func insideNote(_ group: TaskGroup) -> String {
+        "It goes inside “\(group.name.isEmpty ? "Untitled" : group.name)”."
+    }
+
+    /// A disclosure's state, for a screen reader.
+    static func disclosureState(_ expanded: Bool?) -> String? {
+        expanded.map { $0 ? "Expanded" : "Collapsed" }
     }
 
     /// The group kinds of the collections that are on, in their order.
@@ -169,8 +182,9 @@ public enum TasksPresenter {
             id: group.id, selection: .group(group.id), title: title ?? (group.name.isEmpty ? "Untitled" : group.name), detail: detail,
             symbol: own ? "list" : "group", open: open, openWords: openWords(open), pinned: pinned,
             actions: own ? [ActionButton("Rename…", .rename(group.recordID)), ActionButton("Delete…", .delete(group.recordID))] : [],
-            parent: entry?.under, depth: depth, indent: min(depth, maxIndent), expanded: expanded,
-            disclosure: expanded.map { $0 ? "Hide lists inside" : "Show lists inside" }, newListInside: own ? "New List Inside…" : nil)
+            name: group.name.isEmpty ? "Untitled" : group.name, listID: own ? group.recordID : nil, parent: entry?.under, depth: depth,
+            indent: min(depth, maxIndent), expanded: expanded, disclosure: expanded.map { $0 ? "Hide lists inside" : "Show lists inside" },
+            disclosureState: disclosureState(expanded), newListInside: own ? "New List Inside…" : nil, insideNote: own ? insideNote(group) : nil)
     }
 
     /// A group's or a task's name with what it is inside: "Work › Launch".
@@ -224,6 +238,7 @@ public enum TasksPresenter {
         var detail: String?
         var context: String?
         var newListInside: String?
+        var insideNote: String?
         var inside: EditorChoice?
         var actions: [ActionButton<ListAction>] = []
         var pin: ActionButton<PinAction>?
@@ -243,11 +258,14 @@ public enum TasksPresenter {
             if let group, group.kind == TasksKinds.list {
                 actions = [ActionButton("Rename List…", .rename(group.recordID)), ActionButton("Delete List…", .delete(group.recordID))]
                 newListInside = "New List Inside…"
+                insideNote = Self.insideNote(group)
+                // By the record's id, as the list commands name a list.
                 let options = model.listTree.filter { !model.isWithin($0.group.id, path) }.map { entry in
-                    EditorOption(id: entry.group.id, title: trail(entry.group.id, model: model))
+                    EditorOption(id: entry.group.recordID, title: trail(entry.group.id, model: model))
                 }
                 inside = EditorChoice(
-                    label: "Inside", selected: model.parents[path] ?? "", options: [EditorOption(id: "", title: "Top Level")] + options)
+                    label: "Inside", selected: model.parents[path].flatMap { model.groups[$0]?.recordID } ?? "",
+                    options: [EditorOption(id: "", title: "Top Level")] + options)
             }
             if let up = model.parents[path] { context = "in \(trail(up, model: model))" }
             adds = group != nil && group?.kind == target?.group?.kind
@@ -306,7 +324,7 @@ public enum TasksPresenter {
             showsClosed: showsClosed, toggleClosed: showsClosed ? "Hide Completed" : "Show Completed",
             quickAdd: adds ? (isGroup(selection) ? "Add a task to \(title)" : "Add a task") : nil, newTask: "New Task",
             reorders: reorders, orderNote: order == .due ? "Sorted by due date" : nil, empty: empty, actions: actions, pin: pin,
-            context: context, newListInside: newListInside, inside: inside, rowMenu: menu)
+            context: context, newListInside: newListInside, insideNote: insideNote, inside: inside, rowMenu: menu)
     }
 
     /// A task drawn on its own, at the top, as a column that is no list
@@ -420,6 +438,7 @@ public enum TasksPresenter {
         drawn.indent = min(depth, maxIndent)
         drawn.expanded = expanded
         drawn.disclosure = expanded.map { $0 ? "Hide steps" : "Show steps" }
+        drawn.disclosureState = disclosureState(expanded)
         if expanded != true, let steps = model.steps(of: task.id) { drawn.steps = "\(steps.closed) of \(steps.of)" }
         if let parent, entry?.under != parent { drawn.context = "in \(model.tasks[parent].map { $0.name.isEmpty ? "Untitled task" : $0.name } ?? "")" }
         // What moves it among tasks: a new step of it, and in a list's tree
