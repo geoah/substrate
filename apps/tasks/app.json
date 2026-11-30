@@ -22,7 +22,7 @@
   "asks": [
     {
       "package": "substrate.reamde.dev/tasks",
-      "atLeast": 5
+      "atLeast": 6
     }
   ],
   "scopes": [

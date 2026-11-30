@@ -1,6 +1,6 @@
 {
   "package": "substrate.reamde.dev/tasks",
-  "version": 5,
+  "version": 6,
   "documents": [
     {
       "kind": "substrate.reamde.dev/core/package",
@@ -10,7 +10,7 @@
       "data": {
         "authority": "substrate.reamde.dev",
         "package": "tasks",
-        "version": 5
+        "version": 6
       }
     },
     {
@@ -21,7 +21,7 @@
       "data": {
         "authority": "substrate.reamde.dev",
         "package": "tasks",
-        "description": "Your to-do list: tasks with a due day or time and a priority, sorted into task lists in your own order. Substrate Tasks keeps them.",
+        "description": "Your to-do list: tasks with a due day or time, a priority and steps of their own, sorted into task lists, which can hold lists, in your own order. Substrate Tasks keeps them.",
         "installs": [
           "substrate.reamde.dev/tasks/task",
           "substrate.reamde.dev/tasks/list",
@@ -68,6 +68,13 @@
             "mustExist": true,
             "onDelete": "cascade",
             "description": "the task list it is in; absent when it is in none, which Substrate Tasks shows as its inbox"
+          },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/task",
+            "mustExist": true,
+            "onDelete": "cascade",
+            "description": "the task this one is a step of; absent for a task of its own"
           },
           "position": {
             "type": "decimal",
@@ -296,6 +303,12 @@
             "kind": "any",
             "repeated": true,
             "description": "where the list's work happens, such as an issue tracker's project, a channel or a code repository"
+          },
+          "parent": {
+            "type": "reference",
+            "kind": "substrate.reamde.dev/tasks/list",
+            "mustExist": true,
+            "description": "the task list this one sits under; absent for a list at the top"
           }
         }
       }
@@ -331,6 +344,10 @@
           "group": {
             "type": "string",
             "description": "the reference the collection's tasks are grouped by; absent for the app's guess, `-` for none"
+          },
+          "parent": {
+            "type": "string",
+            "description": "the reference read as the task a task is a step of; absent for the app's guess, `-` for none"
           },
           "due": {
             "type": "string",

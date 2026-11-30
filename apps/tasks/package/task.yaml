@@ -71,6 +71,21 @@ data:
       onDelete: cascade
       description: the task list it is in; absent when it is in none, which
         Substrate Tasks shows as its inbox
+    # `parent` (version 6): the task this one is a step of. A subtask belongs
+    # to its task as a task belongs to its list: deleting the task takes its
+    # subtasks with it. A subtask sits in its parent's list, so whoever
+    # moves a task to another list moves its subtasks in the same breath;
+    # a reader that finds the two differ draws the subtask under its parent.
+    # `position` orders a task among the tasks with the same parent. A
+    # writer never makes a task its own ancestor; a reader that meets a
+    # cycle anyway draws the task of the lowest id in it at the top.
+    parent:
+      type: reference
+      kind: substrate.reamde.dev/tasks/task
+      mustExist: true
+      onDelete: cascade
+      description: the task this one is a step of; absent for a task of its
+        own
     # A decimal, not an int: moving a task writes that one task, a number
     # between its new neighbours ("1.5" between "1" and "2"), where an int
     # would renumber every task below it from every device at once. A
