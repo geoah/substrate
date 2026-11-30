@@ -273,6 +273,16 @@
     ]
   },
   {
+    "name": "speech",
+    "stability": "experimental",
+    "revision": 1,
+    "routes": [
+      "GET /api/v1/speech",
+      "POST /api/v1/speech/sessions",
+      "POST /api/v1/speech/transcriptions"
+    ]
+  },
+  {
     "name": "push",
     "stability": "experimental",
     "revision": 1,

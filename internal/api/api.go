@@ -494,6 +494,9 @@ func (h *handler) mountResources(r chi.Router) {
 			// flow for an account record. The consent URL it answers carries
 			// the signed state, which is that flow's credential.
 			r.Post("/oauth/start", h.postOAuthStart)
+			// A live speech session: its answer is the vendor's credential
+			// (speech.go).
+			r.Post(speechSessionsRoute, h.postSpeechSession)
 		})
 
 		r.Group(func(r chi.Router) {
@@ -501,6 +504,10 @@ func (h *handler) mountResources(r chi.Router) {
 			// The operator defaults read (operatordefaults.go): the owner's,
 			// and a full-access app token's, never a scoped one's.
 			r.Get(operatorDefaultsRoute, h.getOperatorDefaults)
+			// Speech to text on the operator's keys (speech.go): the owner's,
+			// and a full-access app token's, never a scoped one's.
+			r.Get(speechRoute, h.getSpeech)
+			r.Post(speechTranscriptionsRoute, h.postSpeechTranscription)
 			// The image proxy (images.go): the owner's alone, because it
 			// fetches any public address and no scope names one.
 			r.Get(imagesRoute, h.getImage)

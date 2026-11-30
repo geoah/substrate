@@ -1253,6 +1253,7 @@ them:
 | `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). |
 | `applets` | `experimental` | An applet's `render`, `act` and `preview`, and the image proxy ([applets](#applets)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
+| `speech` | `experimental` | `GET /api/v1/speech`, `POST /api/v1/speech/transcriptions` and `POST /api/v1/speech/sessions`: speech to text on the operator's keys ([speech to text](speech.md)). |
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 
@@ -2519,6 +2520,10 @@ with `403`; a full-access one reads it as the owner does. The shape is
 An operator-paid call past the day's allowance answers `403 guard` with the
 reason `quota`, and its message names the site and when the allowance
 resets.
+
+Speech to text the operator pays for, a recording transcribed whole or a
+live session the app streams to the vendor itself, is charged to the same
+allowance under the slot `speech` ([speech to text](speech.md)).
 
 ## Push
 

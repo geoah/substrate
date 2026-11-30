@@ -56,6 +56,17 @@ functionSecrets:
     apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}
     consumers: [websearch, webscrape]
     pricePerCall: {websearch: "0.1", webscrape: "0.1"}
+speech:
+  openai:
+    apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}
+    batchModel: gpt-4o-mini-transcribe
+    liveModel: gpt-4o-transcribe
+    centsPerMinute: "0.6"
+    maxLiveSeconds: 300
+  soniox:
+    apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}
+    batchModel: stt-async-v5
+    centsPerMinute: 0.2
 budget:
   centsPerDay: 200
   repositories:
@@ -109,6 +120,21 @@ func TestParseReadsAWholeFile(t *testing.T) {
 }
 
 // A Config printed any way a log line might print it carries no key.
+func TestParseReadsSpeech(t *testing.T) {
+	c, err := Parse([]byte(validFile(t)), "/etc")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	oa, sx := c.Speech["openai"], c.Speech["soniox"]
+	if oa == nil || oa.APIKey.Value() != "anthropic-fixture" || oa.BatchModel != "gpt-4o-mini-transcribe" ||
+		oa.LiveModel != "gpt-4o-transcribe" || oa.CentsPerMinute != "0.6" || oa.MaxLiveSeconds != 300 || oa.BaseURL != "" {
+		t.Fatalf("openai = %+v", oa)
+	}
+	if sx == nil || sx.LiveModel != "" || sx.CentsPerMinute != "0.2" || sx.MaxLiveSeconds != DefaultMaxLiveSeconds {
+		t.Fatalf("soniox = %+v, want no live model and the default length", sx)
+	}
+}
+
 func TestASecretNeverPrints(t *testing.T) {
 	c, err := Parse([]byte(validFile(t)), "/etc")
 	if err != nil {
@@ -165,6 +191,13 @@ func TestParseRefuses(t *testing.T) {
 		{"an idempotency header in any case", "name: X-Title, value: substrate", "name: x-idempotency-key, value: k", "replay a request"},
 		{"a function consumer without a price", `pricePerCall: {websearch: "0.1", webscrape: "0.1"}`, `pricePerCall: {websearch: "0.1"}`, "webscrape has no price"},
 		{"a price for a non-consumer", `webscrape: "0.1"}`, `webscrape: "0.1", crawl: "1"}`, "crawl is not one of its consumers"},
+		{"an unknown speech vendor", "  soniox:\n", "  deepgram:\n", "speech.deepgram: is not a speech vendor this binary speaks"},
+		{"a speech entry without a price", "    centsPerMinute: 0.2\n", "", "speech.soniox: centsPerMinute is required"},
+		{"a speech entry without a batch model", "    batchModel: stt-async-v5\n", "", "speech.soniox: batchModel is required"},
+		{"an inline speech key", "  soniox:\n    apiKey: {env: OPERATORDEFAULTS_TEST_ANTHROPIC}", "  soniox:\n    apiKey: sk-inline-fixture", "never the key itself"},
+		{"an unknown key in a speech entry", "    maxLiveSeconds: 300\n", "    maxLiveSeconds: 300\n    baseURL: https://stt.example.com\n", "field baseURL not found"},
+		{"a live session past the cap", "maxLiveSeconds: 300", "maxLiveSeconds: 3601", "maxLiveSeconds is a whole number of seconds from 1 to 3600"},
+		{"a model id that is no id", "liveModel: gpt-4o-transcribe", "liveModel: gpt 4o", `liveModel "gpt 4o" is not a model id`},
 		{"an oauth client without its id", "    clientId: 1234.apps.example.com\n", "", "clientId is required"},
 		{"a package that is not an identity", "  - providers.substrate.reamde.dev/google\n", "  - google\n", `"google" is not a package identity`},
 	}

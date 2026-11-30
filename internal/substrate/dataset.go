@@ -351,6 +351,21 @@ type Dataset interface {
 	// says the operator offers it.
 	OperatorDefaults(ctx context.Context) (OperatorDefaults, error)
 
+	// --- speech the operator pays for (docs/speech.md) ---
+	// SpeechProviders answers the speech vendors the operator's file pays
+	// for, empty on a deployment with none.
+	SpeechProviders(ctx context.Context) (SpeechProviders, error)
+	// Transcribe turns one WAV recording into text on provider's batch
+	// model, charged to the allowance at the recording's length. language
+	// is a BCP 47 tag or empty. A provider the operator does not pay for is
+	// ErrNotFound, audio that is not 16-bit PCM WAV ErrValidation, and a
+	// day past the allowance ErrAllowance.
+	Transcribe(ctx context.Context, provider, language string, wav []byte) (*Transcription, error)
+	// OpenSpeechSession mints a live session on provider's live model,
+	// charged to the allowance at its longest. A provider the operator pays
+	// for with no live model is ErrValidation.
+	OpenSpeechSession(ctx context.Context, in SpeechSessionInput) (*SpeechSession, error)
+
 	// --- the models each row offers (decision 0242) ---
 	// ModelOffers answers, for each live llm/provider row, the model ids it
 	// can run priced: the operator's list where the operator serves the row,

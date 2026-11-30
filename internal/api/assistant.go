@@ -578,6 +578,20 @@ func (a *assistantDataset) OperatorDefaults(ctx context.Context) (substrate.Oper
 	return a.inner.OperatorDefaults(ctx)
 }
 
+// The speech routes are outside the assistant's door (mcpRouteAllowed), so
+// these pass through for the interface alone.
+func (a *assistantDataset) SpeechProviders(ctx context.Context) (substrate.SpeechProviders, error) {
+	return a.inner.SpeechProviders(ctx)
+}
+
+func (a *assistantDataset) Transcribe(ctx context.Context, provider, language string, wav []byte) (*substrate.Transcription, error) {
+	return a.inner.Transcribe(ctx, provider, language, wav)
+}
+
+func (a *assistantDataset) OpenSpeechSession(ctx context.Context, in substrate.SpeechSessionInput) (*substrate.SpeechSession, error) {
+	return a.inner.OpenSpeechSession(ctx, in)
+}
+
 // ModelOffers names model ids per row and carries no key, so the assistant
 // reads it as the owner does.
 func (a *assistantDataset) ModelOffers(ctx context.Context) (map[string][]string, error) {

@@ -383,6 +383,15 @@ var featureTable = []feature{
 		routes: []string{"GET /api/v1/operator/defaults"},
 		listed: func(h *handler) bool { return h.operatorDefaults },
 	},
+	// Speech to text the operator pays for (docs/speech.md): which vendors
+	// it pays for, a recording transcribed whole, and a live session the
+	// client streams to the vendor with. Served everywhere; the read answers
+	// an empty list where the operator pays for none.
+	{name: "speech", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"GET /api/v1/speech",
+		"POST /api/v1/speech/transcriptions",
+		"POST /api/v1/speech/sessions",
+	}},
 	// Push to a closed device through the publisher's relay
 	// (docs/plans/push.md): what an install asks before it registers, the
 	// badge a push sets and what an event id names, beside the
