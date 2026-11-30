@@ -138,9 +138,10 @@ any depth.
   counts as deleted, too, a record whose delete waits on the device. A
   parent that does not cascade (a list's) and is deleted reads as none.
 - **What a delete reaches:** a task's delete takes every task whose own
-  parent reference names it, and theirs, followed by what each record
-  holds rather than by the tree drawn, so a loop the tree breaks is
-  counted too; a list's takes its own tasks and what their deletes reach.
+  parent reference names it and cascades, and theirs, followed by what
+  each record holds rather than by the tree drawn, so a loop the tree
+  breaks is counted too; a parent reference that does not cascade takes
+  nothing. A list's takes its own tasks and what their deletes reach.
 - **A step's group:** a record with a parent is in its top ancestor's
   group, whatever its own group reference says: `group` in `items` is
   that one, and so is every count by group. A writer keeps a step in its
@@ -308,4 +309,4 @@ takes the singular.
 | A disclosure's state      | `Expanded`, `Collapsed`, for a screen reader beside `Hide steps` / `Show steps` and `Hide lists inside` / `Show lists inside` |
 | Naming a list             | `New List` or `Rename List`; the field `Name`; `A task list's name, such as Groceries or Home.`, or inside another `It goes inside “{list}”.`; `Add`, `Rename`, `Cancel` |
 | Deleting a list           | counts every task the server's cascade reaches: the tasks whose list it is and every step under them, wherever it sits (`Its {n} tasks are deleted with it.`, `Its {n} tasks, {m} steps among them, are deleted with it.`; `Delete List and {n} Tasks`); then, where lists sit inside it, `Its {n} lists move up to “{parent}”.` or `… move to the top level.` |
-| Deleting a task with steps| asked first (a task with none is deleted at once): `Delete “{name}” and its {n} steps?` (`… and its step?`), `Its {n} steps are deleted with it, wherever they are.` (`Its 1 step is deleted with it.`), `Delete Task and {n} Steps`, `Cancel`; the app writes the task's delete alone, and the server's cascade takes every step under it |
+| Deleting a task with steps| asked first where its parent reference cascades (a task with none, or whose kind's steps do not go with it, is deleted at once): `Delete “{name}” and its {n} steps?` (`… and its step?`), `Its {n} steps are deleted with it, wherever they are.` (`Its 1 step is deleted with it.`), `Delete Task and {n} Steps`, `Cancel`; the app writes the task's delete alone, and the server's cascade takes every step under it |

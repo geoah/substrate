@@ -326,15 +326,48 @@ struct NestingTests {
         await harness.send(.deleteList("work"))
         #expect(await harness.presentation.confirmation?.message == "The list has no tasks. Its 2 lists move to the top level.")
         await harness.send(.confirm)
-        // One write, in one batch: the lists inside move up, then the
-        // delete, which the outbox holds back behind a refused move.
+        // In the list's batch: the first move replaces what waits for the
+        // list, the other move and the delete follow, which the outbox
+        // holds back behind a refused move.
         let made = writes(harness)
-        #expect(made.count == 1)
-        let entries = try #require(made.first?.entries)
+        #expect(made.count == 2)
+        #expect(made[0].replacing == l("work"))
+        #expect(made[0].entries.map(\.recordID) == ["launch"])
+        #expect(made[1].replacing == nil)
+        let entries = made.flatMap(\.entries)
         #expect(entries.map(\.recordID) == ["launch", "archive", "work"])
         #expect(entries.map(\.method) == [.patch, .patch, .delete])
         #expect(entries.prefix(2).allSatisfy { $0.properties == ["parent": .null] })
         #expect(entries.allSatisfy { $0.batch == l("work") })
+    }
+
+    @Test func aListsDeleteReplacesAnEditOfItStillWaiting() async throws {
+        let rig = try Rig()
+        let (_, harness) = try await loaded(Self.lists, selection: .list("work"))
+        await harness.send(.renameList("work", to: "Office"))
+        let rename = try #require(writes(harness).first)
+        #expect(rename.entries.first?.batch == l("work"))
+        await harness.send(.deleteList("work"))
+        await harness.send(.confirm)
+        // Laid over on the device, the rename is gone and the delete stands.
+        #expect(await harness.state.linked.queue.map(\.method) == [.patch, .patch, .delete])
+        #expect(await harness.state.linked.queue.map(\.recordID) == ["launch", "archive", "work"])
+        // In the outbox, the rename is dropped before anything is sent.
+        try await rig.outbox.enqueue(rename.entries)
+        try await enqueue(writes(harness).dropFirst(), into: rig.outbox)
+        #expect(await rig.outbox.entries.map(\.recordID) == ["launch", "archive", "work"])
+    }
+
+    /// Writes into an outbox as the link's records hand them over: a
+    /// replacing write's first entry replaces its batch.
+    func enqueue(_ made: some Sequence<LocalWrite>, into outbox: Outbox) async throws {
+        for write in made {
+            if let batch = write.replacing, let first = write.entries.first {
+                try await outbox.purge(batch: batch, with: first)
+            } else {
+                try await outbox.enqueue(write.entries)
+            }
+        }
     }
 
     @Test func aRefusedMoveOfAListInsideHoldsTheDeleteBack() async throws {
@@ -342,8 +375,7 @@ struct NestingTests {
         let (_, harness) = try await loaded(Self.lists, selection: .list("work"))
         await harness.send(.deleteList("work"))
         await harness.send(.confirm)
-        let write = try #require(writes(harness).first)
-        try await rig.outbox.enqueue(write.entries)
+        try await enqueue(writes(harness), into: rig.outbox)
         // The server refuses the first move: nothing after it in the batch
         // is sent, the delete least of all.
         rig.server.on { $0.method == "PATCH" ? (422, #"{"error":{"code":"validation","message":"refused"}}"#) : nil }
@@ -352,6 +384,19 @@ struct NestingTests {
         #expect(rig.server.sent.filter { $0.method == "PATCH" }.count == 1)
         #expect(!rig.server.sent.contains { $0.method == "DELETE" })
         #expect(await rig.outbox.entries.map(\.method) == [.patch, .patch, .delete])
+    }
+
+    @Test func aParentReferenceThatDoesNotCascadeTakesNothingWithIt() throws {
+        // The contract's other kinds: a job's `epic` declares no cascade, so
+        // deleting a job with steps takes none of them and asks nothing.
+        let jobs = try ContractTests.Case("nesting-other-kinds.json").model
+        let epic = "ada.example.com/work/job/j1"
+        #expect(jobs.children[epic]?.isEmpty == false)
+        #expect(jobs.cascade(of: epic).isEmpty)
+        #expect(TasksPresenter.confirmation(.deleteTask(path: epic), model: jobs) == nil)
+        // The app's own task's does.
+        let own = try ContractTests.Case("nesting.json").model
+        #expect(own.cascade(of: t("t1")).map(\.recordID).sorted() == ["t2", "t3", "t4", "t5", "t6"])
     }
 
     @Test func aDeleteCountsWhatTheCascadeReachesByEachRecordsOwnParent() async throws {

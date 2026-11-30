@@ -93,25 +93,26 @@ public extension TasksModel {
     /// with it, nor the tasks of the lists inside it.
     func deletedWith(list path: String) -> [TaskItem] {
         let own = tasks.values.filter { $0.kind == TasksKinds.task && ($0.heldGroup ?? $0.group) == .record(path) }
-        var out: [String: TaskItem] = [:]
-        for task in own {
-            out[task.id] = task
-            for step in cascade(of: task.id) { out[step.id] = step }
-        }
-        return Array(out.values)
+        return own + cascade(from: own.map(\.id))
     }
 
-    /// Every task the server's cascade reaches when `path` is deleted: the
-    /// tasks whose own parent reference names it, and theirs, at any depth,
-    /// by what each record holds rather than by the tree drawn, so a loop
-    /// the tree breaks is followed too, and each task once.
-    func cascade(of path: String) -> [TaskItem] {
+    /// Every task the server's cascade reaches when `path` is deleted.
+    func cascade(of path: String) -> [TaskItem] { cascade(from: [path]) }
+
+    /// Every task the server's cascade reaches when `paths` are deleted: the
+    /// tasks whose own parent reference names one and cascades, and theirs,
+    /// at any depth, by what each record holds rather than by the tree
+    /// drawn, so a loop the tree breaks is followed too, and each task once
+    /// and none of `paths`. A parent reference that does not cascade takes
+    /// nothing.
+    func cascade(from paths: [String]) -> [TaskItem] {
+        let cascades = Set(enabled.filter(\.cascades).map(\.kind))
         var under: [String: [TaskItem]] = [:]
-        for task in tasks.values {
+        for task in tasks.values where cascades.contains(task.kind) {
             if let up = task.parent { under[up, default: []].append(task) }
         }
-        var seen: Set<String> = [path]
-        var waiting = [path]
+        var seen = Set(paths)
+        var waiting = paths
         var out: [TaskItem] = []
         while let at = waiting.popLast() {
             for step in under[at] ?? [] where seen.insert(step.id).inserted {

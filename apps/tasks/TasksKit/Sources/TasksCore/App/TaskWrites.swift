@@ -41,12 +41,15 @@ struct TaskWrites {
         writes.edit(task.kind, task.recordID, properties: TasksCodec.patch(from: task, to: next, in: collection), seen: task.version)
     }
 
-    /// A change of the tree as the outbox takes it: one write, in order. A
-    /// delete alone replaces its record's writes still waiting. A delete
-    /// that other writes lead to (a list's, after the lists inside it move
-    /// up) goes in their batch, after them: the outbox sends a batch in
-    /// order and holds the rest of it behind a write it refused, so the
-    /// delete never lands while a list still names it.
+    /// A change of the tree as the outbox takes it, in order. A delete
+    /// replaces its record's writes still waiting, so an edit of the record
+    /// made before it is never sent, nor left to hold anything back. A
+    /// delete that other writes lead to (a list's, after the lists inside
+    /// it move up) goes in its record's batch with them, after them: the
+    /// outbox sends a batch in order and holds the rest behind a write it
+    /// refused, so the delete never lands while a list still names it. A
+    /// replacing write queues its first entry alone, so the first of them
+    /// replaces the batch and the rest follow in a second write.
     func tree(_ planned: [TreeWrite]) -> [LocalWrite] {
         var entries: [OutboxEntry] = []
         for write in planned {
@@ -55,10 +58,10 @@ struct TaskWrites {
             case .patch: entries += writes.change(write.kind, write.id, properties: write.properties, version: write.version).entries
             case .delete:
                 let delete = writes.delete(write.kind, write.id, version: write.version)
-                guard !entries.isEmpty else { return [delete] }
-                let batch = LocalWrite.batch(write.kind, write.id)
+                guard !entries.isEmpty, let batch = delete.replacing else { return [delete] }
                 for index in entries.indices { entries[index].batch = batch }
                 entries += delete.entries
+                return [LocalWrite(entries: [entries[0]], replacing: batch), LocalWrite(entries: Array(entries.dropFirst()))]
             }
         }
         return entries.isEmpty ? [] : [LocalWrite(entries: entries)]
