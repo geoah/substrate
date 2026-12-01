@@ -63,12 +63,32 @@ The rules are the engine's, and a test pins each:
   the flagged projects first, and within one what the assistant would make
   a task first. Each project is a save card with its own button, the
   assistant's answer selected and marked Suggested, and one it has not
-  answered has nothing selected. A group draws six until asked for the rest,
-  and its Save answers only what it draws.
+  answered has nothing selected. One it checked and could not place (whose
+  it is, or whether it was done) is drawn the same way, with one quiet line,
+  "Moss is not sure: …", and no option marked. A group draws six until asked
+  for the rest, and its Save answers only what it draws.
+- **What the assistant would drop is one closed group.** A suggestion its
+  check found to be a task already, done, or not the owner's is in no
+  project's group and is not counted in the day: it is in one group at the
+  end of the page, "Moss would drop 3 suggestions", closed until it is
+  opened. Each keeps its reason, what the reason rests on and every option.
+  No option starts selected there: the assistant's carries the Suggested
+  pill, and that group's own Save writes only the ones the owner chose an
+  answer for, so a wrong verdict closes nothing by one tap
+  ([what belongs](docs/relevance.md)).
+- **Nothing is joined to a meeting.** A meeting's line is its purpose or
+  nothing, and its card holds what its dossier holds: the records that bear
+  on it, each with the line that proves it and why, what to raise, what the
+  invitation links, what is open between the owner and the one other
+  person, and one closed line for what only names someone in it. "Not
+  related" on a link is the owner's correction, and the link leaves. A
+  meeting with no dossier is its time, its people and its join link.
 - **Other.** Every suggestion can be answered in the owner's own words:
   what is wrong, or what to do instead. They are kept as a record for
   whoever suggests tasks, and sent to the assistant with the task. That
   suggestion is then with the assistant and is not asked again.
+- **Not mine.** A suggestion that was never the owner's to do is dismissed
+  with that said: the same record, with the reason and no words to type.
 - **Heard means said.** A suggestion says "Heard" only with the time its
   words were said; one whose record does not say is "Suggested", with the
   time it was written. It fades by the first.

@@ -3,7 +3,8 @@ import SwiftUI
 import TodayCore
 
 /// What the views keep to themselves: which lines are opened in place,
-/// which of a meeting's points to raise are ticked, what is typed under
+/// which of a meeting's points to raise are ticked, which link of a
+/// meeting was said to be not related a moment ago, what is typed under
 /// "Other" on a suggested task until its Save, what was finished a moment
 /// ago and can still be taken back, whether what is done is shown, and
 /// which projects and tasks have what they hold folded away. None of it is
@@ -206,6 +207,7 @@ final class PaneViewState {
         let what: String =
             switch command {
             case .log(_, false): "Skipped"
+            case .notRelated: "Marked not related"
             default: "Marked done"
             }
         AccessibilityNotification.Announcement("\(what) in three seconds. The same button undoes it.").post()
@@ -269,6 +271,38 @@ struct OpensInPlace<Label: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(state.isOpen(id) ? "Closes" : hint)
+    }
+}
+
+/// One line that says how many things it holds and opens in place to
+/// them: its words, and at its trailing edge the arrow of what opens in
+/// place, at the middle of the words' first line however far they run
+/// (`FirstLineMark`), right while closed and turned down while open. The
+/// whole line is its button, a whole target tall.
+struct OpensToList<Label: View>: View {
+    var id: String
+    /// The font of the words, which the arrow stands beside.
+    var font: Font
+    @ViewBuilder var label: () -> Label
+
+    @Environment(PaneViewState.self) private var state
+    @Environment(\.sizes) private var sizes
+
+    var body: some View {
+        Button {
+            state.toggle(id)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
+                label().frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: font) {
+                    RowChevron(turn: state.isOpen(id) ? .open : .closed)
+                }
+            }
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(state.isOpen(id) ? "Hides them" : "Shows them in place")
     }
 }
 

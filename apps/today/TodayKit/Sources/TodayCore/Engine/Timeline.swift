@@ -213,15 +213,28 @@ extension DayEngine {
         person?.badge ?? Badge(initials: Words.initials(name, last: true), hue: Words.hue(name.lowercased()))
     }
 
-    /// The tasks that involve the people in a meeting, and the ones its
-    /// dossier names.
-    func tasks(for meeting: Meeting) -> [TaskItem] {
-        let paths = Set(people(meeting).compactMap { $0.person?.path })
-        let named = Set(day.dossier(meeting)?.tasks ?? [])
-        return day.tasks.filter { task in
-            (task.isOpen || task.isProposed) && !hidden(task) && (named.contains(task.id) || !paths.isDisjoint(with: task.people))
+    /// The tasks a meeting's dossier ties to it: the ones its links name
+    /// as the owner's task for it, and the ones open between the owner and
+    /// the one other person in it. Nothing else reaches a meeting: the app
+    /// joins no task to one by who is in it (docs/relevance.md). What only
+    /// shares a person (`held`) is not about the meeting, and is not here.
+    func tasks(of meeting: Meeting) -> [TaskItem] {
+        guard let dossier = day.dossier(meeting) else { return [] }
+        let gone = day.unrelated[dossier.path] ?? []
+        var seen: Set<String> = []
+        return (dossier.links.filter { !gone.contains($0.id) }.compactMap(\.task) + dossier.between).compactMap { id in
+            seen.insert(id).inserted ? day.task(id) : nil
         }
     }
+
+    /// What the owner's corrections say without words: the same on every
+    /// record they are kept in.
+    static let notRelatedWords = "Not related"
+    static let notMineWords = "Not mine"
+
+    /// Whether a correction can say why without words (today 5): where it
+    /// cannot, "Not related" and "Not mine" are not offered.
+    var keepsReasons: Bool { day.discovery.reasons }
 
     func taskLine(_ task: TaskItem) -> TaskLine {
         let line: String
@@ -246,10 +259,40 @@ extension DayEngine {
             context: stepContext(task), opens: .task(task.id))
     }
 
+    /// The day a record's newest part was said, as a date: "Tuesday 17
+    /// November", never a day named from today.
+    func said(_ at: Date) -> String { Words.longDate(at, calendar) }
+
+    /// One link of a dossier as the card draws it: what it is to the
+    /// meeting, what it is, the line that proves it, why it matters, the
+    /// way to it, and "Not related".
+    func related(_ link: Dossier.Link, of meeting: Meeting) -> MeetingCard.Related {
+        var out = MeetingCard.Related(
+            id: link.id, pill: Pill(.neutral, link.label), inferred: link.inferred ? Pill(.caution, "Inferred") : nil, title: link.title,
+            date: link.at.map(said), quote: link.quote, why: link.why)
+        if let task = link.task.flatMap(day.task) {
+            // A task is opened as a task: its page, in the app.
+            out.title = link.title ?? task.name
+            out.page = ButtonPresentation("Open the task", role: .quiet, opens: .task(task.id))
+        } else if let address = link.url, let url = URL(string: address), url.scheme?.lowercased().hasPrefix("http") == true {
+            let name = SourcePages.name(of: url)
+            out.links = [SourceLink(id: "source", title: name, label: "Open in \(name)", url: address)]
+        } else {
+            // No page of its own in the record: found as a task's origin is, by the record quoted and else by its
+            // thread's opener, and where neither names a page, the record itself.
+            let own = day.links(for: link.record)
+            let page = own.first { $0.id == "source" } ?? day.links(for: link.thread).first { $0.id == "source" }
+            out.links = [page ?? own.first].compactMap { $0 }
+        }
+        if keepsReasons {
+            out.remove = ButtonPresentation(DayEngine.notRelatedWords, role: .quiet, command: .notRelated(meeting: meeting.id, link: link.id))
+        }
+        return out
+    }
+
     func meetingCard(_ meeting: Meeting) -> MeetingCard {
         let dossier = day.dossier(meeting)
         let who = people(meeting)
-        let tasks = tasks(for: meeting)
         let soon = meeting.start.timeIntervalSince(now) <= 10 * 60 && meeting.end > now
         var meta: [String] = []
         if let place = meeting.place { meta.append(place) }
@@ -259,25 +302,49 @@ extension DayEngine {
         var card = MeetingCard(
             meta: meta.isEmpty ? nil : Words.cap(meta.joined(separator: ", ")), chips: chips, purpose: dossier?.purpose,
             overlap: overlap(of: meeting).map(card),
-            tasksTitle: tasks.isEmpty ? nil : "Your tasks with \(who.count == 1 ? (who[0].person?.short ?? who[0].name) : "the room")",
-            tasks: tasks.map(taskLine), since: dossier?.since, raise: dossier?.raise ?? [],
-            readFirst: (dossier?.readFirst ?? []).enumerated().map { index, path in
-                // What is read first opens at its source where that is known, else as the record itself.
-                MeetingCard.Reading(
-                    id: "\(index)", title: RecordReference(path: path).map(fallbackName) ?? path, kind: nil,
-                    url: day.sources[path]?.url ?? SourcePages.console(day.server, path: path))
-            },
             join: meeting.join.flatMap { url in
                 soon
                     ? ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: url)
                     : ButtonPresentation("Join link", glyph: .join, role: .quiet, url: url)
-            }, after: dossier?.after,
+            },
             moss: mossBox(
                 .meeting(meeting.id), about: meeting.title, named: meeting.title,
                 asks: ["Prepare me in three lines", "What is open with the people in it?"]))
         if let page = meeting.page, let url = URL(string: page), url.scheme?.hasPrefix("http") == true {
             let name = SourcePages.name(of: url)
             card.links = [SourceLink(id: "source", title: name, label: "Open in \(name)", url: page)]
+        }
+        guard let dossier else { return card }
+        // What the owner said is not related has left the card, and what was to be raised from it with it.
+        let gone = day.unrelated[dossier.path] ?? []
+        card.related = dossier.links.filter { !gone.contains($0.id) }.map { related($0, of: meeting) }
+        let rests = Dictionary(dossier.raiseFrom.map { ($0.text, $0.link) }, uniquingKeysWith: { first, _ in first })
+        card.raise = dossier.raise.filter { text in
+            guard let link = rests[text] ?? nil else { return true }
+            return !gone.contains(link)
+        }
+        card.invite = dossier.invite.enumerated().map { index, link in
+            SourceLink(id: "invite\(index)", title: link.title, label: "Open \(link.title)", url: link.url)
+        }
+        func lines(_ ids: [String]) -> [TaskLine] { ids.compactMap(day.task).filter { $0.isOpen || $0.isProposed }.map(taskLine) }
+        card.between = lines(dossier.between)
+        if !card.between.isEmpty {
+            let other = who.count == 1 ? who[0].person?.short ?? who[0].name.split(separator: " ").first.map(String.init) ?? who[0].name : nil
+            card.betweenTitle = "Open between you and \(other ?? "the people in it")"
+        }
+        let held = lines(dossier.held)
+        // How many there are is the dossier's to say: it lists twelve at most.
+        let count = max(dossier.heldCount, held.count)
+        if count > 0 {
+            let rest = count - held.count
+            card.held = MeetingCard.Held(
+                line: "\(Words.things(count, "other open item")) \(count == 1 ? "names" : "name") someone here and "
+                    + "\(count == 1 ? "is" : "are") not about this meeting.",
+                tasks: held,
+                more: !held.isEmpty && rest > 0 ? "\(Words.num(rest)) more \(rest == 1 ? "is" : "are") not listed." : nil)
+        }
+        if let checked = dossier.checkedAt {
+            card.checked = isToday(checked) ? "Checked at \(clock(checked))." : "Checked \(Words.when(checked, now: now, calendar))."
         }
         return card
     }
@@ -286,12 +353,9 @@ extension DayEngine {
     ///   next to it.
     func meetingRow(_ meeting: Meeting, leads: Bool, tie: MeetingTie? = nil) -> MeetingRow {
         let who = people(meeting)
-        let tasks = tasks(for: meeting)
         let attends = attends(meeting)
+        // Its purpose, or nothing: never a task.
         var line = day.dossier(meeting)?.purpose
-        if let first = tasks.first {
-            line = (first.isProposed ? "Suggested: " : "Your task: ") + Words.low(first.name) + ". " + (taskLine(first).line ?? "")
-        }
         // Hours ahead the time says enough: the count is for the hour before.
         let isNext = nextMeeting?.id == meeting.id && meeting.start.timeIntervalSince(now) <= DayEngine.countWindow
         // While the two wait for a choice they are their times and titles, and one line that asks.

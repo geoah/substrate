@@ -25,6 +25,11 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// step can be added. Absent in what an earlier build kept, which is
     /// then asked again.
     public var taskParent: Bool?
+    /// The correction kind declares `reason` and `link` (today 5): where
+    /// it does not, "Not mine" and "Not related" are not offered, since
+    /// their record could not be written. Absent in what an earlier build
+    /// kept, which is then asked again.
+    public var correctionReason: Bool?
     /// The kinds this build looked for when it asked, and when it asked:
     /// a build that reads more, or a repository given more since, asks
     /// again. Absent in what an earlier build kept.
@@ -33,7 +38,7 @@ public struct Discovery: Codable, Equatable, Sendable {
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
-        taskParent: Bool = true
+        taskParent: Bool = true, correctionReason: Bool = true
     ) {
         self.present = present
         self.series = series
@@ -41,10 +46,15 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.taskMoves = taskMoves
         self.listPriority = listPriority
         self.taskParent = taskParent
+        self.correctionReason = correctionReason
     }
 
     /// Whether a step can be added to a task.
     public var steps: Bool { taskParent ?? false }
+
+    /// Whether a correction can say why without words, and which link of
+    /// a dossier it is about.
+    public var reasons: Bool { holds(TodayKinds.correction) && (correctionReason ?? false) }
 
     /// The kinds the data link reads whole and follows.
     public var linked: [String] {
@@ -60,7 +70,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// answer is more than six hours old (a package may have been added
     /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || taskParent == nil || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
     }
 
     /// Whether a kind's declaration binds core `temporal` as a range.

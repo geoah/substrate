@@ -109,16 +109,25 @@ struct TodayWrites {
             if day.discovery.taskMoves { out["prioritySetBy"] = "owner" }
             return change(task, out)
         case .done: return status(task, .done)
-        case .dismiss: return status(task, .abandoned)
+        case .dismiss, .notMine: return status(task, .abandoned)
         case .other: return LocalWrite(entries: [])
         }
     }
 
-    /// What the owner said was wrong with a suggested task, or what to do
-    /// instead: a record of its own under an id the app mints, so whoever
-    /// suggests tasks reads it later.
-    func correction(_ task: TaskItem, _ text: String, id: String) -> LocalWrite {
-        writes.create(TodayKinds.correction, id, properties: ["subject": .object(["ref": .string(task.path)]), "text": .string(text)])
+    /// What the owner said was wrong with something suggested, or what to
+    /// do instead: a record of its own under an id the app mints, so
+    /// whoever suggests things reads it later.
+    /// - Parameters:
+    ///   - subject: the path of the record corrected: a suggested task, or
+    ///     a meeting's dossier.
+    ///   - text: the owner's words, or the option's own where none were typed.
+    ///   - reason: what it says without words (`notrelated`, `notmine`).
+    ///   - link: for `notrelated`, the id of the dossier's link.
+    func correction(subject: String, _ text: String, reason: String? = nil, link: String? = nil, id: String) -> LocalWrite {
+        var properties: JSONObject = ["subject": .object(["ref": .string(subject)]), "text": .string(text)]
+        if let reason { properties["reason"] = .string(reason) }
+        if let link { properties["link"] = .string(link) }
+        return writes.create(TodayKinds.correction, id, properties: properties)
     }
 
     /// A write to a task and to what it reaches (`DayEngine.reached`) as

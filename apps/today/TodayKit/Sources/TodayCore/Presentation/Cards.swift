@@ -528,6 +528,38 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// the source ("Slack"), and the record itself. Empty where it was made
     /// from nothing: the owner typed it.
     public var links: [SourceLink] = []
+    /// The sentence that makes it the owner's, word for word, as the
+    /// assistant's check found it: drawn as a quotation. Nil where `quote`
+    /// already holds those words.
+    public var proof: String?
+    /// "Waiting on you: Ana Lima, since Monday 23 November."
+    public var waiting: String?
+    /// "Moss is not sure: nothing since shows whether you asked." Set
+    /// where the assistant's check could not tell whose the suggestion is
+    /// or whether it was done: one quiet line over the options, none of
+    /// which is then selected or carries the Suggested pill.
+    public var doubt: String?
+    /// What the assistant's advice rests on, where it would drop the
+    /// suggestion: the task it is the same as, or the record that shows it
+    /// done.
+    public var evidence: Evidence?
+
+    /// What an advice to drop a suggestion rests on, under a label that
+    /// says which: the task the suggestion repeats, as a line that opens
+    /// it, or the record that settles it, as buttons that leave the app.
+    public struct Evidence: Codable, Equatable, Hashable, Sendable {
+        /// "You already have this as a task", "What shows it is done",
+        /// "What Moss read".
+        public var label: String
+        public var task: TaskLine?
+        public var links: [SourceLink]
+
+        public init(label: String, task: TaskLine? = nil, links: [SourceLink] = []) {
+            self.label = label
+            self.task = task
+            self.links = links
+        }
+    }
 
     public init(
         id: String, title: String, origin: String, quote: String? = nil, brief: Brief? = nil, fade: Fade, chips: Chips = .none,
@@ -632,9 +664,10 @@ public struct MeetingTie: Codable, Equatable, Hashable, Sendable {
 // MARK: Meetings
 
 /// A meeting as one line: its time, title and who, whether the owner goes,
-/// the task that goes with it or its purpose, its project. Only the next
-/// fixed point says how long until it. It opens in place to `card`; the
-/// meeting that leads is drawn open.
+/// and its purpose where its dossier gives one. Never a task: nothing is
+/// joined to a meeting but what its dossier holds. Only the next fixed
+/// point says how long until it. It opens in place to `card`; the meeting
+/// that leads is drawn open.
 public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// Set where it shares time with the meeting next to it in the day.
     public var tie: MeetingTie?
@@ -649,7 +682,7 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// "Going.", "Not going.": only inside an overlap that is chosen. Said
     /// aloud; to the eye the line that is struck through says it.
     public var attendance: String?
-    /// "Your task: the clash fix. A task, not done.", or its purpose.
+    /// Its purpose, or nothing.
     public var line: String?
     /// "in 40 min", on the next fixed point alone and within the hour
     /// before it: hours ahead, its time says enough.
@@ -690,36 +723,68 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// A meeting, in full: what to know before it.
+/// A meeting, in full: what its dossier holds, in the order it is read
+/// (docs/relevance.md). Each part is there only when it has something, and
+/// a meeting with no dossier is its people and its join link.
 public struct MeetingCard: Codable, Equatable, Sendable {
-    public struct Said: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// One record that bears on the meeting, with the reason it is there.
+    public struct Related: Codable, Equatable, Hashable, Sendable, Identifiable {
+        /// The link's id, as its dossier names it.
         public var id: String
-        public var badge: Badge
-        public var name: String
-        public var text: String
-        public var time: String?
+        /// What it is to the meeting: "Arranged here", "Previous
+        /// occurrence", "Same subject", "Your task".
+        public var pill: Pill
+        /// "Inferred", beside the pill, where the link is a guess from
+        /// timing or wording.
+        public var inferred: Pill?
+        /// What it is: "#launch, 8 messages", a task's name.
+        public var title: String?
+        /// The day its newest part was said: "Tuesday 17 November".
+        public var date: String?
+        /// The line that proves the relation, word for word.
+        public var quote: String?
+        /// One sentence: what it is and why it bears on the meeting.
+        public var why: String?
+        /// The button that opens it where it came from, outside the app.
+        public var links: [SourceLink]
+        /// The button that opens its page, where it is a task.
+        public var page: ButtonPresentation?
+        /// "Not related": the owner's correction, and the link leaves.
+        public var remove: ButtonPresentation?
 
-        public init(id: String, badge: Badge, name: String, text: String, time: String? = nil) {
+        public init(
+            id: String, pill: Pill, inferred: Pill? = nil, title: String? = nil, date: String? = nil, quote: String? = nil, why: String? = nil,
+            links: [SourceLink] = [], page: ButtonPresentation? = nil, remove: ButtonPresentation? = nil
+        ) {
             self.id = id
-            self.badge = badge
-            self.name = name
-            self.text = text
-            self.time = time
+            self.pill = pill
+            self.inferred = inferred
+            self.title = title
+            self.date = date
+            self.quote = quote
+            self.why = why
+            self.links = links
+            self.page = page
+            self.remove = remove
         }
     }
 
-    public struct Reading: Codable, Equatable, Hashable, Sendable, Identifiable {
-        public var id: String
-        public var title: String
-        /// "doc", "PR", "thread".
-        public var kind: String?
-        public var url: String?
+    /// The tasks that share a person with the meeting and nothing else:
+    /// one closed line that says how many, which opens in place to them.
+    public struct Held: Codable, Equatable, Hashable, Sendable {
+        /// "Three other open items name someone here and are not about
+        /// this meeting."
+        public var line: String
+        /// The ones the dossier lists. Empty where it holds only the
+        /// count: the line then opens to nothing, and is drawn as words.
+        public var tasks: [TaskLine]
+        /// "Two more are not listed.", where there are more than it lists.
+        public var more: String?
 
-        public init(id: String, title: String, kind: String? = nil, url: String? = nil) {
-            self.id = id
-            self.title = title
-            self.kind = kind
-            self.url = url
+        public init(line: String, tasks: [TaskLine] = [], more: String? = nil) {
+            self.line = line
+            self.tasks = tasks
+            self.more = more
         }
     }
 
@@ -728,19 +793,22 @@ public struct MeetingCard: Codable, Equatable, Sendable {
     public var chips: Chips
     public var purpose: String?
     public var overlap: OverlapCard?
-    /// "Your tasks with Tomas", "Your tasks with the room".
-    public var tasksTitle: String?
-    public var tasks: [TaskLine]
-    public var said: [Said]
-    /// "Since you last met".
-    public var since: String?
+    /// What bears on it, the best first: three at most.
+    public var related: [Related]
     /// "To raise": square tick rows the view keeps to itself.
     public var raise: [String]
-    /// "To read first".
-    public var readFirst: [Reading]
+    /// What the invitation itself links, one button each.
+    public var invite: [SourceLink]
+    /// "Open between you and Tomas", over `between`.
+    public var betweenTitle: String?
+    /// For a meeting with one other person: the open and suggested tasks
+    /// that name them.
+    public var between: [TaskLine]
+    public var held: Held?
+    /// "Checked at 06:42.": when the dossier was checked against its sources.
+    public var checked: String?
     /// "Join", when it is on or about to start.
     public var join: ButtonPresentation?
-    public var after: String?
     public var moss: MossBox?
     /// The event's own page in its calendar, as a button that leaves the app.
     public var links: [SourceLink] = []
@@ -748,22 +816,22 @@ public struct MeetingCard: Codable, Equatable, Sendable {
     public var labels = MeetingLabels()
 
     public init(
-        meta: String? = nil, chips: Chips = .none, purpose: String? = nil, overlap: OverlapCard? = nil, tasksTitle: String? = nil,
-        tasks: [TaskLine] = [], said: [Said] = [], since: String? = nil, raise: [String] = [], readFirst: [Reading] = [],
-        join: ButtonPresentation? = nil, after: String? = nil, moss: MossBox? = nil
+        meta: String? = nil, chips: Chips = .none, purpose: String? = nil, overlap: OverlapCard? = nil, related: [Related] = [],
+        raise: [String] = [], invite: [SourceLink] = [], betweenTitle: String? = nil, between: [TaskLine] = [], held: Held? = nil,
+        checked: String? = nil, join: ButtonPresentation? = nil, moss: MossBox? = nil
     ) {
         self.meta = meta
         self.chips = chips
         self.purpose = purpose
         self.overlap = overlap
-        self.tasksTitle = tasksTitle
-        self.tasks = tasks
-        self.said = said
-        self.since = since
+        self.related = related
         self.raise = raise
-        self.readFirst = readFirst
+        self.invite = invite
+        self.betweenTitle = betweenTitle
+        self.between = between
+        self.held = held
+        self.checked = checked
         self.join = join
-        self.after = after
         self.moss = moss
     }
 }

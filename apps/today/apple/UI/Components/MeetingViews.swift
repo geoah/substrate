@@ -340,15 +340,22 @@ struct MeetingRowView: View {
     }
 }
 
-/// A meeting, in full: what to know before it.
+/// A meeting, in full: what its dossier holds, in the order it is read
+/// (docs/relevance.md). Its purpose; each record that bears on it, with
+/// the line that proves it, why, the way to it and "Not related"; what to
+/// raise; what the invitation links; what is open between the owner and
+/// the one other person; one closed line for what only names someone in
+/// it; and when all of it was checked, as the quietest line. A meeting
+/// with no dossier is its people and its join link.
 struct MeetingCardView: View {
     @Environment(\.sizes) private var sizes
     var card: MeetingCard
-    /// What keeps this card's ticked points apart from another's.
+    /// What keeps this card's ticked points and open lines apart from another's.
     var scope: String
 
     @Environment(PaneViewState.self) private var state
-    @Environment(\.pane) private var pane
+
+    private var heldID: String { "held:" + scope }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -357,37 +364,19 @@ struct MeetingCardView: View {
                 Text(purpose).font(sizes.font(.callout)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
             if let overlap = card.overlap { OverlapCardView(card: overlap) }
-            if !card.tasks.isEmpty {
-                section(card.tasksTitle) {
-                    RowList {
-                        ForEach(Array(card.tasks.enumerated()), id: \.element.id) { index, task in
-                            TaskLineView(line: task, first: index == 0)
-                        }
-                    }
-                }
-            }
-            if let since = card.since {
-                section(card.labels.since) {
-                    Text(since).font(sizes.text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if !card.said.isEmpty {
-                section(card.labels.said) {
-                    ForEach(card.said) { said in
-                        HStack(alignment: .top, spacing: 8) {
-                            BadgeView(badge: said.badge, size: .chip)
-                            Text(
-                                "\(Text(said.name + " ").font(sizes.text.button).foregroundStyle(.ink))\(Text(said.text).font(sizes.text.second).foregroundStyle(.inkSecond))\(Text(said.time.map { " " + $0 } ?? "").font(sizes.text.footnote).foregroundStyle(.inkSecond))"
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
+            if !card.related.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(card.related.enumerated()), id: \.element.id) { index, link in
+                        // One that is not related leaves, and the ones under it close up.
+                        RelatedLinkView(link: link, first: index == 0, last: index == card.related.count - 1).transition(.unfold)
                     }
                 }
             }
             if !card.raise.isEmpty {
                 section(card.labels.raise) {
-                    ForEach(Array(card.raise.enumerated()), id: \.offset) { index, point in
-                        let id = "raise:\(scope):\(index)"
+                    ForEach(Array(card.raise.enumerated()), id: \.offset) { _, point in
+                        // Kept by its words: a point that leaves with its link takes no other point's tick.
+                        let id = "raise:\(scope):\(point)"
                         Button {
                             state.tick(id)
                         } label: {
@@ -408,41 +397,41 @@ struct MeetingCardView: View {
                     }
                 }
             }
-            if !card.readFirst.isEmpty {
-                section(card.labels.readFirst) {
-                    RowList {
-                        ForEach(Array(card.readFirst.enumerated()), id: \.element.id) { index, reading in
-                            Button {
-                                if let url = reading.url { pane.openURL(url) }
-                            } label: {
-                                HStack(spacing: sizes.gap) {
-                                    GlyphView(glyph: .document, size: .chip)
-                                    Text(reading.title).font(sizes.text.bodyStrong).foregroundStyle(.ink)
-                                        .multilineTextAlignment(.leading)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    if let kind = reading.kind {
-                                        Text(kind).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: sizes.target)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(reading.url == nil)
-                            .rowLine(index > 0)
-                        }
-                    }
-                }
+            if !card.invite.isEmpty {
+                section(card.labels.invite) { LinkButtons(links: card.invite) }
             }
+            if !card.between.isEmpty {
+                section(card.betweenTitle) { TaskLines(lines: card.between) }
+            }
+            if let held = card.held { heldLine(held) }
             if let join = card.join { PaneButton(join) }
             if !card.links.isEmpty { SourceLinksView(links: card.links) }
-            if let after = card.after {
-                section(card.labels.after) {
-                    Text(after).font(sizes.text.body).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+            if let checked = card.checked { NoteText(checked) }
+            if let moss = card.moss { MossBoxView(box: moss) }
+        }
+    }
+
+    /// What only names someone in the meeting: one line that says how
+    /// many, closed until it is asked for, which opens in place to them.
+    /// Where the dossier holds the count alone it is words, with nothing
+    /// to open.
+    @ViewBuilder private func heldLine(_ held: MeetingCard.Held) -> some View {
+        if held.tasks.isEmpty {
+            Text(held.line).font(sizes.text.second).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                OpensToList(id: heldID, font: sizes.text.second) {
+                    Text(held.line).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if state.isOpen(heldID) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        TaskLines(lines: held.tasks)
+                        if let more = held.more { NoteText(more).padding(.horizontal, 6) }
+                    }
+                    .transition(.unfold)
                 }
             }
-            if let moss = card.moss { MossBoxView(box: moss) }
         }
     }
 
@@ -450,6 +439,157 @@ struct MeetingCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let label { SectionLabel(label) }
             content()
+        }
+    }
+}
+
+/// One record that bears on a meeting: the pill of what it is to the
+/// meeting, with "Inferred" beside it where it is a guess; what it is and
+/// the day it was said; the line that proves it, as a quotation; why it
+/// matters; and two buttons, the way to it and "Not related". A hairline
+/// parts it from the one above: it is a part of the card, not a panel in it.
+///
+/// "Not related" is taken back, not confirmed, as a finish is
+/// (`Finishing`): it counts down as "Undo", then the link is drawn dimmed
+/// where it stands, and only then is the owner's correction written and
+/// the link gone.
+struct RelatedLinkView: View {
+    @Environment(\.sizes) private var sizes
+    var link: MeetingCard.Related
+    var first = true
+    /// Nothing of its kind follows it: what stands under it keeps the card's own room.
+    var last = true
+
+    @Environment(PaneViewState.self) private var state
+
+    /// It was said to be not related a moment ago, and can still be taken back.
+    private var leaving: Bool {
+        guard let key = link.remove?.command?.finishing else { return false }
+        return state.phase(key) == .settled
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                WrapLayout(spacing: sizes.betweenChips) {
+                    PillView(link.pill)
+                    if let inferred = link.inferred { PillView(inferred) }
+                }
+                if link.title != nil || link.date != nil {
+                    // What it is, then the day it was said, as one run of words: either may be long.
+                    Text(
+                        "\(Text(link.title ?? "").font(sizes.text.bodyStrong).foregroundStyle(.ink))\(Text(date).font(sizes.text.second).foregroundStyle(.inkSecond))"
+                    )
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if let quote = link.quote { QuotationView(quote) }
+                if let why = link.why {
+                    Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .opacity(leaving ? 0.4 : 1)
+            .accessibilityElement(children: .combine)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: sizes.betweenButtons) {
+                    opens
+                    Spacer(minLength: 0)
+                    remove
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    opens
+                    remove
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, first ? 0 : 12)
+        .padding(.bottom, last ? 0 : 12)
+        .overlay(alignment: .top) {
+            if !first { Hairline() }
+        }
+    }
+
+    /// ", Tuesday 17 November" after a title, or the date alone.
+    private var date: String {
+        guard let date = link.date else { return "" }
+        return link.title == nil ? date : ", " + date
+    }
+
+    /// The way to it: where it came from, outside the app, or its page.
+    @ViewBuilder private var opens: some View {
+        if !link.links.isEmpty { SourceLinksView(links: link.links) }
+        if let page = link.page { PaneButton(page, small: true) }
+    }
+
+    @ViewBuilder private var remove: some View {
+        if let remove = link.remove { PaneButton(remove, small: true) }
+    }
+}
+
+/// Words someone said, word for word: a rule down their leading edge and
+/// quotation marks around them, every line of them.
+struct QuotationView: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var text: String
+
+    init(_ text: String) { self.text = text }
+
+    /// The words without marks of their own: the view draws one pair.
+    private var words: String {
+        text.trimmingCharacters(in: CharacterSet(charactersIn: "\"\u{201C}\u{201D}").union(.whitespacesAndNewlines))
+    }
+
+    var body: some View {
+        Text("\u{201C}\(words)\u{201D}")
+            .font(sizes.text.second)
+            .foregroundStyle(.inkSecond)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, sizes(12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.34 : 0.22))
+                    .frame(width: 3)
+            }
+            .accessibilityLabel("Quote: \(words)")
+    }
+}
+
+/// The hairline between two parts of a card, from edge to edge of its words.
+struct Hairline: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+    }
+}
+
+/// Links that leave the app, one button each, wrapping where the width
+/// runs out: what an invitation links, by the name it gives each. A name
+/// longer than the row breaks inside its button and is never cut.
+struct LinkButtons: View {
+    @Environment(\.sizes) private var sizes
+    var links: [SourceLink]
+
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        WrapLayout(spacing: sizes.betweenChips) {
+            ForEach(links) { link in
+                Button {
+                    pane.openURL(link.url)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(link.title).multilineTextAlignment(.leading)
+                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
+                    }
+                }
+                .buttonStyle(.today(.small))
+                .accessibilityLabel(link.label)
+            }
         }
     }
 }

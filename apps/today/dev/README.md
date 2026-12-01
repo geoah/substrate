@@ -40,15 +40,28 @@ a token for each, and `.dev/ctl.yaml` and `.dev/ctl-rehearsal.yaml` are
 `seed.py` writes one day, dated today on this machine's clock, and every
 person, project, message and health detail in it is made up: twelve projects
 of which five carry a flag, and four inside them (two inside Home, one inside
-that, flagged Low, and one inside Security hardening), eighteen tasks, two of
+that, flagged Low, and one inside Security hardening), twenty tasks, two of
 them with steps (the Vigil triage has five, one done, one due today and one
-with a step of its own; the passport renewal has three, one done), thirteen
-suggested tasks each with the assistant's advice, a morning and an evening group of medication with
+with a step of its own; the passport renewal has three, one done) and two that
+only name Tomas and wait for later weeks, fourteen
+suggested tasks each with the assistant's advice and what its check found
+(eleven to keep, some with the sentence that makes them the owner's and who is
+waiting, and one the check is not sure of; three it would drop: one a task already, one a meeting on the calendar
+settles, and one with nothing to act on), a morning and an evening group of medication with
 yesterday's logs (one dose skipped, one weekly dose missed), skincare and two
 habits, a paused routine, sixteen meetings with four overlaps (two of them
 occurrences of a repeating event), a digest of what happened for seven
-projects and one for what belongs to none, three dossiers, two rules, and
-three changes the assistant suggests as patch requests. News later than now
+projects and one for what belongs to none, four dossiers, two rules, and
+three changes the assistant suggests as patch requests. The dossiers are the
+shapes [docs/relevance.md](../docs/relevance.md) gives a meeting: the 1:1 with
+Tomas has one link, what is open between the two and what only names Tomas;
+the 19:30 call has its purpose and three links (one arranged, one a guess, one
+a task), something to raise and what its invitation links; the 20:00 sync has
+only what its invitation links; and Henrik's is one written before dossiers
+were checked, which the app does not draw, so his meeting and the twelve
+others have none. They need version 5 of the `today` package: an earlier one
+refuses the new properties. No provider is connected, so a link names its own
+page (`url`) and not a record the app could read. News later than now
 is left out, so "what is happening" fills as the day goes; `--day` writes a
 named day whole.
 

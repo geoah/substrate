@@ -570,6 +570,9 @@ struct StepWriteTests {
         fresh.at = Date()
         #expect(fresh.stale(at: Date()))
         fresh.taskParent = true
+        // What a correction can say (today 5) was not looked for either.
+        #expect(fresh.stale(at: Date()) && fresh.correctionReason == nil && !fresh.reasons)
+        fresh.correctionReason = true
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

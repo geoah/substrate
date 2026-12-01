@@ -33,12 +33,13 @@ second app draws them.
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
 | Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`                  |
+| A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | The current item    | `RowView` where the row leads, with its body from `DayCards`            |
 | The strip           | `StripView`                                                             |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
-| The save card       | `SuggestedGroupView` (a project's suggestions; `SuggestedItemView` for one, with `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
+| The save card       | `SuggestedGroupView` (a project's suggestions; `SuggestedItemView` for one, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `SuggestedDroppedView` (what the assistant would drop, closed until opened), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
 | Add or ask          | `ComposerBar`                                                           |
 | Moss's box          | `MossBoxView`, `AnswerCardView`                                         |
 | A page              | `PageScaffold`, `PageTitle`, `PageView`; a project's timeline is `ProjectTimelineView` over `TimelineLineView` |
@@ -94,7 +95,12 @@ mise run apps:gallery       # the same pictures, written under build/gallery/app
 `Tests/GalleryTests.swift` draws, at an iPhone's size in light and in dark: each of the guide's components
 with its states (`guide-<id>`), each scene of `TodayFixtures.all` and each page it names (`scene-…`), the
 whole day drawn long (`long-…`), the wide layout at an iPad's and a Mac's size (`wide-…`), and the states one
-invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). What the
+invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). What belongs
+on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
+links, a 1:1 with what is open between the two and what only names the other, one with only its
+invitation's links, two with no dossier, "Not related" while it counts and once the link is gone, and the
+suggested tasks with what the assistant would drop closed and opened, and one the assistant is not sure
+of on its own page. What the
 day's lines were written from is drawn from the core's own day (`sources-…`): a project's timeline by day
 and by source, what is happening and the night opened, each line with its links, and the same before any
 page is read (`sources-unread-…`), where a line has its record alone and a source says no channel.

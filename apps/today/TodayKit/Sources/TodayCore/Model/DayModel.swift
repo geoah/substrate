@@ -122,32 +122,114 @@ public struct TaskItem: Equatable, Sendable {
 
 /// The assistant's answer to a suggested task: a `today/advice`.
 public struct Advice: Equatable, Sendable {
+    /// What a check of the suggestion against its source found (today 5).
+    public enum Verdict: String, Sendable {
+        /// It is the owner's and still open.
+        case show
+        /// The check could not tell whose it is, or whether it was done.
+        case unsure
+        /// An open task already is this.
+        case merge
+        /// A record shows it done.
+        case settled
+        /// Not the owner's, or nothing to act on.
+        case drop
+
+        /// The answer a verdict stands for, for an advice that names none.
+        var answer: SuggestedAnswer {
+            switch self {
+            case .show, .unsure: .task
+            case .settled: .done
+            case .merge, .drop: .dismiss
+            }
+        }
+    }
+
     public var task: String
     public var answer: SuggestedAnswer
     public var reason: String?
     public var objection: String?
     public var objectedAt: Date?
+    /// Absent on an advice written before today 5: `answer` then says it.
+    public var verdict: Verdict?
+    /// For `merge`: the id of the task it is the same as.
+    public var mergeInto: String?
+    /// The sentence that makes it the owner's, word for word, and the path
+    /// of the record it is from.
+    public var quote: String?
+    public var quoteFrom: String?
+    /// The path of the record that shows what the reason says.
+    public var evidence: String?
+    /// Who is waiting and since when: "Ana Lima, since Monday 23 November".
+    public var waiting: String?
+    public var checkedAt: Date?
 
     init?(_ record: Record) {
-        guard record.kind == TodayKinds.advice, let answer = record["answer"]?.text.flatMap(SuggestedAnswer.init(rawValue:)),
-            SuggestedAnswer.advised.contains(answer)
+        guard record.kind == TodayKinds.advice else { return nil }
+        let verdict = record["verdict"]?.text.flatMap(Verdict.init(rawValue:))
+        guard let answer = record["answer"]?.text.flatMap(SuggestedAnswer.init(rawValue:)) ?? verdict?.answer, SuggestedAnswer.advised.contains(answer)
         else { return nil }
         task = record["task"]?.referenceID ?? record.id
         self.answer = answer
+        self.verdict = verdict
         reason = record["reason"]?.text
         objection = record["objection"]?.text
         objectedAt = record["objectedAt"]?.text.flatMap(Timestamp.parse)
+        mergeInto = record["mergeInto"]?.referenceID
+        quote = record["quote"]?.text.flatMap(Self.kept)
+        quoteFrom = record["quoteFrom"]?.referencePath
+        evidence = record["evidence"]?.referencePath
+        waiting = record["waiting"]?.text.flatMap(Self.kept)
+        checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
     }
+
+    /// A text with something in it.
+    static func kept(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Whether the assistant would drop the suggestion: it is a task
+    /// already, it is done, or it is not the owner's. An advice with no
+    /// verdict says so by answering "done" or "dismiss".
+    public var drops: Bool {
+        switch verdict {
+        case .show?, .unsure?: false
+        case .merge?, .settled?, .drop?: true
+        case nil: answer != .task
+        }
+    }
+
+    /// The check could not tell whose the suggestion is or whether it was
+    /// done: its answer is no advice, and no option is marked as one.
+    public var unsure: Bool { verdict == .unsure }
+
+    /// Whether the assistant's answer starts selected above a Save: only
+    /// where it would keep the suggestion as a task. What it would drop is
+    /// marked and never selected, so a wrong verdict closes nothing the
+    /// owner did not choose to close; and where it is not sure it has no
+    /// answer to select.
+    public var preselects: Bool { !drops && !unsure }
 }
 
 /// What the owner said was wrong with something suggested, or what to do
-/// instead: a `today/correction`. The app writes one under "Other" on a
-/// suggested task; whoever suggests tasks reads them later.
+/// instead: a `today/correction`. The app writes one under "Other" and
+/// "Not mine" on a suggested task, and under "Not related" on what a
+/// meeting's dossier links; whoever suggests things reads them later.
 public struct Correction: Equatable, Sendable {
+    /// What a correction says without words (`reason`, today 5).
+    public static let notRelated = "notrelated"
+    public static let notMine = "notmine"
+
     public var id: String
     /// The path of the record corrected.
     public var subject: String
     public var text: String
+    /// `notrelated`, `notmine`, `done`, `stillopen` or `other`; absent on
+    /// one written before today 5, and on the owner's own words.
+    public var reason: String?
+    /// The id of the dossier link it is about, for `notrelated`.
+    public var link: String?
     /// `.distantPast` while the write is still on its way: the newest there is.
     public var createdAt: Date
 
@@ -156,8 +238,14 @@ public struct Correction: Equatable, Sendable {
         id = record.id
         self.subject = subject
         self.text = text
+        reason = record["reason"]?.text
+        link = record["link"]?.text
         createdAt = record.createdDate
     }
+
+    /// Whether it is the owner's own words about a suggestion, which the
+    /// assistant then acts on: one that only names a reason is not.
+    var isWords: Bool { reason == nil || reason == "other" }
 
     /// Whether it was written after `date`: one not yet sent always was.
     func isAfter(_ date: Date) -> Bool { createdAt == .distantPast || createdAt >= date }
@@ -562,26 +650,119 @@ public struct Suggestion: Equatable, Sendable {
     }
 }
 
-/// What to know before a meeting: a `today/dossier`.
+/// What belongs on a meeting: a `today/dossier` (docs/relevance.md). The
+/// app joins nothing to a meeting itself: what is drawn on one is what its
+/// dossier holds, each link with the reason it is there.
 public struct Dossier: Equatable, Sendable {
+    /// One record that bears on the meeting, checked against its source.
+    public struct Link: Equatable, Sendable {
+        /// Stable for the same meeting, record and relation: what "Not
+        /// related" names.
+        public var id: String
+        /// `arranged`, `previous`, `subject` or `task`.
+        public var relation: String
+        /// What the pill says: "Arranged here".
+        public var label: String
+        /// The path of the record quoted, and of its thread's opener where
+        /// it is one message of a thread.
+        public var record: String?
+        public var thread: String?
+        /// "Direct messages with Ana Lima", "#launch, 8 messages".
+        public var title: String?
+        /// When its newest part was said.
+        public var at: Date?
+        /// The line that proves the relation, word for word. None for a task.
+        public var quote: String?
+        /// One sentence to the owner: what it is and why it bears on the meeting.
+        public var why: String?
+        /// The source's own page, where the record has one.
+        public var url: String?
+        /// A guess from timing or wording.
+        public var inferred: Bool
+
+        static let labels = ["arranged": "Arranged here", "previous": "Previous occurrence", "subject": "Same subject", "task": "Your task"]
+
+        init?(_ value: JSONValue) {
+            guard let id = value["id"]?.text, !id.isEmpty else { return nil }
+            self.id = id
+            relation = value["relation"]?.text ?? ""
+            label = value["label"]?.text.flatMap(Advice.kept) ?? Link.labels[relation] ?? "Related"
+            record = value["record"]?.referencePath
+            thread = value["thread"]?.referencePath
+            title = value["title"]?.text.flatMap(Advice.kept)
+            at = value["at"]?.text.flatMap(Timestamp.parse)
+            quote = value["quote"]?.text.flatMap(Advice.kept)
+            why = value["why"]?.text.flatMap(Advice.kept)
+            url = value["url"]?.text.flatMap(Advice.kept)
+            inferred = value["inferred"]?.bool ?? false
+        }
+
+        /// The task it names, by id, where it is a task's link.
+        var task: String? {
+            guard let record, let reference = RecordReference(path: record), reference.kind == TodayKinds.task else { return nil }
+            return reference.recordID
+        }
+    }
+
+    /// Something the invitation itself links: an attachment, or an
+    /// address in its description.
+    public struct Invite: Equatable, Sendable {
+        public var title: String
+        public var url: String
+    }
+
+    /// One thing to raise, and the id of the link it rests on.
+    public struct Raise: Equatable, Sendable {
+        public var text: String
+        public var link: String?
+    }
+
     public var id: String
     public var purpose: String?
-    public var since: String?
     public var raise: [String]
-    public var after: String?
-    public var tasks: [String]
-    public var readFirst: [String]
+    public var raiseFrom: [Raise]
+    /// At most three, the best first.
+    public var links: [Link]
+    public var invite: [Invite]
+    /// For a meeting with one other person: the ids of the open and
+    /// suggested tasks that name them, the newest first.
+    public var between: [String]
+    /// The ids of tasks that share a person with the meeting and nothing
+    /// else, and how many there are in all.
+    public var held: [String]
+    public var heldCount: Int
+    /// When it was checked against its sources. A dossier without it was
+    /// written before today 5, and is not drawn.
+    public var checkedAt: Date?
+    public var checkedThrough: Date?
+    /// The meeting's end: past it, it is not drawn as a brief.
+    public var validUntil: Date?
+
+    public var path: String { "\(TodayKinds.dossier)/\(id)" }
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.dossier else { return nil }
         id = record.id
-        purpose = record["purpose"]?.text
-        since = record["since"]?.text
+        purpose = record["purpose"]?.text.flatMap(Advice.kept)
         raise = (record["raise"]?.array ?? []).compactMap(\.text)
-        after = record["after"]?.text
-        tasks = (record["tasks"]?.array ?? []).compactMap(\.referenceID)
-        readFirst = (record["readFirst"]?.array ?? []).compactMap(\.referencePath)
+        raiseFrom = (record["raiseFrom"]?.array ?? []).compactMap { value in value["text"]?.text.map { Raise(text: $0, link: value["link"]?.text) } }
+        links = (record["links"]?.array ?? []).compactMap(Link.init)
+        invite = (record["invite"]?.array ?? []).compactMap { value in
+            guard let url = value["url"]?.text, let address = URL(string: url), address.scheme?.lowercased().hasPrefix("http") == true else { return nil }
+            return Invite(title: value["title"]?.text.flatMap(Advice.kept) ?? SourcePages.name(of: address), url: url)
+        }
+        between = (record["between"]?.array ?? []).compactMap(\.referenceID)
+        held = (record["held"]?.array ?? []).compactMap(\.referenceID)
+        // A writer that keeps only the count says it in `held` itself.
+        heldCount = max(record["heldCount"]?.int ?? record["held"]?.int ?? 0, held.count)
+        checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
+        checkedThrough = record["checkedThrough"]?.text.flatMap(Timestamp.parse)
+        validUntil = record["validUntil"]?.text.flatMap(Timestamp.parse)
     }
+
+    /// Whether it is drawn at `now`: it was checked, and its meeting has
+    /// not ended.
+    func stands(at now: Date) -> Bool { checkedAt != nil && (validUntil.map { $0 > now } ?? true) }
 }
 
 /// Where the owner left something: a `today/returnpoint`.

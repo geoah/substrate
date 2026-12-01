@@ -57,6 +57,7 @@ enum TodayReads {
                     found.taskParent = properties["parent"] != nil
                 }
                 if kind == TodayKinds.list { found.listPriority = properties["priority"] != nil }
+                if kind == TodayKinds.correction { found.correctionReason = properties["reason"] != nil && properties["link"] != nil }
             }
         }
         found.present.sort()
@@ -65,6 +66,7 @@ enum TodayReads {
             found.taskParent = false
         }
         if !found.present.contains(TodayKinds.list) { found.listPriority = false }
+        if !found.present.contains(TodayKinds.correction) { found.correctionReason = false }
         // A trait the repository does not hold answers 404: no series then.
         found.series = ((try? await client.implementors(of: TodayKinds.series)) ?? []).map(\.identity).sorted()
         var calendars: Set<String> = []

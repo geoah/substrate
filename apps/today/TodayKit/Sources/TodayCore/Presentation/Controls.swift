@@ -30,8 +30,9 @@ public struct OptionList: Codable, Equatable, Hashable, Sendable {
 }
 
 /// One option. `selected` is what is drawn filled: above a Save button it
-/// may be the assistant's default; where a tap takes effect at once it is
-/// only what the owner chose. `suggested` carries the Suggested pill and
+/// may be the assistant's default, where that default closes nothing (a
+/// suggestion it would drop starts with none selected); where a tap takes
+/// effect at once it is only what the owner chose. `suggested` carries the Suggested pill and
 /// `reason` the assistant's one sentence, whether or not the row is
 /// selected.
 public struct OptionRow: Codable, Equatable, Hashable, Sendable, Identifiable {

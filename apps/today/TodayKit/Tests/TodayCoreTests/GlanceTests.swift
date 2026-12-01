@@ -132,6 +132,58 @@ struct GlanceTests {
         #expect(chosen[2].pair == nil && chosen[3].pair == nil && chosen[3].off && !chosen[2].off)
     }
 
+    @Test func aMeetingAtAGlanceIsItsTimeAndTitleAndNothingOfItsDossier() throws {
+        // What the day's dossiers say: a purpose, what to raise, and of each link its title, its quote and why it
+        // bears on the meeting, and what the invitation links. None of it is for a Lock Screen, a widget or a
+        // notification (design guide, principle 14). A link to a task is titled by the task, which has a row of
+        // its own once it is one, so that title is not among them.
+        var said: [String] = []
+        for dossier in TodayFixtures.dossiers.compactMap(Dossier.init) {
+            said += [dossier.purpose].compactMap { $0 } + dossier.raise + dossier.raiseFrom.map(\.text) + dossier.invite.map(\.title)
+            for link in dossier.links { said += [link.task == nil ? link.title : nil, link.quote, link.why].compactMap { $0 } }
+        }
+        said = Array(Set(said)).filter { !$0.isEmpty }
+        #expect(said.count >= 14)
+        /// Every text anywhere inside a value, by reflection.
+        func texts(_ value: Any, into out: inout [String]) {
+            if let text = value as? String { return out.append(text) }
+            for child in Mirror(reflecting: value).children { texts(child.value, into: &out) }
+        }
+        var drew = 0
+        // Before, eight minutes before, during and after the 1:1; before and during the 19:30 call; and every
+        // instant of the timelines a widget is given from the morning and from the afternoon.
+        var days = ["07:05", "10:30", "14:12", "14:25", "16:35", "19:00", "19:25", "19:35"].map { ($0, glance($0)) }
+        for clock in ["07:05", "14:00"] { days += timeline(clock).entries.map { ("timeline from \(clock)", $0) } }
+        for (clock, day) in days {
+            var drawn: [String] = []
+            texts(day, into: &drawn)
+            for text in said { #expect(!drawn.contains { $0.contains(text) }, "\(text), at \(clock)") }
+            // A meeting is its start, its end and its title; what ends its row says only "now" or asks for a choice.
+            for item in day.upcoming + [day.now].compactMap({ $0 }) where item.glyph == .meeting {
+                #expect(item.line == nil || item.line == GlanceWords.now, "\(item.title) at \(clock)")
+                #expect(item.time != nil && item.project == nil)
+            }
+            #expect(day.meetings.items.allSatisfy { $0.note == nil || $0.note == GlanceWords.now || $0.note == "Choose one" }, "at \(clock)")
+            drew += day.meetings.items.count
+        }
+        #expect(drew > 60)
+        // The same meetings in the app do say their purpose on their row, so this is not passed by an empty day.
+        let purposes = ["14:12", "19:25"].flatMap { clock in
+            pane(clock).items.compactMap { item -> String? in if case let .meeting(row) = item { row.line } else { nil } }
+        }
+        #expect(purposes.contains("Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings."))
+        #expect(purposes.contains("The checkpoint call you set up with the data platform group, to agree who keeps the custody records."))
+        #expect(glance("14:12").now?.title == "Tomas" && glance("14:12").now?.line == nil)
+        // A reminder is a routine's group and a count: no meeting has one, so no dossier reaches a notification.
+        for clock in ["07:05", "14:12", "19:25"] {
+            let engine = DayEngine(TodayPresenter.day(TodayFixtures.state(at: clock), now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
+            #expect(!engine.reminders.isEmpty && engine.reminders.allSatisfy { $0.id.hasPrefix("today.routine.") })
+            var words: [String] = []
+            for reminder in engine.reminders { words += [reminder.title, reminder.body] }
+            for text in said { #expect(!words.contains { $0.contains(text) }, "\(text), in a reminder at \(clock)") }
+        }
+    }
+
     @Test func aMeetingAboutToStartLeadsAndCountsAndTheTasksThatWaitAreStillListed() throws {
         let day = glance("14:12")
         let pane = pane("14:12")

@@ -52,7 +52,7 @@ public extension MossSubject {
 }
 
 /// The answers a suggested task has, always: the three the assistant may
-/// advise, and the owner's own words.
+/// advise, that it is not the owner's, and the owner's own words.
 public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
     /// Make it a task.
     case task
@@ -60,12 +60,27 @@ public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
     case done
     /// Dismiss.
     case dismiss
+    /// Not mine: dismissed as Dismiss does, and kept as a
+    /// `today/correction` that says it was never the owner's to do.
+    /// Offered only where the repository's corrections can say why.
+    case notMine = "notmine"
     /// Other: the owner says what is wrong, or what to do instead. Offered
     /// only where the repository keeps such words (`today/correction`).
     case other
 
     /// The three the assistant may advise. It never advises the owner's words.
     public static let advised: [SuggestedAnswer] = [.task, .done, .dismiss]
+
+    /// Where a save counts it in the day's notes: made a task, already
+    /// done, dismissed, told to the assistant. "Not mine" is a dismissal.
+    public var counted: Int {
+        switch self {
+        case .task: 0
+        case .done: 1
+        case .dismiss, .notMine: 2
+        case .other: 3
+        }
+    }
 }
 
 /// What the owner may choose on something urgent. Urgent is never the
@@ -156,6 +171,14 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     // MARK: An overlap, outside the plan (a choice, at once)
 
     case decideOverlap(String, option: String)
+
+    // MARK: What a meeting's dossier links (an action)
+
+    /// "Not related", on one link of a meeting's dossier: the meeting's
+    /// id and the link's. It writes the owner's correction, and the link
+    /// leaves the card. It waits where it can be taken back, as a finish
+    /// does (`finishing`): once written it is not taken back.
+    case notRelated(meeting: String, link: String)
 
     // MARK: A task (choices, at once; and its one action)
 

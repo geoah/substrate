@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import SubstrateCore
 import SubstrateRuntime
 import SubstrateScreens
 import SubstrateUI
@@ -122,6 +123,94 @@ import TodayCore
     @Test func theBacklogPageDrawsDownToItsLastSave() async throws {
         guard let backlog = TodayFixtures.all.first(where: { $0.name == "today-backlog" }) else { return }
         try await write("tall-scene-today-backlog-suggested", DayScreen(app: backlog.app, path: [.suggested]), size: CGSize(width: 393, height: 7200))
+    }
+
+    /// What belongs on a meeting and on a suggestion (docs/relevance.md),
+    /// from the core's own day. A call with its purpose and three links,
+    /// one arranged, one a guess and one a task; a 1:1 with what is open
+    /// between the two and what only names the other, closed and opened;
+    /// a sync with only what its invitation links; two with no dossier,
+    /// one of them written before dossiers were checked. A link while "Not
+    /// related" counts down, once it has counted, and the card after it
+    /// left. The suggested tasks with what Moss would drop closed and
+    /// opened. At an iPhone's size in light and dark, at the narrowest
+    /// phone, at a large text size and on an iPad.
+    @Test func whatBelongsOnAMeetingAndOnASuggestionDraws() async throws {
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let page = CGSize(width: 393, height: 1900)
+        try await both("relevance-meeting-links", size: page) { DayScreen(app: app, path: [.meeting("euai")]) }
+        try await both("relevance-meeting-between", size: page) { DayScreen(app: app, path: [.meeting("tomas")]) }
+        try await both("relevance-meeting-between-held-open", size: page) {
+            DayScreen(app: app, path: [.meeting("tomas")], opened: ["held:page:tomas"])
+        }
+        try await write("relevance-meeting-invitation-only", DayScreen(app: app, path: [.meeting("groups")]), size: CGSize(width: 393, height: 1000))
+        try await write("relevance-meeting-no-dossier", DayScreen(app: app, path: [.meeting("viktor")]), size: CGSize(width: 393, height: 1000))
+        try await write("relevance-meeting-old-dossier", DayScreen(app: app, path: [.meeting("henrik")]), size: CGSize(width: 393, height: 1000))
+        // The same meetings as lines of the day, eight minutes before the 1:1, which leads and is drawn in full:
+        // each line says its purpose or nothing; and the 19:30 call opened in place, with what only names Tomas.
+        let before = TodayFixtures.present(TodayFixtures.state(at: "14:12"), at: "14:12")
+        try await both("relevance-day", size: CGSize(width: 393, height: 5200)) { DayScreen(app: before, showsDone: false) }
+        try await both("relevance-day-meeting-open", size: CGSize(width: 393, height: 6400)) {
+            DayScreen(app: before, opened: ["meeting:euai", "held:tomas"], showsDone: false)
+        }
+        // "Not related": the button is the way back while it counts, the link is dimmed once it has, and then it is gone.
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        let command = TodayCommand.notRelated(meeting: "euai", link: "l-euai-notes")
+        for (name, after) in [("counting", 1.2), ("counted", 4.0)] {
+            try await write(
+                "relevance-not-related-\(name)",
+                DayScreen(app: app, path: [.meeting("euai")], finishing: ([command], began, began.addingTimeInterval(after))), size: page)
+        }
+        let said = TodayFixtures.state(at: "11:30") { state in
+            let record = Record(
+                id: "c-notes", kind: TodayKinds.correction,
+                properties: [
+                    "subject": ["ref": .string("\(TodayKinds.dossier)/euai")], "text": "Not related", "reason": "notrelated", "link": "l-euai-notes",
+                ], version: 1)
+            state.linked.records["\(record.kind)/\(record.id)"] = record
+        }
+        try await write("relevance-not-related-gone", DayScreen(app: TodayFixtures.present(said, at: "11:30"), path: [.meeting("euai")]), size: page)
+        // Before any page is read, a link opens the record itself.
+        let unread = TodayFixtures.present(TodayFixtures.state(at: "11:30") { $0.sources = [:] }, at: "11:30")
+        try await write("relevance-unread-meeting-links", DayScreen(app: unread, path: [.meeting("euai")]), size: page)
+        // The suggested tasks: ten to answer by project, one of them Moss is not sure of, and three Moss would
+        // drop in one group at the end, none of them answered until the owner picks.
+        let morning = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30")
+        try await both("relevance-day-suggested-row", size: CGSize(width: 393, height: 1500)) { DayScreen(app: morning, showsDone: false) }
+        try await both("relevance-suggested-closed", size: CGSize(width: 393, height: 6000)) { DayScreen(app: morning, path: [.suggested]) }
+        try await both("relevance-suggested-open", size: CGSize(width: 393, height: 7400)) {
+            DayScreen(app: morning, path: [.suggested], opened: ["suggested:dropped"])
+        }
+        // One of what Moss would drop answered by the owner: its option is filled, and the group's Save counts it alone.
+        let picked = TodayFixtures.present(TodayFixtures.state(at: "08:30") { $0.drafts.suggested["o-maya"] = .notMine }, at: "08:30")
+        try await write(
+            "relevance-suggested-open-picked", DayScreen(app: picked, path: [.suggested], opened: ["suggested:dropped"]),
+            size: CGSize(width: 393, height: 7400))
+        try await write("relevance-suggested-merged-task", DayScreen(app: morning, path: [.task("o-farid")]), size: CGSize(width: 393, height: 1400))
+        try await write("relevance-suggested-settled-task", DayScreen(app: morning, path: [.task("p-casey")]), size: CGSize(width: 393, height: 1400))
+        try await write("relevance-suggested-waiting-task", DayScreen(app: morning, path: [.task("t-stefan")]), size: CGSize(width: 393, height: 1400))
+        try await both("relevance-suggested-unsure-task", size: CGSize(width: 393, height: 1400)) { DayScreen(app: morning, path: [.task("p-origin")]) }
+        // At the narrowest phone and at a large text size, nothing of a link or of the group is cut.
+        let narrow = CGSize(width: 320, height: 2300)
+        try await write("relevance-narrow-meeting-links", DayScreen(app: app, path: [.meeting("euai")]), size: narrow)
+        try await write("relevance-narrow-meeting-between", DayScreen(app: app, path: [.meeting("tomas")], opened: ["held:page:tomas"]), size: narrow)
+        try await write(
+            "relevance-narrow-suggested-open", DayScreen(app: morning, path: [.suggested], opened: ["suggested:dropped"]),
+            size: CGSize(width: 320, height: 8600))
+        try await write(
+            "relevance-large-text-meeting-links", DayScreen(app: app, path: [.meeting("euai")]).environment(\.dynamicTypeSize, .accessibility2),
+            size: CGSize(width: 393, height: 3600))
+        try await write(
+            "relevance-large-text-suggested-open",
+            DayScreen(app: morning, path: [.suggested], opened: ["suggested:dropped"]).environment(\.dynamicTypeSize, .accessibility2),
+            size: CGSize(width: 393, height: 14000))
+        // Beside the day on an iPad, and in the columns with the conversation.
+        try await both("relevance-wide-ipad-meeting-links", size: CGSize(width: Self.pad.width, height: 1500)) {
+            DayScreen(app: app, path: [.meeting("euai")])
+        }
+        try await write(
+            "relevance-wide-ipad-suggested-open", DayScreen(app: morning, path: [.suggested], opened: ["suggested:dropped"]),
+            size: CGSize(width: Self.pad.width, height: 5200))
     }
 
     /// The wide layout from the core's own day, at an iPad's size and a Mac's.

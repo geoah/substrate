@@ -251,26 +251,62 @@ enum HandScenes {
                 meta: "One to one, Google Meet, 20 min",
                 chips: Chips(project: project, people: [PersonChip(id: "tomas", label: title, badge: badge(people.first ?? "TV"))]),
                 purpose: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.",
-                tasksTitle: "Your tasks with Tomas",
-                tasks: [
-                    TaskLine(
-                        id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "Proposed at 08:44. No answer yet.",
-                        stripe: Stripe(.medium, suggested: true), opens: .task("t-clash"))
-                ],
-                said: [
-                    MeetingCard.Said(
-                        id: "s1", badge: badge("TV"), name: "Tomas", text: "said the vendor tooling thread is yours to pick up together.", time: "Wed 15:06")
-                ],
-                since: "Started scale testing in the agent sandbox. Overnight Tomas unblocked Lantern's image registration with a flag.",
+                related: related(id),
                 raise: ["Tomas sent core PR 4127 with no words. It reads as a review request.", "The vendor tooling thread."],
-                readFirst: [MeetingCard.Reading(id: "r1", title: "Scale test notes", kind: "doc", url: "https://example.com/notes")],
+                invite: [
+                    SourceLink(id: "i0", title: "1:1 notes", label: "Open 1:1 notes", url: "https://docs.example.com/notes"),
+                    SourceLink(
+                        id: "i1", title: "Scale test results, second run", label: "Open Scale test results, second run", url: "https://docs.example.com/scale"),
+                ],
+                betweenTitle: "Open between you and Tomas",
+                between: [
+                    TaskLine(
+                        id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "A suggestion, not answered yet.", pill: .suggested,
+                        stripe: Stripe(.medium, suggested: true), opens: .task("t-clash")),
+                    TaskLine(id: "t-pr", title: "Review core PR 4127", line: "Today.", opens: .task("t-pr")),
+                ],
+                held: held,
+                checked: "Checked at 06:42.",
                 join: leads ? ButtonPresentation("Join", glyph: .join, role: .primary, url: "https://example.com/meet") : nil,
-                after: "The scorecard is due before Friday's debrief.",
                 moss: MossBox(
                     subject: .meeting(id), title: "Moss, about \(title)",
                     asks: [ButtonPresentation("What is open with \(title)?", command: .ask(.meeting(id), "What is open?"))],
                     placeholder: "Ask or tell Moss about this meeting")))
     }
+
+    /// What bears on a meeting: where it was arranged, an earlier one that
+    /// is a guess, and a task, each with "Not related".
+    static func related(_ meeting: String) -> [MeetingCard.Related] {
+        func remove(_ link: String) -> ButtonPresentation {
+            ButtonPresentation("Not related", role: .quiet, command: .notRelated(meeting: meeting, link: link))
+        }
+        return [
+            MeetingCard.Related(
+                id: "l-arranged", pill: Pill(.neutral, "Arranged here"), title: "Direct messages with Tomas Varga", date: "Wednesday 18 November",
+                quote: "Can this slot stop clashing with the other two? It is the second time I ask.",
+                why: "Tomas asked for this slot to move, and you answered that you were fixing it.",
+                links: [SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p1")],
+                remove: remove("l-arranged")),
+            MeetingCard.Related(
+                id: "l-previous", pill: Pill(.neutral, "Previous occurrence"), inferred: Pill(.caution, "Inferred"), title: "Tomas, a transcript",
+                date: "Thursday 12 November", quote: "Let us pick the vendor tooling thread up together next week.",
+                why: "The last 1:1 ended on a thread the two of you meant to pick up.",
+                links: [SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/x")],
+                remove: remove("l-previous")),
+            MeetingCard.Related(
+                id: "l-task", pill: Pill(.neutral, "Your task"), title: "Fix the 1:1 clash with Tomas", date: "Wednesday 18 November",
+                why: "You said you would fix the clash before this meeting.",
+                page: ButtonPresentation("Open the task", role: .quiet, opens: .task("t-clash")), remove: remove("l-task")),
+        ]
+    }
+
+    /// What only names someone in a meeting: one closed line, which opens to them.
+    static let held = MeetingCard.Held(
+        line: "Four other open items name someone here and are not about this meeting.",
+        tasks: [
+            TaskLine(id: "t-offsite", title: "Send Tomas the offsite dates", line: "Wednesday.", opens: .task("t-offsite")),
+            TaskLine(id: "t-budget", title: "Go through the tooling budget with Tomas", line: "30 November.", opens: .task("t-budget")),
+        ], more: "Two more are not listed.")
 
     static let overlapCard = OverlapCard(
         id: "o-1500", name: "The 15:00 overlap", text: "Henrik and Karim both start at 15:00.", pill: Pill(.neutral, "Chosen"),
@@ -350,7 +386,7 @@ enum HandScenes {
                 .meeting(
                     meeting(
                         "tomas", "14:20", "14:40", "Tomas", people: ["TV"],
-                        line: "Your task: fix the 1:1 clash with Tomas. Proposed at 08:44. No answer yet.")),
+                        line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.")),
                 .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: lantern)),
             ] + tied() + [
                 .meeting(meeting("cloud", "21:00", "21:30", "Cloud standup", people: ["CR", "MB", "WZ"], line: "Moved to Friday.", off: true)),
@@ -420,7 +456,18 @@ enum HandScenes {
     /// - Parameter project: nil inside a project's group, whose header names it.
     static func suggestedItem(
         _ id: String, _ title: String, origin: String, quote: String?, fade: Int = 0, pick: SuggestedAnswer = .task, own: Bool = false,
-        objection: Bool = false, project: ProjectChip? = security, people: [PersonChip] = []
+        objection: Bool = false, project: ProjectChip? = security, people: [PersonChip] = [], proof: String? = nil, waiting: String? = nil
+    ) -> SuggestedItem {
+        var item = suggestedItem(
+            id, title, origin: origin, quote: quote, fade: fade, pick: pick, own: own, objection: objection, project: project, people: people)
+        item.proof = proof
+        item.waiting = waiting
+        return item
+    }
+
+    static func suggestedItem(
+        _ id: String, _ title: String, origin: String, quote: String?, fade: Int, pick: SuggestedAnswer, own: Bool, objection: Bool,
+        project: ProjectChip?, people: [PersonChip]
     ) -> SuggestedItem {
         SuggestedItem(
             id: id, title: title, origin: origin, quote: quote,
@@ -435,6 +482,9 @@ enum HandScenes {
                         reason: "You said in the morning."),
                     option("done", "Already done", "Closed. Nothing more is asked.", selected: pick == .done),
                     option("dismiss", "Dismiss", "Not a task. What was said stays in memory.", selected: pick == .dismiss),
+                    option(
+                        "notmine", "Not mine", "Dismissed, and kept for whoever suggests tasks: this was never yours to do.",
+                        selected: pick == .notMine),
                     option("other", "Other", "Say what is wrong, or what to do instead.", selected: pick == .other),
                 ]),
             other: pick == .other
@@ -460,9 +510,78 @@ enum HandScenes {
                     button: ButtonPresentation(answer == nil ? "Stop" : "Close", role: .quiet))))
     }
 
-    /// The suggested tasks' page: a flagged project's group with one answered in words, and what is on no project.
+    /// A suggestion the assistant would drop: its option carries the
+    /// Suggested pill and its reason, and no option is selected until the
+    /// owner picks one (`pick`). What the reason rests on is under its
+    /// chips.
+    static func droppedItem(
+        _ id: String, _ title: String, origin: String, answer: String, reason: String, evidence: SuggestedItem.Evidence?, project: ProjectChip?,
+        pick: String? = nil
+    ) -> SuggestedItem {
+        var item = suggestedItem(id, title, origin: origin, quote: nil, project: project)
+        item.options.rows = item.options.rows.map { row in
+            var row = row
+            row.selected = row.id == pick
+            row.suggested = row.id == answer
+            row.reason = row.id == answer ? reason : nil
+            return row
+        }
+        item.evidence = evidence
+        item.pending = pick != nil
+        return item
+    }
+
+    /// A suggestion the assistant's check could not place: no option is
+    /// selected or marked, and its reason is one quiet line of doubt.
+    static let unsureItem: SuggestedItem = {
+        var item = suggestedItem(
+            "p-encryption", "Ask about the encryption question", origin: "Heard on Tuesday at 22:29, from a message.", quote: "I will ask, though")
+        item.options.rows = item.options.rows.map { row in
+            var row = row
+            row.selected = false
+            row.suggested = false
+            row.reason = nil
+            return row
+        }
+        item.doubt = "Moss is not sure: You said you would ask, and nothing since shows whether you did."
+        item.pending = false
+        return item
+    }()
+
+    /// What the assistant would drop: one a task already is, one a later
+    /// message shows done, and one that is not the owner's.
+    static let dropped = SuggestedPage.Dropped(
+        title: "Moss would drop three suggestions",
+        items: [
+            droppedItem(
+                "d-farid", "Answer Farid's question on PR 31", origin: "Heard on 11 November, from a message, with Farid.", answer: "dismiss",
+                reason: "It is the reply you already have as a task: the contributor on PR 31 is Farid.",
+                evidence: SuggestedItem.Evidence(
+                    label: "You already have this as a task",
+                    task: TaskLine(id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today.", stripe: Stripe(.low), opens: .task("t-contrib"))),
+                project: project("tally", "Tally", "TA")),
+            droppedItem(
+                "d-casey", "Answer Casey about renaming the account", origin: "Heard yesterday at 15:10, from a mail, with Casey.", answer: "done",
+                reason: "Marco finished the rename at 00:42 and told Casey.",
+                evidence: SuggestedItem.Evidence(
+                    label: "What shows it is done",
+                    links: [
+                        SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p2"),
+                        SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/y"),
+                    ]), project: nil),
+            droppedItem(
+                "d-standup", "Join the platform standup", origin: "Heard on Monday at 09:02, from a transcript.", answer: "dismiss",
+                reason: "It was said to the room, and the standup is on your calendar already.", evidence: nil, project: security,
+                pick: "notmine"),
+        ],
+        save: SaveRow(
+            button: ButtonPresentation(
+                "Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
+
+    /// The suggested tasks' page: a flagged project's group with one answered in words, what is on no project,
+    /// and what the assistant would drop.
     static let suggestedPage = SuggestedPage(
-        line: "Four on your priorities. Moss would make twelve tasks.",
+        line: "Four on your priorities. Moss would make twelve tasks and drop three.",
         rule: "Not answered, a suggestion fades after a week and is gone after two. What was said stays in memory.",
         groups: [
             SuggestedPage.Group(
@@ -474,7 +593,8 @@ enum HandScenes {
                         people: [PersonChip(id: "kenji", label: "for Kenji", badge: badge("KM"))]),
                     suggestedItem(
                         "p-ticket", "File the IT ticket about permissions", origin: "Heard yesterday at 20:54, from a transcript.", quote: nil,
-                        pick: .other, project: nil),
+                        pick: .other, project: nil, proof: "Let me file a ticket and talk to IT to see what is going on.",
+                        waiting: "Waiting on you: Hao Chen, since Wednesday 18 November."),
                 ],
                 more: ButtonPresentation("Show the other 4", role: .secondary, command: .showSuggested(group: "security")),
                 told: [
@@ -495,7 +615,7 @@ enum HandScenes {
                 ],
                 save: SaveRow(
                     button: ButtonPresentation("Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
-        ])
+        ], dropped: dropped)
 
     /// 08:30: the suggested tasks.
     static let gate = pane(

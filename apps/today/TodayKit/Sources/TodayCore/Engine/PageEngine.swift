@@ -114,7 +114,7 @@ extension DayEngine: PageMaking {
         let doneToday = own.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
         let done = mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
         let suggested = mine.filter(\.isProposed)
-        let coming = todaysMeetings.filter { $0.end > now && tasks(for: $0).contains { $0.list == list.id } }
+        let coming = todaysMeetings.filter { $0.end > now && tasks(of: $0).contains { $0.list == list.id } }
         let timeline = timeline(list, done: done, coming: coming)
         let urgent = mine.first { $0.urgent && $0.isOpen }
         return ProjectPage(

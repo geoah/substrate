@@ -106,10 +106,151 @@ public enum TodayFixtures {
         return Record(id: id, kind: taskKind, properties: properties, version: 1, createdAt: stamp(created), updatedAt: stamp(created))
     }
 
-    static func advice(_ task: String, _ answer: String, _ reason: String, objection: String? = nil) -> Record {
+    /// - Parameter check: what the check of the suggestion against its
+    ///   source added (today 5): `verdict`, and with it `quote`,
+    ///   `quoteFrom`, `waiting`, `evidence` or `mergeInto`. Empty is an
+    ///   advice written before that, which says only its answer.
+    static func advice(_ task: String, _ answer: String, _ reason: String, objection: String? = nil, check: [String: JSONValue] = [:]) -> Record {
         var properties: [String: JSONValue] = ["task": .string("\(taskKind)/\(task)"), "answer": .string(answer), "reason": .string(reason)]
         if let objection { properties["objection"] = .string(objection) }
+        for (key, value) in check { properties[key] = value }
+        if !check.isEmpty { properties["checkedAt"] = ts("06:40") }
         return Record(id: task, kind: TodayKinds.advice, properties: properties, version: 1)
+    }
+
+    /// What the check of each of the day's suggestions found: nine are the
+    /// owner's and still open, some with the sentence that makes them so
+    /// and who is waiting; of one it could not tell whether it was done;
+    /// one is a task already, one a later message shows done, and one is
+    /// past acting on.
+    static let checks: [String: [String: JSONValue]] = [
+        "p-kenji": ["verdict": "show", "quote": "I will catch Kenji in the morning, we are in the same office", "quoteFrom": .string(origin("p-kenji"))],
+        "p-tomas": [
+            "verdict": "show", "quote": "Yes. Fixing it.", "quoteFrom": .string(origin("p-tomas")), "waiting": "Tomas Varga, since Wednesday 18 November",
+        ],
+        "p-marcus": [
+            "verdict": "show", "quote": "I can send you a couple of projects people are working on now and next",
+            "quoteFrom": .string(origin("p-marcus")), "waiting": "Marcus Bell, since Thursday 22 October",
+        ],
+        "p-dataplatform": ["verdict": "show", "quote": "I will try to find the relevant docs", "quoteFrom": .string(origin("p-dataplatform"))],
+        "p-ticket": ["verdict": "show", "quote": "Let me file a ticket and talk to IT to see what is going on.", "quoteFrom": .string(origin("p-ticket"))],
+        "t-stefan": [
+            "verdict": "show", "quote": "Can you reply on the inventory before Halden and Brightwell on Friday?", "quoteFrom": .string(origin("t-stefan")),
+            "waiting": "Stefan Kovac, since Tuesday 17 November",
+        ],
+        "t-wei": [
+            "verdict": "show", "quote": "Tagging you on the refactor. I am away from Monday, so a review this week would help.",
+            "quoteFrom": .string(origin("t-wei")), "waiting": "Wei Zhao, since Thursday 19 November",
+        ],
+        "p-marco": [
+            "verdict": "show", "quote": "A week off and a bottle of something good are yours. What do you drink?", "quoteFrom": .string(origin("p-marco")),
+        ],
+        "p-origin": ["verdict": "unsure"],
+        "o-ben": ["verdict": "show", "quote": "I will send some action items over after the weekend.", "quoteFrom": .string(origin("o-ben"))],
+        "p-casey": ["verdict": "settled", "evidence": .string(said("m-rename"))],
+        "o-farid": ["verdict": "merge", "mergeInto": .string("\(taskKind)/t-contrib")],
+        "o-maya": ["verdict": "drop"],
+    ]
+
+    /// The pages of what the day's dossiers link and its advice rests on,
+    /// where the record names none in the dossier itself: a direct
+    /// message, and a document of notes.
+    public static let cited: [String: SourcePage] = [
+        said("m-rename"): SourcePage(name: "Slack", url: "https://example.slack.com/archives/D0MARCO/p1763512920", group: "Direct message"),
+        said("m-tomas-slot"): SourcePage(name: "Slack", url: "https://example.slack.com/archives/D0TOMAS/p1763478360", group: "Direct message"),
+        file("f-checkpoint"): SourcePage(name: "Google Docs", url: "https://docs.google.com/document/d/checkpointnotes/edit"),
+    ]
+
+    /// One link of a dossier: a record that bears on the meeting, with the
+    /// line that proves it and why it matters.
+    static func link(
+        _ id: String, _ relation: String, _ label: String, record: String, title: String, at: Date, quote: String? = nil, why: String,
+        url: String? = nil, inferred: Bool = false
+    ) -> JSONValue {
+        var value: JSONObject = [
+            "id": .string(id), "relation": .string(relation), "label": .string(label), "record": .string(record), "thread": .string(record),
+            "title": .string(title), "at": .string(stamp(at)), "why": .string(why), "inferred": .bool(inferred),
+        ]
+        if let quote { value["quote"] = .string(quote) }
+        if let url { value["url"] = .string(url) }
+        return .object(value)
+    }
+
+    /// A dossier checked against its sources this morning (today 5), for
+    /// the meeting of that id.
+    static func dossier(_ meeting: String, ends: String, _ properties: [String: JSONValue]) -> Record {
+        var properties = properties
+        properties["event"] = .string("\(eventKind)/\(meeting)")
+        for (key, clock) in [("checkedAt", "06:42"), ("checkedThrough", "06:40"), ("writtenAt", "06:42"), ("validUntil", ends)] {
+            properties[key] = ts(clock)
+        }
+        return Record(id: meeting, kind: TodayKinds.dossier, properties: properties, version: 1)
+    }
+
+    /// What belongs on four of the day's meetings. The 1:1 with Tomas has
+    /// one link, what is open between the two and what only names Tomas;
+    /// the 19:30 call has its purpose and three links, one arranged, one a
+    /// guess and one a task, with something to raise from one of them; the
+    /// 20:00 sync has only what its invitation links. Henrik's was written
+    /// before dossiers were checked, and is not drawn: his meeting, like
+    /// the rest, has none.
+    static var dossiers: [Record] {
+        func refs(_ tasks: [String]) -> JSONValue { .array(tasks.map { ["ref": .string("\(taskKind)/\($0)")] }) }
+        return [
+            dossier(
+                "tomas", ends: "14:40",
+                [
+                    "slot": ts("14:20"), "purpose": "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.",
+                    "links": [
+                        link(
+                            "l-tomas-slot", "subject", "Same subject", record: said("m-tomas-slot"), title: "Direct messages with Tomas Varga",
+                            at: at("15:06", day: -1), quote: "Can this slot stop clashing with the other two? It is the second time I ask.",
+                            why: "Tomas asked for this slot to move, and you answered that you were fixing it.")
+                    ],
+                    "raise": ["Tomas sent core PR 4127 with no words. It reads as a review request."],
+                    "between": refs(["p-tomas", "h-tomas-pr"]), "held": refs(["t-offsite", "t-budget"]), "heldCount": 2,
+                ]),
+            dossier(
+                "euai", ends: "20:00",
+                [
+                    "slot": ts("19:30"),
+                    "purpose": "The checkpoint call you set up with the data platform group, to agree who keeps the custody records.",
+                    "links": [
+                        link(
+                            "l-euai-setup", "arranged", "Arranged here", record: said("m-euai-setup"), title: "#eu-ai-act, 6 messages",
+                            at: at("16:20", day: -2), quote: "Thursday at 19:30 works for all of us. Send the invite and I will bring the custody question.",
+                            why: "The thread this call was set up in, where Jun said what the group wants settled.",
+                            url: "https://example.slack.com/archives/C0EUAIACT/p1763396400"),
+                        link(
+                            "l-euai-notes", "previous", "Previous occurrence", record: file("f-checkpoint"), title: "Checkpoint call, notes",
+                            at: at("19:30", day: -14), quote: "The retention period stays open until legal answers.",
+                            why: "The same group met two weeks ago under another title, and left one question open.", inferred: true),
+                        link(
+                            "l-euai-docs", "task", "Your task", record: "\(taskKind)/p-dataplatform", title: "Find the docs for the 19:30 call",
+                            at: at("22:45", day: -1), why: "You said you would find the relevant docs before this call."),
+                    ],
+                    "raise": ["Whether legal has answered on the retention period."],
+                    "raiseFrom": [["text": "Whether legal has answered on the retention period.", "link": "l-euai-notes"]],
+                    "invite": [
+                        ["title": "Custody doc", "url": "https://docs.google.com/document/d/custodydoc/edit"],
+                        ["title": "Agenda", "url": "https://docs.google.com/document/d/checkpointagenda/edit"],
+                    ],
+                    "heldCount": 0,
+                ]),
+            dossier(
+                "groups", ends: "20:30",
+                [
+                    "slot": ts("20:00"),
+                    "invite": [["title": "Permissions matrix", "url": "https://docs.google.com/spreadsheets/d/permissionsmatrix/edit"]], "heldCount": 0,
+                ]),
+            // Written before today 5: no `checkedAt`, a task joined by who is in the meeting, and parts no longer written.
+            Record(
+                id: "henrik", kind: TodayKinds.dossier,
+                properties: [
+                    "event": .string("\(eventKind)/henrik"), "slot": ts("15:00"), "purpose": "Weekly 1:1. Henrik will want your view on the proposal.",
+                    "since": "Henrik posted the proposal on Monday.", "tasks": refs(["t-henrik"]), "writtenAt": ts("06:30"),
+                ], version: 1),
+        ]
     }
 
     /// A dose on a rule. A strength ("200", "mg") is the medication's, and
@@ -376,12 +517,17 @@ public enum TodayFixtures {
                 "p-feedback", "Give Peter the interview feedback", list: "hiring", flag: "medium", people: ["peter"], created: at("10:00", day: -1),
                 why: "The debrief is Friday at 21:00."),
             task("t-contrib", "Reply to a contributor on PR 31", list: "tally", flag: "low", created: early, why: "Not work hours."),
+            // Two that name Tomas and wait for later weeks: they share a person with his 1:1 and nothing else.
+            task("t-offsite", "Send Tomas the offsite dates", people: ["tomas"], created: at("09:00", day: -6), extra: ["notBefore": ts("09:00", day: 6)]),
+            task(
+                "t-budget", "Go through the tooling budget with Tomas", list: "lantern", people: ["tomas"], created: at("09:00", day: -12),
+                extra: ["notBefore": ts("09:00", day: 11)]),
             task("t-rollout", "Roll out the lockdown policy to staging", list: "lockdown", created: early),
             task("t-worktop", "Choose the worktop", list: "kitchen", created: early),
             task("t-dishwasher", "Compare three dishwashers", list: "appliances", created: early),
         ]
         out += steps
-        // The thirteen suggested tasks, each with the assistant's answer.
+        // The thirteen suggested tasks, each with the assistant's answer and what its check found (`checks`).
         let suggested: [(String, String, String?, String, [String], Date, String, String, String?)] = [
             (
                 "p-kenji", "Sync with Kenji about the stopped VMs", "security", "high", ["kenji"], at("21:37", day: -1), "task", "You said in the morning.",
@@ -392,8 +538,8 @@ public enum TodayFixtures {
                 "Yes. Fixing it."
             ),
             (
-                "p-casey", "Answer Casey about renaming the account", nil, "medium", ["casey"], at("15:10", day: -1), "task",
-                "Marco finished the rename at 00:42.", nil
+                "p-casey", "Answer Casey about renaming the account", nil, "medium", ["casey"], at("15:10", day: -1), "done",
+                "Marco finished the rename at 00:42 and told Casey.", nil
             ),
             (
                 "p-marcus", "Send Marcus the projects list", "lantern", "high", ["marcus"], at("16:00", day: -28), "task", "You see Marcus at 17:40.",
@@ -413,10 +559,13 @@ public enum TodayFixtures {
             ),
             ("t-wei", "Review Wei's refactor, PR 4188", "lantern", "medium", ["wei"], at("05:09"), "task", "Wei is away from Monday until 22 January.", nil),
             ("p-marco", "Tell Marco what you drink", nil, "low", ["marco"], at("00:36"), "task", "No day was said.", nil),
-            ("p-origin", "Ask about the encryption question", "security", "low", [], at("22:29", day: -2), "task", "No day was said.", "I will ask, though"),
             (
-                "o-farid", "Tell Farid what happened once the announcement is out", nil, "low", ["farid"], at("10:00", day: -8), "task",
-                "It waits on the announcement.", nil
+                "p-origin", "Ask about the encryption question", "security", "low", [], at("22:29", day: -2), "task",
+                "You said you would ask, and nothing since shows whether you did.", "I will ask, though"
+            ),
+            (
+                "o-farid", "Answer Farid's question on PR 31", "tally", "low", ["farid"], at("10:00", day: -8), "dismiss",
+                "It is the reply you already have as a task: the contributor on PR 31 is Farid.", nil
             ),
             (
                 "o-ben", "Send Ben the retro action items", nil, "low", ["ben"], at("10:00", day: -9), "task", "No day was said.",
@@ -437,7 +586,8 @@ public enum TodayFixtures {
                 advice(
                     s.0, s.6, s.7,
                     objection: s.0 == "p-marcus"
-                        ? "This is four weeks old and you see Marcus at 17:40. The list can be drafted from Linear for you to check." : nil))
+                        ? "This is four weeks old and you see Marcus at 17:40. The list can be drafted from Linear for you to check." : nil,
+                    check: checks[s.0] ?? [:]))
         }
         out += morning.sorted { $0.key < $1.key }.map { schedule($0.key, $0.value.0, $0.value.1, $0.value.2, group: "Morning medication") }
         out += evening.sorted { $0.key < $1.key }.map { schedule($0.key, $0.value.0, $0.value.1, $0.value.2, group: "Evening medication") }
@@ -512,14 +662,7 @@ public enum TodayFixtures {
             Record(
                 id: TodayKinds.preferenceID, kind: TodayKinds.preference,
                 properties: ["lastActiveAt": ts("01:57"), "timezone": "Europe/Lisbon", "urgentWait": "PT2M"], version: 1))
-        out.append(
-            Record(
-                id: "tomas", kind: TodayKinds.dossier,
-                properties: [
-                    "purpose": "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.",
-                    "since": "Started the scale testing of the agent sandbox. Overnight, unblocked Lantern's image registration with a flag.",
-                    "raise": ["Tomas sent core PR 4127 with no words. It reads as a review request."], "after": "The scorecard is due before Friday's debrief.",
-                ], version: 1))
+        out += dossiers
         return out
     }
 
@@ -758,12 +901,12 @@ public enum TodayFixtures {
             }
         }
         if past("08:38") {
-            for id in [
-                "p-kenji", "p-tomas", "p-casey", "p-marcus", "p-dataplatform", "p-ticket", "t-stefan", "t-wei", "p-marco", "p-origin", "o-farid", "o-ben",
-            ] {
+            for id in ["p-kenji", "p-tomas", "p-marcus", "p-dataplatform", "p-ticket", "t-stefan", "t-wei", "p-marco", "p-origin", "o-ben"] {
                 change(id, ["status": "open", "prioritySetBy": "owner"])
             }
-            change("o-maya", ["status": "abandoned"])
+            // What Moss would drop was saved as it advised: one already done, two dismissed.
+            change("p-casey", ["status": "done", "completedAt": ts("08:38")])
+            for id in ["o-farid", "o-maya"] { change(id, ["status": "abandoned"]) }
         }
         let planned = [
             "p-kenji", "p-vendor", "t-proxy", "t-stefan", "t-vigil", "t-incident", "p-marcus", "t-lin", "t-pharmacy", "t-henrik", "p-dataplatform", "p-ticket",
@@ -866,7 +1009,7 @@ public enum TodayFixtures {
         state.windows.readAt = now
         // The pages of what the tasks were made from and the digests were written from are read already.
         state.sources = sources(state.linked.records.values.filter { $0.kind == taskKind && $0["origin"] != nil }.map(\.id))
-            .merging(writtenPages) { _, written in written }
+            .merging(writtenPages) { _, written in written }.merging(cited) { _, cited in cited }
         state.linked.link = LinkSnapshot(phase: .signedIn, server: server, online: true)
         // The suggestions on the priorities are taken at 08:41.
         state.requests = now < at("08:41") ? requests : []
@@ -882,7 +1025,8 @@ public enum TodayFixtures {
         notes.lastLook = now
         if now >= at("08:38") {
             notes.suggestedSavedAt = at("08:38")
-            notes.suggestedSaved = [12, 0, 1]
+            notes.suggestedSaved = [10, 1, 2]
+            notes.suggestedDone = ["p-casey"]
         }
         if now >= at("08:44") {
             notes.yesterday["y-task:p-vendor"] = "today"
@@ -922,7 +1066,8 @@ public enum TodayFixtures {
             fixture("today-routine", at: "07:38"),
             fixture("today-precall", at: "07:52"),
             fixture("today-catchup", at: "08:20"),
-            fixture("today-suggested", at: "08:30", routes: [.suggested]),
+            // Ten to answer, grouped by project, and three Moss would drop in one closed group at the end of the page.
+            fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan")]),
             fixture("today-suggested-dismiss", at: "08:30", routes: [.suggested]) { $0.drafts.suggested["p-marcus"] = .dismiss },
             // "Other" is the pick on one, whose description is Markdown and names its source in brackets.
             fixture("today-suggested-other", at: "08:30", routes: [.suggested], edit: other),
@@ -942,7 +1087,9 @@ public enum TodayFixtures {
                 "today-working", at: "11:30",
                 routes: [
                     .projects, .priorities, .project("extapi"), .project("security"), .task("p-vendor"), .task("t-vigil"), .person(person("tomas")),
-                    .meeting("tomas"), .plan,
+                    // A 1:1 with what is open between the two, a call with its purpose and three links, a sync with
+                    // only what its invitation links, and two with no dossier, one of them written before today 5.
+                    .meeting("tomas"), .meeting("euai"), .meeting("groups"), .meeting("viktor"), .meeting("henrik"), .plan,
                 ]),
             fixture("today-flag-open", at: "11:30") { $0.drafts.held["p-vendor"] = .high },
             // A description of three paragraphs: its opening words in the day, all of it on the task's page.

@@ -108,7 +108,7 @@ extension DayEngine {
             let rest = items.filter { !$0.suggested }
             let count = items.filter(\.ticked).count
             let meetings = todaysMeetings.filter { $0.end > now }.filter { meeting in
-                !Set(tasks(for: meeting).compactMap(\.list)).isDisjoint(with: [list?.id].compactMap { $0 })
+                !Set(tasks(of: meeting).compactMap(\.list)).isDisjoint(with: [list?.id].compactMap { $0 })
             }
             let restTicked = rest.filter(\.ticked).count
             return PlanPage.Group(
@@ -157,8 +157,7 @@ extension DayEngine {
         let asked = left.filter { leftChoice($0) == nil }.count
         return PlanPage(
             opening: shape, leftTitle: left.isEmpty ? nil : "Left from yesterday", left: left.map(leftItem),
-            suggested: waiting == 0
-                ? nil : "\(Words.things(waiting, "suggested task")) \(waiting == 1 ? "waits" : "wait") for an answer, on a page of their own.",
+            suggested: suggestedCount { "\($0 == 1 ? "waits" : "wait") for an answer, on a page of their own" },
             suggestedOpen: waiting == 0 ? nil : ButtonPresentation("Open the suggested tasks", role: .secondary, opens: .suggested),
             groups: groups, overlapsTitle: planOverlaps.isEmpty ? nil : "The \(Words.low(Words.things(planOverlaps.count, "overlap")))",
             overlaps: planOverlaps, sendsTitle: sendRows.isEmpty ? nil : "What Moss may send when you save",
@@ -240,8 +239,7 @@ extension DayEngine {
         }
         // The suggested tasks are answered on their own page: here, only how many wait, and the door to it.
         let waiting = proposed.count
-        let unanswered =
-            waiting == 0 ? nil : "\(Words.things(waiting, "suggested task")) \(waiting == 1 ? "is" : "are") still not answered."
+        let unanswered = suggestedCount { "\($0 == 1 ? "is" : "are") still not answered" }
         let first = day.tasks.filter {
             $0.isOpen
                 && ($0.dueDay == day.today.adding(days: 1, in: calendar)

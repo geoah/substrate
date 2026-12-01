@@ -391,7 +391,38 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
 /// first in flag order, then the others by name, then what is on no
 /// project. Each group is a save card of its own: its Save writes that
 /// group's answers and no other's, and an answered group leaves the page.
+/// What the assistant would drop is one group at the end, closed until it
+/// is opened (`dropped`).
 public struct SuggestedPage: Codable, Equatable, Sendable {
+    /// What the assistant would drop: suggestions that are a task
+    /// already, that a record shows done, or that are not the owner's. One
+    /// group whatever their projects, closed until it is opened in place.
+    /// Each keeps its reason, what the reason rests on and every option.
+    /// No option starts selected: the assistant's carries the Suggested
+    /// pill, and the Save writes only the ones the owner chose an answer
+    /// for.
+    public struct Dropped: Codable, Equatable, Sendable {
+        /// What the view keeps open or closed: "suggested:dropped".
+        public var id: String
+        /// "Moss would drop 18 suggestions".
+        public var title: String
+        /// The ones drawn, the newest first: six, until the rest are asked for.
+        public var items: [SuggestedItem]
+        /// "Show the other 12".
+        public var more: ButtonPresentation?
+        /// "Save 2 answers": the ones of `items` the owner chose an answer
+        /// for. "Save 0 answers", and not enabled, until one is chosen.
+        public var save: SaveRow?
+
+        public init(id: String = "suggested:dropped", title: String, items: [SuggestedItem], more: ButtonPresentation? = nil, save: SaveRow? = nil) {
+            self.id = id
+            self.title = title
+            self.items = items
+            self.more = more
+            self.save = save
+        }
+    }
+
     public struct Group: Codable, Equatable, Sendable, Identifiable {
         /// The list's id, or `none`.
         public var id: String
@@ -437,14 +468,19 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
     /// two. What was said stays in memory."
     public var rule: String
     public var groups: [Group]
+    /// What the assistant would drop, after every group.
+    public var dropped: Dropped?
     /// "Nothing suggested is waiting for an answer."
     public var empty: String?
 
-    public init(title: String = "Suggested tasks", line: String? = nil, rule: String, groups: [Group], empty: String? = nil) {
+    public init(
+        title: String = "Suggested tasks", line: String? = nil, rule: String, groups: [Group], dropped: Dropped? = nil, empty: String? = nil
+    ) {
         self.title = title
         self.line = line
         self.rule = rule
         self.groups = groups
+        self.dropped = dropped
         self.empty = empty
     }
 }

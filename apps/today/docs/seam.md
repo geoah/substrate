@@ -12,7 +12,9 @@ own against the kit.
   `PagePresentation` each time the view draws; it is cheap and pure. One level: a page opened from a page
   takes its place. The view says which page is on the screen (`opened(route)`), and nothing else of its
   path.
-- **What is open.** Which row, door, flag list, group or folded block is open is view state. The row whose
+- **What is open.** Which row, door, flag list, group or folded block is open is view state: the group of
+  what the assistant would drop (`SuggestedPage.Dropped.id`) and a meeting's line of what only names someone
+  in it (`held:<scope>`) among them, both closed until they are opened. The row whose
   `state` is `.now` (and the meeting whose `leads` is true, and the night when `leads`) is drawn open with
   no close button.
 - **What is typed.** The text of "Add or ask" and of an assistant box's field, until it is sent; and what
@@ -21,7 +23,8 @@ own against the kit.
 - **Ticks under "To raise"** on a meeting.
 - **The choice between two tied meetings**, open or closed: the key `overlap:<MeetingTie.id>`.
 - **What was finished a moment ago.** A command that finishes something (`TodayCommand.finishing` is not
-  nil: `done`, `log(row:done:)`, `logOccurrence(_:done:)`) is not sent on the tap. The view keeps it in a
+  nil: `done`, `log(row:done:)`, `logOccurrence(_:done:)`, and `notRelated(meeting:link:)`, which is taken
+  back the same way and cannot be once it is written) is not sent on the tap. The view keeps it in a
   `Finishing`: for `Finishing.countdown` (3 seconds) the control that was pressed is a countdown and the way
   back, for `Finishing.settle` (2 more) the thing is drawn finished where it stands and a tap on its tick
   still takes it back, then the command is sent. Leaving the foreground, or the screen going away, sends
@@ -70,10 +73,11 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
-| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words |
+| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
 | `PageRowCard`                                                | What a row that opens a page holds where it leads: one line and one button ("Open the plan", "Open the suggested tasks") |
 | `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of two meetings that share time ([below](#two-meetings-that-share-time)) |
-| `MeetingRow`, `MeetingCard`                                  | A meeting as a line, and in full                                                                        |
+| `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
+| `MeetingCard.Related`, `MeetingCard.Held`                    | One record that bears on a meeting, with its pill, `inferred`, title, date, quote, why, the way to it and "Not related"; and the closed line of what only names someone in it, with the task lines it opens to |
 | `TaskCard`, `Door`, `TaskLine`                               | A task open (chips, `details`, doors for Flag, Project and When, Done, the assistant's box); a task as a list line. `details` is all of the description, in the day as on the task's page; `brief`, set only on the current item with a long one, is its opening words and the two words of the button that shows all of it in place and puts it back |
 | `UrgentCard`                                                 | What cannot wait, in its three states (open, chosen, unchecked)                                         |
 | `UnfinishedCard`                                             | The assistant asks where something flagged High goes                                                    |
@@ -85,6 +89,7 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn (a closed row's, its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
 | `ProjectPage.TimelineGroup`, `TimelineGroup.Section`         | A project's timeline: one group a day, whose `label` says the day once, and in it one section for each place its lines came from, with that place as its `source` ([below](#a-projects-timeline)) |
 | `SuggestedPage`, `SuggestedPage.Group`                       | The suggested tasks as a page: one save card for each project, six of a group drawn until `more` is pressed |
+| `SuggestedPage.Dropped`                                      | What the assistant would drop, after every group: its title ("Moss would drop 18 suggestions"), the items with their project said, six until `more`, and its own Save. No option of an item starts selected: the assistant's is marked Suggested, and the Save counts and writes only what the owner chose. A view draws it closed until it is opened |
 | `PlanPage.Left`                                              | A task yesterday left, the first section of the plan page: its own list, nothing selected until chosen  |
 | `OptionList`, `OptionRow`                                    | The one control for a choice. `mark` round or square; a row's tap sends `command`                       |
 | `ButtonPresentation`, `SaveRow`, `ReadyMessage`              | A button (`command`, `opens` or `url`); the end of a save card; a message ready with its own Send. An icon button with the `done` glyph is a tick, and its `part` is how much of what it finishes is logged already |
@@ -97,6 +102,30 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 `Pill.Kind` gives a pill's tone and glyph: `suggested` (sparkles), `urgent` (flame), `stale` (clock),
 `caution`, `neutral`. An `OptionRow` with `suggested` carries the Suggested pill, and `reason` is the
 assistant's sentence under it.
+
+## What belongs on a meeting
+
+The core joins nothing to a meeting: no task reaches one by who is in it. A card is what the meeting's
+`today/dossier` holds ([the contract](relevance.md)), and a dossier that was not checked (no `checkedAt`) or
+whose meeting has ended is none. A view draws, in this order, each part only when it has something:
+
+1. `purpose`.
+2. `related`, one `RelatedLinkView` each, a hairline between them: its `pill` and beside it `inferred`; its
+   `title` and `date` as one run of words; `quote` as a quotation (a rule down its edge, marks around it);
+   `why`; then its buttons, the way to it (`links`, which leave the app, or `page`, a task's page) and
+   `remove`, "Not related". `remove` sends `notRelated(meeting:link:)`, which waits in the view's
+   `Finishing` as a finish does: the button is "Undo" while it counts, the link is dimmed once it has, and
+   then the correction is written and the presentation holds the link no more, so it leaves and the rest
+   closes up. `remove` is nil where the repository's corrections cannot say why.
+3. `raise`, under `labels.raise`: tick rows the view keeps to itself.
+4. `invite`, under `labels.invite`: one button a link, wrapping.
+5. `between`, under `betweenTitle` ("Open between you and Tomas"): task lines.
+6. `held`: its `line`, which opens in place to its `tasks` and, where the dossier lists fewer than it
+   counts, `more`. With no tasks the line is words alone.
+7. `join` and the event's own page (`links`), then `checked`, the quietest line, and the assistant's box.
+
+`DayEngine.tasks(of:)` is the only way a task is tied to a meeting anywhere else (a project's "Coming up",
+the plan's "Meetings today"): the tasks its dossier's links name and the ones `between`.
 
 ## Two meetings that share time
 
@@ -132,8 +161,9 @@ beside "Done"; on a suggestion under the line that says when it was heard.
   names what it was made from and the server is known.
 
 A thing made from nothing (a task the owner typed) has no links. A meeting has its event's own page in its
-calendar. `MeetingCard.Reading.url` opens what is to be read first the same way: its page at the source
-where that is read, else the record.
+calendar. `MeetingCard.Related.links` is the one way out to what a dossier's link quotes: the address the
+link holds, else its page at the source where that is read, else the record. `SuggestedItem.Evidence.links`
+are the two links of the record an advice rests on.
 
 A line written from a digest's item has the same two: `HappeningItem.links` in what is happening, and
 `TimelineLine.links` on the night's lines and on a project's timeline. They are the links of the first
@@ -156,8 +186,8 @@ marked urgent says there stays as it was.
 
 `ProjectPage.timeline` is drawn as headings and lines, in this order:
 
-- **One group a day, and its day said once.** "Coming up" (the meetings still ahead that hold a task of the
-  project), "Today" (since waking), "Overnight" (the night before it), "Yesterday", and a date for anything
+- **One group a day, and its day said once.** "Coming up" (the meetings still ahead whose dossier ties a
+  task of the project to them), "Today" (since waking), "Overnight" (the night before it), "Yesterday", and a date for anything
   older, "Tuesday 17 November". No line says a day: `TimelineLine.time` is a clock time alone, and it is
   read under its group's label.
 - **Overnight is one night.** It starts at the last look of the day before where that was in its evening
@@ -479,6 +509,7 @@ engine gains without a turn fails there.
 | `suggest(_:_:)`, `saveSuggested(_:words:)`, `showSuggested(group:)`                         | A draft pick on a suggested task; Save for the ids a group or one item draws, with what was typed under "Other"; the rest of a group |
 | `planPick`, `planFlag`, `planOverlap`, `planSend`, `planLeft`, `planReset`, `planSave`      | The plan page: a draft until `planSave`                                                |
 | `decideOverlap(_:option:)`                                                                  | An overlap outside the plan; takes effect at once                                      |
+| `notRelated(meeting:link:)`                                                                 | "Not related" on a link of a meeting's dossier: the owner's correction, after the view's wait |
 | `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once                                              |
 | `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes |
 | `addStep(task:name:)`                                                                       | "Add a step" on a task's page: a task under it, in its list                            |
@@ -521,13 +552,20 @@ one: it sends `button.command` or `row.command`.
 
 `TodayFixtures.all` is one named scene per moment the design draws, each made by running the root's presenter
 over the invented day at a fixed time: waking (and waking where logging has stopped), the routine, before the
-call, the catch-up with the night leading, the suggested tasks (a dismissal the assistant objects to, "Other"
-picked, one answered in words, and a backlog of over a hundred),
+call, the catch-up with the night leading, the suggested tasks (ten to answer, one of them the assistant is not sure of, and three it would drop,
+one in each of its verdicts; a dismissal the assistant objects to, "Other" picked, one answered in words, and a
+backlog of over a hundred),
 the plan's row and a plan draft, working at 11:30, a flag list open, projects inside projects and a task's steps
 (`today-nested`, with a task typed today whose project is chosen from the tree), the interrupt, before a meeting, in a
 meeting, the gap with something marked urgent and held, the same with the assistant unreachable, the evening,
 the wrap, an answer in place, and an empty repository. A gallery draws `fixture.app.pane`, and
 `fixture.app.page(route)` for each of `fixture.routes`.
+
+The invented day's meetings hold each shape of a dossier (`TodayFixtures.dossiers`): the 1:1 with Tomas has one
+link, what is open between the two and two tasks that only name Tomas; the 19:30 call has its purpose and three
+links (one arranged, one a guess, one a task), something to raise from one of them and what its invitation links;
+the 20:00 sync has only what its invitation links; Henrik's is one written before dossiers were checked, which is
+not drawn; and the rest have none. `today-working` names their pages.
 
 The invented day's digests name what each item was written from (`TodayFixtures.written`: messages in
 channels with a name, a direct message and a group one, mails with their thread and account, issues, pull

@@ -123,6 +123,9 @@ TASKS = [
     ("t-rollout", "Roll out the lockdown policy to staging", "lockdown", "none", [], "The policy passed review.", {}),
     ("t-worktop", "Choose the worktop", "kitchen", "none", [], "The fitter needs it by the end of the month.", {}),
     ("t-dishwasher", "Compare three dishwashers", "appliances", "none", [], "The shortlist is in your notes.", {}),
+    # Two that name Tomas and wait for later weeks: they share a person with his 1:1 and nothing else.
+    ("t-offsite", "Send Tomas the offsite dates", None, "none", ["tomas"], "Tomas asked for them before the end of the month.", {"notBefore": 6}),
+    ("t-budget", "Go through the tooling budget with Tomas", "lantern", "none", ["tomas"], "The budget round opens in December.", {"notBefore": 11}),
 ]
 
 # A task's steps (tasks 6), each a task under it in its list, in `position`
@@ -142,7 +145,9 @@ STEPS = [
     ("s-appointment", "Book the appointment", "t-passport", "admin", False, False),
 ]
 
-# The thirteen suggested tasks, each with the assistant's answer.
+# The fourteen suggested tasks, each with the assistant's answer and what its
+# check found (CHECKS): eleven to keep, one of which it is not sure of, and
+# three it would drop.
 # (key, name, project, priority, people, where it came from, due today?, answer, reason, said)
 # `said` is when the words were said, as (days ago, time of day): the task's
 # `originAt` (tasks 5), which is how old a suggestion is. `{when}` in the
@@ -160,11 +165,39 @@ SUGGESTED = [
     ("t-stefan", "Reply to Stefan on the inventory, Halden and Brightwell", "northfield", "high", ["stefan"], "Stefan asked you directly {when}.", False, "task", "Halden and Brightwell is Friday at 20:00.", (2, "11:05")),
     ("t-wei", "Review Wei's refactor, PR 4188", "lantern", "medium", ["wei"], "Wei asked on Slack {when}.", False, "task", "Wei is away from Monday until 22 January.", (0, "05:09")),
     ("p-marco", "A week of time off and a bottle for Marco", "other", "low", ["marco"], "You said {when}: “A week off and a bottle of something good are yours. What do you drink?”", False, "task", "No day was said.", (0, "00:36")),
-    ("p-origin", "Ask where the encryption requirement came from", "security", "low", [], "You said {when}: “I will ask, though”", False, "task", "No day was said.", (2, "22:29")),
-    ("o-farid", "Tell Farid what happened once the announcement is out", "other", "low", ["farid"], "You said {when}: “There will be an announcement, and I can give you the short version”", False, "task", "It waits on the announcement.", (8, "16:12")),
+    ("p-origin", "Ask where the encryption requirement came from", "security", "low", [], "You said {when}: “I will ask, though”", False, "task", "You said you would ask, and nothing since shows whether you did.", (2, "22:29")),
+    ("o-farid", "Tell Farid what happened once the announcement is out", "other", "low", ["farid"], "You said {when}: “There will be an announcement, and I can give you the short version”", False, "dismiss", "The announcement has no date, so there is nothing to act on yet.", (8, "16:12")),
     ("o-ben", "Send Ben the retro action items", "other", "low", ["ben"], "You said {when}: “I will send some action items over after the weekend.”", False, "task", "No day was said.", (9, "17:48")),
-    ("o-maya", "Offer Maya any free slot for the urgent candidate interview", "hiring", "low", ["maya"], "You said {when}: “Any time my calendar shows free on these two days will do.”", False, "dismiss", "You offered it {day}, and the two days you offered have passed.", (15, "09:30")),
+    ("o-maya", "Offer Maya any free slot for the urgent candidate interview", "hiring", "low", ["maya"], "You said {when}: “Any time my calendar shows free on these two days will do.”", False, "done", "You offered it {day}, and the interview is on your calendar at 18:30 today.", (15, "09:30")),
+    ("o-peter", "Send Peter your notes on the two interviews", "hiring", "low", ["peter"], "Peter asked {when}: “Can you send me your notes on both interviews?”", False, "dismiss", "It is the feedback you already have as a task.", (3, "11:20")),
 ]
+
+# What the check of each suggestion against its source found (today 5): its
+# `verdict`, and with it the sentence that makes it the owner's (`quote`), who
+# is waiting (`waiting`, where `{since}` becomes the day the words were said),
+# the record that settles it (`evidence`, a meeting here) or the task it is the
+# same as (`mergeInto`). The app keeps the ones advised `show` in their
+# project's group, with the one it is not sure of (`unsure`: no option is
+# marked, and its reason is said as doubt), and puts the others in one closed
+# group at the end of the page, "Moss would drop 3 suggestions". A quote that the description already
+# holds is not drawn a second time.
+CHECKS = {
+    "p-kenji": {"verdict": "show", "quote": "I will catch Kenji in the morning, we are in the same office"},
+    "p-tomas": {"verdict": "show", "quote": "Yes. Fixing it.", "waiting": "Tomas Varga, since {since}"},
+    "p-casey": {"verdict": "show", "quote": "I will find out what the options are for renaming the account, not making a new one, and come back to you",
+                "waiting": "Casey Moreau, since {since}"},
+    "p-marcus": {"verdict": "show", "quote": "I can send you a couple of projects people are working on now and next", "waiting": "Marcus Bell, since {since}"},
+    "p-dataplatform": {"verdict": "show", "quote": "I will try to find the relevant docs"},
+    "p-ticket": {"verdict": "show", "quote": "Let me file a ticket and talk to IT to see what is going on."},
+    "t-stefan": {"verdict": "show", "quote": "Can you reply on the inventory before Halden and Brightwell on Friday?", "waiting": "Stefan Kovac, since {since}"},
+    "t-wei": {"verdict": "show", "quote": "Tagging you on the refactor. I am away from Monday, so a review this week would help.", "waiting": "Wei Zhao, since {since}"},
+    "p-marco": {"verdict": "show", "quote": "A week off and a bottle of something good are yours. What do you drink?"},
+    "p-origin": {"verdict": "unsure"},
+    "o-ben": {"verdict": "show", "quote": "I will send some action items over after the weekend."},
+    "o-farid": {"verdict": "drop"},
+    "o-maya": {"verdict": "settled", "evidence": ("meeting", "interview")},
+    "o-peter": {"verdict": "merge", "mergeInto": "p-feedback"},
+}
 
 # What the owner wrote about a suggestion that was wrong, kept for whoever
 # suggests tasks to read (`today/correction`, today 4): the suggestion it is
@@ -247,16 +280,52 @@ NOT_MINE = [
 # The two that repeat: read back as computed occurrences of a series.
 REPEATING = {"standup": "FREQ=DAILY", "weekly": "FREQ=WEEKLY"}
 
-# What the assistant prepared for three of them.
+# What belongs on four of them (docs/relevance.md, today 5). The app joins no
+# task to a meeting itself: it draws what the dossier holds and nothing more.
+#
+# A link is (id, relation, label, record, title, said, quote, why, url,
+# inferred). `record` is ("task", key) for a task the seed writes, else a path
+# of a record this repository does not hold (no provider is connected), so
+# such a link carries the `url` of its own page. `said` is (days ago, time).
+#
+#   tomas   a 1:1: one link, what is open between the two (`between`) and what
+#           only names Tomas (`held`), which the card folds into one line
+#   euai    its purpose and three links, one arranged, one a guess (`inferred`)
+#           and one a task, something to raise from one of them, and what the
+#           invitation links
+#   groups  only what its invitation links
+#   henrik  written before today 5: no `checkedAt`, so it is not drawn, and
+#           Henrik's meeting, like the twelve others, has no dossier
 DOSSIERS = {
-    "tomas": {"purpose": "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.",
-              "since": "Tomas unblocked Lantern's image registration with a flag overnight.",
-              "raise": ["Tomas sent core PR 4127 with no words. It reads as a review request.", "The vendor tooling thread you meant to pick up with Tomas."],
-              "tasks": ["p-tomas"]},
-    "henrik": {"purpose": "Weekly 1:1. Henrik will want your view on the proposal.",
-               "raise": ["Peter and Henrik both asked about a candidate; you have not replied."], "tasks": ["t-henrik"]},
-    "interview": {"purpose": "You are the distributed systems design interviewer. You agreed to this slot yesterday.",
-                  "after": "The scorecard is due before Friday's 21:00 debrief."},
+    "tomas": {
+        "purpose": "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.",
+        "links": [
+            ("l-tomas-slot", "subject", "Same subject", "providers.substrate.reamde.dev/slack/message/m-tomas-slot", "Direct messages with Tomas Varga", (1, "15:06"),
+             "Can this slot stop clashing with the other two? It is the second time I ask.",
+             "Tomas asked for this slot to move, and you answered that you were fixing it.",
+             "https://example.slack.com/archives/D0TOMAS/p1763478360", False),
+        ],
+        "raise": [("Tomas sent core PR 4127 with no words. It reads as a review request.", None)],
+        "between": ["p-tomas"], "held": ["t-offsite", "t-budget"]},
+    "euai": {
+        "purpose": "The checkpoint call you set up with the data platform group, to agree who keeps the custody records.",
+        "links": [
+            ("l-euai-setup", "arranged", "Arranged here", "providers.substrate.reamde.dev/slack/message/m-euai-setup", "#eu-ai-act, 6 messages", (2, "16:20"),
+             "Thursday at 19:30 works for all of us. Send the invite and I will bring the custody question.",
+             "The thread this call was set up in, where Jun said what the group wants settled.",
+             "https://example.slack.com/archives/C0EUAIACT/p1763396400", False),
+            ("l-euai-notes", "previous", "Previous occurrence", "providers.substrate.reamde.dev/google/drivefile/f-checkpoint", "Checkpoint call, notes", (14, "19:30"),
+             "The retention period stays open until legal answers.",
+             "The same group met two weeks ago under another title, and left one question open.",
+             "https://docs.google.com/document/d/checkpointnotes/edit", True),
+            ("l-euai-docs", "task", "Your task", ("task", "p-dataplatform"), "Find the docs for the data platform meeting", (1, "22:45"),
+             None, "You said you would find the relevant docs before this call.", None, False),
+        ],
+        "raise": [("Whether legal has answered on the retention period.", "l-euai-notes")],
+        "invite": [("Custody doc", "https://docs.google.com/document/d/custodydoc/edit"), ("Agenda", "https://docs.google.com/document/d/checkpointagenda/edit")]},
+    "groups": {"invite": [("Permissions matrix", "https://docs.google.com/spreadsheets/d/permissionsmatrix/edit")]},
+    "henrik": {"old": True, "purpose": "Weekly 1:1. Henrik will want your view on the proposal.",
+               "raise": [("Peter and Henrik both asked about a candidate; you have not replied.", None)], "tasks": ["t-henrik"]},
 }
 
 # What happened, by project: (when, who, text). `when` is a time today, or
@@ -472,6 +541,8 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
         if done:
             server.patch(TASK, uid("task/" + key), {"status": "done"})
 
+    # An advice that rests on a meeting is written once the meetings are.
+    checked: list[tuple[str, dict]] = []
     for key, name, project, priority, people, source, due_today, answer, reason, said in SUGGESTED:
         at = day.said(*said)
         properties = task(key, name, project, priority, people, source.format(when=day.when_words(at)), "proposed")
@@ -481,8 +552,20 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
         if due_today:
             properties["dueDay"] = day.day()
         server.put(TASK, uid("task/" + key), properties)
-        server.put(ADVICE, uid("task/" + key), {"task": path(TASK, "task/" + key), "answer": answer,
-                                                "reason": reason.format(day=day.date_words(at))})
+        advice = {"task": path(TASK, "task/" + key), "answer": answer, "reason": reason.format(day=day.date_words(at))}
+        check = dict(CHECKS.get(key, {}))
+        if check:
+            # "on Wednesday 18 November" without its "on": the day the words were said, as a date.
+            if "waiting" in check:
+                check["waiting"] = check["waiting"].format(since=day.date_words(at)[3:])
+            if "mergeInto" in check:
+                check["mergeInto"] = path(TASK, "task/" + check["mergeInto"])
+            if "evidence" in check:
+                checked.append((key, advice | check))
+                continue
+            check["checkedAt"] = day.instant("06:40")
+            check["checkedThrough"] = day.instant("06:40")
+        server.put(ADVICE, uid("task/" + key), advice | check)
 
     for key, name, project, said, words in CORRECTED:
         at = day.said(*said)
@@ -562,15 +645,45 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
             server.put(EVENT, uid("event/" + key), properties)
             occurrence[key] = (uid("event/" + key), f"{EVENT}/{uid('event/' + key)}")
 
+    for key, advice in checked:
+        advice["evidence"] = occurrence[advice["evidence"][1]][1]
+        advice["checkedAt"] = advice["checkedThrough"] = day.instant("06:40")
+        server.put(ADVICE, uid("task/" + key), advice)
+
     for key, dossier in DOSSIERS.items():
         id, event = occurrence[key]
-        start = next(m[1] for m in MEETINGS if m[0] == key)
-        properties = {"event": event, "slot": day.instant(start), "purpose": dossier["purpose"], "writtenAt": day.instant("06:30")}
-        for name in ("since", "raise", "after"):
-            if name in dossier:
-                properties[name] = dossier[name]
-        if "tasks" in dossier:
-            properties["tasks"] = [path(TASK, "task/" + t) for t in dossier["tasks"]]
+        start, end = next((m[1], m[2]) for m in MEETINGS if m[0] == key)
+        properties = {"event": event, "slot": day.instant(start), "writtenAt": day.instant("06:42")}
+        if "purpose" in dossier:
+            properties["purpose"] = dossier["purpose"]
+        raises = dossier.get("raise", [])
+        if raises:
+            properties["raise"] = [text for text, _ in raises]
+        if dossier.get("old"):
+            # As a dossier was written before today 5: a task by who is in the meeting, and no `checkedAt`.
+            properties["tasks"] = [path(TASK, "task/" + t) for t in dossier.get("tasks", [])]
+            properties["writtenAt"] = day.instant("06:30")
+            server.put(DOSSIER, id, properties)
+            continue
+        links = []
+        for link, relation, label, record, title, said, quote, why, url, inferred in dossier.get("links", []):
+            record = path(TASK, "task/" + record[1]) if isinstance(record, tuple) else record
+            value = {"id": link, "relation": relation, "label": label, "record": record, "thread": record, "title": title,
+                     "at": stamp(day.said(*said)), "why": why, "inferred": inferred}
+            if quote:
+                value["quote"] = quote
+            if url:
+                value["url"] = url
+            links.append(value)
+        properties.update({
+            "links": links,
+            "raiseFrom": [{"text": text, "link": link} for text, link in raises if link],
+            "invite": [{"title": title, "url": url} for title, url in dossier.get("invite", [])],
+            "between": [path(TASK, "task/" + t) for t in dossier.get("between", [])],
+            "held": [path(TASK, "task/" + t) for t in dossier.get("held", [])],
+            "heldCount": len(dossier.get("held", [])),
+            "tasks": [link["record"] for link in links if link["relation"] == "task"],
+            "checkedAt": day.instant("06:42"), "checkedThrough": day.instant("06:40"), "validUntil": day.instant(end)})
         server.put(DOSSIER, id, properties)
 
     for project, news in NEWS.items():

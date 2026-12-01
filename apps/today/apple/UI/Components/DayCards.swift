@@ -152,10 +152,12 @@ struct YesterdayCardView: View {
     }
 }
 
-/// One suggested task: where it came from and its options, with the field
-/// "Other" shows while it is the pick. One the owner answered in words is
-/// drawn with what was said and the exchange that followed, and nothing
-/// else. It dims as it fades, and says so from the first day it does.
+/// One suggested task: where it came from, the sentence that makes it the
+/// owner's and who is waiting, where the assistant's check found them, and
+/// its options, with the field "Other" shows while it is the pick. One the
+/// owner answered in words is drawn with what was said and the exchange
+/// that followed, and nothing else. It dims as it fades, and says so from
+/// the first day it does.
 struct SuggestedItemView: View {
     @Environment(\.sizes) private var sizes
     var item: SuggestedItem
@@ -177,6 +179,7 @@ struct SuggestedItemView: View {
                 if let quote = item.quote {
                     Folded(brief: item.brief, id: "said:" + item.id) { all in QuoteText(all ? quote : item.brief?.text ?? quote, whole: all) }
                 }
+                SuggestedProofView(item: item)
             }
             .opacity(dim)
             if let told = item.told {
@@ -201,9 +204,40 @@ struct SuggestedItemView: View {
     }
 }
 
+/// What the assistant's check of a suggestion found to keep it: the
+/// sentence that makes it the owner's, as a quotation, and who is waiting
+/// and since when.
+struct SuggestedProofView: View {
+    @Environment(\.sizes) private var sizes
+    var item: SuggestedItem
+
+    var body: some View {
+        if let proof = item.proof { QuotationView(proof).padding(.top, 2) }
+        if let waiting = item.waiting {
+            Text(waiting).font(sizes.text.second.weight(.medium)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// What the assistant's advice to drop a suggestion rests on, under a
+/// label that says which: the task it repeats, as a line that opens that
+/// task, or the record that settles it, as buttons that leave the app.
+struct SuggestedEvidenceView: View {
+    var evidence: SuggestedItem.Evidence
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(evidence.label)
+            if let task = evidence.task { TaskLines(lines: [task]) }
+            if !evidence.links.isEmpty { SourceLinksView(links: evidence.links) }
+        }
+    }
+}
+
 /// What a suggested task holds under what was said: how far it has faded,
-/// its chips, its options, the field "Other" shows, the assistant's one
-/// objection, and its own Save where it is drawn alone.
+/// its chips, what the assistant's advice rests on, the assistant's doubt
+/// where it is not sure, its options, the field "Other" shows, the
+/// assistant's one objection, and its own Save where it is drawn alone.
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
     var item: SuggestedItem
@@ -215,6 +249,8 @@ struct SuggestedAnswersView: View {
                 .foregroundStyle(item.fade.level > 1 ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.cautionWords))
         }
         ChipsView(chips: item.chips)
+        if let evidence = item.evidence { SuggestedEvidenceView(evidence: evidence) }
+        if let doubt = item.doubt { NoteText(doubt) }
         OptionListView(item.options)
         if let other = item.other { SuggestedOtherField(id: item.id, other: other) }
         if let objection = item.objection {

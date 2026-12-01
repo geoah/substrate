@@ -2,14 +2,16 @@ import Foundation
 
 extension TodayCommand {
     /// The thing a command finishes, named as its row or its item is: a
-    /// task's row, a routine's row, one occurrence of a group. Nil for a
-    /// command that finishes nothing. A view does not send such a command
-    /// at once: it waits in a `Finishing`, where it can be taken back.
+    /// task's row, a routine's row, one occurrence of a group, one link of
+    /// a meeting's dossier. Nil for a command that finishes nothing. A view
+    /// does not send such a command at once: it waits in a `Finishing`,
+    /// where it can be taken back.
     public var finishing: String? {
         switch self {
         case let .done(id): "task:" + id
         case let .log(row, _): row
         case let .logOccurrence(id, _): id
+        case let .notRelated(meeting, link): "link:\(meeting):\(link)"
         default: nil
         }
     }

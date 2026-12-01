@@ -385,9 +385,13 @@ struct DayScreen<Notices: View>: View {
 extension PanePresentation {
     /// What in the day can still be finished, as a finish names it
     /// (`TodayCommand.finishing`): every row that is not done, each item
-    /// of a routine that is not logged, and each step not done of a task.
+    /// of a routine that is not logged, each step not done of a task, and
+    /// each link a meeting's card still holds.
     var unfinished: Set<String> {
         var out: Set<String> = []
+        for case let .meeting(meeting) in items {
+            out.formUnion(meeting.card.related.compactMap { $0.remove?.command?.finishing })
+        }
         for case let .row(row) in items where row.state != .done {
             out.insert(row.id)
             if case let .routine(card) = row.body {

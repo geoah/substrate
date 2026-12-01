@@ -17,11 +17,8 @@ public struct WrapLabels: Codable, Equatable, Hashable, Sendable {
 
 /// The labels over the parts of a meeting in full.
 public struct MeetingLabels: Codable, Equatable, Hashable, Sendable {
-    public var since = "Since you last met"
-    public var said = "What they said"
     public var raise = "To raise"
-    public var readFirst = "To read first"
-    public var after = "After"
+    public var invite = "From the invitation"
 
     public init() {}
 }

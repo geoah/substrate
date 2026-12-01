@@ -210,8 +210,11 @@ public struct Day: Sendable {
     public var lists: [ListItem] = []
     public var tasks: [TaskItem] = []
     public var advice: [String: Advice] = [:]
-    /// The owner's latest correction of each record, by the record's path.
+    /// The owner's latest words about each record, by the record's path.
     public var corrections: [String: Correction] = [:]
+    /// The links of each dossier the owner said are not related, by the
+    /// dossier's path: the ids its corrections name.
+    public var unrelated: [String: Set<String>] = [:]
     public var series: [String: SeriesItem] = [:]
     /// Each medication's strength in words ("200 mg"), by its path, where
     /// its record gives one.
@@ -293,8 +296,14 @@ public struct Day: Sendable {
     /// A meeting by its id, or by the id another calendar gave it.
     public func meeting(_ id: String) -> Meeting? { meetings.first { $0.id == id } ?? meetings.first { $0.also.contains(id) } }
 
-    /// What to know before a meeting, kept under any of its ids.
-    public func dossier(_ meeting: Meeting) -> Dossier? { dossiers[meeting.id] ?? meeting.also.lazy.compactMap { dossiers[$0] }.first }
+    /// What belongs on a meeting, kept under any of its ids: a dossier
+    /// that was checked against its sources (today 5) for a meeting that
+    /// has not ended. One written before that, or one whose meeting is
+    /// over, is no dossier: the meeting is its time, people and link.
+    public func dossier(_ meeting: Meeting) -> Dossier? {
+        let held = dossiers[meeting.id] ?? meeting.also.lazy.compactMap { dossiers[$0] }.first
+        return held.flatMap { $0.stands(at: now) ? $0 : nil }
+    }
 
     /// The records of a linked read, decoded into the day.
     public mutating func take(_ records: some Sequence<Record>) {
@@ -305,8 +314,13 @@ public struct Day: Sendable {
             case TodayKinds.task: if let item = TaskItem(record) { tasks.append(item) }
             case TodayKinds.advice: if let item = Advice(record) { advice[item.task] = item }
             case TodayKinds.correction:
-                // The latest stands: one still on its way is the newest there is.
-                if let item = Correction(record), corrections[item.subject].map({ item.isAfter($0.createdAt) }) ?? true { corrections[item.subject] = item }
+                guard let item = Correction(record) else { break }
+                if item.reason == Correction.notRelated, let link = item.link {
+                    unrelated[item.subject, default: []].insert(link)
+                } else if item.isWords, corrections[item.subject].map({ item.isAfter($0.createdAt) }) ?? true {
+                    // The latest stands: one still on its way is the newest there is.
+                    corrections[item.subject] = item
+                }
             case TodayKinds.log: if let item = LogItem(record) { logs[item.id] = item }
             case TodayKinds.medication:
                 if let amount = record["strengthAmount"]?.decimal {

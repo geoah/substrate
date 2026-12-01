@@ -59,24 +59,32 @@ public extension TodayApp {
         /// assistant's, is written with it; one with none is left as it
         /// is. "Other" is written as the owner's words (`today/correction`)
         /// and they go to the assistant about that task; with no words it
-        /// stays as it is, and so does its pick.
+        /// stays as it is, and so does its pick. "Not mine" dismisses the
+        /// task and keeps a correction that says so.
         func answer(_ tasks: [TaskItem], words: [String: String]) {
             var counts = notes.suggestedSaved
-            while counts.count < SuggestedAnswer.allCases.count { counts.append(0) }
+            while counts.count < 4 { counts.append(0) }
+            // A Save with nothing answered under it changes nothing, and is no save of the page.
+            guard tasks.contains(where: { engine.pending($0) != nil }) else { return }
             for task in tasks {
-                guard let answer = engine.pending(task), let index = SuggestedAnswer.allCases.firstIndex(of: answer) else { continue }
+                guard let answer = engine.pending(task) else { continue }
                 if answer == .other {
                     let said = (words[task.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !said.isEmpty, engine.keepsCorrections else { continue }
-                    wrote(writes.correction(task, said, id: writes.writes.newID()))
+                    wrote(writes.correction(subject: task.path, said, id: writes.writes.newID()))
                     ask(.task(task.id), said)
                 } else {
                     // Closed, it closes its open steps with it, in the same write.
                     let steps = answer == .task ? [] : engine.openSteps(task).map { writes.status($0, answer == .done ? .done : .abandoned) }
                     wrote(steps.isEmpty ? writes.answer(task, answer) : writes.together(task, steps: steps, then: writes.answer(task, answer)))
                     if answer == .done { notes.suggestedDone = (notes.suggestedDone ?? []).union([task.id]) }
+                    if answer == .notMine, engine.keepsReasons {
+                        wrote(
+                            writes.correction(
+                                subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
+                    }
                 }
-                counts[index] += 1
+                counts[answer.counted] += 1
                 drafts.suggested[task.id] = nil
             }
             notes.suggestedSaved = counts
@@ -291,6 +299,16 @@ public extension TodayApp {
         case let .decideOverlap(id, option):
             guard let overlap = engine.overlaps.first(where: { $0.id == id }) else { break }
             wrote(writes.plan(["overlaps": writes.overlaps(replacing: overlap, chosen: option, kept: day.plan?.overlaps ?? [])]))
+
+        // MARK: What a meeting's dossier links
+        case let .notRelated(meetingID, linkID):
+            // The owner's correction of the dossier names the link: it leaves the card, and is not offered again.
+            guard engine.keepsReasons, let meeting = day.meeting(meetingID), let dossier = day.dossier(meeting),
+                dossier.links.contains(where: { $0.id == linkID }), day.unrelated[dossier.path]?.contains(linkID) != true
+            else { break }
+            wrote(
+                writes.correction(
+                    subject: dossier.path, DayEngine.notRelatedWords, reason: Correction.notRelated, link: linkID, id: writes.writes.newID()))
 
         // MARK: A task
         case let .setFlag(id, flag):

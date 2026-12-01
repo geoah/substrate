@@ -177,6 +177,8 @@ public extension TodayApp {
     /// The records whose page the root has not read or asked for, a few at
     /// a time, in the order they are wanted:
     /// - what open tasks and suggested tasks were made from;
+    /// - what a meeting's dossier links, where the link names no page of
+    ///   its own, and what the assistant's advice on a suggestion rests on;
     /// - what the timeline of the project's page opened last was written
     ///   from, since that page is on the screen;
     /// - what the day draws of every digest, the newest first: each item
@@ -194,6 +196,10 @@ public extension TodayApp {
             for path in paths where named.insert(path).inserted && !sourceKnown(path, in: state) { wanted.append(path) }
         }
         var origins: Set<String> = []
+        // What a dossier's links quote and what an advice rests on: read as a task's origin is, for the way out to it.
+        var cited: Set<String> = []
+        var proposed: Set<String> = []
+        var rests: [String: [String]] = [:]
         // Of each digest, by its project: the first record each item names whose page is not known, and when
         // the item happened. An item whose page is known costs a look-up and no more, since this is asked at
         // every change of the records.
@@ -204,6 +210,21 @@ public extension TodayApp {
             case TodayKinds.task:
                 let status = record["status"]?.text ?? "open"
                 if status == "open" || status == "proposed", let path = record["origin"]?.referencePath { origins.insert(path) }
+                if status == "proposed" { proposed.insert(record.id) }
+            case TodayKinds.dossier:
+                // One checked against its sources (today 5); a link with a page of its own, or to a task, needs no read.
+                guard record["checkedAt"]?.text != nil else { break }
+                for link in record["links"]?.array ?? [] where link["url"]?.text == nil {
+                    for path in [link["record"]?.referencePath, link["thread"]?.referencePath].compactMap({ $0 })
+                    where RecordReference(path: path).map({ $0.kind != TodayKinds.task }) ?? false {
+                        cited.insert(path)
+                    }
+                }
+            case TodayKinds.advice:
+                let task = record["task"]?.referenceID ?? record.id
+                rests[task] = [record["evidence"]?.referencePath].compactMap { $0 }.filter { path in
+                    RecordReference(path: path).map { $0.kind != TodayKinds.task } ?? false
+                }
             case TodayKinds.digest:
                 let items = (record["items"]?.array ?? []).compactMap { item -> (at: Date, path: String)? in
                     guard let path = item["sources"]?.array?.lazy.compactMap(\.referencePath).first, !sourceKnown(path, in: state) else { return nil }
@@ -218,6 +239,8 @@ public extension TodayApp {
         }
         func newestFirst(_ items: [(at: Date, path: String)]) -> [String] { items.sorted { ($0.at, $1.path) > ($1.at, $0.path) }.map(\.path) }
         want(origins.sorted())
+        for (task, paths) in rests where proposed.contains(task) { cited.formUnion(paths) }
+        want(cited.sorted())
         if let shown = state.projectsOpened.last { want(newestFirst(unknown[shown] ?? [])) }
         if wanted.count < sourceBatch {
             // Where the night began, as the device's notes hold it: what is happening and the night draw every item since.

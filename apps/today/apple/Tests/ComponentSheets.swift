@@ -13,7 +13,7 @@ enum ComponentSheets {
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
         ("card", 2500), ("strip", 620), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
-        ("ground", 900), ("finish", 2300),
+        ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
     @ViewBuilder static func sheet(_ name: String) -> some View {
@@ -36,6 +36,7 @@ enum ComponentSheets {
             case "moss": moss
             case "page": page
             case "finish": finish
+            case "relevance": relevance
             default: ground
             }
         }
@@ -107,6 +108,42 @@ enum ComponentSheets {
         ],
         done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "meds", done: true)),
         skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "meds", done: false)))
+
+    /// What belongs on a meeting and on a suggestion (docs/relevance.md):
+    /// a link of a meeting's dossier in each of its states, the line that
+    /// opens to what only names someone, and what the assistant would drop.
+    static var relevance: some View {
+        let links = h.related("tomas")
+        let held = MeetingCard(held: h.held)
+        return Group {
+            Case(caption: "A link: what it is to the meeting, what it is and its date, the line that proves it, why, and two buttons") {
+                RelatedLinkView(link: links[0])
+            }
+            Case(caption: "Inferred: a guess from timing or wording says so beside its pill") { RelatedLinkView(link: links[1]) }
+            Case(caption: "A task: no quote, and it opens its page") { RelatedLinkView(link: links[2]) }
+            Case(caption: "Not related, counting: the button is the way back, and nothing is written yet") {
+                Finishes([.notRelated(meeting: "tomas", link: "l-arranged")], after: 1.2) { RelatedLinkView(link: links[0]) }
+            }
+            Case(caption: "Counted: dimmed where it stands, and a tap still takes it back") {
+                Finishes([.notRelated(meeting: "tomas", link: "l-arranged")], after: 4) { RelatedLinkView(link: links[0]) }
+            }
+            Case(caption: "What the invitation links: one button a link") {
+                LinkButtons(links: h.meeting("tomas", "", "", "Tomas", people: ["TV"], line: nil).card.invite)
+            }
+            Case(caption: "What only names someone here: one closed line") { MeetingCardView(card: held, scope: "sheet") }
+            Case(caption: "Opened in place") { MeetingCardView(card: held, scope: "sheet").environment(opened("held:sheet")) }
+            Case(caption: "What Moss would drop: one closed group at the end of the page") { SuggestedDroppedView(group: h.dropped) }
+            Case(caption: "Opened in place: none selected until you pick, Moss's option marked Suggested, and Save counts what you picked") {
+                SuggestedDroppedView(group: h.dropped).environment(opened(h.dropped.id))
+            }
+            Case(caption: "Moss is not sure: no option selected or marked, and its reason as one quiet line") {
+                SuggestedItemView(item: h.unsureItem, first: true)
+            }
+            Case(caption: "A suggestion to keep: the sentence that makes it yours, as a quotation, and who is waiting") {
+                SuggestedItemView(item: h.suggestedPage.groups[0].items[1], first: true)
+            }
+        }
+    }
 
     /// Finishing a thing with a way back, and what is done kept in the day.
     static var finish: some View {
@@ -314,7 +351,7 @@ enum ComponentSheets {
             Case(caption: "Meeting: the next fixed point says how long until it, in the hour before", carded: false) {
                 PaneItemsView(items: [
                     .meeting(
-                        h.meeting("m1", "14:20", "14:40", "Tomas", people: ["TV"], line: "Your task: fix the 1:1 clash with Tomas.", until: "in 40 min")),
+                        h.meeting("m1", "14:20", "14:40", "Tomas", people: ["TV"], line: "Weekly 1:1. Tomas asked for this slot to move.", until: "in 40 min")),
                     .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: h.lantern)),
                 ])
             }

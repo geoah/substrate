@@ -429,6 +429,7 @@ struct TaskPageView: View {
             Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
             if let quote = suggestion.quote { QuoteText(quote, whole: true) }
+            SuggestedProofView(item: suggestion)
             if let told = suggestion.told {
                 ChipsView(chips: suggestion.chips)
                 SuggestedToldView(told: told)
@@ -472,7 +473,8 @@ struct WithinLink: View {
 // MARK: The suggested tasks
 
 /// The suggested tasks, as a page: one card that says what the page is,
-/// then one save card for each project that has any.
+/// then one save card for each project that has any, and last the one
+/// group of what the assistant would drop, closed until it is opened.
 struct SuggestedPageView: View {
     var page: SuggestedPage
 
@@ -485,6 +487,40 @@ struct SuggestedPageView: View {
         }
         .card()
         ForEach(page.groups) { SuggestedGroupView(group: $0).card() }
+        if let dropped = page.dropped { SuggestedDroppedView(group: dropped).card() }
+    }
+}
+
+/// What the assistant would drop: one card whose head says how many, and
+/// which opens in place to them. Each is a suggestion like any other, with
+/// its project said, what the advice rests on and every option. None is
+/// selected until the owner chooses: the assistant's carries the Suggested
+/// pill. The group's own Save stands under them, writes only what was
+/// chosen, and is not there while the group is closed.
+struct SuggestedDroppedView: View {
+    @Environment(\.sizes) private var sizes
+    var group: SuggestedPage.Dropped
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            OpensToList(id: group.id, font: sizes.font(.headline, weight: .bold)) {
+                Text(group.title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if state.isOpen(group.id) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                        SuggestedItemView(item: item, first: index == 0)
+                    }
+                    if let more = group.more { PaneButton(more) }
+                    if let save = group.save { SaveRowView(row: save) }
+                }
+                .transition(.unfold)
+            }
+        }
     }
 }
 
