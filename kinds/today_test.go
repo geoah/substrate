@@ -1,79 +1,399 @@
 package kinds_test
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/vocabulary"
+	"github.com/geoah/substrate/kinds"
 )
 
-// THE PREPARER WRITES ONLY ITS OWN RECORDS AND CHANGE REQUESTS. It is a
-// model that reads what other people wrote (a suggested task's words come
-// from a mail or a message), run by a trigger with nobody watching, so what
-// it may write is the whole of what a crafted message could make it do. It
-// holds no write on a task, a list or a glob: its verdict on an urgent mark
-// is stamped on the task by a function. It is also not the owner's
-// assistant: its spend is its own daily cap, on the bundle's provider input.
-func TestThePreparerWritesOnlyItsOwnRecords(t *testing.T) {
-	const id = "substrate.reamde.dev/today/preparer"
-	want := []string{
-		"substrate.reamde.dev/core/recordpatchrequest",
-		"substrate.reamde.dev/today/advice",
-		"substrate.reamde.dev/today/dossier",
-		"substrate.reamde.dev/today/urgentcheck",
+const (
+	todayRef     = "substrate.reamde.dev/today"
+	coreQueryRef = "substrate.reamde.dev/core/query"
+	coreWriteRef = "substrate.reamde.dev/core/write"
+)
+
+// THE TODAY AGENTS HOLD ONLY THEIR TOOLS AND WRITE ONLY THEIR OWN RECORDS.
+// Each is a model that reads what other people wrote (an invitation, a
+// message, a mail, a suggested task's words), run by a trigger with nobody
+// watching, so what it holds is the whole of what a crafted message could
+// make it do.
+//
+// The preparer holds two functions and nothing else: `gather` reads a
+// meeting's packet and `admit` checks its choice in code before writing the
+// dossier. It has no query, no write and no propose tool, and its emit is
+// `dossier` alone. The checker holds `evidence` and `advise` the same way
+// and nothing else, and its emit is `advice` alone: while it also held the
+// query and write tools, for the check of an urgent mark, a verdict on a
+// suggested task could be written past `advise`'s check. That check is the
+// urgent checker's now, a third agent with the query and write tools, a
+// small budget, and an emit of `urgentcheck` alone. None holds a write on a
+// task, a list or a change request, and none is the owner's assistant: its
+// spend is its own daily cap, on the bundle's provider input.
+func TestTheTodayAgentsHoldOnlyTheirTools(t *testing.T) {
+	type want struct {
+		tools, writes                                  []string
+		reads                                          bool
+		turns, toolCalls, deadlineSeconds, centsPerDay int
 	}
+	wants := map[string]want{
+		todayRef + "/preparer": {
+			tools:  []string{todayRef + "/gather", todayRef + "/admit"},
+			writes: []string{todayRef + "/dossier"},
+			turns:  6, toolCalls: 6, deadlineSeconds: 180, centsPerDay: 150,
+		},
+		todayRef + "/checker": {
+			tools:  []string{todayRef + "/evidence", todayRef + "/advise"},
+			writes: []string{todayRef + "/advice"},
+			turns:  8, toolCalls: 24, deadlineSeconds: 240, centsPerDay: 150,
+		},
+		todayRef + "/urgentchecker": {
+			tools:  []string{coreQueryRef, coreWriteRef},
+			writes: []string{todayRef + "/urgentcheck"},
+			reads:  true,
+			turns:  4, toolCalls: 8, deadlineSeconds: 120, centsPerDay: 60,
+		},
+	}
+	var models []string
 	for _, d := range readTreeDocuments(t) {
-		if d.Kind != vocabulary.DocAgent || d.ID != id {
+		w, ok := wants[d.ID]
+		if !ok || d.Kind != vocabulary.DocAgent {
 			continue
 		}
+		delete(wants, d.ID)
 		permissions, _ := d.Data["permissions"].(map[string]any)
-		var writes []string
-		for _, w := range asList(permissions["writes"]) {
-			kind, _ := w.(string)
+		var writes, tools []string
+		for _, v := range asList(permissions["writes"]) {
+			kind, _ := v.(string)
 			writes = append(writes, kind)
 		}
+		for _, v := range asList(d.Data["tools"]) {
+			function, _ := asMapping(v)["function"].(string)
+			tools = append(tools, function)
+		}
 		slices.Sort(writes)
-		if !slices.Equal(writes, want) {
-			t.Errorf("%s writes %v, want exactly %v", id, writes, want)
+		if !slices.Equal(writes, w.writes) {
+			t.Errorf("%s writes %v, want exactly %v", d.ID, writes, w.writes)
+		}
+		if !slices.Equal(tools, w.tools) {
+			t.Errorf("%s holds the tools %v, want exactly %v", d.ID, tools, w.tools)
+		}
+		if _, reads := permissions["reads"]; reads != w.reads {
+			t.Errorf("%s declares reads: %v, want %v (an agent without the query tool reads through its functions alone)", d.ID, reads, w.reads)
+		}
+		if len(asList(d.Data["subagents"])) != 0 || len(asList(d.Data["toolsFrom"])) != 0 {
+			t.Errorf("%s takes sub-agents or offered functions; its tools are the ones it names", d.ID)
 		}
 		if d.Data["hiddenFromChat"] != true {
-			t.Errorf("%s is offered in chat; it is run by a trigger alone", id)
+			t.Errorf("%s is offered in chat; it is run by a trigger alone", d.ID)
 		}
 		if d.Data["providerInput"] != "model" {
-			t.Errorf("%s takes its provider from %v, want the bundle's model input", id, d.Data["providerInput"])
+			t.Errorf("%s takes its provider from %v, want the bundle's model input", d.ID, d.Data["providerInput"])
+		}
+		models = append(models, fmt.Sprint(d.Data["models"]))
+		prompt, _ := d.Data["prompt"].(string)
+		switch d.ID {
+		case todayRef + "/urgentchecker":
+			if !strings.Contains(prompt, "today/urgentcheck") {
+				t.Errorf("%s's prompt does not say what it writes", d.ID)
+			}
+		default:
+			// The two that reach the owner's day hand every tool the
+			// preparation they were delivered, and the urgent check is no
+			// part of either prompt.
+			if !strings.Contains(prompt, "pass it as `preparation`") || strings.Contains(prompt, "urgent") {
+				t.Errorf("%s's prompt does not say to pass the preparation, or speaks of an urgent mark", d.ID)
+			}
+			if !strings.Contains(prompt, "no\n   ellipsis") && !strings.Contains(prompt, "no ellipsis") {
+				t.Errorf("%s's prompt does not say a quote is one passage with no ellipsis", d.ID)
+			}
 		}
 		budgets, _ := d.Data["budgets"].(map[string]any)
-		if cap, _ := budgets["spendCentsPerDay"].(int); cap != 100 {
-			t.Errorf("%s's daily cap is %v cents, want 100", id, budgets["spendCentsPerDay"])
+		for key, n := range map[string]int{
+			"maxTurns": w.turns, "maxToolCalls": w.toolCalls, "deadlineSeconds": w.deadlineSeconds, "spendCentsPerDay": w.centsPerDay,
+		} {
+			if got, _ := budgets[key].(int); got != n {
+				t.Errorf("%s's %s is %v, want %d", d.ID, key, budgets[key], n)
+			}
 		}
-		return
 	}
-	t.Fatalf("the tree declares no agent %s", id)
+	for id := range wants {
+		t.Errorf("the tree declares no agent %s", id)
+	}
+	if len(models) != 3 || models[0] != models[1] || models[1] != models[2] {
+		t.Errorf("the today agents run on different models: %v", models)
+	}
 }
 
-// THE TODAY PACKAGE'S BODIES HOLD RULES ABOUT TIME. `fade` abandons a
-// suggested task two weeks after what it came from was said, `prepare` asks for the
-// morning once the owner's clock passes their hour, in their zone, once a
-// day, and for advice at most every two hours, `stampurgent` stamps a
-// task only while its urgent mark is unchecked, and `stamporigin` stamps a
-// task with its origin's own time and nothing else. A record's `createdAt` is
-// the engine's and a schedule's fire is the clock's, so no install test can
-// reach these rules. This runs the shipped sources, as the tree holds them,
-// over a host that answers from a dictionary and a fire time the test names.
+// A PREPARATION RUNS ONE AGENT, BY ITS REASON. The trigger file is delivery
+// wiring and not a declaration, so it is read as text: the checker's guard
+// is `check` alone (it holds no tool that could check an urgent mark) and
+// the urgent checker's is `urgent` alone.
+func TestAPreparationRunsOneTodayAgentByItsReason(t *testing.T) {
+	raw, err := fs.ReadFile(kinds.All(), todayRef+"/triggers.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wants := map[string][2]string{
+		"today-preparer-on-preparation":      {`when: record != null && record.properties.reason == "meeting"`, "core/agent/" + todayRef + "/preparer"},
+		"today-checker-on-preparation":       {`when: record != null && record.properties.reason == "check"`, "core/agent/" + todayRef + "/checker"},
+		"today-urgentchecker-on-preparation": {`when: record != null && record.properties.reason == "urgent"`, "core/agent/" + todayRef + "/urgentchecker"},
+	}
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		for id, want := range wants {
+			if !strings.Contains(doc, "\n  id: "+id+"\n") {
+				continue
+			}
+			delete(wants, id)
+			if !strings.Contains(doc, "        "+want[0]+"\n") {
+				t.Errorf("%s is not guarded by exactly %q:\n%s", id, want[0], doc)
+			}
+			if !strings.HasSuffix(strings.TrimSpace(doc), "callable: substrate.reamde.dev/"+want[1]) {
+				t.Errorf("%s does not call %s", id, want[1])
+			}
+		}
+	}
+	for id := range wants {
+		t.Errorf("triggers.yaml holds no trigger %s", id)
+	}
+}
+
+// EVERY TOOL CALL SERVES THE PREPARATION THAT WAS ASKED FOR. The four tools
+// read every kind (or write what the owner's day shows), and the model that
+// calls them reads what other people wrote. So each declares `preparation`
+// as a required argument, which its body reads first and refuses without,
+// and none declares `asOf`: a replay of an earlier moment is asked for
+// beside the arguments, where no tool call reaches.
+func TestTheTodayToolsTakeThePreparationAndNoReplay(t *testing.T) {
+	wants := map[string][]string{
+		todayRef + "/gather":   {"preparation", "event", "slot"},
+		todayRef + "/admit":    {"preparation", "event", "slot"},
+		todayRef + "/evidence": {"preparation", "task"},
+		todayRef + "/advise":   {"preparation", "task", "verdict", "reason"},
+	}
+	for _, d := range readTreeDocuments(t) {
+		required, ok := wants[d.ID]
+		if !ok || d.Kind != vocabulary.DocFunction {
+			continue
+		}
+		delete(wants, d.ID)
+		var got []string
+		for _, v := range asList(d.Data["arguments"]) {
+			argument := asMapping(v)
+			name, _ := argument["name"].(string)
+			if name == "asOf" || name == "replay" {
+				t.Errorf("%s declares the argument %s; a replay is not something a tool call may ask for", d.ID, name)
+			}
+			if argument["required"] == true {
+				got = append(got, name)
+			}
+		}
+		if !slices.Equal(got, required) {
+			t.Errorf("%s requires %v, want %v", d.ID, got, required)
+		}
+		source, _ := d.Data["source"].(string)
+		if !strings.Contains(source, "def bound(") || !strings.Contains(source, `input.get("replay")`) {
+			t.Errorf("%s does not check the preparation it serves, or reads a replay from its arguments", d.ID)
+		}
+	}
+	for id := range wants {
+		t.Errorf("the tree declares no function %s", id)
+	}
+}
+
+// UNCERTAINTY IS A VERDICT OF ITS OWN. The words a checker may answer with
+// are the same in three places: the advice kind's `verdict`, the `advise`
+// tool's card, and the body's own table. `unsure` is among them, so that
+// not being able to tell is never written as a drop.
+func TestTheTodayVerdictsAreOneList(t *testing.T) {
+	want := []string{"show", "unsure", "merge", "settled", "drop"}
+	seen := 0
+	for _, d := range readTreeDocuments(t) {
+		var got []string
+		switch {
+		case d.ID == todayRef+"/advice" && d.Kind == vocabulary.DocKind:
+			verdict := asMapping(asMapping(d.Data["properties"])["verdict"])
+			for _, v := range asList(verdict["values"]) {
+				value, _ := asMapping(v)["value"].(string)
+				got = append(got, value)
+			}
+		case d.ID == todayRef+"/advise" && d.Kind == vocabulary.DocFunction:
+			for _, v := range asList(d.Data["arguments"]) {
+				if argument := asMapping(v); argument["name"] == "verdict" {
+					for _, value := range asList(argument["values"]) {
+						word, _ := value.(string)
+						got = append(got, word)
+					}
+				}
+			}
+			source, _ := d.Data["source"].(string)
+			if !strings.Contains(source, `ANSWER = {"show": "task", "unsure": "task", "settled": "done", "merge": "dismiss", "drop": "dismiss"}`) {
+				t.Errorf("%s's body does not answer each verdict as the contract says", d.ID)
+			}
+		default:
+			continue
+		}
+		seen++
+		if !slices.Equal(got, want) {
+			t.Errorf("%s declares the verdicts %v, want %v", d.ID, got, want)
+		}
+	}
+	if seen != 2 {
+		t.Errorf("found %d of the advice kind and the advise function, want both", seen)
+	}
+}
+
+// ONE RULE FOR A QUOTE. `admit` and `advise` each check a quote in code, and
+// each body ships whole, so the rule is written twice: this holds the two
+// copies to the same text.
+func TestTheTodayQuoteRuleIsOneCode(t *testing.T) {
+	shared := func(name string) string {
+		raw, err := fs.ReadFile(kinds.All(), todayRef+"/src/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, found := strings.Cut(string(raw), "# ---- a quote stands: the same code in admit.py and advise.py")
+		body, _, closed := strings.Cut(after, "# ---- end of the shared code")
+		if !found || !closed || !strings.Contains(body, "def stands(") {
+			t.Fatalf("src/%s does not hold the shared quote rule between its two marks", name)
+		}
+		return body
+	}
+	if shared("admit.py") != shared("advise.py") {
+		t.Error("the quote rule in src/admit.py is not the one in src/advise.py")
+	}
+}
+
+// WHAT REACHES THE OWNER'S DAY IS WRITTEN BY CODE THAT CHECKED IT. A dossier
+// is written by `admit` and an advice by `advise`, each of which reads its
+// packet again itself through the one function it may call, so the model
+// between the read and the write cannot hand the write a packet of its own.
+// The two reads write nothing and call nothing, which is also what lets an
+// agent run several at once. `prepare` asks and never prepares: it writes
+// preparation records alone.
+func TestTheTodayFunctionsReadOrCheckBeforeTheyWrite(t *testing.T) {
+	type want struct {
+		effect        string
+		writes, calls []string
+	}
+	wants := map[string]want{
+		todayRef + "/gather":   {effect: "read"},
+		todayRef + "/evidence": {effect: "read"},
+		todayRef + "/admit":    {effect: "write", writes: []string{todayRef + "/dossier"}, calls: []string{todayRef + "/gather"}},
+		todayRef + "/advise":   {effect: "write", writes: []string{todayRef + "/advice"}, calls: []string{todayRef + "/evidence"}},
+		todayRef + "/prepare":  {effect: "write", writes: []string{todayRef + "/preparation"}},
+	}
+	for _, d := range readTreeDocuments(t) {
+		w, ok := wants[d.ID]
+		if !ok || d.Kind != vocabulary.DocFunction {
+			continue
+		}
+		delete(wants, d.ID)
+		permissions, _ := d.Data["permissions"].(map[string]any)
+		var writes, calls []string
+		for _, v := range asList(permissions["writes"]) {
+			kind, _ := v.(string)
+			writes = append(writes, kind)
+		}
+		for _, v := range asList(permissions["call"]) {
+			function, _ := v.(string)
+			calls = append(calls, function)
+		}
+		if d.Data["effect"] != w.effect || !slices.Equal(writes, w.writes) || !slices.Equal(calls, w.calls) {
+			t.Errorf("%s: effect %v, writes %v, calls %v; want %s, %v, %v", d.ID, d.Data["effect"], writes, calls, w.effect, w.writes, w.calls)
+		}
+		if len(asList(permissions["agents"])) != 0 || len(asList(permissions["network"])) != 0 {
+			t.Errorf("%s runs an agent or reaches the network; it reads the repository and nothing else", d.ID)
+		}
+	}
+	for id := range wants {
+		t.Errorf("the tree declares no function %s", id)
+	}
+}
+
+// THE MANIFESTS SHIP WHAT `src/` HOLDS. The four function bodies and the three
+// prompts are kept as files beside the manifests, where they are read, run
+// and replayed, and `src/embed.py` copies them into each `source:` and
+// `prompt:` block. A file edited without running it would ship the old body,
+// so this fails until it is run.
+func TestTodaySourcesAreEmbedded(t *testing.T) {
+	embedded := func(names ...string) string {
+		var parts []string
+		for _, name := range names {
+			raw, err := fs.ReadFile(kinds.All(), todayRef+"/src/"+name)
+			if err != nil {
+				t.Fatalf("read src/%s: %v", name, err)
+			}
+			parts = append(parts, strings.Trim(string(raw), "\n"))
+		}
+		lines := strings.Split(strings.Join(parts, "\n\n"), "\n")
+		for i, line := range lines {
+			lines[i] = strings.TrimRight(line, " \t\r")
+		}
+		return strings.Join(lines, "\n")
+	}
+	wants := map[string][]string{
+		todayRef + "/gather":   {"gather.py"},
+		todayRef + "/admit":    {"admit.py"},
+		todayRef + "/evidence": {"evidence.py"},
+		todayRef + "/advise":   {"advise.py"},
+		todayRef + "/preparer": {"preparer.prompt.txt"},
+		todayRef + "/checker":  {"checker.prompt.txt"},
+		// The urgent paragraph is the urgent checker's whole prompt, and no
+		// part of the checker's.
+		todayRef + "/urgentchecker": {"checker.urgent.prompt.txt"},
+	}
+	for _, d := range readTreeDocuments(t) {
+		files, ok := wants[d.ID]
+		key := "source"
+		if d.Kind == vocabulary.DocAgent {
+			key = "prompt"
+		} else if d.Kind != vocabulary.DocFunction {
+			continue
+		}
+		if !ok {
+			continue
+		}
+		delete(wants, d.ID)
+		// A block that ends its file is read without its last newline.
+		if got, _ := d.Data[key].(string); strings.TrimRight(got, "\n") != embedded(files...) {
+			t.Errorf("%s: its %s is not what src/%s holds; run kinds/%s/src/embed.py", d.ID, key, strings.Join(files, " and src/"), todayRef)
+		}
+	}
+	for id := range wants {
+		t.Errorf("the tree declares no %s", id)
+	}
+}
+
+// THE TODAY PACKAGE'S BODIES HOLD ITS RULES. `fade` abandons a suggested
+// task two weeks after what it came from was said. `prepare` decides in code
+// which events are meetings of the owner's and which need preparing, and
+// which suggested tasks are due a check. `gather` finds a meeting's
+// candidates by hard signals and never by a shared person, `admit` drops
+// every link whose quote does not stand, `evidence` reads the whole of what
+// a suggestion was made from, and `advise` refuses a verdict that rests on
+// nothing. `stampurgent` stamps a task only while its urgent mark is
+// unchecked, and `stamporigin` stamps a task with its origin's own time. A
+// record's `createdAt` is the engine's and a schedule's fire is the clock's,
+// so no install test can reach these rules. This runs the shipped sources,
+// as the tree holds them, over a host that answers from a dictionary, with
+// invented people, at a time the test names.
 func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("no python3 on PATH")
 	}
 	dir := t.TempDir()
-	want := map[string]string{
-		"substrate.reamde.dev/today/fade":        "fade_body.py",
-		"substrate.reamde.dev/today/prepare":     "prepare_body.py",
-		"substrate.reamde.dev/today/stampurgent": "stampurgent_body.py",
-		"substrate.reamde.dev/today/stamporigin": "stamporigin_body.py",
+	want := map[string]string{}
+	for _, name := range []string{"fade", "prepare", "stampurgent", "stamporigin", "gather", "admit", "evidence", "advise"} {
+		want[todayRef+"/"+name] = name + "_body.py"
 	}
 	for _, d := range readTreeDocuments(t) {
 		name, ok := want[d.ID]
@@ -92,7 +412,8 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	for id := range want {
 		t.Fatalf("the tree declares no function %s", id)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(todayBodiesCheck), 0o600); err != nil {
+	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayStampsCheck
+	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(python, "check.py")
@@ -102,16 +423,35 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	}
 }
 
-const todayBodiesCheck = `
+// todayHarness is the host the bodies run over: records answered from a
+// dictionary, effects kept in a list, a host call run in place, and a clock
+// the test sets.
+const todayHarness = `
 import datetime
 import importlib.util
+import types
 
+P = "providers.substrate.reamde.dev/"
 TASK = "substrate.reamde.dev/tasks/task"
+EVENT, SERIES, CALENDAR = P + "google/calendarevent", P + "google/calendarseries", P + "google/calendar"
+ADDRESS, MAIL = P + "google/emailaddress", P + "google/gmailmessage"
+GOOGLE_ACCOUNT, SLACK_ACCOUNT = P + "google/account", P + "slack/account"
+SLACK, SLACK_USER, SLACK_ROOM = P + "slack/message", P + "slack/user", P + "slack/conversation"
+CONTACT = "substrate.reamde.dev/core/contact"
+KIND = "substrate.reamde.dev/core/kind"
+TRANSCRIPT = "ada.example.com/meetings/transcript"
 PREFERENCE = "substrate.reamde.dev/today/preference"
 ADVICE = "substrate.reamde.dev/today/advice"
 URGENTCHECK = "substrate.reamde.dev/today/urgentcheck"
 PREPARATION = "substrate.reamde.dev/today/preparation"
+DOSSIER = "substrate.reamde.dev/today/dossier"
+CORRECTION = "substrate.reamde.dev/today/correction"
+GATHER = "substrate.reamde.dev/today/gather"
+EVIDENCE = "substrate.reamde.dev/today/evidence"
 UTC = datetime.timezone.utc
+# The calendar's own word for an event that was called off, spelled in two
+# parts because this file's speller knows only the American one.
+CALLED_OFF = "cancel" + "led"
 
 
 def load(name):
@@ -121,15 +461,32 @@ def load(name):
     return module
 
 
+def instant(text):
+    """An instant as a filter reads one: a date or a time without a zone is UTC."""
+    at = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def clock(text, *modules):
+    """Run the bodies at a moment the test names: a body that asks the
+    clock for now is handed this instead."""
+    moment = instant(text)
+    fixed = type("Fixed", (datetime.datetime,), {"now": classmethod(lambda cls, tz=None: moment)})
+    for module in modules:
+        module.datetime = types.SimpleNamespace(datetime=fixed, timedelta=datetime.timedelta, timezone=datetime.timezone)
+
+
 class Refused(Exception):
     pass
 
 
 class Observed:
     def parse_instant(self, text):
+        """RFC 3339 with its offset, and None for a timestamp without one."""
         if not text:
             return None
-        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        at = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return at if at.tzinfo else None
 
     def instant(self, at):
         return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -155,8 +512,9 @@ class Effects:
 
 
 def holds(record, where):
-    """The filter a body's read carries: eq on any property, in on a
-    reference, which is compared by the path it points at."""
+    """The filter a body's read carries: eq and in on any property (a
+    reference is compared by the path it points at), and bounds on an
+    instant."""
     for name, condition in (where or {}).items():
         value = record["properties"].get(name)
         if isinstance(value, dict):
@@ -165,14 +523,25 @@ def holds(record, where):
             return False
         if "in" in condition and value not in condition["in"]:
             return False
+        if "exists" in condition and (value is not None) != bool(condition["exists"]):
+            return False
+        for bound in ("gte", "gt", "lt", "lte"):
+            if bound not in condition:
+                continue
+            if value is None:
+                return False
+            have, want = instant(value), instant(condition[bound])
+            if not {"gte": have >= want, "gt": have > want, "lt": have < want, "lte": have <= want}[bound]:
+                return False
     return True
 
 
 class Records:
     def __init__(self, store):
-        self.store, self.reads = store, []
+        self.store, self.reads, self.gets = store, [], []
 
     def get(self, kind, id):
+        self.gets.append((kind, id))
         if kind not in self.store:
             raise Refused("unknown type " + kind)
         return self.store[kind].get(id)
@@ -186,14 +555,47 @@ class Records:
             out += [r for r in self.store[kind].values() if holds(r, where)]
         if order and order.startswith("createdAt:desc"):
             out.sort(key=lambda r: (r.get("createdAt") or "", r.get("id") or ""), reverse=True)
+        elif order and order.startswith("at"):
+            out.sort(key=lambda r: instant(r["properties"]["at"]), reverse=order.startswith("at:desc"))
         return {"records": out[:first] if first else out}
+
+    def search(self, q, kinds, k=None, mode=None):
+        """A ranked read that answers every record holding one of the
+        words asked for, which leaves the body to tell which are about it."""
+        self.reads.append((tuple(kinds), {"q": q}, k, mode))
+        words = [w.lower() for w in q.replace('"', " ").split() if w]
+        out = []
+        for kind in kinds:
+            if kind not in self.store:
+                raise Refused("unknown type " + kind)
+            for r in self.store[kind].values():
+                text = " ".join(str(v) for v in r["properties"].values() if isinstance(v, str)).lower()
+                if any(w in text for w in words):
+                    out.append({"record": r, "score": 1.0})
+        return out[:k] if k else out
+
+
+class Functions:
+    """A host call: the callee runs to its end inside the caller's run,
+    handed the caller's arguments under args, and its effects join the
+    caller's."""
+
+    def __init__(self, host, bodies):
+        self.host, self.bodies, self.called = host, bodies, []
+
+    def call(self, function, input=None):
+        self.called.append((function, input))
+        if function not in self.bodies:
+            raise Refused(function + " is not granted")
+        return self.bodies[function].main({"mode": "call", "args": input}, self.host).get("output")
 
 
 class Host:
     Compacted = type("Compacted", (Exception,), {})
 
-    def __init__(self, store):
+    def __init__(self, store, bodies=None):
         self.records, self.effects, self.observed, self.lines = Records(store), Effects(), Observed(), []
+        self.functions = Functions(self, bodies or {})
 
     def version(self, record):
         return int((record or {}).get("version") or 0)
@@ -214,9 +616,39 @@ def delivery(changed):
     return {"mode": "record", "envelope": {"change": {"op": "update", "kind": changed["kind"], "id": changed["id"]}, "record": changed}}
 
 
-fade, prepare, stampurgent, stamporigin = load("fade"), load("prepare"), load("stampurgent"), load("stamporigin")
-SET_UP = {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", timezone="Europe/London")}
+def tool(**args):
+    """An agent's tool call, a direct call and a host call: the caller's
+    arguments arrive under args."""
+    return {"mode": "call", "args": args}
 
+
+def replayed(at, **args):
+    """What a harness that runs a body itself hands it to read an earlier
+    moment: a replay key beside the arguments, where no tool call reaches."""
+    return {"mode": "call", "args": args, "replay": {"asOf": at}}
+
+
+class Stuck:
+    """A list read that hands back the same cursor for ever."""
+
+    def __init__(self, rows):
+        self.rows, self.calls = rows, 0
+
+    def list(self, kinds, where=None, first=None, after=None, order=None):
+        self.calls += 1
+        return {"records": list(self.rows), "cursor": "the same"}
+
+
+def ref(kind, id):
+    return {"ref": kind + "/" + id}
+
+
+fade, prepare, stampurgent, stamporigin = load("fade"), load("prepare"), load("stampurgent"), load("stamporigin")
+gather, admit, evidence, advise = load("gather"), load("admit"), load("evidence"), load("advise")
+SET_UP = {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", timezone="Europe/London")}
+`
+
+const todayFadeAndPrepareCheck = `
 # ---- fade: two weeks, by when what the suggestion came from was said ------------
 store = {
     PREFERENCE: SET_UP,
@@ -236,21 +668,27 @@ store = {
         "ahead": record(TASK, "ahead", "2026-11-01T08:00:00Z", status="proposed", name="a time after now",
                         originAt="2026-12-01T00:00:00Z"),
     },
+    # A preparation is per meeting and per batch of tasks, so it goes after
+    # two days, not two weeks: the one of exactly that age with the older.
     PREPARATION: {
         "d20261101": record(PREPARATION, "d20261101", "2026-11-01T06:30:00Z", reason="morning"),
-        "d20261120": record(PREPARATION, "d20261120", "2026-11-20T06:30:00Z", reason="morning"),
+        "m-gone": record(PREPARATION, "m-gone", "2026-11-18T12:00:00Z", reason="meeting"),
+        "c-edge": record(PREPARATION, "c-edge", "2026-11-19T03:10:00Z", reason="check"),
+        "c-kept": record(PREPARATION, "c-kept", "2026-11-19T03:25:00Z", reason="check"),
+        "m-kept": record(PREPARATION, "m-kept", "2026-11-20T06:30:00Z", reason="meeting"),
     },
 }
 host = Host(store)
 out = fade.main(fire("2026-11-21T03:10:00Z"), host)
-assert out == {"output": {"abandoned": 4, "deleted": 1}}, out
+assert out == {"output": {"abandoned": 4, "deleted": 3}}, out
 patches = [e for e in host.effects.staged if e[0] == "patch"]
 assert [e[2] for e in patches] == ["carried", "ahead", "old", "edge"], patches
 for e in patches:
     # Under the version it read, and losing that race is a skip: a task the
     # owner answered meanwhile is never abandoned.
     assert e[1] == TASK and e[3] == {"status": "abandoned"} and e[4] == {"if_version": 3, "on_conflict": "yield"}, e
-assert [e[1:3] for e in host.effects.staged if e[0] == "delete"] == [(PREPARATION, "d20261101")], host.effects.staged
+deleted = [e[1:3] for e in host.effects.staged if e[0] == "delete"]
+assert deleted == [(PREPARATION, "d20261101"), (PREPARATION, "m-gone"), (PREPARATION, "c-edge")], deleted
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.
@@ -264,116 +702,296 @@ assert fade.main(fire("2026-11-21T03:10:00Z"), host) == {"output": {"abandoned":
 assert host.effects.staged == []
 
 # ---- prepare: nothing until an app wrote the owner's preference ----------------
+NOW = "2026-11-21T09:00:00Z"
+clock(NOW, prepare)
 host = Host({PREFERENCE: {}, PREPARATION: {}, TASK: {}, ADVICE: {}, URGENTCHECK: {}})
-assert prepare.main(fire("2026-11-21T09:00:00Z"), host) == {"output": {"skipped": "no day preference yet"}}
+assert prepare.main(fire(NOW), host) == {"output": {"skipped": "no day preference yet"}}
 assert host.effects.staged == []
 
+CALENDARS = {
+    "own": record(CALENDAR, "own", "2026-01-01T00:00:00Z", primary=True, accessRole="owner"),
+    "second": record(CALENDAR, "second", "2026-01-01T00:00:00Z", accessRole="owner", summary="Side project"),
+    "team": record(CALENDAR, "team", "2026-01-01T00:00:00Z", accessRole="writer", summary="A team's calendar"),
+    "theirs": record(CALENDAR, "theirs", "2026-01-01T00:00:00Z", accessRole="reader", summary="Someone else's"),
+    "hidden": record(CALENDAR, "hidden", "2026-01-01T00:00:00Z", accessRole="owner", hidden=True),
+}
+ME = {"value": "ada@example.com", "self": True, "responseStatus": "accepted"}
+BEN = {"value": "ben@example.com", "responseStatus": "accepted", "displayName": "Ben Ortiz"}
 
-def day(preference, tasks=None, advice=None, asked=None, checks=None):
-    return {
+
+def meeting(id, start, end=None, kind=EVENT, **properties):
+    base = {"title": "Meeting " + id, "at": start, "status": "confirmed", "calendar": ref(CALENDAR, "own"),
+            "endsAt": end or prepare._instant(instant(start) + datetime.timedelta(minutes=30)),
+            "created": "2026-11-10T08:00:00Z", "updated": "2026-11-20T08:00:00Z", "attendees": [ME, BEN]}
+    base.update(properties)
+    return {"kind": kind, "id": id, "version": 3, "createdAt": "2026-11-10T08:00:00Z", "properties": base}
+
+
+def day(preference, tasks=None, advice=None, asked=None, checks=None, events=None, dossiers=None):
+    store = {
         PREFERENCE: {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", **preference)},
         PREPARATION: dict(asked or {}), TASK: dict(tasks or {}), ADVICE: dict(advice or {}),
-        URGENTCHECK: dict(checks or {}),
+        URGENTCHECK: dict(checks or {}), CALENDAR: CALENDARS, DOSSIER: dict(dossiers or {}),
+        EVENT: {}, SERIES: {},
     }
+    for event in events or []:
+        store[event["kind"]][event["id"]] = event
+    return store
 
 
+def asks(host, reason=None):
+    return [e[3] for e in host.effects.staged if e[0] == "put" and e[1] == PREPARATION and (reason is None or e[3]["reason"] == reason)]
+
+
+LONDON = {"timezone": "Europe/London"}
 # The owner's switch turns all of it off.
-host = Host(day({"timezone": "Europe/London", "assistantPrepares": False}))
-assert prepare.main(fire("2026-11-21T09:00:00Z"), host) == {"output": {"skipped": "the owner turned preparing off"}}
+host = Host(day({"timezone": "Europe/London", "assistantPrepares": False}, events=[meeting("a", "2026-11-21T10:00:00Z")]))
+assert prepare.main(fire(NOW), host) == {"output": {"skipped": "the owner turned preparing off"}}
+# Nothing waits for a morning hour any more: an hour the owner once set is not read.
+host = Host(day({"timezone": "Europe/London", "prepareAt": "23:00"}, events=[meeting("a", "2026-11-21T10:00:00Z")]))
+assert len(prepare.main(fire(NOW), host)["output"]["asked"]) == 1
 
-# The morning is at the owner's hour on the owner's clock.
-host = Host(day({"timezone": "Europe/London", "prepareAt": "06:30"}))
-assert prepare.main(fire("2026-11-21T06:00:00Z"), host) == {"output": {"skipped": "before the morning"}}
-host = Host(day({"timezone": "Europe/London", "prepareAt": "06:30"}))
-assert prepare.main(fire("2026-11-21T06:30:00Z"), host) == {"output": {"asked": ["d20261121"]}}
-kind, id, props, how = host.effects.staged[0][1:]
-assert (kind, id, how) == (PREPARATION, "d20261121", {"if_absent": True}), host.effects.staged
-assert props["day"] == "2026-11-21" and props["reason"] == "morning"
-assert "2026-11-21T00:00:00Z to 2026-11-22T00:00:00Z" in props["ask"] and "it is now 2026-11-21T06:30:00Z" in props["ask"], props["ask"]
-# 06:00 UTC is 15:00 in Tokyo, and the day there began at 15:00 UTC the day before.
-host = Host(day({"timezone": "Asia/Tokyo", "prepareAt": "06:30"}))
-assert prepare.main(fire("2026-11-21T06:00:00Z"), host) == {"output": {"asked": ["d20261121"]}}
-assert "2026-11-20T15:00:00Z to 2026-11-21T15:00:00Z" in host.effects.staged[0][3]["ask"]
-# 06:00 UTC is 22:00 the evening before in Los Angeles: that day, already past its morning.
-host = Host(day({"timezone": "America/Los_Angeles", "prepareAt": "06:30"}))
-assert prepare.main(fire("2026-11-21T06:00:00Z"), host) == {"output": {"asked": ["d20261120"]}}
-# A zone nobody knows reads as UTC and still prepares.
-host = Host(day({"timezone": "Nowhere/Land"}))
-assert prepare.main(fire("2026-11-21T07:00:00Z"), host) == {"output": {"asked": ["d20261121"]}}
-
-# Once a day: the day's record is the mark.
-asked = {"d20261121": record(PREPARATION, "d20261121", "2026-11-21T06:30:00Z", reason="morning")}
-host = Host(day({"timezone": "Europe/London"}, asked=asked))
-assert prepare.main(fire("2026-11-21T12:00:00Z"), host) == {"output": {"asked": []}}
-assert host.effects.staged == []
-
-# ---- prepare: advice for the suggestions that have none ------------------------
-tasks = {
-    "b": record(TASK, "b", "2026-11-20T10:00:00Z", status="proposed", name="Send the list"),
-    "a": record(TASK, "a", "2026-11-20T09:00:00Z", status="proposed", name="Reply to Stefan"),
-    "c": record(TASK, "c", "2026-11-20T08:00:00Z", status="proposed", name="Already advised"),
-    "d": record(TASK, "d", "2026-11-20T08:00:00Z", status="open", name="Not a suggestion"),
+# ---- prepare: which events are meetings of the owner's --------------------------
+checked = lambda id, at, **more: record(DOSSIER, id, "2026-11-20T09:00:00Z", checkedAt=at, **more)
+events = [
+    meeting("own", "2026-11-21T13:00:00Z"),
+    meeting("second", "2026-11-21T14:00:00Z", calendar=ref(CALENDAR, "second")),
+    # A calendar the account can write to and does not own is a team's, one it
+    # can only read is someone else's, and one it hid is not looked at.
+    meeting("team", "2026-11-21T13:10:00Z", calendar=ref(CALENDAR, "team")),
+    meeting("theirs", "2026-11-21T13:20:00Z", calendar=ref(CALENDAR, "theirs")),
+    meeting("hidden", "2026-11-21T13:30:00Z", calendar=ref(CALENDAR, "hidden")),
+    meeting("nowhere", "2026-11-21T13:40:00Z", calendar=ref(CALENDAR, "gone")),
+    meeting("declined", "2026-11-21T13:50:00Z", attendees=[dict(ME, responseStatus="declined"), BEN]),
+    meeting("off", "2026-11-21T14:10:00Z", status=CALLED_OFF),
+    meeting("alone", "2026-11-21T14:20:00Z", attendees=[ME]),
+    meeting("room", "2026-11-21T14:30:00Z", attendees=[ME, {"value": "room-4@example.com", "resource": True}]),
+    meeting("focus", "2026-11-21T14:40:00Z", eventType="focustime"),
+    meeting("allday", "2026-11-22", end="2026-11-23"),
+    meeting("later", "2026-11-22T09:00:00Z"),
+    # Checked since it last changed, and not about to start: nothing to ask.
+    meeting("checked", "2026-11-21T15:00:00Z"),
+    # Changed since its check.
+    meeting("changed", "2026-11-21T16:00:00Z", updated="2026-11-21T08:30:00Z"),
+    # About to start with a check from the night before; and one about to
+    # start whose check is from this morning.
+    meeting("soon", "2026-11-21T10:30:00Z"),
+    meeting("fresh", "2026-11-21T10:40:00Z"),
+    # A dossier written before version 5 carries no check.
+    meeting("before", "2026-11-21T17:00:00Z"),
+    # An occurrence of a repeating meeting, as the window read computes it.
+    dict(meeting("weekly_20261121T180000Z", "2026-11-21T18:00:00Z", kind=SERIES, title="Weekly"), computed=True, version=0),
+]
+dossiers = {
+    "checked": checked("checked", "2026-11-20T09:00:00Z"),
+    "changed": checked("changed", "2026-11-21T08:00:00Z"),
+    "soon": checked("soon", "2026-11-21T02:00:00Z"),
+    "fresh": checked("fresh", "2026-11-21T05:00:00Z"),
+    "before": record(DOSSIER, "before", "2026-11-20T06:31:00Z", purpose="Written from summaries.", writtenAt="2026-11-20T06:31:00Z"),
 }
-advice = {"c": record(ADVICE, "c", "2026-11-20T08:01:00Z", answer="task", task={"ref": TASK + "/c"})}
-host = Host(day({"timezone": "Europe/London"}, tasks, advice, asked))
-out = prepare.main(fire("2026-11-21T12:00:00Z"), host)
-assert len(out["output"]["asked"]) == 1 and out["output"]["asked"][0].startswith("a"), out
-props = host.effects.staged[0][3]
-assert props["reason"] == "advice" and props["subjects"] == [TASK + "/a", TASK + "/b"], props
-# The newest first: the oldest are the ones about to fade.
-assert "2 suggested tasks wait" in props["ask"] and props["ask"].index("Send the list") < props["ask"].index("Reply to Stefan")
-assert "Already advised" not in props["ask"] and "Not a suggestion" not in props["ask"]
-# The advice is read by the waiting tasks' own paths, never as the whole
-# kind under a limit: advice is kept for good, and a limited read of all of
-# it would one day miss some and ask for it again.
+host = Host(day(LONDON, events=events, dossiers=dossiers))
+out = prepare.main(fire(NOW), host)
+asked = asks(host, "meeting")
+# The soonest first, six at most.
+assert [a["event"] for a in asked] == [
+    EVENT + "/soon", EVENT + "/own", EVENT + "/second", EVENT + "/changed", EVENT + "/before",
+    SERIES + "/weekly_20261121T180000Z"], [a["event"] for a in asked]
+assert out["output"]["asked"] == [e[2] for e in host.effects.staged] and all(i.startswith("m") for i in out["output"]["asked"]), out
+assert all(e[4] == {"if_absent": True} for e in host.effects.staged), host.effects.staged
+first = asked[1]
+assert first["slot"] == "2026-11-21T13:00:00Z" and first["day"] == "2026-11-21" and first["subjects"] == [EVENT + "/own"], first
+# An ask names itself: the agent hands that id to every tool it calls.
+assert first["ask"] == ('Prepare the meeting "Meeting own": event %s/own, slot 2026-11-21T13:00:00Z. '
+                        'Pass preparation %s to every tool call.' % (EVENT, out["output"]["asked"][1])), first["ask"]
+# A computed occurrence is not a record a reference could hold to: the ask
+# names it by its own id and is about its series.
+assert asked[5]["subjects"] == [SERIES + "/weekly"] and asked[5]["slot"] == "2026-11-21T18:00:00Z", asked[5]
+# The calendars are read once each, however many events are on them.
+assert sorted(g[1] for g in host.records.gets if g[0] == CALENDAR) == ["gone", "hidden", "own", "second", "team", "theirs"], host.records.gets
+# One read of the calendar: the window from now to 24 hours on.
+windows = [r for r in host.records.reads if r[0] == (EVENT, SERIES)]
+assert [r[1] for r in windows] == [{"at": {"gte": NOW, "lt": "2026-11-22T09:00:00Z"}}], windows
+ids = dict(zip([a["event"] for a in asked], out["output"]["asked"]))
+
+# The same need asked at the next fire is the same record, so nothing runs twice.
+host = Host(day(LONDON, events=events, dossiers=dossiers))
+again = prepare.main(fire("2026-11-21T09:15:00Z"), host)["output"]["asked"]
+assert again == out["output"]["asked"], (again, out)
+# Once it is checked, a meeting is not asked for again.
+done = dict(dossiers, own=checked("own", "2026-11-21T09:05:00Z"))
+host = Host(day(LONDON, events=events, dossiers=done))
+prepare.main(fire("2026-11-21T09:15:00Z"), host)
+assert EVENT + "/own" not in [a["event"] for a in asks(host)], asks(host)
+# It changes after that check: a new ask, under another id.
+moved = [meeting("own", "2026-11-21T13:00:00Z", updated="2026-11-21T09:10:00Z") if e["id"] == "own" else e for e in events]
+host = Host(day(LONDON, events=moved, dossiers=done))
+out2 = prepare.main(fire("2026-11-21T09:15:00Z"), host)["output"]["asked"]
+later = dict(zip([a["event"] for a in asks(host)], out2))
+assert EVENT + "/own" in later and later[EVENT + "/own"] != ids[EVENT + "/own"], (later, ids)
+# The check before it starts is its own record: asked once, hours after the
+# first, and not the first one over again.
+assert prepare.meeting_id(events[15], "soon") == ids[EVENT + "/soon"] != prepare.meeting_id(events[15], "new")
+assert prepare.need(host, events[15], dossiers["soon"], instant(NOW)) == "soon"
+assert prepare.need(host, events[16], dossiers["fresh"], instant(NOW)) is None
+assert prepare.need(host, events[0], None, instant(NOW)) == "new" and prepare.need(host, events[17], dossiers["before"], instant(NOW)) == "new"
+# More than six wait: the six soonest are asked for now and the rest at the next fire.
+many = [meeting("n%d" % i, "2026-11-21T1%d:00:00Z" % i) for i in range(9)]
+host = Host(day(LONDON, events=list(reversed(many))))
+prepare.main(fire(NOW), host)
+assert prepare.MAX_MEETINGS == 6 and [a["event"] for a in asks(host)] == [EVENT + "/n%d" % i for i in range(6)], asks(host)
+# A meeting asked for in the last half hour is in hand: it is passed over
+# BEFORE the six are counted, so six that wait never keep the seventh from
+# being asked.
+def asked_at(events, at, again=False):
+    return {i: record(PREPARATION, i, at, reason="meeting") for i in (prepare.meeting_id(e, "new", again) for e in events)}
+
+
+host = Host(day(LONDON, events=many, asked=asked_at(many[:6], "2026-11-21T08:45:00Z")))
+prepare.main(fire(NOW), host)
+assert [a["event"] for a in asks(host)] == [EVENT + "/n%d" % i for i in (6, 7, 8)], asks(host)
+assert len([r for r in host.records.reads if r[0] == (PREPARATION,) and r[1] == {"reason": {"eq": "meeting"}}]) == 1, host.records.reads
+# Asked for longer ago than that with no checked dossier to show for it (the
+# run failed, or its provider could not be reached): asked for once more,
+# under an id of its own.
+host = Host(day(LONDON, events=many, asked=asked_at(many[:6], "2026-11-21T08:20:00Z")))
+again = prepare.main(fire(NOW), host)["output"]["asked"]
+assert again == [prepare.meeting_id(e, "new", True) for e in many[:6]] and not set(again) & set(asked_at(many[:6], NOW)), again
+assert [a["event"] for a in asks(host)] == [EVENT + "/n%d" % i for i in range(6)], asks(host)
+# And then no more for that version of the event: the others get their turn.
+twice = dict(asked_at(many[:6], "2026-11-21T07:00:00Z"), **asked_at(many[:6], "2026-11-21T07:45:00Z", True))
+host = Host(day(LONDON, events=many, asked=twice))
+prepare.main(fire(NOW), host)
+assert [a["event"] for a in asks(host)] == [EVENT + "/n%d" % i for i in (6, 7, 8)], asks(host)
+# Once the retry leaves a checked dossier nothing is asked; and an event that
+# changes is a new need, asked for at once.
+host = Host(day(LONDON, events=many[:1], asked=twice, dossiers={"n0": checked("n0", "2026-11-21T07:50:00Z")}))
+assert prepare.main(fire(NOW), host)["output"]["asked"] == []
+changed = meeting("n0", "2026-11-21T10:00:00Z", updated="2026-11-21T08:55:00Z")
+host = Host(day(LONDON, events=[changed], asked=twice))
+assert prepare.main(fire(NOW), host)["output"]["asked"] == [prepare.meeting_id(changed, "new")]
+# A list whose cursor never moves is read once more and then left.
+host = Host(day(LONDON))
+host.records = Stuck([many[0]])
+assert len(prepare._all(host, [EVENT], limit=600)) == 2 and host.records.calls == 2, host.records.calls
+# A meeting that has ended, or is in a day's time, is not one to prepare.
+assert not prepare.a_meeting(host, meeting("past", "2026-11-21T08:00:00Z"), instant(NOW))
+assert prepare.a_meeting(host, meeting("running", "2026-11-21T08:50:00Z"), instant(NOW))
+assert not prepare.a_meeting(host, meeting("day", "2026-11-22T09:00:00Z"), instant(NOW))
+# The day is the owner's: 16:00 UTC is the next day in Tokyo.
+host = Host(day({"timezone": "Asia/Tokyo"}, events=[meeting("late", "2026-11-21T16:00:00Z")]))
+prepare.main(fire(NOW), host)
+assert asks(host)[0]["day"] == "2026-11-22", asks(host)
+
+# ---- prepare: a calendar event that changes is asked for at once ----------------
+host = Host(day(LONDON, events=events, dossiers=dossiers))
+assert prepare.main(delivery(events[0]), host)["output"]["asked"] == [ids[EVENT + "/own"]]
+assert asks(host)[0]["event"] == EVENT + "/own" and not [r for r in host.records.reads if r[0] == (EVENT, SERIES)], host.records.reads
+# Not a meeting, or not in the next day: settled before anything is read.
+for event in (events[7], events[8], events[10], events[12], meeting("past", "2026-11-21T08:00:00Z")):
+    host = Host(day(LONDON, events=events, dossiers=dossiers))
+    assert prepare.main(delivery(event), host) == {"output": {"asked": []}}, event["id"]
+    assert host.records.gets == [] and host.records.reads == [] and host.effects.staged == [], event["id"]
+# On someone else's calendar, or checked already: read, and nothing asked.
+for event in (events[3], events[13]):
+    host = Host(day(LONDON, events=events, dossiers=dossiers))
+    assert prepare.main(delivery(event), host) == {"output": {"asked": []}} and host.effects.staged == [], event["id"]
+# A repeating meeting that changes is asked for by its occurrence in the next day.
+series = record(SERIES, "weekly", "2026-10-01T08:00:00Z", title="Weekly", at="2026-10-03T18:00:00Z", attendees=[ME, BEN],
+                calendar=ref(CALENDAR, "own"), recurrenceLines="RRULE:FREQ=WEEKLY")
+host = Host(day(LONDON, events=events, dossiers=dossiers))
+assert prepare.main(delivery(series), host)["output"]["asked"] == [ids[SERIES + "/weekly_20261121T180000Z"]]
+# The owner's switch and the missing preference hold for a delivery too.
+host = Host(day({"timezone": "Europe/London", "assistantPrepares": False}, events=events))
+assert prepare.main(delivery(events[0]), host) == {"output": {"skipped": "the owner turned preparing off"}}
+host = Host({PREFERENCE: {}, PREPARATION: {}, EVENT: {}, SERIES: {}, CALENDAR: CALENDARS, DOSSIER: {}})
+assert prepare.main(delivery(events[0]), host) == {"output": {"skipped": "no day preference yet"}}
+# A record of another kind is not this body's.
+host = Host(day(LONDON))
+assert prepare.main(delivery(record(ADVICE, "x", NOW)), host) == {"output": {"skipped": "not a task or a calendar event"}}
+
+# ---- prepare: a batch of suggested tasks to check -------------------------------
+NOON = "2026-11-21T12:00:00Z"
+
+
+def suggested(id, created, changed=None, **properties):
+    task = record(TASK, id, created, status="proposed", name="Task " + id, **properties)
+    task["updatedAt"] = changed or created
+    return task
+
+
+def advised(id, at=None):
+    properties = {"answer": "task", "task": ref(TASK, id)}
+    if at:
+        properties.update(verdict="show", checkedAt=at)
+    return record(ADVICE, id, "2026-11-19T08:01:00Z", **properties)
+
+
+tasks = {t["id"]: t for t in [
+    # No advice yet: the most lately SAID first, which is not the most lately
+    # written. One carried over this morning from words a week old waits
+    # behind one written two days ago about that day.
+    suggested("n1", "2026-11-20T10:00:00Z"),
+    suggested("n2", "2026-11-21T08:00:00Z", originAt="2026-11-13T10:00:00Z"),
+    suggested("n3", "2026-11-19T09:00:00Z", originAt="2026-11-19T08:55:00+00:00"),
+    # Said more than two weeks ago: fade takes it, nothing checks it.
+    suggested("faded", "2026-11-21T07:00:00Z", originAt="2026-11-01T10:00:00Z"),
+    # Advice from before version 5 carries no check; one checked 26 hours
+    # ago and one 21 hours ago are due; one checked exactly 20 hours ago and
+    # one this morning are not; one checked this morning whose task changed
+    # since is.
+    suggested("r0", "2026-11-18T09:00:00Z"),
+    suggested("r1", "2026-11-18T09:01:00Z"),
+    suggested("r2", "2026-11-18T09:02:00Z"),
+    suggested("edge", "2026-11-18T09:03:00Z"),
+    suggested("today", "2026-11-18T09:04:00Z"),
+    suggested("r4", "2026-11-18T09:05:00Z", changed="2026-11-21T03:00:00Z"),
+]}
+tasks["open"] = record(TASK, "open", "2026-11-20T08:00:00Z", status="open", name="Not a suggestion")
+advice = {a["id"]: a for a in [
+    advised("r0"), advised("r1", "2026-11-20T10:00:00Z"), advised("r2", "2026-11-20T15:00:00Z"),
+    advised("edge", "2026-11-20T16:00:00Z"), advised("today", "2026-11-21T02:00:00Z"), advised("r4", "2026-11-21T02:00:00Z"),
+]}
+host = Host(day(LONDON, tasks, advice))
+out = prepare.main(fire(NOON), host)
+assert len(out["output"]["asked"]) == 1 and out["output"]["asked"][0].startswith("c"), out
+props = asks(host)[0]
+assert props["reason"] == "check" and props["day"] == "2026-11-21", props
+assert props["subjects"] == [TASK + "/" + i for i in ("n1", "n3", "n2", "r0", "r1", "r2")], props["subjects"]
+assert props["ask"].startswith("Check 6 suggested tasks") and all(TASK + "/" + i + ": Task " + i in props["ask"] for i in ("n1", "r2")), props["ask"]
+assert props["ask"].endswith("\nPass preparation %s to every tool call." % out["output"]["asked"][0]), props["ask"]
+assert "Not a suggestion" not in props["ask"] and "faded" not in props["ask"], props["ask"]
+order = prepare.to_check(host, list(tasks.values()), advice, set(), instant(NOON))
+assert [t["id"] for t in order if t["id"] != "open"] == ["n1", "n3", "n2", "r0", "r1", "r2", "r4"], [t["id"] for t in order]
+assert prepare.MAX_CHECK == 6 and prepare.RECHECK == datetime.timedelta(hours=20)
+# The advice is read by the tasks' own paths, never as the whole kind under a
+# limit: advice is kept for good, and a limited read of all of it would one
+# day miss some and ask for it again.
 reads = [r for r in host.records.reads if r[0] == (ADVICE,)]
 assert reads and all(set(r[1]) == {"task"} and "in" in r[1]["task"] for r in reads), reads
-assert sorted(reads[0][1]["task"]["in"]) == [TASK + "/a", TASK + "/b", TASK + "/c"], reads
+assert sorted(reads[0][1]["task"]["in"]) == sorted(TASK + "/" + i for i in tasks if i != "open"), reads
 first = out["output"]["asked"][0]
 
-# Advice is asked for at most every two hours, however many suggestions
-# arrive in between; then the same tasks waiting are the same record, so
-# nothing runs twice; and a day later they are asked for once more.
-was = dict(asked)
-was[first] = record(PREPARATION, first, "2026-11-21T12:00:00Z", reason="advice")
-more = dict(tasks)
-more["e"] = record(TASK, "e", "2026-11-21T12:30:00Z", status="proposed", name="Heard a moment ago")
-host = Host(day({"timezone": "Europe/London"}, more, advice, was))
-assert prepare.main(fire("2026-11-21T13:30:00Z"), host) == {"output": {"asked": []}}
-assert host.effects.staged == [] and not [r for r in host.records.reads if r[0] == (TASK,)], host.records.reads
-host = Host(day({"timezone": "Europe/London"}, more, advice, was))
-later = prepare.main(fire("2026-11-21T14:00:00Z"), host)["output"]["asked"]
-assert len(later) == 1 and later[0].startswith("a") and later[0] != first, later
-assert host.effects.staged[0][3]["subjects"] == [TASK + "/a", TASK + "/b", TASK + "/e"]
-host = Host(day({"timezone": "Europe/London"}, tasks, advice, was))
-assert prepare.main(fire("2026-11-21T18:00:00Z"), host)["output"]["asked"] == [first]
-assert host.effects.staged[0][4] == {"if_absent": True}
-host = Host(day({"timezone": "Europe/London"}, tasks, advice))
-again = prepare.main(fire("2026-11-22T12:00:00Z"), host)["output"]["asked"]
-assert again[0] == "d20261122" and again[1] != first, again
-# One ask holds at most MAX_ADVICE tasks, the newest.
-many = {"t%02d" % i: record(TASK, "t%02d" % i, "2026-11-20T%02d:00:00Z" % i, status="proposed", name="n%d" % i) for i in range(20)}
-host = Host(day({"timezone": "Europe/London"}, many, asked=asked))
-prepare.main(fire("2026-11-21T12:00:00Z"), host)
-assert prepare.MAX_ADVICE == 8
-assert host.effects.staged[0][3]["subjects"] == [TASK + "/t%02d" % i for i in range(12, 20)], host.effects.staged[0][3]["subjects"]
+# The same batch in the same quarter hour is the same record. In the next
+# quarter hour the tasks that batch named wait two hours, so the ones after
+# them are asked for, and one whose check fails is not asked about at every
+# fire: the one checked 20 hours and a quarter ago is due by now, ahead of
+# the one checked this morning.
+host = Host(day(LONDON, tasks, advice))
+assert prepare.main(fire("2026-11-21T12:14:00Z"), host)["output"]["asked"] == [first]
+was = {first: record(PREPARATION, first, NOON, reason="check", subjects=[ref(TASK, i) for i in ("n1", "n3", "n2", "r0", "r1", "r2")])}
+host = Host(day(LONDON, tasks, advice, was))
+second = prepare.main(fire("2026-11-21T12:15:00Z"), host)["output"]["asked"]
+assert len(second) == 1 and second[0] != first and asks(host)[0]["subjects"] == [TASK + "/edge", TASK + "/r4"], asks(host)
+host = Host(day(LONDON, tasks, advice, was))
+prepare.main(fire("2026-11-21T14:00:00Z"), host)
+assert asks(host)[0]["subjects"][:3] == [TASK + "/n1", TASK + "/n3", TASK + "/n2"], asks(host)
+# Nothing waits: nothing is asked.
+host = Host(day(LONDON, {"today": tasks["today"], "open": tasks["open"]}, advice))
+assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.effects.staged == []
 
-# The most lately SAID first, which is not the most lately written: a
-# suggestion carried over this morning from words a week old waits behind
-# one written yesterday about yesterday.
-said = {
-    "x": record(TASK, "x", "2026-11-21T08:00:00Z", status="proposed", name="Carried over", originAt="2026-11-13T10:00:00Z"),
-    "y": record(TASK, "y", "2026-11-20T09:00:00Z", status="proposed", name="Said yesterday", originAt="2026-11-20T08:55:00+00:00"),
-    "z": record(TASK, "z", "2026-11-19T09:00:00Z", status="proposed", name="No time of its own"),
-}
-host = Host(day({"timezone": "Europe/London"}, said, asked=asked))
-prepare.main(fire("2026-11-21T12:00:00Z"), host)
-ask = host.effects.staged[0][3]["ask"]
-assert ask.index("Said yesterday") < ask.index("No time of its own") < ask.index("Carried over"), ask
-
-# A suggested task arriving asks for nothing by itself: the half-hourly pass does.
-host = Host(day({"timezone": "Europe/London"}, tasks, advice, asked))
-assert prepare.main(delivery(tasks["a"]), host) == {"output": {"asked": []}}
+# A suggested task arriving asks for nothing by itself: the quarter-hourly pass does.
+host = Host(day(LONDON, tasks, advice))
+assert prepare.main(delivery(tasks["n1"]), host) == {"output": {"asked": []}}
 assert host.effects.staged == []
 
 # ---- prepare: an urgent mark nobody has checked --------------------------------
@@ -383,7 +1001,7 @@ def urgent(**properties):
     return record(TASK, "u", "2026-11-21T11:00:00Z", **base)
 
 
-for properties, asks in [
+for properties, wanted in [
     ({"prioritySetBy": "api", "priorityReason": "A drain waits."}, True),
     ({"prioritySetBy": "automation"}, True),
     ({"prioritySetBy": "assistant"}, False),
@@ -393,30 +1011,1223 @@ for properties, asks in [
     ({"prioritySetBy": "automation", "urgentHeldAt": "2026-11-21T11:01:00Z"}, False),
 ]:
     task = urgent(**properties)
-    host = Host(day({"timezone": "Europe/London"}, {"u": task}, asked=asked))
+    host = Host(day(LONDON, {"u": task}))
     got = prepare.main(delivery(task), host)["output"]["asked"]
-    assert (len(got) == 1 and got[0].startswith("u")) == asks, (properties, got)
-    if asks:
+    assert (len(got) == 1 and got[0].startswith("u")) == wanted, (properties, got)
+    if wanted:
         props = host.effects.staged[0][3]
         assert props["reason"] == "urgent" and props["subjects"] == [TASK + "/u"], props
         assert URGENTCHECK in props["ask"] and "cannotwait" in props["ask"] and "canwait" in props["ask"], props["ask"]
-        # The preparer holds no write on a task, so nothing asks it for one.
-        assert "patch" not in props["ask"] and "urgentCheckedAt" not in props["ask"], props["ask"]
+        # The urgent checker holds no write on a task, so nothing asks it for
+        # one; and its tools are the query and write tools, which take no preparation.
+        assert "patch" not in props["ask"] and "urgentCheckedAt" not in props["ask"] and "Pass preparation" not in props["ask"], props["ask"]
 task = urgent(prioritySetBy="api", priorityWas="high")
 assert "with no reason given" in prepare.urgent_ask(task)
 # A mark set again after it was checked is asked about again: the check that
 # was there is part of what is asked.
-host = Host(day({"timezone": "Europe/London"}, {"u": task}, asked=asked))
+host = Host(day(LONDON, {"u": task}))
 once = prepare.main(delivery(task), host)["output"]["asked"]
-checks = {"u": record(URGENTCHECK, "u", "2026-11-21T11:02:00Z", verdict="canwait", task={"ref": TASK + "/u"})}
-host = Host(day({"timezone": "Europe/London"}, {"u": task}, asked=asked, checks=checks))
+checks = {"u": record(URGENTCHECK, "u", "2026-11-21T11:02:00Z", verdict="canwait", task=ref(TASK, "u"))}
+host = Host(day(LONDON, {"u": task}, checks=checks))
 twice = prepare.main(delivery(task), host)["output"]["asked"]
 assert once != twice and twice[0].startswith("u"), (once, twice)
 
-# A repository without the tasks package: the morning is still asked for, and nothing fails.
-host = Host({PREFERENCE: SET_UP, PREPARATION: {}, ADVICE: {}, URGENTCHECK: {}})
-assert prepare.main(fire("2026-11-21T09:00:00Z"), host) == {"output": {"asked": ["d20261121"]}}
+# A repository with neither the tasks package nor a calendar: every read of
+# them answers nothing, nothing is asked, and nothing fails or is logged.
+host = Host({PREFERENCE: SET_UP, PREPARATION: {}, ADVICE: {}, URGENTCHECK: {}, DOSSIER: {}})
+assert prepare.main(fire(NOW), host) == {"output": {"asked": []}} and host.lines == [], host.lines
+# With a calendar and no tasks package the meetings are still asked for.
+store = day(LONDON, events=[meeting("a", "2026-11-21T10:00:00Z")])
+del store[TASK]
+host = Host(store)
+assert len(prepare.main(fire(NOW), host)["output"]["asked"]) == 1 and host.lines == [], host.lines
+`
 
+const todayGatherCheck = `
+# ---- gather: what one meeting rests on, on a small invented store ----------------
+# Ada Park is the owner, by her connected accounts. Ben Ortiz is who she
+# meets; Cleo Vance writes to her; Dana Reyes is from another company.
+clock(NOW, gather, admit, evidence, advise)
+
+
+def said(id, at, by, text, room, **more):
+    return record(SLACK, id, at, at=at, user=ref(SLACK_USER, by), text=text, channel=ref(SLACK_ROOM, room),
+                  permalink="https://chat.example.com/" + id, **more)
+
+
+def task(id, created, name, status="open", **more):
+    return record(TASK, id, created, name=name, status=status, **more)
+
+
+WITH_ADA = dict(ME, address=ref(ADDRESS, "a-ada"))
+WITH_BEN = dict(BEN, address=ref(ADDRESS, "a-ben"))
+WITH_CLEO = {"value": "cleo@example.com", "responseStatus": "accepted", "displayName": "Cleo Vance", "address": ref(ADDRESS, "a-cleo")}
+DANA = {"value": "dana@other.example", "responseStatus": "accepted", "displayName": "Dana Reyes"}
+PRICING = dict(
+    title="Harbor pricing draft - Ada / Ben", created="2026-11-19T10:06:00Z",
+    organizer={"value": "ada@example.com", "self": True},
+    description="Agenda: https://docs.example.com/harbor-agenda. Join at https://meet.example.com/abc",
+    attachments=[{"fileUrl": "https://files.example.com/draft.pdf", "attachmentTitle": "Pricing draft v2"}],
+    attendees=[WITH_ADA, WITH_BEN])
+LONG_AGO = dict(PRICING, created="2026-09-20T10:06:00Z")
+CROWD = [{"value": "p%d@example.com" % i, "displayName": "Person %d" % i, "address": ref(ADDRESS, "a-p%d" % i)} for i in range(9)]
+NOTES = ("Platform weekly\n\nSummary\nThe rollout moved to the second week of December and the queue work is on track. "
+         "Everyone agreed the on-call handbook needs one owner before the next rotation starts.\n\n"
+         "Next steps\n- Ada to write the handbook outline by Thursday 26 November.\n- Person 3 to confirm the rollout date.\n")
+world = {
+    PREFERENCE: SET_UP, SERIES: {}, DOSSIER: {}, CORRECTION: {}, CALENDAR: CALENDARS, PREPARATION: {}, ADVICE: {},
+    KIND: {TRANSCRIPT: record(KIND, TRANSCRIPT, "2026-01-01T00:00:00Z"), TASK: record(KIND, TASK, "2026-01-01T00:00:00Z")},
+    EVENT: {e["id"]: e for e in [
+        meeting("pricing", "2026-11-23T10:00:00Z", **PRICING),
+        # The same two people in a meeting that repeats, and in one set up two months ago.
+        meeting("repeats", "2026-11-23T11:00:00Z", **dict(PRICING, recurringEventId="series-1")),
+        meeting("longago", "2026-11-23T12:00:00Z", **LONG_AGO),
+        # Nine other people, one of them someone Ada has tasks and messages with.
+        meeting("weekly", "2026-11-23T15:00:00Z", title="Platform weekly", recurringEventId="series-2",
+                attendees=[WITH_ADA, WITH_BEN] + CROWD),
+        meeting("over", "2026-11-20T10:00:00Z", **PRICING),
+        # On a calendar Ben shared, the attendee and whoever set it up, each marked as the account, are Ben.
+        meeting("shared", "2026-11-23T16:00:00Z", **dict(LONG_AGO, organizer={"value": "ben@example.com", "self": True, "displayName": "Ben Ortiz"},
+                                                         attendees=[dict(WITH_ADA, self=False), dict(WITH_BEN, self=True)])),
+        # Another event whose id begins as the pricing one does, at another time.
+        meeting("pricing_2", "2026-11-25T10:00:00Z", title="Another"),
+        # A day-long event has no instant to start at.
+        meeting("allday", "2026-11-24", end="2026-11-25"),
+        # Someone from outside in it.
+        meeting("outside", "2026-11-23T13:00:00Z", **dict(LONG_AGO, title="Harbor pricing draft - Ada / Dana", attendees=[WITH_ADA, DANA])),
+        # An invitation that says what the meeting is for, in its own words.
+        meeting("kickoff", "2026-11-23T14:00:00Z", **dict(LONG_AGO, title="Orchard kickoff", description=(
+            "We agree who owns the Orchard migration and what ships before the freeze. https://meet.example.com/kick"))),
+        # One long word in a title, for a meeting that happens once.
+        meeting("oneword", "2026-11-23T17:00:00Z", **dict(LONG_AGO, title="Lighthouse")),
+        # Cleo and Ada, set up while the two of them talked about something else.
+        meeting("quiet", "2026-11-23T18:00:00Z", **dict(PRICING, title="Catch up", attendees=[WITH_ADA, WITH_CLEO])),
+        # A meeting that happens once, called what other people's meetings are called.
+        meeting("oneoff", "2026-11-23T19:00:00Z", **dict(LONG_AGO, title="Sync")),
+        meeting("earlier", "2026-11-17T15:00:00Z", title="Sync", attendees=[WITH_ADA, WITH_BEN]),
+        meeting("elsewhere", "2026-11-18T15:00:00Z", title="Sync", attendees=[WITH_CLEO, DANA]),
+    ]},
+    GOOGLE_ACCOUNT: {"g": record(GOOGLE_ACCOUNT, "g", NOW, email="Ada@example.com"),
+                     # An account whose address is not one: passed over, and nothing fails.
+                     "bad": record(GOOGLE_ACCOUNT, "bad", NOW, email="ada")},
+    SLACK_ACCOUNT: {"s": record(SLACK_ACCOUNT, "s", NOW, user=ref(SLACK_USER, "u-ada"))},
+    ADDRESS: {"a-ada": record(ADDRESS, "a-ada", NOW, address="ada@example.com", contact=ref(CONTACT, "c-ada")),
+              "a-ben": record(ADDRESS, "a-ben", NOW, address="ben@example.com", contact=ref(CONTACT, "c-ben")),
+              "a-cleo": record(ADDRESS, "a-cleo", NOW, address="cleo@example.com", contact=ref(CONTACT, "c-cleo"))},
+    CONTACT: {"c-ada": record(CONTACT, "c-ada", NOW, name="Ada Park", emails=["ada@example.com"]),
+              "c-ben": record(CONTACT, "c-ben", NOW, name="Ben Ortiz", emails=["ben@example.com"]),
+              "c-cleo": record(CONTACT, "c-cleo", NOW, name="Cleo Vance", emails=["cleo@example.com"])},
+    SLACK_USER: {"u-ada": record(SLACK_USER, "u-ada", NOW, contact=ref(CONTACT, "c-ada"), name="ada", realName="Ada Park", userId="UADA"),
+                 "u-ben": record(SLACK_USER, "u-ben", NOW, contact=ref(CONTACT, "c-ben"), name="ben", realName="Ben Ortiz", userId="UBEN"),
+                 "u-cleo": record(SLACK_USER, "u-cleo", NOW, contact=ref(CONTACT, "c-cleo"), name="cleo", realName="Cleo Vance", userId="UCLEO")},
+    SLACK_ROOM: {"d-ben": record(SLACK_ROOM, "d-ben", NOW, user=ref(SLACK_USER, "u-ben")),
+                 "d-cleo": record(SLACK_ROOM, "d-cleo", NOW, user=ref(SLACK_USER, "u-cleo")),
+                 "c-launch": record(SLACK_ROOM, "c-launch", NOW, name="launch")},
+    SLACK: {m["id"]: m for m in [
+        # The two of them setting the meeting up, minutes before it was made;
+        # what they said two months ago, around when the other was made; and
+        # a call they talked of five days before, which is not this one.
+        said("d1", "2026-11-19T10:00:00Z", "u-ben", "Can we find a time on Friday to go over the draft?", "d-ben", channelType="im"),
+        said("d2", "2026-11-19T10:05:00Z", "u-ada", "Yes, I will send an invite for Monday at 10.", "d-ben", channelType="im"),
+        said("d0", "2026-09-20T09:30:00Z", "u-ben", "Shall we book a call about the audit?", "d-ben", channelType="im"),
+        said("d9", "2026-11-14T09:00:00Z", "u-ben", "Let us book a call about the offsite next week.", "d-ben", channelType="im"),
+        # Cleo and Ada, minutes before a meeting of theirs was made, about something else.
+        said("q1", "2026-11-19T10:02:00Z", "u-cleo", "Here is the file you asked for.", "d-cleo", channelType="im"),
+        # A thread that holds the title's phrase, with the owner in it.
+        said("t1", "2026-11-18T09:00:00Z", "u-ben", "Harbor pricing draft: the open question is whether the annual tier keeps the discount.",
+             "c-launch", replyCount=1),
+        said("t2", "2026-11-18T09:30:00Z", "u-ada", "<@UBEN> I think the annual tier should keep it until March.", "c-launch", parent=ref(SLACK, "t1")),
+        # One that holds most of its words and not the phrase; one that holds
+        # a single word; and one about it that is older than the search goes.
+        said("t3", "2026-11-16T14:00:00Z", "u-ada", "Pricing for Harbor is not final, do not share it yet.", "c-launch"),
+        said("t4", "2026-11-17T08:00:00Z", "u-cleo", "The pricing page is live.", "c-launch"),
+        said("t5", "2026-09-01T08:00:00Z", "u-ada", "First notes on the Harbor pricing draft.", "c-launch"),
+        said("t6", "2026-11-15T08:00:00Z", "u-cleo", "The Lighthouse budget is approved.", "c-launch"),
+    ]},
+    MAIL: {
+        "g1": record(MAIL, "g1", "2026-11-17T16:00:00Z", at="2026-11-17T16:00:00Z", threadId="th1", subject="Harbor pricing draft v2",
+                     snippet="Attached is the Harbor pricing draft with the new tiers.", to=[{"name": "Ada Park", "value": "Ada@example.com"}],
+                     cc=[{"name": "Ben Ortiz", "value": "ben@example.com"}], **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]}),
+        "g2": record(MAIL, "g2", "2026-11-17T12:00:00Z", at="2026-11-17T12:00:00Z", threadId="th2", subject="Invitation: Harbor pricing draft",
+                     snippet="You have been invited to Harbor pricing draft.", **{"from": [{"value": "calendar@example.com"}]}),
+    },
+    TRANSCRIPT: {
+        "x1": record(TRANSCRIPT, "x1", "2026-11-16T15:40:00Z", at="2026-11-16T15:00:00Z", title="Platform weekly", text=NOTES,
+                     externalUrl="https://notes.example.com/x1"),
+        # The same title, too short to have left anything, and one older than three weeks.
+        "x2": record(TRANSCRIPT, "x2", "2026-11-09T15:40:00Z", at="2026-11-09T15:00:00Z", title="Platform weekly", text="No notes."),
+        "x3": record(TRANSCRIPT, "x3", "2026-10-26T15:40:00Z", at="2026-10-26T15:00:00Z", title="Platform weekly", text=NOTES),
+        # Three meetings called "Sync": the newest left nothing, the next was
+        # other people's, and the one before it was these two people's.
+        "y0": record(TRANSCRIPT, "y0", "2026-11-19T15:40:00Z", at="2026-11-19T15:00:00Z", title="Sync", text="Short.", meeting=ref(EVENT, "earlier")),
+        "y1": record(TRANSCRIPT, "y1", "2026-11-18T15:40:00Z", at="2026-11-18T15:00:00Z", title="Sync", text=NOTES.replace("Platform weekly", "Sync"),
+                     meeting=ref(EVENT, "elsewhere")),
+        "y2": record(TRANSCRIPT, "y2", "2026-11-17T15:40:00Z", at="2026-11-17T15:00:00Z", title="Sync", text=NOTES.replace("Platform weekly", "Sync"),
+                     meeting=ref(EVENT, "earlier")),
+    },
+    TASK: {t["id"]: t for t in [
+        task("k1", "2026-11-18T10:00:00Z", "Decide the annual tier", origin=ref(SLACK, "t1")),
+        task("k2", "2026-11-18T11:00:00Z", "Send the Harbor pricing draft to legal", status="proposed"),
+        task("k3", "2026-11-17T09:00:00Z", "Write the handbook outline", origin=ref(TRANSCRIPT, "x1")),
+        task("k4", "2026-11-15T09:00:00Z", "Something of nobody's and about nothing here"),
+        task("k5", "2026-11-14T09:00:00Z", "Thank Ben for the offsite", status="done", people=[ref(CONTACT, "c-ben")]),
+    ] + [task("b%d" % i, "2026-11-1%dT09:00:00Z" % i, "Item %d for Ben" % i, people=[ref(CONTACT, "c-ben")],
+              status="proposed" if i == 0 else "open") for i in range(7)]},
+}
+BODIES = {GATHER: gather, EVIDENCE: evidence}
+
+
+def asked_for(store, id, slot, kind=EVENT, created=NOW, **properties):
+    """The store with the preparation that asks for a meeting, as the
+    prepare body writes one, and that record's id."""
+    store = dict(store)
+    store[PREPARATION] = dict(store.get(PREPARATION) or {})
+    asked = {"reason": "meeting", "event": kind + "/" + id, "slot": slot, "day": slot[:10], "ask": "Prepare the meeting."}
+    asked.update(properties)
+    store[PREPARATION]["m-" + id] = record(PREPARATION, "m-" + id, created, **asked)
+    return store, "m-" + id
+
+
+def packet(id, slot, store=None, kind=EVENT, **more):
+    store, asked = asked_for(world if store is None else store, id, slot, kind)
+    host = Host(store, BODIES)
+    return gather.main(tool(preparation=asked, event=kind + "/" + id, slot=slot, **more), host)["output"], host
+
+
+SLOT = "2026-11-23T10:00:00Z"
+got, host = packet("pricing", SLOT)
+meeting_ = got["meeting"]
+assert got["owner"] == {"name": "Ada Park", "emails": ["ada@example.com"]}, got["owner"]
+assert (meeting_["path"], meeting_["stored"], meeting_["title"], meeting_["start"], meeting_["end"]) == (
+    EVENT + "/pricing", EVENT + "/pricing", "Harbor pricing draft - Ada / Ben", SLOT, "2026-11-23T10:30:00Z"), meeting_
+assert meeting_["repeats"] is False and meeting_["large"] is False and meeting_["size"] == 1 and meeting_["organizer"] == "the owner", meeting_
+assert meeting_["external"] is False, meeting_
+assert meeting_["people"] == [{"name": "Ben Ortiz", "email": "ben@example.com", "contact": CONTACT + "/c-ben", "declined": False}], meeting_
+# The title's subject is its words without the plain ones and the people's names.
+assert meeting_["subject"] == ["Harbor", "pricing", "draft"] and meeting_["phrase"] == "Harbor pricing draft", meeting_
+found = [(c["n"], c["via"], c["record"]) for c in got["candidates"]]
+assert found == [
+    (1, "arranged", SLACK + "/d2"), (2, "subject", SLACK + "/t1"), (3, "subject", SLACK + "/t3"), (4, "subject", MAIL + "/g1"),
+    (5, "task", TASK + "/k2"), (6, "task", TASK + "/k1")], found
+by = {c["record"]: c for c in got["candidates"]}
+# Arranged: the direct messages around when it was made, each with its own
+# words and its own path, so a quote can name the message it is from. Not
+# what the two of them said five days before, about another call.
+arranged = by[SLACK + "/d2"]
+assert arranged["title"] == "Direct messages with Ben Ortiz" and arranged["at"] == "2026-11-19T10:05:00Z", arranged
+assert [(m["path"], m["by"], m["text"]) for m in arranged["messages"]] == [
+    (SLACK + "/d1", "Ben Ortiz", "Can we find a time on Friday to go over the draft?"),
+    (SLACK + "/d2", "the owner", "Yes, I will send an invite for Monday at 10.")], arranged["messages"]
+assert gather.ARRANGED_BEFORE == datetime.timedelta(days=4) and gather.ARRANGED_AFTER == datetime.timedelta(hours=3)
+# Subject by phrase: the thread whole, the owner's part in it marked, newest first among the owner's.
+thread = by[SLACK + "/t1"]
+assert thread["title"] == "#launch, 2 messages" and thread["ownerTookPart"] is True and thread["at"] == "2026-11-18T09:30:00Z", thread
+assert [m["path"] for m in thread["messages"]] == [SLACK + "/t1", SLACK + "/t2"], thread
+# A chat tag reads as the name of who was tagged.
+assert thread["messages"][1]["text"] == "@Ben Ortiz I think the annual tier should keep it until March.", thread["messages"]
+# Subject by most of the words; never by one word, by a calendar notice, or by something months old.
+assert by[SLACK + "/t3"]["title"] == "#launch, 1 message" and by[MAIL + "/g1"]["kind"] == "mail", by
+assert not {SLACK + "/t4", SLACK + "/t5", MAIL + "/g2"} & set(by), sorted(by)
+# Tasks: made from a candidate, or found by the title. Never by a person. Each says what it was made from.
+assert (by[TASK + "/k1"]["why"], by[TASK + "/k2"]["why"]) == ("made from a candidate", "found by the title's words"), by
+assert (by[TASK + "/k1"]["origin"], by[TASK + "/k2"]["origin"]) == (SLACK + "/t1", None), by
+assert by[TASK + "/k2"]["kind"] == "task, proposed", by[TASK + "/k2"]
+# What a candidate is, whichever message of it is quoted and whenever: a
+# conversation, a thread's first message, a mail thread, a task.
+assert [c["key"] for c in got["candidates"]] == [
+    SLACK_ROOM + "/d-ben", SLACK + "/t1", SLACK + "/t3", MAIL + "#th1", TASK + "/k2", TASK + "/k1"], got["candidates"]
+# What the invitation links: its attachments, then the addresses in its description.
+assert got["invite"] == [{"title": "Pricing draft v2", "url": "https://files.example.com/draft.pdf"},
+                         {"title": "docs.example.com", "url": "https://docs.example.com/harbor-agenda"},
+                         {"title": "meet.example.com", "url": "https://meet.example.com/abc"}], got["invite"]
+# One other person: the open and suggested tasks that name them come back
+# apart, the newest five, and the rest only share a person. A done one is neither.
+assert [t["record"] for t in got["between"]] == [TASK + "/b%d" % i for i in (6, 5, 4, 3, 2)], got["between"]
+assert got["held"] == [{"record": TASK + "/b1", "name": "Item 1 for Ben", "status": "open"},
+                       {"record": TASK + "/b0", "name": "Item 0 for Ben", "status": "proposed"}] and got["heldCount"] == 2, got["held"]
+assert got["checkedThrough"] == NOW and "ended" not in got, got["checkedThrough"]
+assert host.effects.staged == [] and host.lines == [], (host.effects.staged, host.lines)
+# The first thing read is the preparation the call serves.
+assert host.records.gets[0] == (PREPARATION, "m-pricing"), host.records.gets[:2]
+
+# ---- gather: every call serves the preparation that was asked for ----------------
+def refused_gather(store, **args):
+    host = Host(store, BODIES)
+    out = gather.main(tool(**args), host)["output"]
+    # Refused with nothing read beyond the preparation, and nothing written.
+    assert list(out) == ["refused"] and host.records.reads == [] and host.effects.staged == [], (out, host.records.reads)
+    assert [g for g in host.records.gets if g[0] != PREPARATION] == [], host.records.gets
+    return out["refused"]
+
+
+served, asked = asked_for(world, "pricing", SLOT)
+ARGS = {"preparation": asked, "event": EVENT + "/pricing", "slot": SLOT}
+assert "pass" in refused_gather(served, event=EVENT + "/pricing", slot=SLOT)
+assert refused_gather(served, **dict(ARGS, preparation="m-nothing")) == "no such preparation"
+assert refused_gather(served, **dict(ARGS, preparation=["m-pricing"])).startswith("pass")
+# Another meeting than the one asked for, and another time of the same one.
+assert refused_gather(served, **dict(ARGS, event=EVENT + "/weekly")) == "the event is not the one that preparation names"
+assert refused_gather(served, **dict(ARGS, event=TASK + "/k1")) == "the event is not the one that preparation names"
+assert refused_gather(served, **dict(ARGS, slot="2026-11-23T11:00:00Z")) == "the slot is not the one that preparation names"
+assert refused_gather(served, preparation=asked, event=EVENT + "/pricing") == "the slot is not the one that preparation names"
+assert refused_gather(served, **dict(ARGS, slot="not a time")) == "the slot is not the one that preparation names"
+# The same instant written with another offset is the same slot.
+assert "meeting" in gather.main(tool(**dict(ARGS, slot="2026-11-23T11:00:00+01:00")), Host(served, BODIES))["output"]
+# A preparation for a check of tasks, and one from more than a day ago.
+check_, _ = asked_for(world, "pricing", SLOT, reason="check")
+assert refused_gather(check_, **ARGS) == "that preparation is not for a meeting"
+stale, _ = asked_for(world, "pricing", SLOT, created="2026-11-20T08:59:00Z")
+assert refused_gather(stale, **ARGS) == "that preparation is more than 24 hours old"
+edge, _ = asked_for(world, "pricing", SLOT, created="2026-11-20T09:00:00Z")
+assert "meeting" in gather.main(tool(**ARGS), Host(edge, BODIES))["output"]
+# The arguments arrive under args from every caller; a body handed them bare reads them too.
+assert "meeting" in gather.main(dict(ARGS), Host(served, BODIES))["output"]
+
+# ---- gather: the event is the one row of that kind and id at that time -----------
+# An id that begins as another's does is not that other, whatever is at the
+# slot; a path of another kind is not fetched; a time nothing starts at
+# answers nothing. None of them falls back to a read by id.
+for kind, id, slot in ((EVENT, "pricing_2", SLOT), (EVENT, "pricing", "2026-11-23T10:30:00Z"), (EVENT, "gone", SLOT),
+                       (TASK, "k1", SLOT), (SERIES, "pricing", SLOT)):
+    got, host = packet(id, slot, kind=kind)
+    assert got == {"error": "no such event at that time"}, (kind, id, got)
+    assert [g for g in host.records.gets if g[0] != PREPARATION] == [], (kind, id, host.records.gets)
+# An event with no instant to start at is an answer, not a failure.
+got, host = packet("allday", "2026-11-24T00:00:00Z")
+assert got == {"error": "the event has no start that can be read"}, got
+# An occurrence of a repeating meeting, as the window read computes it: its
+# own id names it, and the record a reference can hold to is its series.
+repeating = dict(world)
+repeating[SERIES] = {i: dict(meeting(i, "2026-11-%sT09:00:00Z" % i[-10:-8], kind=SERIES, title="Standup", attendees=[WITH_ADA, WITH_BEN]),
+                             computed=True, version=0)
+                     for i in ("standup_20261123T090000Z", "standup_20261124T090000Z")}
+repeating[TRANSCRIPT] = dict(world[TRANSCRIPT], st=record(
+    TRANSCRIPT, "st", "2026-11-20T09:40:00Z", at="2026-11-20T09:00:00Z", title="Standup", text=NOTES.replace("Platform weekly", "Standup")))
+got, host = packet("standup_20261123T090000Z", "2026-11-23T09:00:00Z", repeating, kind=SERIES)
+assert (got["meeting"]["path"], got["meeting"]["stored"], got["meeting"]["repeats"]) == (
+    SERIES + "/standup_20261123T090000Z", SERIES + "/standup", True), got["meeting"]
+
+# ---- gather: who is in it, and who set it up --------------------------------------
+# The owner is whoever holds the connected accounts, not the attendee an
+# event marks as itself: on a calendar someone shared, that is them. So is
+# who set it up: the one the event marks as the account is Ben there.
+got, host = packet("shared", "2026-11-23T16:00:00Z")
+assert got["owner"]["name"] == "Ada Park" and [p["name"] for p in got["meeting"]["people"]] == ["Ben Ortiz"], got["meeting"]
+assert got["meeting"]["organizer"] == "Ben Ortiz", got["meeting"]
+
+# A meeting that repeats, or was set up long ago, was not arranged in last
+# week's messages: no direct messages, whatever the two of them said then.
+for id, slot in (("repeats", "2026-11-23T11:00:00Z"), ("longago", "2026-11-23T12:00:00Z")):
+    got, host = packet(id, slot)
+    assert "arranged" not in [c["via"] for c in got["candidates"]], (id, got["candidates"])
+    assert not [r for r in host.records.reads if r[0] == (SLACK_ROOM,)], (id, host.records.reads)
+assert packet("repeats", "2026-11-23T11:00:00Z")[0]["meeting"]["repeats"] is True
+# The same two people talking when a meeting was made is not that meeting
+# being set up: without a word about finding a time, it is no candidate.
+got, host = packet("quiet", "2026-11-23T18:00:00Z")
+assert got["candidates"] == [] and [r for r in host.records.reads if r[0] == (SLACK_ROOM,)], (got["candidates"], host.records.reads)
+# A busy conversation: the newest thirty of the window are read, and the
+# eight said nearest the moment the meeting was made are kept, in order.
+busy = dict(world)
+busy[SLACK] = dict(world[SLACK])
+for i in range(12):
+    busy[SLACK]["e%02d" % i] = said("e%02d" % i, "2026-11-18T%02d:00:00Z" % (8 + i), "u-ben", "Note %d." % i, "d-ben", channelType="im")
+got, host = packet("pricing", SLOT, busy)
+assert [m["path"] for m in got["candidates"][0]["messages"]] == [SLACK + "/e%02d" % i for i in range(6, 12)] + [SLACK + "/d1", SLACK + "/d2"], got["candidates"][0]
+assert [r[2:] for r in host.records.reads if r[0] == (SLACK,) and "channel" in (r[1] or {})] == [(30, "at:desc")], host.records.reads
+
+# A large meeting gets nothing by person: no direct messages, no tasks
+# between, none held, and nobody but the owner is looked up, in the chat or
+# anywhere: how many are coming is counted off the invitation first. What it
+# rests on is the previous one of the same title, with what that left.
+got, host = packet("weekly", "2026-11-23T15:00:00Z")
+assert got["meeting"]["large"] is True and got["meeting"]["size"] == 10, got["meeting"]
+assert [(c["via"], c["record"]) for c in got["candidates"]] == [("series", TRANSCRIPT + "/x1"), ("task", TASK + "/k3")], got["candidates"]
+previous = got["candidates"][0]
+assert previous["title"] == "Platform weekly, 2026-11-16" and previous["url"] == "https://notes.example.com/x1", previous
+assert "Ada to write the handbook outline by Thursday 26 November." in previous["text"], previous["text"]
+assert got["between"] == [] and got["held"] == [] and got["heldCount"] == 0, (got["between"], got["held"])
+looked_up = [r[1]["contact"]["eq"] for r in host.records.reads if r[0] == (SLACK_USER,)]
+assert looked_up == [CONTACT + "/c-ada"] and not [r for r in host.records.reads if r[0] == (SLACK_ROOM,)], host.records.reads
+assert [g for g in host.records.gets if g[0] == ADDRESS or (g[0] == CONTACT and g[1] != "c-ada")] == [], host.records.gets
+assert got["meeting"]["people"][0] == {"name": "Ben Ortiz", "email": "ben@example.com", "contact": None, "declined": False}, got["meeting"]["people"][0]
+# One word of the title of a meeting that repeats is not a subject, so nothing is searched for.
+assert got["meeting"]["subject"] == [] and not [r for r in host.records.reads if "q" in (r[1] or {})], host.records.reads
+
+# ---- gather: the previous meeting is of this series, or of these people ----------
+# A meeting that happens once and is called what other meetings are called:
+# the newest transcript of that title left nothing, the next is of a meeting
+# with other people, and the one before it of a meeting with these two.
+got, host = packet("oneoff", "2026-11-23T19:00:00Z")
+assert [(c["via"], c["record"]) for c in got["candidates"]] == [("series", TRANSCRIPT + "/y2")], got["candidates"]
+# Without that one, a title is all they share: nothing.
+alone_ = dict(world)
+alone_[TRANSCRIPT] = {k: v for k, v in world[TRANSCRIPT].items() if k != "y2"}
+assert packet("oneoff", "2026-11-23T19:00:00Z", alone_)[0]["candidates"] == []
+# A meeting that repeats takes the last one that left something, looking past one that left nothing.
+short = dict(world)
+short[TRANSCRIPT] = dict(world[TRANSCRIPT], x0=record(TRANSCRIPT, "x0", "2026-11-18T15:40:00Z", at="2026-11-18T15:00:00Z", title="Platform weekly", text="None."))
+assert packet("weekly", "2026-11-23T15:00:00Z", short)[0]["candidates"][0]["record"] == TRANSCRIPT + "/x1"
+
+# ---- gather: the subject ----------------------------------------------------------
+# One long word names a subject for a meeting that happens once, and what is
+# found must hold that word.
+got, host = packet("oneword", "2026-11-23T17:00:00Z")
+assert got["meeting"]["subject"] == ["Lighthouse"] and [(c["via"], c["record"]) for c in got["candidates"]] == [("subject", SLACK + "/t6")], got
+# Someone from outside is in it: the packet says so, and holds nothing found
+# in the chat by the title's words. Mail stays.
+got, host = packet("outside", "2026-11-23T13:00:00Z")
+assert got["meeting"]["external"] is True and [p["name"] for p in got["meeting"]["people"]] == ["Dana Reyes"], got["meeting"]
+assert [(c["via"], c["record"]) for c in got["candidates"]] == [("subject", MAIL + "/g1"), ("task", TASK + "/k2")], got["candidates"]
+assert not [r for r in host.records.reads if r[0] == (SLACK,) and "q" in (r[1] or {})], host.records.reads
+# Each sort of record is searched by itself: its own read, its own failure.
+got, host = packet("pricing", SLOT)
+assert [r[0] for r in host.records.reads if "q" in (r[1] or {})] == [(SLACK,), (SLACK,), (MAIL,), (MAIL,), (TRANSCRIPT,), (TRANSCRIPT,)], host.records.reads
+# A transcript found by the title's words is one the owner took part in only
+# where the owner speaks in it. Being named in it is not that. A meeting
+# that repeats is searched among what the owner took part in alone.
+spoken = dict(world)
+spoken[TRANSCRIPT] = dict(world[TRANSCRIPT], **{
+    "z1": record(TRANSCRIPT, "z1", "2026-11-17T15:40:00Z", at="2026-11-17T15:00:00Z", title="Harbor pricing draft review",
+                 text="Cleo Vance: Where is the Harbor pricing draft?\n\nAda Park: I will send the Harbor pricing draft on Friday."),
+    "z2": record(TRANSCRIPT, "z2", "2026-11-16T15:40:00Z", at="2026-11-16T15:00:00Z", title="Harbor pricing draft sales",
+                 text="Cleo Vance: Ada has the Harbor pricing draft.\n\nBen Ortiz: Then Ada Park should send it."),
+})
+got, host = packet("pricing", SLOT, spoken)
+notes = {c["record"]: c["ownerTookPart"] for c in got["candidates"] if c["kind"] == "meeting notes"}
+assert notes == {TRANSCRIPT + "/z1": True, TRANSCRIPT + "/z2": False}, notes
+got, host = packet("repeats", "2026-11-23T11:00:00Z", spoken)
+assert [c["record"] for c in got["candidates"] if c["via"] == "subject"] == [SLACK + "/t1", TRANSCRIPT + "/z1", SLACK + "/t3"], got["candidates"]
+assert gather.speaks("[00:12] **Ada Park** (host): Yes.", "Ada Park") and gather.speaks("Ada: Yes.", "Ada Park")
+assert not gather.speaks("- Ada to write the handbook outline.", "Ada Park") and not gather.speaks("Ben: ask Ada Park.", "Ada Park")
+# A mail that names no thread is one candidate by itself, not the same as every other such mail.
+loose = dict(world)
+loose[MAIL] = {i: record(MAIL, i, at, at=at, subject="Harbor pricing draft, " + i, snippet="About the Harbor pricing draft.",
+                         **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
+               for i, at in (("l1", "2026-11-17T10:00:00Z"), ("l2", "2026-11-17T11:00:00Z"))}
+# The mirror names a mail's thread by reference: two mails of one thread are one candidate.
+loose[MAIL].update({i: record(MAIL, i, at, at=at, subject="Harbor pricing draft tiers", snippet="More on the Harbor pricing draft.",
+                              thread=ref(P + "google/gmailthread", "th7"), **{"from": [{"name": "Ben Ortiz", "value": "ben@example.com"}]})
+                    for i, at in (("l3", "2026-11-17T12:00:00Z"), ("l4", "2026-11-17T13:00:00Z"))})
+got, host = packet("pricing", SLOT, loose)
+assert [c["key"] for c in got["candidates"] if c["kind"] == "mail"] == [P + "google/gmailmessage#" + P + "google/gmailthread/th7", MAIL + "/l2", MAIL + "/l1"], got["candidates"]
+# The message the search found is shown with its thread, wherever in a long thread it is.
+deep = dict(world)
+deep[SLACK] = {"o1": said("o1", "2026-11-18T08:00:00Z", "u-cleo", "Notes from the offsite.", "c-launch", replyCount=12)}
+for i in range(1, 13):
+    text = "The Harbor pricing draft needs the new tiers." if i == 6 else "Reply %d." % i
+    deep[SLACK]["r%02d" % i] = said("r%02d" % i, "2026-11-18T08:%02d:00Z" % i, "u-cleo", text, "c-launch", parent=ref(SLACK, "o1"))
+got, host = packet("pricing", SLOT, deep)
+shown = [m["path"].rpartition("/")[2] for m in got["candidates"][0]["messages"]]
+assert got["candidates"][0]["record"] == SLACK + "/o1" and shown == ["o1", "r01", "r02", "r06", "r09", "r10", "r11", "r12"], shown
+# What is found is cut by date before it is cut by number: twenty old
+# messages that match better do not crowd out the one that is new enough.
+crowded = dict(world)
+crowded[SLACK] = {"old%02d" % i: said("old%02d" % i, "2026-08-%02dT08:00:00Z" % (i + 1), "u-ada", "Harbor pricing draft, old note %d." % i, "c-launch")
+                  for i in range(26)}
+crowded[SLACK]["t3"] = world[SLACK]["t3"]
+got, host = packet("pricing", SLOT, crowded)
+assert (SLACK + "/t3") in [c["record"] for c in got["candidates"]], got["candidates"]
+
+# ---- gather: reads that are bounded -------------------------------------------------
+# A chat tag is read as a name for the first six people tagged in a message.
+host = Host(world)
+text = gather._mentions(host, " ".join("<@U%d>" % i for i in range(9)) + " <@UBEN>", {}, set())
+assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == gather.MAX_TAGS == 6 and text.count("@someone") == 10, (text, host.records.reads)
+host = Host(world)
+assert gather._mentions(host, "<@UBEN> and <@UADA>", {}, {SLACK_USER + "/u-ada"}) == "@Ben Ortiz and @you"
+# The text is cut to its cap before its tags are read: a tag past the cut costs nothing.
+long_ = said("big", "2026-11-18T09:00:00Z", "u-ben", "x" * 1500 + " <@UCLEO>", "c-launch")
+host = Host(world)
+assert "@Cleo" not in gather._message(host, long_, {}, {})["text"] and not [r for r in host.records.reads if r[0] == (SLACK_USER,)], host.records.reads
+# A list whose cursor never moves, or whose page is empty, is not asked for again and again.
+for rows, calls in (([world[TASK]["k1"]], 2), ([], 1)):
+    host = Host(world)
+    host.records = Stuck(rows)
+    assert len(gather._list(host, [TASK], limit=1000)) == len(rows) * calls and host.records.calls == calls, host.records.calls
+
+# Kinds this repository does not hold answer nothing: a calendar alone gives
+# the meeting, what its invitation links, and no candidates, without a failure.
+bare = {EVENT: world[EVENT], KIND: {}}
+got, host = packet("pricing", SLOT, bare)
+assert got["candidates"] == [] and got["between"] == [] and got["held"] == [] and got["heldCount"] == 0, got
+assert len(got["invite"]) == 3 and [p["name"] for p in got["meeting"]["people"]] == ["Ben Ortiz"] and host.lines == [], (got, host.lines)
+# With mail and no chat, no tasks and no account to read, the people are
+# still read: the attendee the event marks as the account is then the owner,
+# and who set it up by the same mark. The mail is still found.
+partial = {k: world[k] for k in (EVENT, SERIES, KIND, ADDRESS, CONTACT, MAIL)}
+got, host = packet("pricing", SLOT, partial)
+assert got["owner"] == {"name": "Ada Park", "emails": []} and host.lines == [], (got["owner"], host.lines)
+assert [p["name"] for p in got["meeting"]["people"]] == ["Ben Ortiz"] and got["meeting"]["organizer"] == "the owner", got["meeting"]
+assert [(c["via"], c["record"]) for c in got["candidates"]] == [("subject", MAIL + "/g1")], got["candidates"]
+
+# A meeting that has ended answers that and nothing else.
+got, host = packet("over", "2026-11-20T10:00:00Z")
+assert got == {"ended": True} and host.effects.staged == [], got
+# A replay of an earlier moment still reads it. It is asked for beside the
+# arguments, by a harness that runs the body itself, and needs no
+# preparation; an argument of that name, or of the old one, asks for nothing.
+host = Host(world, BODIES)
+got = gather.main(replayed("2026-11-20T09:00:00Z", event=EVENT + "/over", slot="2026-11-20T10:00:00Z"), host)["output"]
+assert got["meeting"]["path"] == EVENT + "/over" and got["checkedThrough"] == "2026-11-20T09:00:00Z" and host.records.gets[0][0] != PREPARATION, got
+for name in ("asOf", "replay"):
+    assert packet("over", "2026-11-20T10:00:00Z", **{name: {"asOf": "2026-11-20T09:00:00Z"}})[0] == {"ended": True}
+# A replay reads nothing said after its moment: a meeting held an hour after
+# this one was made, in which the time was asked for, is there at noon and
+# not at half past ten.
+heard = dict(world)
+heard[TRANSCRIPT] = dict(world[TRANSCRIPT], am=record(
+    TRANSCRIPT, "am", "2026-11-19T11:40:00Z", at="2026-11-19T11:00:00Z", title="Standup",
+    text="Cleo: Anything else?\n\nBen: Ada, can we find a time on Monday to go over the pricing draft?\n\nAda Park: Yes."))
+for at, there in (("2026-11-19T12:30:00Z", True), ("2026-11-19T10:30:00Z", False)):
+    got = gather.main(replayed(at, event=EVENT + "/pricing", slot=SLOT), Host(heard, BODIES))["output"]
+    assert ((TRANSCRIPT + "/am") in [c["record"] for c in got["candidates"] if c["via"] == "arranged"]) is there, (at, got["candidates"])
+`
+
+const todayAdmitCheck = `
+# ---- a quote stands: one contiguous passage of the record it names ---------------
+T1 = world[SLACK]["t1"]["properties"]["text"]
+assert admit.stands("whether the annual tier keeps the discount", T1)
+# Marks, spacing, case and a curly apostrophe are set aside.
+assert admit.stands("the open question is   whether the *annual* tier keeps the Discount", T1)
+assert admit.stands("it’s in your calendar", "Booked it for Monday, it's in your calendar.")
+assert not admit.stands("the annual tier loses the discount", T1)
+# Nothing joins two parts: an ellipsis is not a way round the words between.
+assert not admit.stands("Harbor pricing draft … keeps the discount", T1)
+assert not admit.stands("I can … approve", "I can never approve this.") and not admit.stands("I can ... approve", "I can never approve this.")
+assert not admit.stands("I can approve", "I can never approve this.")
+# Where the source itself has one, it is part of the passage.
+assert admit.stands("the draft … and the tiers", "We read the draft … and the tiers.")
+# A quote begins and ends where words do: no part of a word, on either side.
+assert not admit.stands("not approve the budget", "I cannot approve the budget.")
+assert not admit.stands("I can", "I can't approve the budget.") and admit.stands("I can't approve", "I can't approve the budget.")
+assert not admit.stands("blocking for us", "It is non-blocking for us.") and admit.stands("non-blocking for us", "It is non-blocking for us.")
+assert not admit.stands("the draft is fin", "the draft is final") and admit.stands("the draft is final", "(the draft is final)")
+# A quote is words: three letters or digits at least, two of them together.
+for nothing in ("____", "…", "?!", "a b c", "ok", "", None, 7, ["Harbor"]):
+    assert not admit.stands(nothing, "____ a b c ok … ?! 7 Harbor"), nothing
+assert admit.stands("10 a.m.", "Monday at 10 a.m. then") and not admit.stands("10", "Monday at 10")
+assert not admit.stands("Harbor", None) and not admit.stands("Harbor", {"text": "Harbor"})
+# The two bodies check a quote by the same code.
+for quote, source in (("I can approve", "I can never approve"), ("keeps the discount", T1), ("____", "____")):
+    assert admit.stands(quote, source) == advise.stands(quote, source)
+
+# ---- admit: a choice for a meeting, checked before it is written -----------------
+def admitted(store=None, **args):
+    kind, _, id = args["event"].rpartition("/")
+    store, asked = asked_for(world if store is None else store, id, args.get("slot") or "", kind)
+    host = Host(store, BODIES)
+    out = admit.main(tool(preparation=asked, **args), host)["output"]
+    return out, host
+
+
+CHOICE = dict(
+    event=EVENT + "/pricing", slot=SLOT,
+    links=[
+        # 1. Names the one message of the thread its quote is from.
+        {"record": SLACK + "/d1", "relation": "arranged", "quote": "Can we find a time on Friday", "why": "Ben asked you for this time."},
+        # 2. Word for word, whatever the spacing and the case.
+        {"record": SLACK + "/t1", "relation": "subject", "quote": "the open question is   whether the annual tier keeps the Discount",
+         "why": "The decision this meeting is for.", "inferred": True},
+        # 3. A line the mail does not hold.
+        {"record": MAIL + "/g1", "relation": "subject", "quote": "The new tiers start in January.", "why": "Dates."},
+        # 4. Found by the title's words, claimed as the previous occurrence.
+        {"record": SLACK + "/t3", "relation": "previous", "quote": "Pricing for Harbor is not final", "why": "Last time."},
+        # 5. A record the packet never held.
+        {"record": TASK + "/k4", "relation": "task", "why": "Looks related."},
+        # 6. A task needs no quote: it is kept with the thread it was made from, which is link 2.
+        {"record": TASK + "/k1", "relation": "task", "why": "This meeting settles it."},
+        # 7. Sound, and the fourth.
+        {"record": TASK + "/k2", "relation": "task", "why": "To do after it."},
+    ],
+    purpose={"text": "Ben asked for this time to go over the pricing draft with you.", "from": 1},
+    **{"raise": [{"text": "Whether the annual tier keeps the discount.", "from": 2},
+                 {"text": "When the new tiers start.", "from": 3},
+                 {"text": "Who decides the annual tier.", "from": 6}]})
+out, host = admitted(**CHOICE)
+assert out == {"kept": 3, "purpose": True, "raise": 2, "dropped": [
+    {"link": 3, "why": "the quote is not one contiguous passage of the record it names"},
+    {"link": 4, "why": "a candidate found as subject cannot be previous"},
+    {"link": 5, "why": "no such candidate in the packet"},
+    {"link": 7, "why": "over the limit of 3"},
+    {"raise": "When the new tiers start.", "why": "it rests on nothing that was kept"}]}, out
+# It reads the packet again itself, in the same run, for the same meeting and the same preparation.
+assert host.functions.called == [(GATHER, {"event": EVENT + "/pricing", "slot": SLOT, "preparation": "m-pricing"})], host.functions.called
+assert len(host.effects.staged) == 1, host.effects.staged
+op, kind, id, props, how = host.effects.staged[0]
+assert (op, kind, id, how) == ("put", DOSSIER, "pricing", {"if_absent": False}), host.effects.staged[0]
+# A link's id is made of the meeting's stored record, what the candidate is
+# (the conversation, not whichever message of it was quoted) and the relation.
+ids = [admit.link_id(EVENT + "/pricing", key, rel) for key, rel in ((SLACK_ROOM + "/d-ben", "arranged"), (SLACK + "/t1", "subject"), (TASK + "/k1", "task"))]
+assert len(set(ids)) == 3 and all(len(i) == 16 for i in ids), ids
+assert props["links"] == [
+    {"id": ids[0], "relation": "arranged", "label": "Arranged here", "record": SLACK + "/d1", "thread": SLACK + "/d2",
+     "title": "Direct messages with Ben Ortiz", "at": "2026-11-19T10:05:00Z", "quote": "Can we find a time on Friday",
+     "why": "Ben asked you for this time.", "url": "https://chat.example.com/d1", "inferred": False},
+    {"id": ids[1], "relation": "subject", "label": "Same subject", "record": SLACK + "/t1", "thread": SLACK + "/t1",
+     "title": "#launch, 2 messages", "at": "2026-11-18T09:30:00Z", "quote": "the open question is whether the annual tier keeps the Discount",
+     "why": "The decision this meeting is for.", "url": "https://chat.example.com/t1", "inferred": True},
+    {"id": ids[2], "relation": "task", "label": "Your task", "record": TASK + "/k1", "thread": TASK + "/k1",
+     "title": "Decide the annual tier", "at": "2026-11-18", "quote": None, "why": "This meeting settles it.", "url": None, "inferred": False},
+], props["links"]
+assert props["purpose"] == "Ben asked for this time to go over the pricing draft with you.", props["purpose"]
+assert props["raise"] == ["Whether the annual tier keeps the discount.", "Who decides the annual tier."], props["raise"]
+assert props["raiseFrom"] == [{"text": "Whether the annual tier keeps the discount.", "link": ids[1]},
+                              {"text": "Who decides the annual tier.", "link": ids[2]}], props["raiseFrom"]
+assert props["event"] == ref(EVENT, "pricing") and props["slot"] == SLOT and props["validUntil"] == "2026-11-23T10:30:00Z", props
+assert props["external"] is False, props
+assert [i["title"] for i in props["invite"]] == ["Pricing draft v2", "docs.example.com", "meet.example.com"], props["invite"]
+# The tasks between the two of them, and the ones that only share a person, as references.
+assert props["between"] == [ref(TASK, "b%d" % i) for i in (6, 5, 4, 3, 2)], props["between"]
+assert props["held"] == [ref(TASK, "b1"), ref(TASK, "b0")] and props["heldCount"] == 2, (props["held"], props["heldCount"])
+assert props["tasks"] == [ref(TASK, "k1")] and props["sources"] == [ref(SLACK, "d1"), ref(SLACK, "t1"), ref(TASK, "k1")], props
+assert props["checkedAt"] == NOW and props["checkedThrough"] == NOW and props["writtenAt"] == NOW, props
+# What a dossier written before version 5 held is cleared, since a put merges.
+assert (props["since"], props["after"], props["readFirst"]) == (None, None, None), props
+
+# ---- admit: every call serves the preparation that was asked for -----------------
+def refused_admit(store, **args):
+    host = Host(store, BODIES)
+    out = admit.main(tool(**args), host)["output"]
+    assert list(out) == ["refused"] and host.effects.staged == [] and host.functions.called == [] and host.records.reads == [], (out, host.functions.called)
+    return out["refused"]
+
+
+assert refused_admit(served, event=EVENT + "/pricing", slot=SLOT, links=CHOICE["links"]).startswith("pass")
+assert refused_admit(served, **dict(ARGS, event=EVENT + "/weekly", links=CHOICE["links"])) == "the event is not the one that preparation names"
+assert refused_admit(served, **dict(ARGS, slot="2026-11-23T11:00:00Z")) == "the slot is not the one that preparation names"
+assert refused_admit(check_, **ARGS) == "that preparation is not for a meeting"
+assert refused_admit(stale, **ARGS) == "that preparation is more than 24 hours old"
+
+# ---- admit: a quote is in the very record its link names -------------------------
+# The link names the first message of the thread and the words are in the
+# second: it is dropped, not moved to the message that holds them.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": SLACK + "/t1", "relation": "subject", "quote": "should keep it until March", "why": "Your view."}])
+assert out["kept"] == 0 and out["dropped"] == [{"link": 1, "why": "the quote is not one contiguous passage of the record it names"}], out
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": SLACK + "/t2", "relation": "subject", "quote": "should keep it until March", "why": "Your view."}])
+assert out["kept"] == 1 and host.effects.staged[0][3]["links"][0]["record"] == SLACK + "/t2", (out, host.effects.staged)
+# Two messages of one thread are two records, and no ellipsis joins them or parts of one.
+for quote in ("the open question is … until March", "the open question is … keeps the discount", "____"):
+    out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[{"record": SLACK + "/t1", "relation": "subject", "quote": quote, "why": "Both."}])
+    assert out["kept"] == 0 and out["dropped"][0]["why"] == "the quote is not one contiguous passage of the record it names", (quote, out)
+# The same thread twice, by two of its messages, is one link.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": SLACK + "/t1", "relation": "subject", "quote": "the open question is whether", "why": "The question."},
+    {"record": SLACK + "/t2", "relation": "subject", "quote": "should keep it until March", "why": "Your view."},
+    {"record": TASK + "/k2", "relation": "task", "why": "To do."}],
+    purpose={"text": "To settle the annual tier.", "from": 2})
+assert out == {"kept": 2, "purpose": True, "raise": 0, "dropped": [{"link": 2, "why": "the same link twice"}]}, out
+
+# ---- admit: a task comes with the link it was made from --------------------------
+# A task made from a thread is kept only when that thread's link is kept in
+# this same call. One the title's words found is kept by itself.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": TASK + "/k1", "relation": "task", "why": "This meeting settles it."},
+    {"record": TASK + "/k2", "relation": "task", "why": "To do after it."}])
+assert out["kept"] == 1 and out["dropped"] == [
+    {"link": 1, "why": "a task is kept with the link it was made from, or when the title's words found it"}], out
+# The task is named before its thread: the thread is settled first all the same.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": TASK + "/k1", "relation": "task", "why": "This meeting settles it."},
+    {"record": SLACK + "/t1", "relation": "subject", "quote": "the open question is whether", "why": "The question."}])
+assert out["kept"] == 2 and [l["relation"] for l in host.effects.staged[0][3]["links"]] == ["task", "subject"], (out, host.effects.staged)
+# Its thread's quote fails: the thread goes, and the task with it.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": SLACK + "/t1", "relation": "subject", "quote": "nobody said this", "why": "The question."},
+    {"record": TASK + "/k1", "relation": "task", "why": "This meeting settles it."}])
+assert out["kept"] == 0 and [d["link"] for d in out["dropped"]] == [1, 2], out
+
+# ---- admit: what the owner said is not related, for the series -------------------
+# A link the owner said is not related is never offered again, and the
+# purpose that rested on it falls with it.
+refusing = dict(world)
+refusing[CORRECTION] = {
+    "n1": record(CORRECTION, "n1", NOW, subject=ref(DOSSIER, "pricing"), reason="notrelated", link=ids[0], text="Not related"),
+    "n2": record(CORRECTION, "n2", NOW, subject=ref(DOSSIER, "another"), reason="notrelated", link="0123456789abcdef", text="Not related"),
+    "n3": record(CORRECTION, "n3", NOW, subject=ref(TASK, "k1"), reason="notmine", text="Not mine"),
+}
+out, host = admitted(refusing, **CHOICE)
+assert out["kept"] == 3 and out["purpose"] is False and out["raise"] == 2, out
+assert {"link": 1, "why": "the owner said this is not related"} in out["dropped"], out
+assert {"purpose": True, "why": "it rests on nothing that was kept"} in out["dropped"], out
+props = host.effects.staged[0][3]
+assert [l["record"] for l in props["links"]] == [SLACK + "/t1", TASK + "/k1", TASK + "/k2"], props["links"]
+# The purpose of the earlier check is cleared, not left standing.
+assert "purpose" in props and props["purpose"] is None, props
+# Every correction that names a link is read, on whatever dossier it was said.
+assert [r[1] for r in host.records.reads if r[0] == (CORRECTION,)] == [{"link": {"exists": True}}], host.records.reads
+# Said on another occurrence's dossier, it holds here: and the task made from that thread goes with it.
+refusing[CORRECTION]["n2"] = record(CORRECTION, "n2", NOW, subject=ref(DOSSIER, "another"), reason="notrelated", link=ids[1], text="Not related")
+out, host = admitted(refusing, **CHOICE)
+assert [l["record"] for l in host.effects.staged[0][3]["links"]] == [TASK + "/k2"], host.effects.staged[0][3]["links"]
+# The corrections are read page after page, and a cursor that never moves ends the read.
+paged = Host(world)
+paged.records = Stuck([refusing[CORRECTION]["n1"]])
+assert admit.refused(paged) == {ids[0]} and paged.records.calls == 2, paged.records.calls
+# Where they cannot be read, nothing is written: a link the owner refused must not come back.
+unread = {k: v for k, v in world.items() if k != CORRECTION}
+out, host = admitted(unread, **CHOICE)
+assert list(out) == ["refused"] and "could not be read" in out["refused"] and host.effects.staged == [], out
+
+# An occurrence of a repeating meeting: the dossier's id is the occurrence's
+# own, and its event the series a reference can hold to, as gather read it.
+FIRST, NEXT = "standup_20261123T090000Z", "standup_20261124T090000Z"
+LAST_TIME = {"record": TRANSCRIPT + "/st", "relation": "previous", "quote": "Ada to write the handbook outline by Thursday 26 November.", "why": "Yours."}
+out, host = admitted(repeating, event=SERIES + "/" + FIRST, slot="2026-11-23T09:00:00Z", links=[LAST_TIME])
+assert host.effects.staged[0][1:3] == (DOSSIER, FIRST) and host.effects.staged[0][3]["event"] == ref(SERIES, "standup"), host.effects.staged
+first_id = host.effects.staged[0][3]["links"][0]["id"]
+# The same link at the next occurrence has the same id.
+out, host = admitted(repeating, event=SERIES + "/" + NEXT, slot="2026-11-24T09:00:00Z", links=[LAST_TIME])
+assert host.effects.staged[0][1:3] == (DOSSIER, NEXT) and host.effects.staged[0][3]["links"][0]["id"] == first_id, host.effects.staged
+# So "Not related", said on the first occurrence, holds at the next.
+series_no = dict(repeating)
+series_no[CORRECTION] = {"n9": record(CORRECTION, "n9", NOW, subject=ref(DOSSIER, FIRST), reason="notrelated", link=first_id, text="Not related")}
+out, host = admitted(series_no, event=SERIES + "/" + NEXT, slot="2026-11-24T09:00:00Z", links=[LAST_TIME])
+assert out["kept"] == 0 and out["dropped"] == [{"link": 1, "why": "the owner said this is not related"}], out
+
+# ---- admit: the purpose --------------------------------------------------------------
+# The invitation's own words may give the purpose of a meeting that happens
+# once, where it says something: a join address and a word are not that.
+once = {"text": "To agree who owns the Orchard migration, as the invitation says.", "from": "invite"}
+out, host = admitted(event=EVENT + "/kickoff", slot="2026-11-23T14:00:00Z", purpose=once)
+assert out == {"kept": 0, "purpose": True, "raise": 0, "dropped": []} and host.effects.staged[0][3]["purpose"] == once["text"], out
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, purpose=once)
+assert out == {"kept": 0, "purpose": False, "raise": 0, "dropped": [
+    {"purpose": True, "why": "the invitation says too little in its own words to rest a purpose on"}]}, out
+assert host.effects.staged[0][3]["purpose"] is None
+assert not admit.substantial("Join at https://meet.example.com/abc or write to someone@example.com") and not admit.substantial(None)
+# One that repeats would say the same line every time.
+out, host = admitted(event=EVENT + "/repeats", slot="2026-11-23T11:00:00Z", purpose=once)
+assert out["purpose"] is False and out["dropped"] == [{"purpose": True, "why": "a meeting that repeats takes no purpose from its invitation"}], out
+# A thing to raise never rests on the invitation.
+out, host = admitted(event=EVENT + "/kickoff", slot="2026-11-23T14:00:00Z", **{"raise": [{"text": "Who owns it.", "from": "invite"}]})
+assert out["raise"] == 0 and out["dropped"] == [{"raise": "Who owns it.", "why": "it rests on nothing that was kept"}], out
+
+# Nothing kept is still written: it marks the meeting checked, and an empty space is a correct answer.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT)
+props = host.effects.staged[0][3]
+assert out == {"kept": 0, "purpose": False, "raise": 0, "dropped": []}, out
+assert props["links"] == [] and props["raise"] == [] and props["checkedAt"] == NOW and props["heldCount"] == 2, props
+# A meeting with someone from outside in it says so on its dossier.
+out, host = admitted(event=EVENT + "/outside", slot="2026-11-23T13:00:00Z")
+assert host.effects.staged[0][3]["external"] is True, host.effects.staged
+# In a large meeting nothing is held by person, and the previous occurrence
+# is the only link that is kept: not the task made from it.
+out, host = admitted(event=EVENT + "/weekly", slot="2026-11-23T15:00:00Z", links=[
+    {"record": TRANSCRIPT + "/x1", "relation": "previous", "quote": "Ada to write the handbook outline by Thursday 26 November.", "why": "Yours from last time."},
+    {"record": TASK + "/k3", "relation": "task", "why": "Yours."}])
+props = host.effects.staged[0][3]
+assert out["kept"] == 1 and props["links"][0]["label"] == "Previous occurrence" and props["links"][0]["url"] == "https://notes.example.com/x1", props
+assert out["dropped"] == [{"link": 2, "why": "in a large meeting only the previous occurrence is kept"}], out
+assert props["between"] == [] and props["held"] == [] and props["heldCount"] == 0, props
+
+# ---- admit: a choice of the wrong shape is an answer, not a failure --------------
+for wrong, why in [
+    ({"links": ["a string"]}, "links[1] is not an object"),
+    ({"links": [CHOICE["links"][0], None]}, "links[2] is not an object"),
+    ({"links": {"record": SLACK + "/d1"}}, "is a list of objects"),
+    ({"raise": [["Whether."]]}, "raise[1] is not an object"),
+    ({"purpose": "To talk."}, "is an object: {text, from}"),
+    ({"purpose": {"text": "To talk.", "from": [1]}}, "counted from 1, or \"invite\""),
+    ({"raise": [{"text": "Whether.", "from": {"n": 1}}]}, "counted from 1, or \"invite\""),
+    ({"links": CHOICE["links"][:1], "purpose": {"text": "To talk.", "from": True}}, "counted from 1, or \"invite\""),
+    ({"links": CHOICE["links"][:1], "purpose": {"text": "To talk.", "from": "the first"}}, "counted from 1, or \"invite\""),
+]:
+    out, host = admitted(event=EVENT + "/pricing", slot=SLOT, **wrong)
+    assert list(out) == ["refused"] and why in out["refused"] and host.effects.staged == [] and host.functions.called == [], (wrong, out)
+# Inside an object, what is not a string is not a record, a relation or a quote.
+out, host = admitted(event=EVENT + "/pricing", slot=SLOT, links=[
+    {"record": [SLACK + "/d1"], "relation": "arranged", "quote": "Can we find a time on Friday"},
+    {"record": SLACK + "/d1", "relation": ["arranged"], "quote": "Can we find a time on Friday"},
+    {"record": SLACK + "/d1", "relation": "arranged", "quote": {"text": "Can we find a time on Friday"}}],
+    purpose={"text": ["To talk."], "from": 1})
+assert out["kept"] == 0 and [d["why"] for d in out["dropped"]] == [
+    "no such candidate in the packet", "a candidate found as arranged cannot be that", "the quote is not one contiguous passage of the record it names"], out
+
+# A meeting that has ended, or that is not there at that time (called off,
+# deleted, moved), is not written at all.
+out, host = admitted(event=EVENT + "/over", slot="2026-11-20T10:00:00Z", links=CHOICE["links"])
+assert out == {"ended": True} and host.effects.staged == [], (out, host.effects.staged)
+out, host = admitted(event=EVENT + "/gone", slot=SLOT)
+assert out == {"error": "no such event at that time"} and host.effects.staged == [], out
+assert host.functions.called == [(GATHER, {"event": EVENT + "/gone", "slot": SLOT, "preparation": "m-gone"})], host.functions.called
+`
+
+const todayEvidenceAndAdviseCheck = `
+# ---- evidence: what one suggested task rests on ----------------------------------
+import copy
+
+NOTE = "ada.example.com/notes/note"
+THREAD = P + "google/gmailthread"
+desk = copy.deepcopy(world)
+desk[NOTE] = {
+    # A tracker item closed after the task was said, one closed before it, and one that says closed and not when.
+    "n1": record(NOTE, "n1", "2026-11-12T09:00:00Z", at="2026-11-12T09:00:00Z", title="Renewal", state="closed", closedAt="2026-11-13T10:00:00Z",
+                 body="The renewal was signed on Friday 13 November."),
+    "n2": record(NOTE, "n2", "2026-11-10T09:00:00Z", at="2026-11-10T09:00:00Z", title="Outage", state="closed", closedAt="2026-11-11T10:00:00Z",
+                 body="The outage is over. Ada, please send the postmortem."),
+    "n3": record(NOTE, "n3", "2026-11-10T09:00:00Z", at="2026-11-10T09:00:00Z", title="Audit", state="closed", body="The audit is closed."),
+}
+desk[CORRECTION] = {
+    "w1": record(CORRECTION, "w1", "2026-11-20T18:00:00Z", subject=ref(TASK, "k4"), reason="notmine", text="Not mine"),
+    "w2": record(CORRECTION, "w2", "2026-11-20T17:00:00Z", subject=ref(DOSSIER, "pricing"), reason="notrelated", link="0123", text="Not related"),
+    "w3": record(CORRECTION, "w3", "2026-11-20T16:00:00Z", subject=ref(TASK, "deleted"), reason="done", text="Did it already"),
+}
+for message in [
+    # A thread in a channel: the ask, the owner's answer, and the asker accepting it.
+    said("s1", "2026-11-18T10:00:00Z", "u-cleo", "Ada, can you send the vendor list to finance?", "c-launch", replyCount=2),
+    said("s2", "2026-11-18T11:00:00Z", "u-ada", "Sent it to finance just now.", "c-launch", parent=ref(SLACK, "s1")),
+    said("s3", "2026-11-18T11:05:00Z", "u-cleo", "Thanks <@UADA>, got it. <@UBEN> is copied in.", "c-launch", parent=ref(SLACK, "s1")),
+    # More of the direct messages with Ben, around the ask of 10:00.
+    said("d3", "2026-11-19T07:00:00Z", "u-ben", "Morning.", "d-ben", channelType="im"),
+    said("d5", "2026-11-19T09:00:00Z", "u-ben", "Are you around today?", "d-ben", channelType="im"),
+    said("d4", "2026-11-20T09:00:00Z", "u-ada", "Booked it for Monday, it's in your calendar.", "d-ben", channelType="im"),
+    # A request made of someone else, in a channel the owner reads.
+    said("o1", "2026-11-18T13:00:00Z", "u-cleo", "<@UBEN> can you renew the certificate? I can never approve it myself.", "c-launch"),
+]:
+    desk[SLACK][message["id"]] = message
+desk[MAIL]["g3"] = record(MAIL, "g3", "2026-11-18T09:00:00Z", at="2026-11-18T09:00:00Z", threadId="th1", subject="Re: Harbor pricing draft v2",
+                          snippet="Thanks, I have what I need.", labelIds=["SENT"], **{"from": [{"value": "ada@example.com", "self": True}]})
+desk[MAIL]["g4"] = record(MAIL, "g4", "2026-11-22T09:00:00Z", at="2026-11-22T09:00:00Z", threadId="th1", subject="Re: Harbor pricing draft v2",
+                          snippet="Not sent yet at the moment of the check.", **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
+# A thread the mirror names by reference, as the current one does: the
+# owner's own mail in it is told by the address it was sent from.
+for id, at, sender, words in (("h1", "2026-11-17T10:00:00Z", {"name": "Cleo Vance", "value": "cleo@example.com"}, "Can you confirm the venue?"),
+                              ("h2", "2026-11-17T11:00:00Z", {"value": "Ada@example.com"}, "Confirmed, the venue is booked.")):
+    desk[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, "th9"), subject="Venue", snippet=words, **{"from": [sender]})
+for t in [
+    task("p1", "2026-11-18T22:00:00Z", "Send the vendor list to finance", "proposed", origin=ref(SLACK, "s1"),
+         originAt="2026-11-18T10:00:00Z", people=[ref(CONTACT, "c-cleo")]),
+    task("p2", "2026-11-19T22:00:00Z", "Find a time with Ben for the draft", "proposed", origin=ref(SLACK, "d1"),
+         originAt="2026-11-19T10:00:00Z", people=[ref(CONTACT, "c-ben")], dueDay="2026-11-23"),
+    task("p3", "2026-11-17T22:00:00Z", "Reply to Cleo about the pricing draft", "proposed", origin=ref(MAIL, "g1"),
+         originAt="2026-11-17T16:00:00Z", people=[ref(CONTACT, "c-cleo")]),
+    task("p4", "2026-11-16T22:00:00Z", "Write the handbook outline", "proposed", origin=ref(TRANSCRIPT, "x1"),
+         description='From the weekly: "Ada to write the handbook outline by Thursday 26 November."'),
+    task("p5", "2026-11-12T22:00:00Z", "Sign the renewal", "proposed", origin=ref(NOTE, "n1")),
+    task("p6", "2026-11-12T22:00:00Z", "Typed by hand, from nothing", "proposed"),
+    task("p7", "2026-11-18T23:00:00Z", "Renew the certificate", "proposed", origin=ref(SLACK, "o1"), originAt="2026-11-18T13:00:00Z"),
+    task("p8", "2026-11-12T22:00:00Z", "Send the postmortem for the outage", "proposed", origin=ref(NOTE, "n2")),
+    task("p9", "2026-11-12T22:00:00Z", "Close the audit", "proposed", origin=ref(NOTE, "n3")),
+    task("pv", "2026-11-17T22:00:00Z", "Confirm the venue", "proposed", origin=ref(MAIL, "h1"), originAt="2026-11-17T10:00:00Z"),
+    # The same thread already answered once; the same thing to do, for the
+    # same person; and a second suggestion made from the same message, later.
+    task("q1", "2026-11-18T12:00:00Z", "Vendor list for finance", "done", origin=ref(SLACK, "s2")),
+    task("q2", "2026-11-19T12:00:00Z", "Find time to go over the draft with Ben", "open", people=[ref(CONTACT, "c-ben")]),
+    task("p0", "2026-11-19T23:00:00Z", "Book time with Ben about the draft", "proposed", origin=ref(SLACK, "d1"), originAt="2026-11-19T10:00:30Z"),
+]:
+    desk[TASK][t["id"]] = t
+
+
+def to_check_(store, *ids, created=NOW, **properties):
+    """The store with the preparation that asks for a check of these tasks, and that record's id."""
+    store = dict(store)
+    store[PREPARATION] = dict(store.get(PREPARATION) or {})
+    asked = {"reason": "check", "day": "2026-11-21", "ask": "Check.", "subjects": [{"ref": i if "/" in i else TASK + "/" + i} for i in ids]}
+    asked.update(properties)
+    store[PREPARATION]["c-1"] = record(PREPARATION, "c-1", created, **asked)
+    return store, "c-1"
+
+
+def packet_of(id, store=None):
+    store, asked = to_check_(desk if store is None else store, id)
+    host = Host(store, BODIES)
+    return evidence.main(tool(preparation=asked, task=TASK + "/" + id), host)["output"], host
+
+
+got, host = packet_of("p1")
+assert got["owner"] == {"name": "Ada Park"} and got["checkedThrough"] == NOW, got
+assert got["task"] == {"path": TASK + "/p1", "name": "Send the vendor list to finance", "description": "", "status": "proposed",
+                       "said": "2026-11-18T10:00:00Z", "dueDay": None, "people": [{"contact": CONTACT + "/c-cleo", "name": "Cleo Vance"}]}, got["task"]
+# A thread with what was said after: every message with who said it, and the owner's own marked.
+source = got["source"]
+assert (source["path"], source["kind"], source["where"]) == (SLACK + "/s1", "message", "a channel"), source
+assert [(m["path"], m["by"], m["mine"], m["at"]) for m in source["messages"]] == [
+    (SLACK + "/s1", "Cleo Vance", False, "2026-11-18T10:00:00Z"), (SLACK + "/s2", "the owner", True, "2026-11-18T11:00:00Z"),
+    (SLACK + "/s3", "Cleo Vance", False, "2026-11-18T11:05:00Z")], source["messages"]
+assert source["messages"][1]["text"] == "Sent it to finance just now.", source["messages"]
+# A chat tag reads as a name, and as "you" where it is the owner's, so the checker can tell who was asked.
+assert source["messages"][2]["text"] == "Thanks @you, got it. @Ben Ortiz is copied in.", source["messages"]
+assert got["now"] == NOW, got["now"]
+# The whole of it was read: nothing is missing, and the source says nothing was left out.
+assert got["incomplete"] == [] and "omitted" not in source and "originUnread" not in got, got
+# A task made from the same thread, whatever became of it, says what was decided there.
+assert got["similar"] == [{"path": TASK + "/q1", "name": "Vendor list for finance", "status": "done", "said": "2026-11-18", "saidAt": "2026-11-18T12:00:00Z",
+                           "why": "made from the same thread", "description": ""}], got["similar"]
+# The owner's last corrections, each with the name of the task it was about
+# where that task is still there: they are about other suggestions.
+assert got["corrections"] == [
+    {"text": "Not mine", "reason": "notmine", "at": "2026-11-20", "about": "Something of nobody's and about nothing here"},
+    {"text": "Not related", "reason": "notrelated", "at": "2026-11-20"},
+    {"text": "Did it already", "reason": "done", "at": "2026-11-20"}], got["corrections"]
+assert host.effects.staged == [] and host.lines == [], (host.effects.staged, host.lines)
+assert host.records.gets[0] == (PREPARATION, "c-1"), host.records.gets[:2]
+
+# ---- evidence: every call serves the preparation that was asked for --------------
+def refused_evidence(store, **args):
+    host = Host(store, BODIES)
+    out = evidence.main(tool(**args), host)["output"]
+    assert list(out) == ["refused"] and host.records.reads == [] and [g for g in host.records.gets if g[0] != PREPARATION] == [], (out, host.records.gets)
+    return out["refused"]
+
+
+checking, asked = to_check_(desk, "p1", "p2")
+assert refused_evidence(checking, task=TASK + "/p1").startswith("pass")
+assert refused_evidence(checking, preparation="c-none", task=TASK + "/p1") == "no such preparation"
+# A task the preparation does not list, and a record that is not a task at all.
+assert refused_evidence(checking, preparation=asked, task=TASK + "/p3") == "the task is not one that preparation names"
+assert refused_evidence(checking, preparation=asked, task=NOTE + "/n1") == "the task is not one that preparation names"
+assert refused_evidence(checking, preparation=asked, task=[TASK + "/p1"]) == "the task is not one that preparation names"
+assert refused_evidence(served, preparation="m-pricing", task=TASK + "/p1") == "that preparation is not a check of suggested tasks"
+assert refused_evidence(to_check_(desk, "p1", created="2026-11-20T08:00:00Z")[0], preparation=asked, task=TASK + "/p1") == "that preparation is more than 24 hours old"
+# The subjects as the store hands them back, as paths or as references.
+plain, _ = to_check_(desk, "p1", subjects=[TASK + "/p1"])
+assert "task" in evidence.main(tool(preparation="c-1", task=TASK + "/p1"), Host(plain, BODIES))["output"]
+# A replay of an earlier moment is asked for beside the arguments and needs
+# no preparation; as an argument it asks for nothing.
+host = Host(desk, BODIES)
+got = evidence.main(replayed("2026-11-18T10:30:00Z", task=TASK + "/p1"), host)["output"]
+assert got["now"] == "2026-11-18T10:30:00Z" and [m["path"] for m in got["source"]["messages"]] == [SLACK + "/s1"], got["source"]
+assert evidence.main(tool(preparation=asked, task=TASK + "/p1", asOf="2026-11-18T10:30:00Z"), Host(checking, BODIES))["output"]["now"] == NOW
+
+# A direct message has no thread: what was said in the same conversation from
+# two hours before it to ten days after, and no further than now.
+got, host = packet_of("p2")
+source = got["source"]
+assert source["where"] == "a direct message", source
+assert [m["path"] for m in source["messages"]] == [SLACK + "/" + i for i in ("d5", "d1", "d2", "d4")], source["messages"]
+# The calendar since: meetings made strictly after it was said that have its
+# person in them. Not one made two months ago, and not a crowd. Held is said
+# only of one whose end is known and has passed; of the others nothing is known.
+assert [(e["path"], e["made"], e["with"], e["held"]) for e in got["calendar"]] == [
+    (EVENT + "/pricing", "2026-11-19T10:06:00Z", ["ben@example.com"], None),
+    (EVENT + "/repeats", "2026-11-19T10:06:00Z", ["ben@example.com"], None),
+    (EVENT + "/over", "2026-11-19T10:06:00Z", ["ben@example.com"], True)], got["calendar"]
+# A task named alike for the same person may be the same thing to do; so may one made from the same message.
+assert [(t["path"], t["status"], t["why"]) for t in got["similar"]] == [
+    (TASK + "/p0", "proposed", "made from the same thread"), (TASK + "/q2", "open", "named alike, for the same person")], got["similar"]
+# An event made at the very moment the task was said, or before it, is not one made since.
+same = copy.deepcopy(desk)
+same[EVENT]["pricing"]["properties"]["created"] = "2026-11-19T10:00:00Z"
+del same[EVENT]["over"]["properties"]["endsAt"]
+got, host = packet_of("p2", same)
+assert [(e["path"], e["held"]) for e in got["calendar"]] == [(EVENT + "/repeats", None), (EVENT + "/over", None)], got["calendar"]
+
+# A mail thread: its mails up to now, the owner's own marked, each with who
+# it was sent to and who was copied in, and "you" for the owner.
+got, host = packet_of("p3")
+assert got["source"]["where"] == "a mail thread", got["source"]
+assert [(m["path"], m["by"], m["mine"], m["to"], m["cc"]) for m in got["source"]["messages"]] == [
+    (MAIL + "/g1", "Cleo Vance", False, ["you"], ["Ben Ortiz"]), (MAIL + "/g3", "ada@example.com", True, [], [])], got["source"]["messages"]
+# The mirror names the thread by reference, and the owner by the address the mail is from.
+got, host = packet_of("pv")
+assert [(m["path"], m["mine"]) for m in got["source"]["messages"]] == [(MAIL + "/h1", False), (MAIL + "/h2", True)], got["source"]["messages"]
+assert [r[1] for r in host.records.reads if r[0] == (MAIL,)] == [{"thread": {"eq": THREAD + "/th9"}, "at": {"lte": NOW}}], host.records.reads
+# A mail that names no thread is read alone.
+lone = copy.deepcopy(desk)
+del lone[MAIL]["g1"]["properties"]["threadId"]
+got, host = packet_of("p3", lone)
+assert [m["path"] for m in got["source"]["messages"]] == [MAIL + "/g1"] and not [r for r in host.records.reads if r[0] == (MAIL,)], got["source"]
+# A meeting: the passage around the words the task quotes.
+got, host = packet_of("p4")
+assert got["source"]["where"] == "a meeting: Platform weekly" and "Ada to write the handbook outline" in got["source"]["text"], got["source"]
+assert got["incomplete"] == [], got["incomplete"]
+# A record of any other kind: what it is, its state, when it was closed and its words.
+got, host = packet_of("p5")
+assert (got["source"]["where"], got["source"]["state"], got["source"]["closedAt"], got["source"]["text"]) == (
+    "note", "closed", "2026-11-13T10:00:00Z", "The renewal was signed on Friday 13 November."), got["source"]
+# A task made from nothing, and one that is not there.
+got, host = packet_of("p6")
+assert got["source"] == {"path": None, "kind": None} and got["calendar"] == [] and got["similar"] == [] and got["incomplete"] == [], got
+assert packet_of("nobody")[0] == {"error": "no such task"}
+# Kinds this repository does not hold answer nothing, and nothing fails. What
+# the task was made from could not be read, and the packet says so.
+got, host = packet_of("p1", {TASK: {"p1": desk[TASK]["p1"]}})
+assert got["source"] == {"path": SLACK + "/s1", "kind": "message"} and got["calendar"] == [] and got["corrections"] == [], got
+assert got["owner"] == {"name": "the owner"} and host.lines == [], (got["owner"], host.lines)
+assert got["incomplete"] == ["the origin could not be read"] and got["originUnread"] is True, got
+
+# ---- evidence: the right end of a long thread, and what is not shown -------------
+# A hundred replies: the newest sixty are read, the first message of the
+# thread and the message the task was made from are always there, they are
+# shown in time order, and the packet says how many are not shown.
+long = copy.deepcopy(desk)
+long[SLACK]["L"] = said("L", "2026-11-10T08:00:00Z", "u-cleo", "Who can take the rota?", "c-launch", replyCount=100)
+for i in range(100):
+    at = prepare._instant(instant("2026-11-10T09:00:00Z") + datetime.timedelta(minutes=i))
+    long[SLACK]["L%03d" % i] = said("L%03d" % i, at, "u-ada" if i == 99 else "u-cleo", "Done, I took it." if i == 99 else "Reply %d." % i, "c-launch", parent=ref(SLACK, "L"))
+long[TASK]["pl"] = task("pl", "2026-11-10T22:00:00Z", "Take the rota", "proposed", origin=ref(SLACK, "L004"), originAt="2026-11-10T09:04:00Z")
+got, host = packet_of("pl", long)
+shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
+assert shown == ["L", "L004"] + ["L%03d" % i for i in range(40, 100)], shown
+assert got["source"]["omitted"] == 39 and got["incomplete"] == ["thread: 39 earlier replies not shown"], (got["source"]["omitted"], got["incomplete"])
+assert [r[2:] for r in host.records.reads if r[0] == (SLACK,) and "parent" in (r[1] or {})] == [(61, "at:desc")], host.records.reads
+# The task made from the first message: forty of the hundred are not shown.
+long[TASK]["pl"]["properties"]["origin"] = ref(SLACK, "L")
+got, host = packet_of("pl", long)
+assert len(got["source"]["messages"]) == 61 and got["incomplete"] == ["thread: 40 earlier replies not shown"], got["incomplete"]
+# A busy direct conversation: the newest forty of the window, and the message it was made from.
+chatty = copy.deepcopy(desk)
+for i in range(50):
+    at = prepare._instant(instant("2026-11-19T10:10:00Z") + datetime.timedelta(minutes=i))
+    chatty[SLACK]["c%02d" % i] = said("c%02d" % i, at, "u-ben", "And another thing, %d." % i, "d-ben", channelType="im")
+got, host = packet_of("p2", chatty)
+shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
+assert shown == ["d1"] + ["c%02d" % i for i in range(11, 50)] + ["d4"] and got["incomplete"] == ["conversation: more was said around it than the 40 messages shown"], (shown, got["incomplete"])
+# A mail thread of more than twenty: the newest twenty, the one it was made from, and a word that more exist.
+mails = copy.deepcopy(desk)
+for i in range(24):
+    mails[MAIL]["m%02d" % i] = record(MAIL, "m%02d" % i, NOW, at="2026-11-18T%02d:00:00Z" % i, threadId="th1", subject="Re: Harbor pricing draft v2",
+                                      snippet="Reply %d." % i, **{"from": [{"value": "cleo@example.com"}]})
+got, host = packet_of("p3", mails)
+shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
+assert shown == ["g1"] + ["m%02d" % i for i in range(5, 9)] + ["g3"] + ["m%02d" % i for i in range(9, 24)] and got["incomplete"] == ["mail thread: earlier mails than the 20 shown are not shown"], (shown, got["incomplete"])
+# A message cut at its cap is said to be cut.
+cut = copy.deepcopy(desk)
+cut[SLACK]["s2"]["properties"]["text"] = "Sent it. " + "x" * 1400
+got, host = packet_of("p1", cut)
+assert got["source"]["messages"][1].get("cut") is True and got["incomplete"] == ["1 message is cut short"], got["incomplete"]
+# A read that fails is not a read that found nothing: the packet says so.
+class Failing(Records):
+    def list(self, kinds, where=None, first=None, after=None, order=None):
+        if tuple(kinds) == (TASK,):
+            raise Refused("the store is busy")
+        return Records.list(self, kinds, where, first, after, order)
+
+
+store, asked = to_check_(desk, "p1")
+host = Host(store, BODIES)
+host.records = Failing(store)
+got = evidence.main(tool(preparation=asked, task=TASK + "/p1"), host)["output"]
+assert got["similar"] == [] and got["incomplete"] == ["1 read failed, so something may be missing"] and len(host.lines) == 1, (got["incomplete"], host.lines)
+# The turns of a meeting that name the owner are always in the passage, also
+# when the task quotes words from another part of it; then its next steps.
+talk = "\n\n".join(["Cleo: The venue is booked for the offsite and the catering is ordered."] * 12
+                   + ["Ben: Ada should own the budget sheet from here."]
+                   + ["Cleo: " + "More about the venue. " * 20] * 8
+                   + ["Next steps\n- Ben to share the sheet."])
+text, found = evidence.passage(talk, 'Heard: "The venue is booked for the offsite"', names=["Ada"], words=["Own", "the", "budget"])
+assert found and "Ada should own the budget sheet" in text and "The venue is booked for the offsite" in text and "Ben to share the sheet" in text, text
+# Where neither the owner nor the task's words are found, its opening is shown and the packet says so.
+text, found = evidence.passage("Cleo: " + "Nothing of note. " * 400, "", names=["Ada"], words=["budget", "sheet"])
+assert not found and text.startswith("Cleo: Nothing of note."), text
+lost = copy.deepcopy(desk)
+lost[TRANSCRIPT]["x1"]["properties"]["text"] = "Cleo: " + "Nothing of note. " * 400
+assert packet_of("p4", lost)[0]["incomplete"] == ["meeting: the part the task came from was not found in the transcript, and its opening is shown"]
+# Tags are read as names for six people a message, after the cut; a list whose cursor never moves ends.
+host = Host(desk)
+evidence._mentions(host, " ".join("<@U%d>" % i for i in range(9)), {}, set())
+assert len([r for r in host.records.reads if r[0] == (SLACK_USER,)]) == evidence.MAX_TAGS == 6, host.records.reads
+host = Host(desk)
+host.records = Stuck([desk[TASK]["p1"]])
+assert len(evidence._list(host, [TASK], limit=1000)) == 2 and host.records.calls == 2, host.records.calls
+
+# ---- advise: a verdict on a suggested task, checked before it is written ---------
+def advised_(id, store=None, listed=None, **args):
+    path = id if "/" in id else TASK + "/" + id
+    store, asked = to_check_(desk if store is None else store, *(listed or [path]))
+    host = Host(store, BODIES)
+    out = advise.main(tool(preparation=asked, task=path, **args), host)["output"]
+    return out, host
+
+
+def written(host, id):
+    assert len(host.effects.staged) == 1, host.effects.staged
+    op, kind, rid, props, how = host.effects.staged[0]
+    assert (op, kind, rid, how) == ("put", ADVICE, id, {"if_absent": False}), host.effects.staged[0]
+    assert props["task"] == ref(TASK, id) and props["checkedAt"] == NOW and props["checkedThrough"] == NOW, props
+    return props
+
+
+def refused_(id, why=None, store=None, **args):
+    out, host = advised_(id, store, **args)
+    assert list(out) == ["refused"] and host.effects.staged == [], (args, out, host.effects.staged)
+    assert why is None or why in out["refused"], (why, out)
+    return out["refused"]
+
+
+CLEAR = {"quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "mergeInto": None}
+
+# ---- settled: a record that shows it, later than what the task was made from -----
+# A later message of the thread, with the line of it that answers.
+out, host = advised_("p1", verdict="settled", reason="You sent it to finance on Wednesday 18 November.", evidence=SLACK + "/s2", quote="Sent it to finance just now.")
+props = written(host, "p1")
+assert out == {"written": "settled"} and host.functions.called == [(EVIDENCE, {"task": TASK + "/p1", "preparation": "c-1"})], (out, host.functions.called)
+assert (props["verdict"], props["answer"], props["evidence"]) == ("settled", "done", ref(SLACK, "s2")), props
+assert (props["quote"], props["quoteFrom"]) == ("Sent it to finance just now.", ref(SLACK, "s2")) and props["mergeInto"] is None and props["waiting"] is None, props
+# THE MESSAGE THE TASK WAS MADE FROM NEVER SETTLES IT: the ask is not its own answer.
+refused_("p1", "does not settle it", verdict="settled", reason="Cleo asked on Wednesday 18 November.", evidence=SLACK + "/s1", quote="can you send the vendor list")
+# A later message with no line of it quoted, or with words it does not hold.
+refused_("p1", "quote the line of that message", verdict="settled", reason="You sent it.", evidence=SLACK + "/s2")
+refused_("p1", "quote the line of that message", verdict="settled", reason="You sent it.", evidence=SLACK + "/s2", quote="got it")
+# A message said before the one the task was made from.
+refused_("p2", "is not later than what the task was made from", verdict="settled", reason="It looks done.", evidence=SLACK + "/d5", quote="Are you around today?")
+# A calendar event made strictly after the task was said.
+out, host = advised_("p2", verdict="settled", reason="A meeting with Ben was made on Thursday 19 November.", evidence=EVENT + "/pricing")
+assert out == {"written": "settled"} and written(host, "p2")["evidence"] == ref(EVENT, "pricing"), out
+# AN OPEN TASK SETTLES NOTHING: a similar task is evidence only when it is done.
+refused_("p2", "only when that task is done", verdict="settled", reason="An open task already covers it.", evidence=TASK + "/q2")
+refused_("p2", "only when that task is done", verdict="settled", reason="Another suggestion covers it.", evidence=TASK + "/p0")
+out, host = advised_("p1", verdict="settled", reason="You marked the vendor list done on Wednesday 18 November.", evidence=TASK + "/q1")
+assert out == {"written": "settled"} and written(host, "p1")["evidence"] == ref(TASK, "q1"), out
+# What the task was made from settles it only as a tracker item closed since:
+# not one closed before the task was said (send the postmortem for the closed
+# incident), and not one that says closed and not when.
+out, host = advised_("p5", verdict="settled", reason="The renewal was signed on Friday 13 November.", evidence=NOTE + "/n1")
+assert out == {"written": "settled"} and written(host, "p5")["evidence"] == ref(NOTE, "n1"), out
+refused_("p8", "closed before the task was said", verdict="settled", reason="The outage is closed.", evidence=NOTE + "/n2")
+refused_("p9", "does not settle it", verdict="settled", reason="The audit is closed.", evidence=NOTE + "/n3")
+refused_("p4", "does not settle it", verdict="settled", reason="The meeting covered it.", evidence=TRANSCRIPT + "/x1")
+# A record the packet does not hold, and none.
+for evidence_ in (TASK + "/k4", EVENT + "/weekly", None):
+    refused_("p2", "a settled verdict names a record of the packet", verdict="settled", reason="It looks done.", evidence=evidence_)
+# A time that is missing on either side refuses: it cannot be told what came after.
+PACKET = {"task": {"path": TASK + "/t", "said": "2026-11-18T10:00:00Z", "status": "proposed"},
+          "source": {"path": "a/b/c/1", "messages": [{"path": "a/b/c/1", "at": "2026-11-18T10:00:00Z", "text": "Can you send it?"},
+                                                     {"path": "a/b/c/2", "at": None, "text": "Sent it to you."}]},
+          "calendar": [{"path": "a/b/e/1", "made": "2026-11-18T11:00:00Z"}], "similar": []}
+SENT = {"verdict": "settled", "reason": "You sent it.", "evidence": "a/b/c/2", "quote": "Sent it to you."}
+assert "a time is missing" in advise.decide(SENT, PACKET, Host({}))[1]
+timed = copy.deepcopy(PACKET)
+timed["source"]["messages"][1]["at"] = "2026-11-18T10:00:00Z"
+assert "is not later" in advise.decide(SENT, timed, Host({}))[1]
+timed["source"]["messages"][1]["at"] = "2026-11-18T10:00:01Z"
+assert advise.decide(SENT, timed, Host({}))[1] is None
+timed["source"]["messages"][0]["at"] = "sometime"
+assert "a time is missing" in advise.decide(SENT, timed, Host({}))[1]
+unsaid = copy.deepcopy(PACKET)
+unsaid["task"]["said"] = None
+assert "a time is missing" in advise.decide({"verdict": "settled", "reason": "A meeting was made.", "evidence": "a/b/e/1"}, unsaid, Host({}))[1]
+assert advise.decide({"verdict": "settled", "reason": "A meeting was made.", "evidence": "a/b/e/1"}, PACKET, Host({}))[1] is None
+onthedot = copy.deepcopy(PACKET)
+onthedot["calendar"][0]["made"] = "2026-11-18T10:00:00Z"
+assert "made before the task was said" in advise.decide({"verdict": "settled", "reason": "A meeting was made.", "evidence": "a/b/e/1"}, onthedot, Host({}))[1]
+
+# ---- show: the sentence that makes it the owner's, in the record it names --------
+out, host = advised_("p1", verdict="show", reason="Cleo asked you by name on Wednesday 18 November.", quoteFrom=SLACK + "/s1",
+                     quote="can you send the vendor list to finance?", waiting="Cleo Vance, since Wednesday 18 November")
+props = written(host, "p1")
+assert out == {"written": "show"} and (props["verdict"], props["answer"]) == ("show", "task"), props
+assert (props["quote"], props["quoteFrom"], props["waiting"]) == (
+    "can you send the vendor list to finance?", ref(SLACK, "s1"), "Cleo Vance, since Wednesday 18 November"), props
+assert props["evidence"] is None and props["mergeInto"] is None, props
+# A curly apostrophe is the same mark.
+out, host = advised_("p2", verdict="show", reason="You said you booked it.", quoteFrom=SLACK + "/d4", quote="it’s in your calendar")
+assert out == {"written": "show"} and written(host, "p2")["quoteFrom"] == ref(SLACK, "d4"), out
+# THE QUOTE IS IN THE MESSAGE IT NAMES: one that another message of the thread holds is not moved there.
+refused_("p2", "not one contiguous passage of the record", verdict="show", reason="You said you booked it.", quoteFrom=SLACK + "/d1", quote="it's in your calendar")
+# No message named, or one that is not of the source.
+refused_("p1", "names the message of the source", verdict="show", reason="Cleo asked you.", quote="can you send the vendor list to finance?")
+refused_("p1", "names the message of the source", verdict="show", reason="Cleo asked you.", quoteFrom=SLACK + "/d1", quote="Can we find a time on Friday")
+# Words that are not there, joined with an ellipsis, cut inside a word, or no words at all.
+for quote in ("please send the vendor list today", "Ada … send the vendor list", "an you send the vendor list", "ok", "____", None):
+    refused_("p1", "not one contiguous passage of the record", verdict="show", reason="Cleo asked you.", quoteFrom=SLACK + "/s1", quote=quote)
+# "I can approve it", of a message that says "I can never approve it".
+refused_("p7", "not one contiguous passage of the record", verdict="show", reason="You can approve it.", quoteFrom=SLACK + "/o1", quote="I can approve it myself")
+refused_("p7", "not one contiguous passage of the record", verdict="show", reason="You can approve it.", quoteFrom=SLACK + "/o1", quote="I can … approve it myself")
+# The source itself where it is not a thread: the passage of the meeting.
+out, host = advised_("p4", verdict="show", reason="It was put on you at the weekly of Monday 16 November.", quoteFrom=TRANSCRIPT + "/x1",
+                     quote="Ada to write the handbook outline by Thursday 26 November.")
+assert out == {"written": "show"} and written(host, "p4")["quoteFrom"] == ref(TRANSCRIPT, "x1"), out
+
+# ---- merge: an open task, or a suggestion made before this one --------------------
+out, host = advised_("p2", verdict="merge", reason="An open task already says this.", mergeInto=TASK + "/q2")
+props = written(host, "p2")
+assert out == {"written": "merge"} and (props["answer"], props["mergeInto"]) == ("dismiss", ref(TASK, "q2")), props
+# A done task, one the packet does not hold, and none.
+for id, target in (("p1", TASK + "/q1"), ("p2", TASK + "/k4"), ("p2", None)):
+    refused_(id, "a merge names one of the packet's similar tasks that is open, or one suggested earlier", verdict="merge", reason="The same thing.", mergeInto=target)
+# TWO SUGGESTIONS CANNOT MERGE INTO EACH OTHER: the later one may name the earlier, never the other way.
+refused_("p2", "suggested earlier than this one", verdict="merge", reason="The same thing.", mergeInto=TASK + "/p0")
+out, host = advised_("p0", verdict="merge", reason="Another suggestion from the same message says this.", mergeInto=TASK + "/p2")
+assert out == {"written": "merge"} and written(host, "p0")["mergeInto"] == ref(TASK, "p2"), out
+
+# ---- drop: the sentence that shows it is someone else's, or that nothing is asked -
+# A DROP WITH NOTHING BEHIND IT IS REFUSED: a reason alone is not grounds.
+refused_("p3", "names the message of the source", verdict="drop", reason="The mail was sent to a list, and nobody was named.")
+refused_("p7", "not one contiguous passage of the record", verdict="drop", reason="It was asked of Ben.", quoteFrom=SLACK + "/o1", quote="Ben should renew it")
+out, host = advised_("p7", verdict="drop", reason="Cleo asked Ben, not you, on Wednesday 18 November.", quoteFrom=SLACK + "/o1",
+                     quote="@Ben Ortiz can you renew the certificate?")
+props = written(host, "p7")
+assert out == {"written": "drop"} and (props["verdict"], props["answer"]) == ("drop", "dismiss"), props
+assert (props["quote"], props["quoteFrom"]) == ("@Ben Ortiz can you renew the certificate?", ref(SLACK, "o1")), props
+assert (props["waiting"], props["evidence"], props["mergeInto"]) == (None, None, None), props
+
+# ---- unsure: it cannot be told, and that is an answer ------------------------------
+out, host = advised_("p3", verdict="unsure", reason="The mail does not say who is to reply.", quote="ignored", evidence=MAIL + "/g1")
+props = written(host, "p3")
+assert out == {"written": "unsure"} and (props["verdict"], props["answer"]) == ("unsure", "task"), props
+assert {k: props[k] for k in CLEAR} == CLEAR and props["reason"] == "The mail does not say who is to reply.", props
+# Where what the task was made from could not be read, nothing shows it
+# settled, the same as another, or someone else's: only unsure is written.
+alone = {TASK: {"p1": desk[TASK]["p1"], "q1": desk[TASK]["q1"]}}
+for args in ({"verdict": "drop", "quoteFrom": SLACK + "/s1", "quote": "can you send the vendor list"},
+             {"verdict": "settled", "evidence": TASK + "/q1"}, {"verdict": "merge", "mergeInto": TASK + "/q1"}):
+    refused_("p1", "could not be read", alone, reason="Nothing to act on.", **args)
+refused_("p1", "names the message of the source", alone, verdict="show", reason="Asked of you.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list")
+assert advised_("p1", alone, verdict="unsure", reason="What it was made from could not be read.")[0] == {"written": "unsure"}
+
+# ---- a re-check that cannot confirm does not leave the old advice standing --------
+def advice_was(**properties):
+    store = dict(desk)
+    store[ADVICE] = {"p3": record(ADVICE, "p3", "2026-11-20T09:00:00Z", task=ref(TASK, "p3"), reason="It was sent to a list.", **properties)}
+    return store
+
+
+for was, said_ in (({"verdict": "drop", "answer": "dismiss"}, "drop"), ({"verdict": "settled", "answer": "done", "evidence": ref(MAIL, "g3")}, "settled"),
+                   ({"verdict": "merge", "answer": "dismiss", "mergeInto": ref(TASK, "k2")}, "merge"),
+                   # Advice from before version 5 names only its answer.
+                   ({"answer": "done"}, "settled"), ({"answer": "dismiss"}, "drop")):
+    out, host = advised_("p3", advice_was(**was), verdict="drop", reason="The mail was sent to a list.")
+    assert list(out) == ["refused", "unconfirmed"] and said_ in out["unconfirmed"] and "unsure" in out["unconfirmed"], (was, out)
+    props = written(host, "p3")
+    assert (props["verdict"], props["answer"], props["reason"]) == ("unsure", "task", "The earlier advice could not be confirmed on re-check."), props
+    assert {k: props[k] for k in CLEAR} == CLEAR, props
+# An earlier show, an earlier unsure, and no advice at all: a refusal writes nothing.
+for was in ({"verdict": "show", "answer": "task"}, {"verdict": "unsure", "answer": "task"}, {"answer": "task"}):
+    refused_("p3", "names the message of the source", advice_was(**was), verdict="drop", reason="The mail was sent to a list.")
+# The checker saying unsure itself replaces the old advice the same way, and a verdict that stands replaces it too.
+out, host = advised_("p3", advice_was(verdict="drop", answer="dismiss"), verdict="unsure", reason="The mail does not say who is to reply.")
+assert out == {"written": "unsure"} and written(host, "p3")["verdict"] == "unsure", out
+
+# ---- advise: every call serves the preparation, and a call of the wrong shape ------
+def unserved(store, **args):
+    host = Host(store, BODIES)
+    out = advise.main(tool(**args), host)["output"]
+    assert list(out) == ["refused"] and host.effects.staged == [] and host.functions.called == [] and host.records.reads == [], (out, host.functions.called)
+    return out["refused"]
+
+
+DROP = {"verdict": "drop", "reason": "Not yours.", "quoteFrom": SLACK + "/s1", "quote": "can you send the vendor list"}
+assert unserved(checking, task=TASK + "/p1", **DROP).startswith("pass")
+assert unserved(checking, preparation="c-1", task=TASK + "/p3", **DROP) == "the task is not one that preparation names"
+assert unserved(served, preparation="m-pricing", task=TASK + "/p1", **DROP) == "that preparation is not a check of suggested tasks"
+assert unserved(to_check_(desk, "p1", created="2026-11-20T08:00:00Z")[0], preparation="c-1", task=TASK + "/p1", **DROP) == "that preparation is more than 24 hours old"
+# A verdict is on a task: a record of another kind is refused, also where a preparation lists it.
+out, host = advised_(NOTE + "/n1", verdict="unsure", reason="It is a note.")
+assert list(out) == ["refused"] and "a verdict is on a task" in out["refused"] and host.effects.staged == [] and host.functions.called == [], out
+# Refused before the packet is read: a verdict nobody declared, and what is not a string.
+out, host = advised_("p3", verdict="task", reason="Make it a task.")
+assert out == {"refused": "verdict must be show, unsure, merge, settled or drop"} and host.functions.called == [], out
+for name, value in (("quoteFrom", [SLACK + "/s1"]), ("evidence", {"ref": SLACK + "/s2"}), ("mergeInto", 7), ("quote", ["can you"]), ("reason", {"text": "x"})):
+    out, host = advised_("p1", **dict(DROP, **{name: value}))
+    assert list(out) == ["refused"] and name in out["refused"] and "is a string" in out["refused"] and host.functions.called == [], (name, out)
+refused_("p3", "a reason is needed", verdict="unsure")
+refused_("p3", "a reason is needed", verdict="unsure", reason="   ")
+# A task the owner answered meanwhile is no longer a suggestion: skipped, nothing written.
+out, host = advised_("k1", verdict="unsure", reason="Not clear.")
+assert out == {"skipped": "the task is no longer a suggestion"} and host.effects.staged == [], out
+out, host = advised_("nobody", verdict="unsure", reason="Not clear.")
+assert out == {"refused": "no such task"} and host.effects.staged == [], out
+# A replay needs no preparation.
+host = Host(desk, BODIES)
+host.functions.call = lambda function, input=None: evidence.main(replayed(NOW, **input), host)["output"]
+assert advise.main({"args": {"task": TASK + "/p1", "verdict": "unsure", "reason": "Not clear."}, "replay": {"asOf": NOW}}, host)["output"] == {"written": "unsure"}
+`
+
+const todayStampsCheck = `
 # ---- stampurgent: the verdict becomes the task's stamp, and nothing else --------
 def check(verdict, reason=None, task=TASK + "/u"):
     properties = {"task": {"ref": task}, "verdict": verdict}

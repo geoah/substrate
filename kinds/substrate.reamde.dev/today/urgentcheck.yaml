@@ -1,5 +1,5 @@
-# the preparer's verdict on one urgent mark nobody had checked: whether the
-# task can wait. The preparer holds no write on a task, so it writes its
+# the urgent checker's verdict on one urgent mark nobody had checked: whether
+# the task can wait. That agent holds no write on a task, so it writes its
 # verdict here and the `stampurgent` function (triggers.yaml) stamps the
 # task with it. The id is the task's own, so there is one per task and a
 # second check of a mark set again replaces the first; that is why the ids

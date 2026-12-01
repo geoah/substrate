@@ -1,8 +1,28 @@
-# what to know before one meeting: one record per occurrence, the id the
+# what belongs on one meeting: one record per occurrence, the id the
 # occurrence's own (the id a window read gives it), so a writer upserts.
 # `event` is the stored event or its series, and `slot` the occurrence's
 # start, because a computed occurrence is not a record a reference could
-# hold to. The assistant writes it.
+# hold to.
+#
+# The `admit` function writes it (today 5), never a model's own hand: the
+# preparer chooses among what `gather` found and `admit` checks each choice
+# in code before it lands (admit.yaml). Every link carries the line that
+# proves it, and `checkedAt` says when that was read against its source. A
+# dossier without `checkedAt` was written before version 5, from summaries,
+# and a reader does not draw it. `since`, `after` and `readFirst` are kept
+# for those records and no longer written; `admit` clears them.
+#
+# A link, in `links`, best first, at most three: `id` (stable for the same
+# meeting or series, the same thread, conversation, transcript or task, and
+# the same relation, so it is the same at the next occurrence; a correction
+# names it), `relation`
+# (arranged, previous, subject or task), `label` (what a reader shows for
+# the relation), `record` (the path of what is quoted), `thread` (the path
+# of the thread's opener, where `record` is one message of it), `title`,
+# `at` (when its newest part was said), `quote` (the line that proves the
+# relation, word for word; absent for a task), `why` (one sentence to the
+# owner), `url` (the source's own page, where it has one) and `inferred`
+# (true when the link is a guess from timing or wording).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/dossier
@@ -10,9 +30,10 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    What to know before one meeting: what it is for, what happened since you
-    last met, what to raise, and what is due after it, with the tasks and
-    records that bear on it.
+    What belongs on one meeting: what it is for, the records it rests on,
+    each with the line that proves it, what to raise, and the open tasks between
+    you and the people in it, checked against their sources shortly before
+    the meeting.
   purpose: supporting
   ids:
     type: named
@@ -36,30 +57,81 @@ data:
       description: what the meeting is for, in one or two sentences
     since:
       type: markdown
-      description: what happened since you last met, as prose
+      deprecated: true
+      description: what happened since you last met, as prose; written before
+        version 5 only
     raise:
       type: string
       repeated: true
       description: what to raise, one sentence each
     after:
       type: string
-      description: what is due after the meeting, in one sentence
+      deprecated: true
+      description: what is due after the meeting, in one sentence; written
+        before version 5 only
     tasks:
       type: reference
       trait: substrate.reamde.dev/core/lifecycle
       repeated: true
-      description: the open and suggested tasks that involve the people in
-        it
+      description: the tasks among its links, each something to do for this
+        meeting or something it settles
     readFirst:
       type: reference
       kind: any
       repeated: true
-      description: what to read before it, such as a document or a thread
+      deprecated: true
+      description: what to read before it, such as a document or a thread;
+        written before version 5 only
     sources:
       type: reference
       kind: any
       repeated: true
-      description: the records it was written from
+      description: the records its links quote
     writtenAt:
       type: datetime
-      description: when the assistant wrote it
+      description: when it was written
+    links:
+      type: json
+      description: "what the meeting rests on, best first, at most 3: a list
+        of {id, relation, label, record: path, thread: path, title, at: datetime,
+        quote, why, url, inferred: bool}"
+    raiseFrom:
+      type: json
+      description: "each thing to raise and the link it rests on: a list of
+        {text, link: the link's id}; `raise` holds the same texts"
+    invite:
+      type: json
+      description: "what the invitation itself links, at most 4: a list of
+        {title, url}, from its attachments and the addresses in its description"
+    between:
+      type: reference
+      trait: substrate.reamde.dev/core/lifecycle
+      repeated: true
+      description: for a meeting with one other person, the open and suggested
+        tasks that name them, newest first, at most 5
+    held:
+      type: reference
+      trait: substrate.reamde.dev/core/lifecycle
+      repeated: true
+      description: tasks that share a person with the meeting and nothing
+        else, at most 12; they are not about this meeting
+    heldCount:
+      type: int
+      min: 0
+      description: how many such tasks there are in all; 0 for a meeting of
+        more than eight people
+    external:
+      type: bool
+      description: whether someone invited is from outside your organisation,
+        by the domains of your connected accounts' addresses
+    checkedAt:
+      type: datetime
+      description: when it was checked against its sources; a dossier without
+        it was written before version 5
+    checkedThrough:
+      type: datetime
+      description: how far the read of the sources went
+    validUntil:
+      type: datetime
+      description: the meeting's end; past it the dossier is not shown as
+        a brief

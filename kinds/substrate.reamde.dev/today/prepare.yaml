@@ -1,27 +1,64 @@
-# ---- what the preparer has not written yet --------------------------------------
-# Fired by two triggers (triggers.yaml): every half hour, and when an urgent
-# mark arrives that nobody has checked. It reads what is there, works out
-# what is missing, and writes one `preparation` record per thing to ask for.
-# It calls no model: the trigger on `preparation` runs the preparer
-# (preparer.yaml), on the preparer's own budget and deadline.
+# ---- what has not been prepared yet ----------------------------------------------
+# Fired by three triggers (triggers.yaml): every fifteen minutes, when a
+# calendar event changes, and when an urgent mark arrives that nobody has
+# checked. It reads what is there, works out what is missing, and writes one
+# `preparation` record per thing to ask for. It calls no model: a trigger on
+# `preparation` runs the preparer for a meeting (preparer.yaml), the checker
+# for suggested tasks (checker.yaml) and the urgent checker for an urgent
+# mark (urgentchecker.yaml), each on its own budget and deadline.
 #
-# WHAT A DAY COSTS IN RUNS. One for the morning, at the owner's hour. One for
-# advice at most every two hours, and only while a suggested task has none,
-# so at most twelve and on most days three to six. One for each urgent mark
-# an automation sets. Each is one run of the preparer against its own daily
-# cap, never the owner's assistant's.
+# AN ASK NAMES ITSELF. The ask of a meeting and of a check ends with the
+# preparation's own id, which the agent passes to every tool call: `gather`,
+# `admit`, `evidence` and `advise` read that record and serve nothing it
+# does not name.
+#
+# ONE MEETING IS ONE ASK (today 5). Until version 5 a "morning" ask handed a
+# model the whole day at once, at the owner's hour, and what it wrote was
+# never looked at again. Now each meeting of the owner's in the next 24 hours
+# is asked for by itself, when it has no dossier checked since the event
+# last changed, and again shortly before it starts when the check is hours
+# old. Which meetings are the owner's is decided here, in code: the event is
+# on a calendar of their own, is not cancelled, is an ordinary event, is not
+# declined by them, has someone else in it and has not ended.
+#
+# A SUGGESTION IS CHECKED, AND CHECKED AGAIN. Each fire asks for one batch
+# of at most six suggested tasks said in the last two weeks: first the ones
+# with no advice, the most lately said first, then the ones whose advice is
+# a day old or older than the task's last change, the oldest check first.
+# A task asked about in the last two hours waits, so one whose check fails
+# is not asked about at every fire.
+#
+# WHAT A DAY COSTS IN RUNS. One run of the preparer per meeting that changed
+# or was never checked, and one more for a meeting checked hours before it
+# starts. One run of the checker per fire while a suggestion waits, six
+# tasks a run, so a hundred open suggestions are about seventeen runs a day.
+# One run of the urgent checker for each urgent mark an automation sets.
+# Each agent runs against its own daily cap, never the owner's assistant's.
 #
 # ASKING TWICE IS ONE RECORD. Every id is derived from what is asked (the
-# day, the tasks, the mark), and each put is create-only, so a second fire
-# for the same thing writes nothing and runs nothing. That is the whole
-# retry rule: when the preparer or its provider cannot be reached, its run
-# fails and nothing here asks again until the day or the set of tasks
-# changes.
+# occurrence and the event's last change; the day, the quarter hour and the
+# tasks; the mark), and each put is create-only, so a second fire for the
+# same thing writes nothing and runs nothing.
 #
-# NOTHING IS ASKED UNTIL AN APP HAS BEEN OPENED. The owner's zone and hour
-# are on their `preference` record, so a repository that added the package
-# and never used it asks for nothing. The same record's `assistantPrepares`
-# turns all of it off.
+# A MEETING IN HAND IS NOT COUNTED, AND A FAILED ONE IS TRIED ONCE MORE. A
+# meeting whose preparation was asked for in the last thirty minutes is in
+# hand: it is passed over before the six of a fire are counted, so six
+# waiting meetings never keep the seventh from being asked. One asked for
+# longer ago than that which still has no dossier checked since (the
+# preparer or its provider could not be reached, or its run failed) is asked
+# for once more, under an id of its own, and after that no more until the
+# event changes or the meeting is about to start.
+#
+# NOTHING IS ASKED UNTIL AN APP HAS BEEN OPENED. The owner's zone is on
+# their `preference` record, so a repository that added the package and
+# never used it asks for nothing. The same record's `assistantPrepares`
+# turns all of it off. Its `prepareAt` is no longer read: nothing waits for
+# a morning hour.
+#
+# The calendar kinds are the google provider's and the task is the tasks
+# package's, neither of which this package can require (today.yaml): they
+# are granted by a package glob, and every read of them goes through a
+# wrapper that answers nothing where the kind is not declared.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: substrate.reamde.dev/today/prepare
@@ -29,35 +66,38 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    Work out what has not been prepared for the owner's day (advice on suggested
-    tasks, what to know before today's meetings, a check of an urgent mark)
-    and ask for it by writing a preparation record. A day is one run for the
-    morning, one for advice at most every two hours, and one per urgent mark
-    an automation sets.
+    Work out what has not been prepared for the owner's day and ask for it
+    by writing preparation records: one for each meeting of theirs in the
+    next 24 hours that has no dossier checked since the event last changed,
+    one batch of suggested tasks to check at each fire, and one per urgent
+    mark an automation sets. It calls no model.
   runtime: python
   timeout: PT20S
   effect: write
   permissions:
     reads:
       kinds:
+        - providers.substrate.reamde.dev/google/*
         - substrate.reamde.dev/tasks/*
         - substrate.reamde.dev/today/preference
         - substrate.reamde.dev/today/advice
+        - substrate.reamde.dev/today/dossier
         - substrate.reamde.dev/today/urgentcheck
         - substrate.reamde.dev/today/preparation
       budgets:
-        calls: 24
-        rows: 2000
+        calls: 90
+        rows: 3000
     writes:
       - substrate.reamde.dev/today/preparation
   source: |
-    """What the preparer is asked to write for the owner's day.
+    """What is asked to be prepared for the owner's day.
 
-    A schedule fire is the half-hourly pass: once the owner's clock passes
-    their `prepareAt`, one `preparation` record for the day (meetings and
-    flags); and, at most every two hours, one for the suggested tasks most
-    lately said that have no advice. A record delivery names one task whose urgent mark
-    nobody has checked. Every ask says exactly what to write and where.
+    A schedule fire is the quarter-hourly pass: one `preparation` for each
+    meeting of the owner's in the next 24 hours that needs one (at most
+    MAX_MEETINGS), and one for a batch of suggested tasks to check (at most
+    MAX_CHECK). A record delivery names one calendar event that changed,
+    which is asked for at once where it is such a meeting, or one task whose
+    urgent mark nobody has checked. Every ask names what it is about.
     """
 
     import datetime
@@ -69,26 +109,46 @@ data:
         ZoneInfo = None
 
     TASK = "substrate.reamde.dev/tasks/task"
-    LIST = "substrate.reamde.dev/tasks/list"
+    EVENT = "providers.substrate.reamde.dev/google/calendarevent"
+    SERIES = "providers.substrate.reamde.dev/google/calendarseries"
     PREFERENCE = "substrate.reamde.dev/today/preference"
     ADVICE = "substrate.reamde.dev/today/advice"
     URGENTCHECK = "substrate.reamde.dev/today/urgentcheck"
     DOSSIER = "substrate.reamde.dev/today/dossier"
-    DIGEST = "substrate.reamde.dev/today/digest"
     PREPARATION = "substrate.reamde.dev/today/preparation"
 
-    # How much one ask may hold, so one run of the preparer stays inside its
-    # own budget of turns and tool calls.
-    MAX_ADVICE = 8
+    # How far ahead a meeting is prepared, and how many one fire asks for.
+    AHEAD = datetime.timedelta(hours=24)
     MAX_MEETINGS = 6
-    MAX_FLAGS = 3
-    # Advice is asked for at most this often, however many suggestions arrive.
-    ADVICE_EVERY = datetime.timedelta(hours=2)
-    # The newest suggestions looked at for one that has no advice. The ones
-    # past it are the oldest, which `fade` takes first.
+    # The meetings of one window whose dossiers are read, the soonest first.
+    MAX_LOOKED_AT = 40
+    # A preparation asked for this lately is in hand; one older than this
+    # with no checked dossier to show for it is asked for once more.
+    IN_HAND = datetime.timedelta(minutes=30)
+    # The meeting preparations of the last days that are read to tell.
+    MAX_ASKED = 400
+    # A meeting this close whose check is this old is checked once more.
+    SOON = datetime.timedelta(hours=2)
+    STALE = datetime.timedelta(hours=6)
+
+    # How many suggested tasks one check names, so one run of the checker
+    # stays inside its own budget of turns and tool calls.
+    MAX_CHECK = 6
+    # A suggestion is looked at while what it came from was said this lately,
+    # which is as long as `fade` keeps it.
+    SAID_WITHIN = datetime.timedelta(days=14)
+    # Advice is checked again when it is this old.
+    RECHECK = datetime.timedelta(hours=20)
+    # A task a check named this lately is not named again yet, so one whose
+    # check failed, or whose verdict was refused, is not asked at every fire.
+    ASKED_WITHIN = datetime.timedelta(hours=2)
+    # The newest suggestions looked at. The ones past it are the oldest,
+    # which `fade` takes first.
     MAX_SUGGESTED = 400
     # How many tasks one read of their advice names.
     ADVICE_PAGE = 100
+
+    EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
 
     def _instant(at):
@@ -106,7 +166,8 @@ data:
 
     def _read(host, what, call, *args, **kwargs):
         """A read that answers nothing where the kind is not declared here,
-        which is how a repository without the tasks package reads."""
+        which is how a repository without the tasks package, or without a
+        calendar, reads."""
         try:
             return call(*args, **kwargs)
         except Exception as error:  # noqa: BLE001
@@ -125,120 +186,290 @@ data:
         while len(out) < limit:
             page = _read(host, ", ".join(kinds), host.records.list, kinds, where=where,
                          first=min(200, limit - len(out)), after=after, order=order)
-            if not page:
+            rows = (page or {}).get("records") or []
+            if not rows:
                 break
-            out.extend(page.get("records") or [])
-            after = page.get("cursor")
-            if not after:
+            out.extend(rows)
+            cursor = page.get("cursor")
+            # A cursor that did not move would ask for the same page again.
+            if not cursor or cursor == after:
                 break
+            after = cursor
         return out
 
 
-    EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    def _ref(value):
+        return value.get("ref") if isinstance(value, dict) else (value or None)
 
 
-    def _said(host, task):
-        """When a suggestion's matter dates from, as `fade` counts it: the
-        task's `originAt`, the time of what it was made from, and else when
-        the row was written."""
-        origin = host.observed.parse_instant((task.get("properties") or {}).get("originAt") or "")
-        return origin or host.observed.parse_instant(task.get("createdAt") or "") or EPOCH
-
-
-    def without_advice(host, tasks, advised):
-        """The suggested tasks no advice names, the most lately said first:
-        the oldest are the ones about to fade."""
-        have = set(advised)
-        waiting = [t for t in tasks if t.get("id") not in have]
-        waiting.sort(key=lambda t: (_said(host, t), t.get("id") or ""), reverse=True)
-        return waiting
-
-
-    def _advised(host, tasks):
-        """The ids of the tasks that have advice, read by the tasks' own
-        paths and never as the whole advice kind: advice is kept for good,
-        so a read of all of it with a limit would one day miss some and ask
-        for it again."""
-        have = set()
-        paths = ["%s/%s" % (TASK, t["id"]) for t in tasks]
-        for start in range(0, len(paths), ADVICE_PAGE):
-            page = paths[start:start + ADVICE_PAGE]
-            for advice in _all(host, [ADVICE], {"task": {"in": page}}, limit=len(page)):
-                have.add(advice.get("id"))
-        return have
-
-
-    def _waiting(host):
-        tasks = _all(host, [TASK], {"status": {"eq": "proposed"}}, limit=MAX_SUGGESTED, order="createdAt:desc,id")
-        if not tasks:
-            return []
-        return without_advice(host, tasks, _advised(host, tasks))
-
-
-    def _name(task):
-        name = ((task.get("properties") or {}).get("name") or "").strip().replace("\n", " ")
-        return name[:140]
+    def _at(host, text):
+        return host.observed.parse_instant(text) if isinstance(text, str) and text else None
 
 
     def _digest(*parts):
         return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
-    def morning_ask(day, zone_name, start, end, now):
-        return "\n".join([
-            "Prepare %s for the owner's day planner. Their zone is %s, the day runs from %s to %s, and "
-            "it is now %s."
-            % (day.strftime("%A %Y-%m-%d"), zone_name, _instant(start), _instant(end), _instant(now)),
-            "Write only what is listed here, and nothing at all if that day is over.",
-            "",
-            "1. Meetings. Read the day's calendar events: one query over the calendar kinds this "
-            "repository holds, with at bounded from %s to %s. Count only events on the owner's own "
-            "calendars: read the calendar an event names, and leave the event out where that calendar "
-            "is hidden, is not the account's primary one and is not one the account owns (a calendar "
-            "they can only read is someone else's). For at most %d of them, the soonest first, "
-            "that have other people in them, have not ended and have no %s record yet, write one with "
-            "the write tool: op put, id the id the "
-            "read gave that event, and properties event (the path of the event, or of the repeating "
-            "event it is an occurrence of), slot (its start), purpose (what it is for, in one or two "
-            "sentences), since (what happened with these people since they last met), raise (what to "
-            "raise, one sentence each), after (what is due after it), tasks (the open and suggested "
-            "tasks that involve them), sources (the records you used) and writtenAt (now). Leave out a "
-            "property you have nothing for."
-            % (_instant(start), _instant(end), MAX_MEETINGS, DOSSIER),
-            "",
-            "2. Flags. Read the active task lists (%s) and the open tasks (%s) beside what the %s "
-            "records say happened. Where the priority of one of those should change today, propose "
-            "it: one propose call per change, op patch, diff {\"properties\": {\"priority\": ...}} and "
-            "one sentence of rationale. Only on records of those two kinds: a task or a list of any "
-            "other kind is not the owner's day. At most %d, none is fine, and never one an open "
-            "change request already proposes."
-            % (LIST, TASK, DIGEST, MAX_FLAGS),
-            "",
-            "Reply with one line saying what you wrote.",
-        ])
+    def _name(text):
+        return (text or "").strip().replace("\n", " ")[:140]
 
 
-    def advice_ask(tasks):
-        lines = [
-            "%d suggested %s for your advice. For each one below, read it, and its origin where it "
-            "has one, then write one %s record with the write tool: op put, id the task's id, and "
-            "properties task (the task's path), answer and reason. answer is task (make it a task), "
-            "done (a record shows it is already done: name that record as evidence) or dismiss. "
-            "reason is one short sentence, written to \"you\". Skip a task that is no longer proposed."
-            % (len(tasks), "task waits" if len(tasks) == 1 else "tasks wait", ADVICE),
-            "",
-        ]
-        lines += ["- %s/%s: %s" % (TASK, t["id"], _name(t)) for t in tasks]
-        lines += ["", "Reply with one line saying what you wrote."]
+    def _ask(host, id, day, reason, ask, subjects=None, **more):
+        if reason in ("meeting", "check"):
+            # The agent hands this id to every tool it calls, and each tool
+            # serves this record alone (gather.yaml, evidence.yaml).
+            ask += "%sPass preparation %s to every tool call." % ("\n" if "\n" in ask else " ", id)
+        props = {"day": day.isoformat(), "reason": reason, "ask": ask}
+        if subjects:
+            props["subjects"] = subjects
+        props.update(more)
+        host.effects.put(PREPARATION, id, properties=props, if_absent=True)
+        return id
+
+
+    # ---- meetings -------------------------------------------------------------
+
+    def own_calendar(host, event, calendars):
+        """Whether an event is on a calendar of the owner's own: one the
+        account has not hidden, and that is its primary one or one it owns.
+        A calendar they can only read or write is someone else's. One that
+        cannot be read is not counted."""
+        path = _ref((event.get("properties") or {}).get("calendar"))
+        if not path:
+            return False
+        if path not in calendars:
+            kind, _, id = path.rpartition("/")
+            calendars[path] = _read(host, kind, host.records.get, kind, id)
+        props = (calendars[path] or {}).get("properties")
+        if props is None or props.get("hidden"):
+            return False
+        return bool(props.get("primary")) or props.get("accessRole") == "owner"
+
+
+    def a_meeting(host, event, now):
+        """Whether an event is a meeting to prepare, by what the event itself
+        says: not cancelled, an ordinary event (not a birthday, focus time,
+        out of office or a working location), not declined by the owner,
+        with at least one other attendee that is not a room, starting within
+        AHEAD and not ended."""
+        props = event.get("properties") or {}
+        if props.get("status") == "cancelled" or (props.get("eventType") or "default") != "default":
+            return False
+        start = _at(host, props.get("at"))
+        if start is None or start >= now + AHEAD:
+            return False
+        if (_at(host, props.get("endsAt")) or start) <= now:
+            return False
+        others = 0
+        for attendee in props.get("attendees") or []:
+            if not isinstance(attendee, dict) or attendee.get("resource"):
+                continue
+            if attendee.get("self"):
+                if attendee.get("responseStatus") == "declined":
+                    return False
+                continue
+            others += 1
+        return others > 0
+
+
+    def need(host, event, dossier, now):
+        """Why a meeting needs preparing, or None: it has no dossier, or one
+        never checked ("new"); the event changed since the check
+        ("changed"); or it starts within SOON and the check is older than
+        STALE ("soon")."""
+        props = event.get("properties") or {}
+        checked = _at(host, ((dossier or {}).get("properties") or {}).get("checkedAt"))
+        if checked is None:
+            return "new"
+        updated = _at(host, props.get("updated"))
+        if updated is not None and updated > checked:
+            return "changed"
+        start = _at(host, props.get("at"))
+        if start is not None and start - now <= SOON and now - checked > STALE:
+            return "soon"
+        return None
+
+
+    def meeting_id(event, why, again=False):
+        """One id for one need: the occurrence, the event's last change and,
+        for the check shortly before it starts, that word. `again` is the
+        one more ask of a need whose first ask left no checked dossier."""
+        parts = [event.get("id") or "", (event.get("properties") or {}).get("updated") or ""]
+        if why == "soon":
+            parts.append("soon")
+        if again:
+            parts.append("retry")
+        return "m" + _digest(*parts)
+
+
+    def _asked_meetings(host):
+        """The meeting preparations that are there, by id. `fade` deletes
+        them after two days, so these are the last days' asks."""
+        return {record.get("id"): record
+                for record in _all(host, [PREPARATION], {"reason": {"eq": "meeting"}}, limit=MAX_ASKED, order="createdAt:desc,id")}
+
+
+    def to_ask(host, event, why, before, now):
+        """The id to ask for a meeting's need under, or None where there is
+        nothing to ask: its preparation was asked for within IN_HAND and is
+        in hand, or it was asked for, left no checked dossier, and has had
+        its one more ask."""
+        first = meeting_id(event, why)
+        if first not in before:
+            return first
+        asked_at = _at(host, before[first].get("createdAt"))
+        if asked_at is None or now - asked_at < IN_HAND:
+            return None
+        again = meeting_id(event, why, again=True)
+        return None if again in before else again
+
+
+    def stored(event):
+        """The record a reference can hold to: the event itself, or the
+        series a computed occurrence is of."""
+        if event.get("computed"):
+            return "%s/%s" % (event["kind"], event["id"].rpartition("_")[0])
+        return "%s/%s" % (event["kind"], event["id"])
+
+
+    def meeting_ask(event):
+        props = event.get("properties") or {}
+        return "Prepare the meeting \"%s\": event %s/%s, slot %s." % (
+            _name(props.get("title") or props.get("summary")) or "untitled", event["kind"], event["id"], props.get("at"))
+
+
+    def _meetings(host, events, now, zone, asked, calendars=None):
+        """Ask for the soonest MAX_MEETINGS of `events` that are meetings of
+        the owner's and need preparing."""
+        calendars = {} if calendars is None else calendars
+        meetings = [e for e in events if a_meeting(host, e, now) and own_calendar(host, e, calendars)]
+        meetings.sort(key=lambda e: (_at(host, e["properties"]["at"]), e.get("id") or ""))
+        before = _asked_meetings(host) if meetings else {}
+        wanted = 0
+        for event in meetings[:MAX_LOOKED_AT]:
+            if wanted >= MAX_MEETINGS:
+                break
+            why = need(host, event, _read(host, DOSSIER, host.records.get, DOSSIER, event["id"]), now)
+            if why is None:
+                continue
+            # A meeting in hand, or out of asks, is passed over before it
+            # is counted: it must not take a place from one that waits.
+            id = to_ask(host, event, why, before, now)
+            if id is None:
+                continue
+            wanted += 1
+            props = event.get("properties") or {}
+            start = _at(host, props.get("at"))
+            asked.append(_ask(host, id, start.astimezone(zone).date(), "meeting", meeting_ask(event),
+                              [stored(event)], event="%s/%s" % (event["kind"], event["id"]), slot=_instant(start)))
+
+
+    def _window(host, now):
+        """The calendar from now to AHEAD: stored events and the occurrences
+        of every series, as the window read computes them."""
+        return _all(host, [EVENT, SERIES], {"at": {"gte": _instant(now), "lt": _instant(now + AHEAD)}}, limit=400)
+
+
+    def of_record(event, record):
+        """Whether a row of the window is the delivered record, or an
+        occurrence of the delivered series."""
+        if event.get("kind") == record.get("kind") and event.get("id") == record.get("id"):
+            return True
+        if record.get("kind") != SERIES:
+            return False
+        path = "%s/%s" % (SERIES, record.get("id"))
+        if _ref((event.get("properties") or {}).get("recurrenceOf")) == path:
+            return True
+        return event.get("kind") == SERIES and (event.get("id") or "").rpartition("_")[0] == record.get("id")
+
+
+    # ---- suggested tasks --------------------------------------------------------
+
+    def _said(host, task):
+        """When a suggestion's matter dates from, as `fade` counts it: the
+        task's `originAt`, the time of what it was made from, and else when
+        the row was written."""
+        origin = _at(host, (task.get("properties") or {}).get("originAt"))
+        return origin or _at(host, task.get("createdAt")) or EPOCH
+
+
+    def _advice(host, tasks):
+        """The advice of each task that has one, by the task's id, read by
+        the tasks' own paths and never as the whole advice kind: advice is
+        kept for good, so a read of all of it with a limit would one day
+        miss some and ask for it again."""
+        have = {}
+        paths = ["%s/%s" % (TASK, t["id"]) for t in tasks]
+        for start in range(0, len(paths), ADVICE_PAGE):
+            page = paths[start:start + ADVICE_PAGE]
+            for advice in _all(host, [ADVICE], {"task": {"in": page}}, limit=len(page)):
+                have[advice.get("id")] = advice
+        return have
+
+
+    def _asked_lately(host, now):
+        """The tasks a check named within ASKED_WITHIN."""
+        out = set()
+        for record in _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=12, order="createdAt:desc,id"):
+            at = _at(host, record.get("createdAt"))
+            if at is None or now - at >= ASKED_WITHIN:
+                continue
+            for subject in (record.get("properties") or {}).get("subjects") or []:
+                out.add(_ref(subject))
+        return out
+
+
+    def to_check(host, tasks, advice, lately, now):
+        """The suggested tasks to check now, in order: first the ones no
+        advice names, the most lately said first (the oldest are about to
+        fade); then the ones whose advice was never checked, was checked
+        more than RECHECK ago, or was checked before the task last changed,
+        the oldest check first."""
+        fresh, again = [], []
+        for task in tasks:
+            if "%s/%s" % (TASK, task["id"]) in lately or now - _said(host, task) > SAID_WITHIN:
+                continue
+            record = advice.get(task["id"])
+            if record is None:
+                fresh.append(task)
+                continue
+            checked = _at(host, (record.get("properties") or {}).get("checkedAt"))
+            changed = _at(host, task.get("updatedAt"))
+            if checked is None or now - checked > RECHECK or (changed is not None and changed > checked):
+                again.append((checked or EPOCH, task))
+        fresh.sort(key=lambda t: (_said(host, t), t.get("id") or ""), reverse=True)
+        again.sort(key=lambda pair: (pair[0], pair[1].get("id") or ""))
+        return fresh + [task for _, task in again]
+
+
+    def check_ask(tasks):
+        lines = ["Check %d suggested %s: for each, read what it was made from and decide whether it is still "
+                 "the owner's and still open." % (len(tasks), "task" if len(tasks) == 1 else "tasks")]
+        lines += ["- %s/%s: %s" % (TASK, t["id"], _name((t.get("properties") or {}).get("name"))) for t in tasks]
         return "\n".join(lines)
 
+
+    def _checks(host, day, now, asked):
+        tasks = _all(host, [TASK], {"status": {"eq": "proposed"}}, limit=MAX_SUGGESTED, order="createdAt:desc,id")
+        if not tasks:
+            return
+        batch = to_check(host, tasks, _advice(host, tasks), _asked_lately(host, now), now)[:MAX_CHECK]
+        if not batch:
+            return
+        ids = sorted(t["id"] for t in batch)
+        quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
+        asked.append(_ask(host, "c" + _digest(day.isoformat(), quarter, *ids), day, "check", check_ask(batch),
+                          ["%s/%s" % (TASK, t["id"]) for t in batch]))
+
+
+    # ---- an urgent mark ---------------------------------------------------------
 
     def urgent_ask(task):
         props = task.get("properties") or {}
         why = (props.get("priorityReason") or "").strip()
         return "\n".join([
             "%s/%s (\"%s\") was marked urgent by %s%s"
-            % (TASK, task["id"], _name(task), props.get("prioritySetBy") or "someone",
+            % (TASK, task["id"], _name(props.get("name")), props.get("prioritySetBy") or "someone",
                ": \"%s\"." % why if why else ", with no reason given."),
             "Check it: read the task, its origin and what is around it. Then write one %s record with "
             "the write tool: op put, id the task's id, and properties task (the task's path), verdict, "
@@ -259,55 +490,33 @@ data:
                 and not props.get("urgentCheckedAt") and not props.get("urgentHeldAt"))
 
 
-    def _ask(host, id, day, reason, ask, subjects=None):
-        props = {"day": day.isoformat(), "reason": reason, "ask": ask}
-        if subjects:
-            props["subjects"] = subjects
-        host.effects.put(PREPARATION, id, properties=props, if_absent=True)
-        return id
-
-
-    def advice_due(host, now):
-        """Whether advice may be asked for now: not within ADVICE_EVERY of
-        the last time it was."""
-        last = _all(host, [PREPARATION], {"reason": {"eq": "advice"}}, limit=1, order="createdAt:desc,id")
-        if not last:
-            return True
-        asked = host.observed.parse_instant(last[0].get("createdAt") or "")
-        return asked is None or now - asked >= ADVICE_EVERY
-
-
-    def _advice(host, day, now, asked):
-        if not advice_due(host, now):
-            return
-        waiting = _waiting(host)[:MAX_ADVICE]
-        if waiting:
-            ids = sorted(t["id"] for t in waiting)
-            asked.append(_ask(host, "a" + _digest(day.isoformat(), *ids), day, "advice", advice_ask(waiting),
-                              ["%s/%s" % (TASK, i) for i in ids]))
-
-
     def main(input, host):
         envelope = input.get("envelope") or {}
         fire = envelope.get("fire") or {}
         now = host.observed.parse_instant(fire.get("at") or "") or datetime.datetime.now(datetime.timezone.utc)
+        record = envelope.get("record")
+        delivered = record is not None or "change" in envelope
+        kind = (record or {}).get("kind")
+        if delivered and kind not in (TASK, EVENT, SERIES):
+            return {"output": {"skipped": "not a task or a calendar event"}}
+        # A calendar that syncs delivers every event it holds: one that is
+        # not a meeting in the next day is settled before anything is read.
+        if delivered and kind == EVENT and not a_meeting(host, record, now):
+            return {"output": {"asked": []}}
         preference = _preference(host)
         if preference is None:
             return {"output": {"skipped": "no day preference yet"}}
         if preference.get("assistantPrepares") is False:
             return {"output": {"skipped": "the owner turned preparing off"}}
-        zone_name = preference.get("timezone") or "UTC"
-        local = now.astimezone(_zone(zone_name))
-        day = local.date()
+        zone = _zone(preference.get("timezone") or "UTC")
+        day = now.astimezone(zone).date()
         asked = []
 
-        record = envelope.get("record")
-        if record is not None or "change" in envelope:
+        if delivered and kind == TASK:
             # One task moved: a check of its urgent mark, where nobody has
             # checked it. A mark set again after a check is a new ask, since
-            # the id holds the version of the check that was there.
-            if (record or {}).get("kind") != TASK:
-                return {"output": {"skipped": "not a task"}}
+            # the id holds the version of the check that was there. A
+            # suggested task arriving asks for nothing: the next pass does.
             if unchecked(record):
                 props = record.get("properties") or {}
                 before = _read(host, URGENTCHECK, host.records.get, URGENTCHECK, record["id"])
@@ -316,13 +525,14 @@ data:
                                   day, "urgent", urgent_ask(record), ["%s/%s" % (TASK, record["id"])]))
             return {"output": {"asked": asked}}
 
-        # The morning, once the owner's clock passes the hour they set.
-        if local.strftime("%H:%M") < (preference.get("prepareAt") or "06:30"):
-            return {"output": {"skipped": "before the morning"}}
-        morning = "d" + day.strftime("%Y%m%d")
-        if _read(host, PREPARATION, host.records.get, PREPARATION, morning) is None:
-            start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-            end = start + datetime.timedelta(days=1)
-            asked.append(_ask(host, morning, day, "morning", morning_ask(day, zone_name, start, end, now)))
-        _advice(host, day, now, asked)
+        if delivered:
+            # One calendar event changed: where it is a meeting of the
+            # owner's in the next day, it is asked for at once. A stored
+            # event is judged as delivered; a series by its occurrences.
+            events = [record] if kind == EVENT else [e for e in _window(host, now) if of_record(e, record)]
+            _meetings(host, events, now, zone, asked)
+            return {"output": {"asked": asked}}
+
+        _meetings(host, _window(host, now), now, zone, asked)
+        _checks(host, day, now, asked)
         return {"output": {"asked": asked}}

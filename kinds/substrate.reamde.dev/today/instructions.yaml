@@ -7,9 +7,10 @@
 # `proposed` whether it heard the words in a chat or in a meeting.
 #
 # They are for the assistant where the owner talks to it. What a day planner
-# asks a model for on its own (advice, dossiers, a check of an urgent mark)
-# is the preparer's work, and its rules are in its own prompt
-# (preparer.yaml), not here.
+# asks a model for on its own (what belongs on a meeting, a check of a
+# suggested task or of an urgent mark) is the preparer's and the two
+# checkers' work, and their rules are in their own prompts (preparer.yaml,
+# checker.yaml, urgentchecker.yaml), not here.
 #
 # A reference is spelled as the engine stores it, `{ref: …}`. Together they
 # stay well inside what a thread reads of an agent's instructions (8 KiB),

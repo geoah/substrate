@@ -255,7 +255,8 @@ func TestAPackageThatDeclaresNoKindsInstallsItsRecords(t *testing.T) {
 // assistant's standing instructions as records of the seeded llm package's
 // kind, which an install writes and a later install leaves alone once the
 // owner has edited or retired one (decision record 0191). What it asks a
-// model for runs on its own agent, the preparer, never the assistant.
+// model for runs on its own agents, the preparer and the checker, never the
+// assistant: a preparation reaches one of them by its reason.
 func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *testing.T) {
 	ctx := context.Background()
 	c := loadCatalog(t)
@@ -287,12 +288,15 @@ func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *t
 		}
 	}
 	for id, callable := range map[string]string{
-		"today-fade-daily":              "substrate.reamde.dev/core/function/" + todayID + "/fade",
-		"today-prepare-morning":         "substrate.reamde.dev/core/function/" + todayID + "/prepare",
-		"today-prepare-on-urgent":       "substrate.reamde.dev/core/function/" + todayID + "/prepare",
-		"today-preparer-on-preparation": "substrate.reamde.dev/core/agent/" + todayID + "/preparer",
-		"today-stamp-on-urgentcheck":    "substrate.reamde.dev/core/function/" + todayID + "/stampurgent",
-		"today-stamp-on-origin":         "substrate.reamde.dev/core/function/" + todayID + "/stamporigin",
+		"today-fade-daily":                   "substrate.reamde.dev/core/function/" + todayID + "/fade",
+		"today-prepare-morning":              "substrate.reamde.dev/core/function/" + todayID + "/prepare",
+		"today-prepare-on-meeting":           "substrate.reamde.dev/core/function/" + todayID + "/prepare",
+		"today-prepare-on-urgent":            "substrate.reamde.dev/core/function/" + todayID + "/prepare",
+		"today-preparer-on-preparation":      "substrate.reamde.dev/core/agent/" + todayID + "/preparer",
+		"today-checker-on-preparation":       "substrate.reamde.dev/core/agent/" + todayID + "/checker",
+		"today-urgentchecker-on-preparation": "substrate.reamde.dev/core/agent/" + todayID + "/urgentchecker",
+		"today-stamp-on-urgentcheck":         "substrate.reamde.dev/core/function/" + todayID + "/stampurgent",
+		"today-stamp-on-origin":              "substrate.reamde.dev/core/function/" + todayID + "/stamporigin",
 	} {
 		row, err := ds.Get(ctx, triggerKind, id)
 		if err != nil {
@@ -300,6 +304,26 @@ func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *t
 		}
 		if got, _ := row.Properties["callable"].(map[string]any); got["ref"] != callable {
 			t.Errorf("%s calls %v, want %s", id, got["ref"], callable)
+		}
+	}
+	// A preparation runs one agent, never two: the three guards part on
+	// its reason, and the calendar trigger leaves an event that was called
+	// off alone (the provider's word for it, spelled in two parts for this
+	// file's speller).
+	for id, want := range map[string]string{
+		"today-preparer-on-preparation":      `record.properties.reason == "meeting"`,
+		"today-checker-on-preparation":       `record != null && record.properties.reason == "check"`,
+		"today-urgentchecker-on-preparation": `record != null && record.properties.reason == "urgent"`,
+		"today-prepare-on-meeting":           `record.properties.status == "cancel` + `led"`,
+	} {
+		row, err := ds.Get(ctx, triggerKind, id)
+		if err != nil {
+			t.Fatalf("the trigger %s did not land: %v", id, err)
+		}
+		source, _ := row.Properties["source"].(map[string]any)
+		arm, _ := source["record"].(map[string]any)
+		if when, _ := arm["when"].(string); !strings.Contains(when, want) {
+			t.Errorf("%s is guarded by %q, want it to hold %s", id, when, want)
 		}
 	}
 

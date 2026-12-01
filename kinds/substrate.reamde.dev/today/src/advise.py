@@ -1,0 +1,262 @@
+"""A checker's verdict on one suggested task, checked in code before it is written.
+
+Input: {"preparation", "task", "verdict": show | unsure | merge | settled | drop, "reason", "quote",
+"quoteFrom", "evidence", "mergeInto", "waiting"}.
+
+EVERY CALL SERVES ONE PREPARATION: `preparation` is the id of the record `prepare` wrote and the agent
+was delivered. It is read first, and the call is refused, with nothing else read and nothing written,
+unless it is there, is a check, is less than a day old, and lists this task among its `subjects`.
+
+The verdict is kept only when what it rests on is in the packet `evidence` gives for the same task:
+
+  show     quotes the sentence that makes it the owner's: one contiguous passage, word for word, of the
+           record `quoteFrom` names, which is a message of the source or the source itself
+  unsure   needs a reason and nothing else: whose it is, or whether it was done, cannot be told
+  settled  names what shows it done, which is one of: a message of the thread strictly later than the
+           one the task was made from, with the line of it that answers quoted; a calendar event made
+           strictly after the task was said; the source itself, where it is a tracker item closed
+           since; a similar task that is done. A time that is missing on either side refuses
+  merge    names a similar task that is open, or one suggested earlier than this one
+  drop     quotes the sentence that shows it is someone else's, or that nothing is asked, as show does
+
+No verdict to settle, merge or drop is written while what the task was made from could not be read.
+What fails is refused with the reason, and the verdict is not written. An earlier verdict to settle,
+merge or drop that this check could not confirm does not stand either: a refusal turns it to `unsure`,
+and the answer says so. It writes one `today/advice`, the id the task's own.
+
+A replay (`{"args": {...}, "replay": {...}}`, handed by a harness that runs this body itself, never an
+argument) skips the preparation.
+"""
+
+import datetime
+import re
+
+ADVICE = "substrate.reamde.dev/today/advice"
+PREPARATION = "substrate.reamde.dev/today/preparation"
+EVIDENCE = "substrate.reamde.dev/today/evidence"
+TASK = "substrate.reamde.dev/tasks/task"
+ANSWER = {"show": "task", "unsure": "task", "settled": "done", "merge": "dismiss", "drop": "dismiss"}
+NEGATIVE = ("settled", "merge", "drop")
+STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
+BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
+UNCONFIRMED = "The earlier advice could not be confirmed on re-check."
+
+
+# ---- a quote stands: the same code in admit.py and advise.py ----------------------
+def _flat(text):
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
+    text = re.sub(r"<(?:[^|>]*\|)?([^>]*)>", r"\1", text)   # a chat link or tag reads as its label
+    text = re.sub(r"[*_~`]", "", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _inside(text, at):
+    """Whether the character at `at` is inside a word: a letter or a digit, or an apostrophe or a
+    hyphen with one on both sides, so "can't" and "non-blocking" are each one word."""
+    if at < 0 or at >= len(text):
+        return False
+    if text[at].isalnum():
+        return True
+    return text[at] in "'-" and 0 < at < len(text) - 1 and text[at - 1].isalnum() and text[at + 1].isalnum()
+
+
+def stands(quote, source):
+    """Whether a quote stands in a source: one contiguous passage of it, word for word once marks,
+    spacing and case are set aside, that begins and ends where words do. It holds at least three
+    letters or digits, two of them together. Nothing joins two parts: an ellipsis stands only where
+    the source has one."""
+    needle, hay = _flat(quote if isinstance(quote, str) else ""), _flat(source if isinstance(source, str) else "")
+    if len(re.findall(r"[^\W_]", needle)) < 3 or not re.search(r"[^\W_]{2}", needle):
+        return False
+    at = hay.find(needle)
+    while at >= 0:
+        end = at + len(needle)
+        if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
+            return True
+        at = hay.find(needle, at + 1)
+    return False
+# ---- end of the shared code -------------------------------------------------------
+
+
+def _at(host, text):
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        return host.observed.parse_instant(text)
+    except ValueError:
+        return None
+
+
+def _ref(value):
+    return value.get("ref") if isinstance(value, dict) else (value or None)
+
+
+def _short(text, cap):
+    text = re.sub(r"\s+", " ", text if isinstance(text, str) else "").strip()
+    return text if len(text) <= cap else text[:cap - 1].rstrip() + "…"
+
+
+def bound(host, args, path, now):
+    """Why this call is refused, or None. Every call serves one preparation `prepare` wrote: it is
+    there, it is a check, it is less than a day old, and this task is one of its subjects."""
+    rid = args.get("preparation")
+    if not isinstance(rid, str) or not rid.strip():
+        return "pass `preparation`: the id of the preparation record this run was delivered"
+    try:
+        asked = host.records.get(PREPARATION, rid.strip().rpartition("/")[2])
+    except Exception:  # noqa: BLE001
+        asked = None
+    if asked is None:
+        return "no such preparation"
+    props = asked.get("properties") or {}
+    if props.get("reason") != "check":
+        return "that preparation is not a check of suggested tasks"
+    made = _at(host, asked.get("createdAt"))
+    if made is None or now - made > BOUND:
+        return "that preparation is more than 24 hours old"
+    if not path or path not in [_ref(subject) for subject in props.get("subjects") or []]:
+        return "the task is not one that preparation names"
+    return None
+
+
+def decide(args, packet, host):
+    """The advice as it would be written, or why the verdict is refused."""
+    verdict, task, source = args["verdict"], packet["task"], packet.get("source") or {}
+    reason = _short(args.get("reason"), 200)
+    if not reason:
+        return None, "a reason is needed"
+    # A put merges into the advice that is there, so what an earlier verdict rested on is cleared by name.
+    props = {"task": {"ref": task["path"]}, "verdict": verdict, "answer": ANSWER[verdict], "reason": reason,
+             "quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "mergeInto": None}
+    if verdict == "unsure":
+        return props, None
+    if verdict in NEGATIVE and packet.get("originUnread"):
+        return None, "what the task was made from could not be read, so nothing shows it settled, the same as another, or not the owner's; say unsure"
+    messages = source.get("messages") or []
+    words = {m["path"]: m.get("text") or "" for m in messages}
+    if source.get("path") and source.get("text"):
+        words[source["path"]] = source["text"]
+    said = _at(host, task.get("said"))
+    similar = {t["path"]: t for t in packet.get("similar") or []}
+    if verdict in ("show", "drop"):
+        # The quote is in the very record it names: one found in another message is not moved there.
+        where = args.get("quoteFrom")
+        if where not in words:
+            return None, "`quoteFrom` names the message of the source the quote is from, or the source itself, by its `path`"
+        quote = _short(args.get("quote"), 300)
+        if not stands(quote, words[where]):
+            return None, "the quote is not one contiguous passage of the record `quoteFrom` names; copy it exactly, with no ellipsis, or say unsure"
+        props.update({"quote": quote, "quoteFrom": {"ref": where}})
+        if verdict == "show" and args.get("waiting"):
+            props["waiting"] = _short(args["waiting"], 120)
+        return props, None
+    if verdict == "settled":
+        # A settling message is both the evidence and what its line is quoted from: either names it.
+        evidence, origin = args.get("evidence") or args.get("quoteFrom"), source.get("path")
+        at = {m["path"]: m.get("at") for m in messages}
+        calendar = {e["path"]: e for e in packet.get("calendar") or []}
+        if evidence is not None and evidence in at and evidence != origin:
+            # A later message of the thread, with the line of it that answers or accepts.
+            first, then = _at(host, at.get(origin)), _at(host, at[evidence])
+            if first is None or then is None:
+                return None, "a time is missing, so it cannot be told that the message came after what the task was made from"
+            if then <= first:
+                return None, "that message is not later than what the task was made from, so it cannot settle it"
+            quote = _short(args.get("quote"), 300)
+            if not stands(quote, words.get(evidence)):
+                return None, "a message settles it by a line: quote the line of that message that answers or accepts, one contiguous passage, copied exactly"
+            props.update({"quote": quote, "quoteFrom": {"ref": evidence}})
+        elif evidence is not None and evidence in calendar:
+            made = _at(host, calendar[evidence].get("made"))
+            if said is None or made is None:
+                return None, "a time is missing, so it cannot be told that the event was made after the task was said"
+            if made <= said:
+                return None, "that event was made before the task was said, so it cannot settle it"
+        elif evidence is not None and evidence == origin:
+            # What the task was made from settles it only as a tracker item that was closed since.
+            if not source.get("closedAt"):
+                return None, "what the task was made from does not settle it: name a later message, a calendar event made since, or a similar task that is done"
+            closed = _at(host, source.get("closedAt"))
+            if said is None or closed is None:
+                return None, "a time is missing, so it cannot be told that it was closed after the task was said"
+            if closed < said:
+                return None, "it was closed before the task was said, so that does not settle it"
+        elif evidence is not None and evidence in similar:
+            if similar[evidence].get("status") != "done":
+                return None, "a similar task settles it only when that task is done"
+        else:
+            return None, ("a settled verdict names a record of the packet: a later message of the thread, a calendar event made since, "
+                          "the source itself where it was closed since, or a similar task that is done")
+        props["evidence"] = {"ref": evidence}
+        return props, None
+    # merge: an open task, or a suggestion made before this one, so two suggestions cannot name each other.
+    target = similar.get(args.get("mergeInto"))
+    earlier = False
+    if target is not None and target.get("status") == "proposed":
+        theirs = _at(host, target.get("saidAt"))
+        earlier = said is not None and theirs is not None and theirs < said
+    if target is None or not (target.get("status") == "open" or earlier):
+        return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
+    props["mergeInto"] = {"ref": target["path"]}
+    return props, None
+
+
+def unconfirm(host, rid, path, stamps):
+    """A re-check that could not confirm an earlier verdict to settle, merge or drop turns it to
+    `unsure`, so the suggestion is not left among the ones to drop on advice nothing stands behind.
+    Answers what the advice said before, or None where there was nothing to turn."""
+    try:
+        before = host.records.get(ADVICE, rid)
+    except Exception:  # noqa: BLE001
+        before = None
+    was = (before or {}).get("properties") or {}
+    verdict = was.get("verdict") or {"done": "settled", "dismiss": "drop"}.get(was.get("answer"))
+    if verdict not in NEGATIVE:
+        return None
+    props = {"task": {"ref": path}, "verdict": "unsure", "answer": ANSWER["unsure"], "reason": UNCONFIRMED,
+             "quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "mergeInto": None}
+    props.update(stamps)
+    host.effects.put(ADVICE, rid, properties=props)
+    return verdict
+
+
+def main(input, host):
+    # A direct call, a host call and an agent's tool call hand the caller's arguments under `args`. A
+    # replay is asked for beside them, never among them: no argument reaches it.
+    replay = isinstance(input.get("replay"), dict)
+    input = input.get("args") or input
+    path = input.get("task") if isinstance(input.get("task"), str) else ""
+    if not replay:
+        refusal = bound(host, input, path, datetime.datetime.now(datetime.timezone.utc))
+        if refusal:
+            return {"output": {"refused": refusal}}
+    verdict = input.get("verdict")
+    if not isinstance(verdict, str) or verdict not in ANSWER:
+        return {"output": {"refused": "verdict must be show, unsure, merge, settled or drop"}}
+    # Who is waiting is one line. A model that sends it in parts gets them joined, not a refusal.
+    if isinstance(input.get("waiting"), dict):
+        input = dict(input, waiting=", ".join(str(v) for v in input["waiting"].values() if isinstance(v, str) and v.strip()) or None)
+    for name in STRINGS:
+        if input.get(name) is not None and not isinstance(input[name], str):
+            return {"output": {"refused": "`%s` is a string" % name}}
+    kind, _, rid = path.rpartition("/")
+    if kind != TASK or not rid:
+        return {"output": {"refused": "a verdict is on a task: %s/<id>" % TASK}}
+    asked = {name: input[name] for name in ("task", "preparation") if input.get(name)}
+    packet = host.functions.call(EVIDENCE, asked) or {}
+    if packet.get("refused") or packet.get("error"):
+        return {"output": {"refused": packet.get("refused") or packet["error"]}}
+    if packet["task"].get("status") != "proposed":
+        return {"output": {"skipped": "the task is no longer a suggestion"}}
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now}
+    props, why = decide(input, packet, host)
+    if why is not None:
+        was = unconfirm(host, rid, path, stamps)
+        if was is None:
+            return {"output": {"refused": why}}
+        return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
+    props.update(stamps)
+    host.effects.put(ADVICE, rid, properties=props)
+    return {"output": {"written": verdict}}

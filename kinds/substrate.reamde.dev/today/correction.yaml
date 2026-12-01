@@ -7,9 +7,18 @@
 # to see what it gets wrong.
 #
 # `subject` is unpinned and carries no `mustExist`: it is a suggested task
-# today and may be an advice or a digest tomorrow, and the words outlive what
-# they were about (a suggestion that fades is abandoned, and a purged one
-# leaves the correction standing with nothing to name).
+# or a meeting's dossier today and may be a digest tomorrow, and the words
+# outlive what they were about (a suggestion that fades is abandoned, and a
+# purged one leaves the correction standing with nothing to name).
+#
+# `reason` and `link` (today 5) say which option was chosen where the owner
+# typed nothing: "Not related" on a meeting's link (`subject` the dossier,
+# `link` the link's id), which `admit` reads and never offers again, and
+# "Not mine" on a suggested task. A link's id is the same at the next
+# occurrence of a repeating meeting, and `admit` reads every correction that
+# names a link, so "Not related" holds for the series. `evidence` hands the
+# latest corrections to the checker, each with the name of the task it was
+# about.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/correction
@@ -36,4 +45,23 @@ data:
     text:
       type: string
       required: true
-      description: what is wrong with it, or what to do instead, in your words
+      description: what is wrong with it, or what to do instead, in your words;
+        where you typed nothing, the words of the option you chose
+    reason:
+      type: enum
+      description: which option you chose, where it was one of these
+      values:
+        - value: notrelated
+          label: Not related
+        - value: notmine
+          label: Not mine
+        - value: done
+          label: Already done
+        - value: stillopen
+          label: Still open
+        - value: other
+          label: Something else
+    link:
+      type: string
+      description: for a link on a meeting, its `id` in the dossier's `links`;
+        that link is never offered again

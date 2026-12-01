@@ -4,12 +4,17 @@
 # record, which `prepare` reads before it asks for anything.
 #
 # No trigger fires on a suggested task arriving: suggestions arrive all day,
-# and a run of a model for each would cost more than its advice is worth.
-# The half-hourly pass asks for advice, at most every two hours.
+# and a run of a model for each would cost more than its check is worth. The
+# quarter-hourly pass asks for a check of six at a time.
 #
-# The record trigger on a task names the tasks package's task, which this
-# package cannot require (today.yaml): on a repository without it, it
-# matches nothing.
+# The record triggers on a task and on a calendar event name the tasks
+# package's and the google provider's kinds, which this package cannot
+# require (today.yaml): on a repository without them, they match nothing.
+#
+# A `preparation` runs one of three agents, by its `reason`: the preparer
+# for a meeting, the checker for suggested tasks, the urgent checker for an
+# urgent mark. Each trigger is held when its own agent's daily spend is
+# spent, and the others go on.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-fade-daily
@@ -24,21 +29,54 @@ data:
         startsAt: "2026-01-01T03:10:00Z"
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/fade
 ---
-# Every half hour, because the morning is at the owner's own hour in their
-# own zone, which is on a record and not in this file. The body does nothing
-# until that hour passes, and nothing again once the day is asked for.
+# Every fifteen minutes: the meetings of the next 24 hours that have no
+# checked dossier, and one batch of suggested tasks to check (prepare.yaml).
+# The id is the one it had while it fired every half hour for a morning ask
+# (today 1 to 4): an upgrade writes a shipped trigger over the stored one at
+# the same id and deletes none, so a new id would leave the old trigger
+# firing beside this one.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-prepare-morning
 data:
   properties:
     enabled: true
-    label: The morning is prepared at your hour
+    label: Your meetings and suggested tasks are checked every 15 minutes
     source:
       schedule:
-        recurrence: "FREQ=MINUTELY;INTERVAL=30"
+        recurrence: "FREQ=MINUTELY;INTERVAL=15"
         timezone: UTC
         startsAt: "2026-01-01T00:00:00Z"
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/prepare
+---
+# A calendar event that is new or changed is prepared at once where it is a
+# meeting of the owner's in the next 24 hours, without waiting for the pass
+# (prepare.yaml). The guard leaves out what can never be one before the body
+# runs, since a calendar that syncs writes every event it holds: a cancelled
+# event, one with nobody invited, and one that is not an ordinary event (a
+# birthday, focus time, out of office, a working location). `coalesce` keeps
+# the latest change to one event in a batch.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: today-prepare-on-meeting
+data:
+  properties:
+    enabled: true
+    label: A meeting that is new or changed is prepared
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/google/calendarevent
+          - providers.substrate.reamde.dev/google/calendarseries
+        ops:
+          - create
+          - update
+        coalesce: true
+        when: >-
+          record != null && "attendees" in record.properties && !("status"
+          in record.properties && record.properties.status == "cancelled")
+          && (!("eventType" in record.properties) || record.properties.eventType
+          == "default")
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/prepare
 ---
 # An urgent mark an automation or the API set, which carries neither stamp.
@@ -66,30 +104,68 @@ data:
           record.properties)
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/prepare
 ---
-# What `prepare` asks for, the preparer writes (preparer.yaml): a new
-# preparation record is its message. A run acts for no one and counts
-# against the preparer's own daily spend, which holds this trigger when it is
-# spent, and nothing else: the owner's assistant is not run from here. The
-# guard keeps a held delivery from buying a run for a record that has since
-# been deleted, as `fade` deletes them.
+# A meeting `prepare` asks for, the preparer prepares (preparer.yaml): a new
+# preparation record with `reason: meeting` is its message. A run acts for
+# no one and counts against the preparer's own daily spend, which holds this
+# trigger when it is spent, and nothing else: the owner's assistant is not
+# run from here. The guard keeps a held delivery from buying a run for a
+# record that has since been deleted, as `fade` deletes them.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-preparer-on-preparation
 data:
   properties:
     enabled: true
-    label: Your day is prepared as asked
+    label: A meeting is prepared as asked
     source:
       record:
         kinds:
           - substrate.reamde.dev/today/preparation
         ops:
           - create
-        when: record != null
+        when: record != null && record.properties.reason == "meeting"
     callable: substrate.reamde.dev/core/agent/substrate.reamde.dev/today/preparer
 ---
-# The preparer's verdict on an urgent mark is stamped on the task by a
-# function, because the preparer holds no write on a task (stampurgent.yaml).
+# A check of suggested tasks `prepare` asks for, the checker makes
+# (checker.yaml). It runs against the checker's own daily spend, apart from
+# the preparer's. The guard is `check` alone: the checker holds no tool that
+# could make an urgent check, and an urgent mark is the next trigger's.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: today-checker-on-preparation
+data:
+  properties:
+    enabled: true
+    label: Suggested tasks are checked as asked
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/today/preparation
+        ops:
+          - create
+        when: record != null && record.properties.reason == "check"
+    callable: substrate.reamde.dev/core/agent/substrate.reamde.dev/today/checker
+---
+# A check of an urgent mark `prepare` asks for, the urgent checker makes
+# (urgentchecker.yaml), against a small daily spend of its own.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: today-urgentchecker-on-preparation
+data:
+  properties:
+    enabled: true
+    label: An urgent mark is checked as asked
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/today/preparation
+        ops:
+          - create
+        when: record != null && record.properties.reason == "urgent"
+    callable: substrate.reamde.dev/core/agent/substrate.reamde.dev/today/urgentchecker
+---
+# The urgent checker's verdict is stamped on the task by a function, because
+# that agent holds no write on a task (stampurgent.yaml).
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-stamp-on-urgentcheck

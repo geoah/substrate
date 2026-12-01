@@ -2,47 +2,81 @@
 # reads. An app that shows the order of a day (Substrate Today) reads tasks,
 # task lists, routines and calendar events from the packages that own them,
 # and keeps here only what is its own: the day's plan, how far each project's
-# news was read, where the owner left something, their rules, and what the
-# assistant prepared (its advice on a suggested task, a dossier for a
-# meeting, a digest of a project's news).
+# news was read, where the owner left something, their rules, and what was
+# prepared for them (what belongs on a meeting, a verdict on a suggested
+# task, a digest of a project's news).
 #
 # IT REQUIRES NOTHING. A task and a task list are the `tasks` package's,
 # which Substrate Tasks publishes through the project's authority document,
 # not the binary, so no shipped bundle owns it and this one cannot name it
-# under `requires:`. So a reference to a task or a list here is pinned at
-# core's `lifecycle` trait, which both bind, and the two functions name the
-# tasks kinds by a package glob, which covers kinds the repository gains
-# later. On a repository without `tasks` the package installs and those
+# under `requires:`. The calendar, mail and chat it reads are providers',
+# which a repository may not have either. So a reference to a task or a
+# list here is pinned at core's `lifecycle` trait, which both bind, and the
+# functions name those kinds by a glob, which covers kinds the repository
+# gains later. On a repository without them the package installs and those
 # parts stay idle: the reads find nothing and write nothing.
 #
-# CODE, kept small:
+# NOTHING REACHES THE OWNER'S DAY UNLESS A RECORD SAYS WHY IT BELONGS THERE,
+# checked against its source shortly before it is shown (today 5). A model
+# chooses and quotes; code finds the candidates before it and checks every
+# claim after it. An empty space is a correct answer.
 #
+# CODE:
+#
+#   prepare      works out what has not been prepared yet and asks for it,
+#                as `preparation` records: one per meeting of the owner's in
+#                the next 24 hours, a batch of suggested tasks to check, an
+#                urgent mark. It calls no model itself.
+#   gather       reads what one meeting rests on: candidates found by hard
+#                signals, each with its own words. Reads only.
+#   admit        checks the preparer's choice for a meeting in code (the
+#                candidate, the relation, the quote word for word) and
+#                writes the dossier. What fails is dropped.
+#   preparer     an agent, run by a trigger on a `preparation` for a
+#                meeting. Its only tools are gather and admit.
+#   evidence     reads what one suggested task rests on: the whole of what
+#                it was made from, with what was said after. Reads only.
+#   advise       checks the checker's verdict on a suggested task in code
+#                and writes the advice. What fails is refused.
+#   checker      an agent, run by a trigger on a `preparation` for a check.
+#                Its only tools are evidence and advise.
+#   urgentchecker  an agent, run by a trigger on a `preparation` for an
+#                urgent mark. It reads with the query tool and writes one
+#                `urgentcheck`, and nothing else.
 #   fade         daily: a suggested task nobody answered in two weeks is
 #                abandoned. The owner's rule carried out by an automation.
 #                The two weeks run from when what it came from was said (the
 #                task's `originAt`), not from when the suggestion was written.
-#   prepare      works out what has not been prepared yet and asks for it,
-#                as a `preparation` record. It calls no model itself.
-#   preparer     an agent, run by a trigger on `preparation` with the record
-#                as its message. It writes its advice, its dossiers, its
-#                verdict on an urgent mark, and change requests, and nothing
-#                else: it reads what other people wrote, so it holds no write
-#                on a task or a list.
-#   stampurgent  stamps a task with the preparer's verdict on its urgent mark.
+#                It also deletes preparations older than two days.
+#   stampurgent  stamps a task with the urgent checker's verdict on its mark.
 #   stamporigin  stamps a task that names its origin with when that was said,
 #                where its maker left `originAt` out.
 #
-# THE PREPARER IS NOT THE OWNER'S ASSISTANT. It runs on a mid-priced model
-# under a daily cap of its own, on the provider bound to this bundle's
+# The four function bodies and the three prompts are kept as files in
+# `src/` and embedded into the manifests by `src/embed.py`.
+#
+# EVERY TOOL CALL SERVES THE PREPARATION THAT WAS ASKED FOR. `prepare` puts
+# the preparation's id in its ask; `gather`, `admit`, `evidence` and
+# `advise` take it as a required argument, read it first, and refuse unless
+# it is there, is of the right reason, is less than a day old, and names the
+# meeting (its event and slot) or lists the task. So a model that a crafted
+# message turned cannot read or write about anything but what was asked.
+#
+# NONE OF THE AGENTS IS THE OWNER'S ASSISTANT. Each runs on a mid-priced
+# model under a daily cap of its own, on the provider bound to this bundle's
 # `model` input, so preparing a day never spends what the owner's chats are
-# bought with. A normal day is one run for the morning, one for advice at
-# most every two hours while a suggested task has none, and one per urgent
-# mark an automation sets (prepare.yaml).
+# bought with. A normal day is one run of the preparer per meeting that is
+# new or changed, one run of the checker per quarter hour while a suggested
+# task waits for a check, and one of the urgent checker per urgent mark an
+# automation sets (prepare.yaml). All read what other people wrote, so none
+# holds a write on a task, a list or a change request, and the two that
+# write what the owner's day shows (the preparer and the checker) hold no
+# write tool at all.
 #
 # The assistant's standing instructions for a day planner are
 # `llm/instruction` records this package ships (instructions.yaml), which the
 # owner edits like their own (decision record 0191). They are for where the
-# owner talks to their assistant; the preparer's rules are in its prompt.
+# owner talks to their assistant; the agents' rules are in their prompts.
 kind: substrate.reamde.dev/core/package
 metadata:
   id: substrate.reamde.dev/today
@@ -62,12 +96,30 @@ data:
   # and in the order `prepare` asks for advice, and `stamporigin` writes it
   # from the origin where a task's maker did not; the instruction
   # `today-dates` and the preparer write a day as its date.
-  version: 4
+  # 5: a meeting is prepared by itself, when it is new or changed, and a
+  # suggestion is checked against its source and checked again. `gather` and
+  # `admit` for a meeting, `evidence` and `advise` for a suggested task, each
+  # pair a read and a write that checks in code; the preparer keeps those two
+  # tools alone and writes `dossier` alone; the `checker` agent takes over
+  # advice with those two tools alone, and the `urgentchecker` agent the
+  # urgent check. Each of the four tools takes the `preparation` it serves
+  # and refuses any other meeting or task. `dossier` gains `links`,
+  # `raiseFrom`, `invite`, `between`, `held`, `heldCount`, `external`,
+  # `checkedAt`, `checkedThrough` and `validUntil`; `advice` gains `verdict`
+  # (show, unsure, merge, settled, drop), `mergeInto`, `quote`, `quoteFrom`,
+  # `waiting`, `checkedAt` and `checkedThrough`; `correction` gains `reason`
+  # and `link`; `preparation` gains `event`, `slot` and the reasons
+  # `meeting` and `check`. `prepare` fires every fifteen minutes and
+  # when a calendar event changes; the morning ask, its priority flags and
+  # the two-hourly advice ask are gone. `fade` deletes preparations after two
+  # days.
+  version: 5
 ---
 # ---- the bundle document: the install unit ------------------------------------
-# Eleven kinds, four functions and one agent. The triggers (triggers.yaml) and
-# the assistant's instructions (instructions.yaml) are data: an upgrade
-# replaces one only where its owner has not edited it.
+# Eleven kinds, eight functions and three agents. The triggers (triggers.yaml)
+# and the assistant's instructions (instructions.yaml) are data. An upgrade
+# writes each trigger whole and replaces an instruction only where its owner
+# has not edited it.
 kind: substrate.reamde.dev/core/bundle
 metadata:
   id: substrate.reamde.dev/today
@@ -75,9 +127,9 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    Planning your day: the day's plan, what your assistant prepared for it,
-    how far you have read each project's news, and your rules for what reaches
-    you. Substrate Today keeps them.
+    Planning your day: the day's plan, what was prepared for it, how far you
+    have read each project's news, and your rules for what reaches you. Substrate
+    Today keeps them.
   inputs:
     model:
       kind: substrate.reamde.dev/llm/provider
@@ -97,6 +149,12 @@ data:
     - substrate.reamde.dev/today/correction
     - substrate.reamde.dev/today/fade
     - substrate.reamde.dev/today/prepare
+    - substrate.reamde.dev/today/gather
+    - substrate.reamde.dev/today/admit
+    - substrate.reamde.dev/today/evidence
+    - substrate.reamde.dev/today/advise
     - substrate.reamde.dev/today/stampurgent
     - substrate.reamde.dev/today/stamporigin
     - substrate.reamde.dev/today/preparer
+    - substrate.reamde.dev/today/checker
+    - substrate.reamde.dev/today/urgentchecker

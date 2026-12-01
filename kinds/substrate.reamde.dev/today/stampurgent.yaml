@@ -1,9 +1,10 @@
-# ---- the preparer's verdict, stamped on the task -------------------------------
-# Fired by `today-stamp-on-urgentcheck` (triggers.yaml) when the preparer
-# writes its verdict on an urgent mark. The preparer is a model reading what
-# other people wrote, so it holds no write on a task: this body is the only
-# hand between its verdict and the task, and it writes two stamps and a
-# sentence, on a task whose mark is still unchecked, and nothing else.
+# ---- the urgent checker's verdict, stamped on the task -------------------------
+# Fired by `today-stamp-on-urgentcheck` (triggers.yaml) when the urgent
+# checker writes its verdict on an urgent mark. That agent is a model
+# reading what other people wrote, so it holds no write on a task: this body
+# is the only hand between its verdict and the task, and it writes two
+# stamps and a sentence, on a task whose mark is still unchecked, and
+# nothing else.
 #
 # The tasks package is named by a glob because this package cannot require
 # it (today.yaml): on a repository without it nothing reaches here.

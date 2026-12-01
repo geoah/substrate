@@ -214,46 +214,87 @@ without `tasks` those parts stay empty.
 
 | Kind          | What it is                                                                                                                                              |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `preference`  | The owner's settings, one record with the id `default`: their zone, when the morning is prepared, when they last looked, and whether the assistant prepares. |
+| `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, and whether their day is prepared for them.                  |
 | `plan`        | One day's plan as the owner saved it, with the id `d<YYYYMMDD>`: what they picked, how overlapping meetings were settled, and where unfinished things went. |
-| `advice`      | The assistant's answer to one suggested task (make it a task, already done or dismiss) with a sentence of why. Its id is the task's.                     |
+| `advice`      | The verdict on one suggested task (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked. Its id is the task's. |
 | `digest`      | What happened on one project since the owner last looked: the latest thing in a sentence, and each item with its time. Its id is the project's.         |
 | `reviewmark`  | How far the owner has read one project's news. Its id is the project's.                                                                                 |
-| `dossier`     | What to know before one meeting: what it is for, what to raise, what is due after it. Its id is the occurrence's.                                       |
+| `dossier`     | What belongs on one meeting: what it is for, at most three records it rests on, each with the line that proves it, and what to raise. Its id is the occurrence's. |
 | `returnpoint` | Where the owner left one record: a note, the last look, or that it arrived unopened. Its id is that record's.                                           |
 | `rule`        | A rule the owner keeps about what reaches them: what it matches, and whether to hold, raise, skip or mark it urgent.                                    |
 | `preparation` | One thing that was asked to be prepared, written by `prepare`: the day, the reason and the ask in full.                                                 |
-| `urgentcheck` | The preparer's verdict on one urgent mark an automation set: whether the task can wait, and why. Its id is the task's.                                 |
-| `correction`  | What the owner said was wrong with something the assistant suggested, or what to do instead, in their words, with the record it is about.               |
+| `urgentcheck` | The urgent checker's verdict on one urgent mark an automation set: whether the task can wait, and why. Its id is the task's.                            |
+| `correction`  | What the owner said was wrong with something that was suggested, or what to do instead, in their words or as the option they chose, with the record it is about. |
 
-It ships four functions, one agent and six triggers:
+It ships eight functions, three agents and nine triggers. Since version 5
+nothing reaches the owner's day unless a record says why it belongs there,
+checked against its source: a model chooses and quotes, and code finds the
+candidates before it and checks every claim after it. Every call of the
+four tools below names the `preparation` it serves, and is refused for any
+other meeting or task than that record names.
 
 - `fade`, daily: a task still in its proposed state two weeks after what
   it came from was said is abandoned, under the version the function read,
   so one the owner answers meanwhile is left alone. The two weeks run from
   the task's `originAt`, and from when the row was written only where it
   has none: a suggestion carried over from an older store, or written at
-  night from the day's messages, is as old as its words. It does nothing
-  until an app has written the owner's `preference`, so adding the package
-  alone abandons nothing.
-- `prepare`, every half hour, and when an urgent mark arrives that nobody
-  has checked. It calls no model: it works out what has not been prepared
-  and asks for it as a `preparation` record whose id is derived from what
-  is asked, so asking twice is one record. A day is one ask for the morning
-  at the owner's hour, one for advice at most every two hours (for at most
-  eight suggested tasks, the most lately said first, and only while one has
-  no advice), and one per urgent mark an automation sets. It asks for nothing
-  until an app has written the owner's `preference`, and nothing while its
+  night from the day's messages, is as old as its words. It also deletes
+  `preparation` records older than two days. It does nothing until an app
+  has written the owner's `preference`, so adding the package alone
+  abandons nothing.
+- `prepare`, every fifteen minutes, when a calendar event is written, and
+  when an urgent mark arrives that nobody has checked. It calls no model: it
+  works out what has not been prepared and asks for it as a `preparation`
+  record whose id is derived from what is asked, so asking twice is one
+  record. It asks for each meeting of the owner's in the next 24 hours that
+  has no dossier checked since the event last changed (on a calendar of
+  their own, not cancelled, not declined, with someone else in it, not
+  ended), at most six a fire, not counting one asked for in the last thirty
+  minutes, and once more for one whose first ask left no checked dossier;
+  for one batch of at most six suggested tasks
+  to check a fire, first the ones with no advice and then the ones whose
+  advice is a day old or older than the task's last change; and for each
+  urgent mark an automation sets. It asks for nothing until an app has
+  written the owner's `preference`, and nothing while its
   `assistantPrepares` is false.
+- `gather` and `admit`, for a meeting. `gather` reads and writes nothing:
+  it answers the candidates one meeting rests on, each found by a hard
+  signal (what was said when it was set up, the previous meeting of the
+  same title, the title's own words, a task made from one of those) and
+  never by a shared person. `admit` takes a choice among them, keeps a link
+  only when its quote is one contiguous passage, word for word, of the very
+  record it names, and writes the `dossier`. A link's id is the same at the
+  next occurrence of a repeating meeting, so the owner's "Not related" holds
+  for the series.
+- `evidence` and `advise`, for a suggested task. `evidence` reads and
+  writes nothing: it answers the whole of what the task was made from, with
+  what was said after (the newest end of a long thread, and what is not
+  shown said in `incomplete`), the calendar since and similar tasks.
+  `advise` takes a verdict, refuses one that rests on nothing in that
+  packet, and writes the `advice`: a verdict to settle, merge or drop names
+  or quotes what it rests on, `unsure` says it cannot be told, and a
+  re-check that cannot confirm an earlier verdict to drop turns it to
+  `unsure`.
 - `preparer`, an agent the trigger `today-preparer-on-preparation` runs on
-  each new `preparation`, with the record as its message. It is not the
-  owner's assistant: it runs on the provider bound to the bundle's `model`
-  input, on a mid-priced model, against a
-  [daily spend](agents.md#the-daily-spend-cap) of its own (100 cents), so
-  preparing a day never spends what the owner's chats are bought with. It
-  reads what other people wrote, so it writes only `advice`, `dossier`,
-  `urgentcheck` and change requests, and holds no write on a task or a
-  list. It is withheld from chat.
+  each new `preparation` for a meeting, with the record as its message. Its
+  only tools are `gather` and `admit`, and it writes only `dossier`.
+- `checker`, an agent the trigger `today-checker-on-preparation` runs on
+  each new `preparation` for a check of suggested tasks. Its only tools are
+  `evidence` and `advise`, and it writes only `advice`.
+- `urgentchecker`, an agent the trigger
+  `today-urgentchecker-on-preparation` runs on each new `preparation` for an
+  urgent mark. It reads with the query tool and writes one `urgentcheck`
+  with the write tool, which reaches that kind alone. It is apart from the
+  checker so that no verdict on a suggested task can be written past
+  `advise`.
+
+  None is the owner's assistant: each runs on the provider bound to the
+  bundle's `model` input, on a mid-priced model, against a
+  [daily spend](agents.md#the-daily-spend-cap) of its own (150 cents for the
+  preparer and for the checker, 60 for the urgent checker), so preparing a
+  day never spends what the owner's chats are bought with. They read what
+  other people wrote, so none holds a write on a task, a list or a change
+  request. All three are withheld from chat.
 - `stampurgent`, when an `urgentcheck` is written: it stamps the task with
   the verdict (`urgentCheckedAt`, or `urgentHeldAt` and `urgentHeldReason`)
   while the mark is still unchecked, and writes nothing else.
@@ -264,10 +305,10 @@ It ships four functions, one agent and six triggers:
   task itself, leaves the task without one; the origin's own creation time
   is never used, since that is when a mirror wrote it down.
 
-After adding the package, bind its `model` input to the AI provider the
-preparer should run on, unless the repository has one provider or one named
+After adding the package, bind its `model` input to the AI provider its
+agents should run on, unless the repository has one provider or one named
 `default` ([bundles](bundles.md#what-a-bundle-ships)); until it resolves,
-the preparer's runs are refused and nothing is prepared.
+their runs are refused and nothing is prepared.
 
 It also ships twelve [`llm/instruction`](#substratereamdedevllm) records for
 the assistant, with ids that start `today-` and `source: import`: how it

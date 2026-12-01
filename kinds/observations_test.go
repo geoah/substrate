@@ -135,17 +135,25 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 				todayPackage + "/reviewmark", todayPackage + "/dossier", todayPackage + "/returnpoint", todayPackage + "/rule",
 				todayPackage + "/preparation", todayPackage + "/urgentcheck", todayPackage + "/correction",
 			},
-			functions: []string{todayPackage + "/fade", todayPackage + "/prepare", todayPackage + "/stampurgent", todayPackage + "/stamporigin"},
-			// What is asked for is prepared by the package's own agent,
-			// never the owner's assistant: its spend and its writes are
-			// its own.
+			functions: []string{
+				todayPackage + "/fade", todayPackage + "/prepare", todayPackage + "/stampurgent", todayPackage + "/stamporigin",
+				todayPackage + "/gather", todayPackage + "/admit", todayPackage + "/evidence", todayPackage + "/advise",
+			},
+			// What is asked for is prepared by the package's own agents,
+			// never the owner's assistant: their spend and their writes
+			// are their own. A meeting goes to the preparer, a check of
+			// suggested tasks to the checker, and a check of an urgent
+			// mark to the urgent checker.
 			triggers: map[string]string{
-				"today-fade-daily":              vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/fade",
-				"today-prepare-morning":         vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/prepare",
-				"today-prepare-on-urgent":       vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/prepare",
-				"today-preparer-on-preparation": vocabulary.CoreKind(vocabulary.DocAgent) + "/" + todayPackage + "/preparer",
-				"today-stamp-on-urgentcheck":    vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/stampurgent",
-				"today-stamp-on-origin":         vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/stamporigin",
+				"today-fade-daily":                   vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/fade",
+				"today-prepare-morning":              vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/prepare",
+				"today-prepare-on-meeting":           vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/prepare",
+				"today-prepare-on-urgent":            vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/prepare",
+				"today-preparer-on-preparation":      vocabulary.CoreKind(vocabulary.DocAgent) + "/" + todayPackage + "/preparer",
+				"today-checker-on-preparation":       vocabulary.CoreKind(vocabulary.DocAgent) + "/" + todayPackage + "/checker",
+				"today-urgentchecker-on-preparation": vocabulary.CoreKind(vocabulary.DocAgent) + "/" + todayPackage + "/urgentchecker",
+				"today-stamp-on-urgentcheck":         vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/stampurgent",
+				"today-stamp-on-origin":              vocabulary.CoreKind(vocabulary.DocFunction) + "/" + todayPackage + "/stamporigin",
 			},
 		},
 		{
@@ -223,14 +231,18 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 	if n := len(routines.Closure.Functions) + len(routines.Closure.Agents) + len(routines.Closure.TriggerCallables); n != 0 {
 		t.Errorf("routines ships %d functions, agents and triggers; a package health requires ships traits and kinds only", n)
 	}
-	// today installs onto the bare seed, with no tasks package there: its
-	// references to a task are pinned at core's lifecycle trait and its
-	// functions name the tasks kinds by a glob.
+	// today installs onto the bare seed, with no tasks package and no
+	// provider there: its references to a task are pinned at core's
+	// lifecycle trait and its functions name the tasks kinds, the calendar,
+	// the mail and the chat by a glob.
 	today := loadSeed(t)
 	if err := installClosure(today, bundlesByID(cat), shippedBundle(t, cat, todayPackage), map[string]bool{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, fn := range []string{todayPackage + "/fade", todayPackage + "/prepare", todayPackage + "/stampurgent"} {
+	for _, fn := range []string{
+		todayPackage + "/fade", todayPackage + "/prepare", todayPackage + "/stampurgent",
+		todayPackage + "/gather", todayPackage + "/admit", todayPackage + "/evidence", todayPackage + "/advise",
+	} {
 		if _, err := today.ResolveFunction(fn); err != nil {
 			t.Errorf("%s did not install on a repository without tasks: %v", fn, err)
 		}

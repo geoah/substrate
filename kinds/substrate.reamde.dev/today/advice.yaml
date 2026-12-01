@@ -1,8 +1,23 @@
-# the assistant's answer to one suggested task: the option a reader marks as
+# the checker's verdict on one suggested task: the option a reader marks as
 # suggested. The id is the task's own, so there is one advice per task and a
 # writer upserts; that is why the ids are named. `task` is pinned at core's
 # lifecycle trait rather than the tasks package's task (see today.yaml): a
 # suggested task is a record waiting in a proposed state, whatever its kind.
+#
+# The `advise` function writes it (today 5): the checker decides a verdict
+# from the packet `evidence` gives, and `advise` checks in code that what the
+# verdict rests on is in that packet before it lands (advise.yaml). It is
+# checked again when the task changes and at least once a day, so
+# `checkedAt` says how fresh it is. `answer` is always written beside
+# `verdict`, for a reader that knows only it: show and unsure are task,
+# settled is done, merge and drop are dismiss.
+#
+# `unsure` is the check saying it cannot tell whose the task is or whether
+# it was done: a reader draws the suggestion as it would with no advice,
+# with the reason, and endorses nothing. A verdict to settle, merge or drop
+# always carries what it rests on (`evidence`, `mergeInto`, or a `quote`
+# with `quoteFrom`), and a later check that cannot confirm it turns it to
+# `unsure` (advise.yaml).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -46,7 +61,45 @@ data:
     evidence:
       type: reference
       kind: any
-      description: for already done, the record that shows it
+      description: for already done, the record that shows it, such as a later
+        message, a calendar event made since, the source itself where it was
+        closed, or a similar task that is done
+    verdict:
+      type: enum
+      description: what the check found
+      values:
+        - value: show
+          label: Yours and still open
+        - value: unsure
+          label: It cannot be told whose it is or whether it was done
+        - value: merge
+          label: Another task already is this
+        - value: settled
+          label: A record shows it done
+        - value: drop
+          label: The source shows it is not yours, or asks nothing
+    mergeInto:
+      type: reference
+      trait: substrate.reamde.dev/core/lifecycle
+      description: for merge, the task it is the same as
+    quote:
+      type: string
+      description: the sentence the verdict rests on, word for word, for show
+        and drop; for settled by a later message, the line of it that answers
+    quoteFrom:
+      type: reference
+      kind: any
+      description: the record the quote is from
+    waiting:
+      type: string
+      description: who is waiting and since when, such as "Ana Lima, since
+        Monday 23 November"
+    checkedAt:
+      type: datetime
+      description: when it was checked against its sources
+    checkedThrough:
+      type: datetime
+      description: how far the read of the sources went
     objectedAt:
       type: datetime
       description: when the assistant objected to your dismissing it; it objects

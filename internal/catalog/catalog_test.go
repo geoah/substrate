@@ -190,7 +190,8 @@ func TestCatalogSaysWhatEachPackageIsFor(t *testing.T) {
 		{id: "substrate.reamde.dev/health", brings: []string{substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "substrate.reamde.dev/environment", brings: []string{substrate.BringsMetrics}},
 		// today offers none of its functions to an agent, so it brings no
-		// tools; its agent is the preparer, which a trigger runs.
+		// tools; its agents are the preparer, the checker and the urgent
+		// checker, which triggers run.
 		{id: "substrate.reamde.dev/routines", brings: []string{substrate.BringsCollections}},
 		{id: "substrate.reamde.dev/today", brings: []string{substrate.BringsCollections, substrate.BringsAgents}},
 		{id: "samples.substrate.reamde.dev/notes", brings: []string{substrate.BringsTools, substrate.BringsCollections, substrate.BringsAgents}},

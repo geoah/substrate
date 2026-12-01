@@ -1,12 +1,17 @@
 # one thing the `prepare` function asked for, and when. The function computes
 # what is missing and writes the ask; a trigger on this kind (triggers.yaml)
-# runs the preparer (preparer.yaml) with the record as its message, on the
-# preparer's own budget and deadline, which a function calling an agent
-# inside its own sixty seconds could not give it.
+# runs an agent with the record as its message, on the agent's own budget
+# and deadline, which a function calling an agent inside its own sixty
+# seconds could not give it: the preparer for `meeting` (preparer.yaml), the
+# checker for `check` (checker.yaml), the urgent checker for `urgent`
+# (urgentchecker.yaml). The record's id is in its own `ask`, and every tool
+# the preparer and the checker hold takes it and serves that record alone.
 #
-# The id says what it is for (`d<YYYYMMDD>` the morning, `a…` advice, `u…`
-# an urgent check), so asking twice for the same thing is one record and one
-# run. `fade` deletes the records after two weeks.
+# The id says what it is for (`m…` one meeting, `c…` a check of suggested
+# tasks, `u…` an urgent check) and is derived from what is asked, so asking
+# twice for the same thing is one record and one run. `fade` deletes the
+# records after two days. `morning` and `advice` are no longer written
+# (today 5); the values stay so the records already stored remain valid.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preparation
@@ -14,9 +19,8 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    One thing your assistant was asked to prepare for your day, such as advice
-    on suggested tasks or what to know before today's meetings, and when it
-    was asked.
+    One thing that was asked to be prepared for your day, and when: what belongs
+    on one meeting, a check of suggested tasks, or a check of an urgent mark.
   purpose: supporting
   ids:
     type: named
@@ -38,8 +42,14 @@ data:
       values:
         - value: morning
           label: The morning
+          deprecated: true
         - value: advice
           label: Advice on suggested tasks
+          deprecated: true
+        - value: meeting
+          label: One meeting
+        - value: check
+          label: A check of suggested tasks
         - value: urgent
           label: A check of an urgent mark
     ask:
@@ -50,4 +60,12 @@ data:
       type: reference
       kind: any
       repeated: true
-      description: the records it is about, such as the suggested tasks
+      description: the records it is about, such as the suggested tasks, or
+        the meeting's stored event or series
+    event:
+      type: string
+      description: for a meeting, the event's path as a window read gives
+        it, the occurrence's own id included
+    slot:
+      type: datetime
+      description: for a meeting, when the occurrence starts
