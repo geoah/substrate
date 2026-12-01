@@ -1,6 +1,6 @@
 # What belongs on a meeting and on a suggestion
 
-The contract between the `today` package (version 5) and the app for what is attached to a meeting and
+The contract between the `today` package (version 6) and the app for what is attached to a meeting and
 what is said about a suggested task. Before version 5 the app joined tasks to a meeting itself, by a
 shared attendee; that join is gone. The app draws what these records hold and nothing of its own.
 
@@ -84,7 +84,7 @@ written: `since`, `after`, `readFirst`. Added in version 5, all optional:
 | `links`          | json, a list, at most 3, best first | `{id, relation, label, record, thread, title, at, quote, why, url, inferred}` (below)                     |
 | `raiseFrom`      | json, a list                        | `{text, link}`: each thing to raise and the `id` of the link it rests on. `raise` holds the same texts    |
 | `invite`         | json, a list, at most 4             | `{title, url}`: what the invitation itself links (its attachments and the addresses in its description)   |
-| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: the open and suggested tasks that name them, newest first, at most 5 |
+| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: the open and suggested tasks that person asked for (the first of a task's `people`, or its only one), newest first, at most 5. Not one they are only tagged on, and not a suggestion whose check says settled, merge or drop (version 6) |
 | `held`           | reference at `lifecycle`, repeated  | Tasks that share a person with the meeting and nothing else, at most 12                                   |
 | `heldCount`      | int                                 | How many such tasks there are in all. 0 for a meeting of more than eight people                           |
 | `external`       | bool                                | True when someone invited is from outside the owner's organisation, by the domains of their accounts      |

@@ -10,9 +10,11 @@ checker reads the source and not a summary of it:
   subject    records found by the title's distinctive words
   task       open and suggested tasks made from any of the above, or found by the title
 
-Sharing a person is never a signal by itself. For a meeting with one other person the tasks that name
-them come back apart, as `between`, and every other task that only shares a person comes back in `held`
-(at most twelve, with their number in `heldCount`). It reads and writes nothing.
+Sharing a person is never a signal by itself. For a meeting with one other person the tasks that person
+asked for (the first of a task's `people`, or its only one) come back apart, as `between`, but a
+suggested one whose check found it done, a duplicate or not the owner's. Every other task that only
+shares a person comes back in `held` (at most twelve, with their number in `heldCount`). It writes
+nothing.
 
 EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read, unless it is there, is
@@ -40,6 +42,7 @@ CONTACT = "substrate.reamde.dev/core/contact"
 KIND = "substrate.reamde.dev/core/kind"
 TASK = "substrate.reamde.dev/tasks/task"
 PREPARATION = "substrate.reamde.dev/today/preparation"
+ADVICE = "substrate.reamde.dev/today/advice"
 
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
 LARGE = 8                # more people than this: nothing by person at all
@@ -57,6 +60,8 @@ SUBJECT_READ = 60        # hits of one sort of record that are asked for
 SUBJECT_HITS = 8         # and how many of them are looked at, after the cut by date
 ONE_WORD = 6             # letters a title's only distinctive word needs to be searched for
 MAX_BETWEEN = 5
+ADVICE_READ = 20         # suggested tasks whose check is read to see whether they are still open
+GONE = ("settled", "merge", "drop")   # verdicts of a check that say a suggestion is no longer open
 MAX_HELD = 12
 # Words a title is made of that say nothing about its subject.
 PLAIN = set("""a an and the of for to with in on at by from sync standup stand up weekly daily monthly biweekly
@@ -620,9 +625,14 @@ def invite_links(event):
     return out[:4]
 
 
-def tasks_for(host, others, candidates, words, phrase, large, as_of, replay):
+def tasks_for(host, others, candidates, words, phrase, large, as_of, replay, cache):
     """The open and suggested tasks, sorted into the ones made from a candidate, the ones found by the
-    title, the ones between the owner and one other person, and those that only share a person."""
+    title, the ones between the owner and one other person, and those that only share a person.
+
+    A task is between the two of them when the other person is who asked for it: the first of its
+    `people`, which is the asker, or its only one. Being tagged on someone else's request is sharing a
+    person. A suggested task its check found done, a duplicate or not the owner's is not open between
+    them either; a replay cannot know what a check said then, so it reads none."""
     # A replay cannot know what was open then, so it reads every task written before the moment.
     where = None if replay else {"status": {"in": ["open", "proposed"]}}
     live = [t for t in _list(host, [TASK], where, limit=800 if replay else 400, order="createdAt:desc")
@@ -634,18 +644,27 @@ def tasks_for(host, others, candidates, words, phrase, large, as_of, replay):
             sources.add(m["path"])
     contacts = {p["contact"] for p in others if p.get("contact")}
     linked, between, held = [], [], []
+    looked = [0]
+
+    def gone(task):
+        if replay or (task.get("properties") or {}).get("status") != "proposed" or len(between) >= MAX_BETWEEN or looked[0] >= ADVICE_READ:
+            return False
+        looked[0] += 1
+        advice = _get(host, ADVICE + "/" + task["id"], cache)
+        return ((advice or {}).get("properties") or {}).get("verdict") in GONE
     for task in live:
         props = task.get("properties") or {}
         origin = _ref(props.get("origin"))
         text = (props.get("name") or "") + " " + (props.get("description") or "")
-        named = {_ref(p) for p in props.get("people") or []} & contacts
+        people = [_ref(p) for p in props.get("people") or []]
+        named = set(people) & contacts
         entry = {"record": TASK + "/" + task["id"], "name": props.get("name"), "status": props.get("status"),
                  "said": (props.get("originAt") or task.get("createdAt") or "")[:10], "description": _clean(props.get("description"), 500), "origin": origin}
         if origin in sources:
             linked.append(dict(entry, via="task", why="made from a candidate"))
         elif words and about(text, words, phrase):
             linked.append(dict(entry, via="task", why="found by the title's words"))
-        elif named and not large and len(others) == 1:
+        elif named and not large and len(others) == 1 and people[0] in contacts and not gone(task):
             between.append(entry)
         elif named:
             held.append(entry)
@@ -729,7 +748,7 @@ def main(input, host):
                                  [c["record"] for c in candidates], not external)
     else:
         words, phrase = [], None
-    linked, between, held = tasks_for(host, present, candidates, words, phrase, large, as_of, replay is not None)
+    linked, between, held = tasks_for(host, present, candidates, words, phrase, large, as_of, replay is not None, cache)
     if large:
         held = []
     for task in linked:

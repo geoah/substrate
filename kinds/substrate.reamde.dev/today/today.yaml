@@ -113,7 +113,13 @@ data:
   # when a calendar event changes; the morning ask, its priority flags and
   # the two-hourly advice ask are gone. `fade` deletes preparations after two
   # days.
-  version: 5
+  #
+  # 6 (2026-12-01): `gather` answers as `between` only the tasks the other
+  # person of a 1:1 asked for (the first of a task's `people`, or its only
+  # one), and not a suggestion whose check says settled, merge or drop. On the
+  # first day of version 5 a 1:1 listed five tasks of which the other person
+  # had asked for one: the rest only tagged them.
+  version: 6
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Eleven kinds, eight functions and three agents. The triggers (triggers.yaml)

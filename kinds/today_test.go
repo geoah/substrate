@@ -1171,8 +1171,12 @@ world = {
         task("k3", "2026-11-17T09:00:00Z", "Write the handbook outline", origin=ref(TRANSCRIPT, "x1")),
         task("k4", "2026-11-15T09:00:00Z", "Something of nobody's and about nothing here"),
         task("k5", "2026-11-14T09:00:00Z", "Thank Ben for the offsite", status="done", people=[ref(CONTACT, "c-ben")]),
+        # Ben is tagged on what Cleo asked for; and what Ben asked for that the check found done.
+        task("b7", "2026-11-17T09:30:00Z", "Answer Cleo on the launch date", people=[ref(CONTACT, "c-cleo"), ref(CONTACT, "c-ben")]),
+        task("b8", "2026-11-17T09:40:00Z", "Send Ben the old deck", status="proposed", people=[ref(CONTACT, "c-ben")]),
     ] + [task("b%d" % i, "2026-11-1%dT09:00:00Z" % i, "Item %d for Ben" % i, people=[ref(CONTACT, "c-ben")],
               status="proposed" if i == 0 else "open") for i in range(7)]},
+    ADVICE: {"b8": record(ADVICE, "b8", "2026-11-18T09:00:00Z", task=ref(TASK, "b8"), answer="done", verdict="settled")},
 }
 BODIES = {GATHER: gather, EVIDENCE: evidence}
 
@@ -1240,11 +1244,16 @@ assert [c["key"] for c in got["candidates"]] == [
 assert got["invite"] == [{"title": "Pricing draft v2", "url": "https://files.example.com/draft.pdf"},
                          {"title": "docs.example.com", "url": "https://docs.example.com/harbor-agenda"},
                          {"title": "meet.example.com", "url": "https://meet.example.com/abc"}], got["invite"]
-# One other person: the open and suggested tasks that name them come back
-# apart, the newest five, and the rest only share a person. A done one is neither.
+# One other person: the open and suggested tasks they asked for come back
+# apart, the newest five, and the rest only share a person: one they are
+# tagged on that someone else asked for, and a suggestion the check found
+# done. A done one is neither.
 assert [t["record"] for t in got["between"]] == [TASK + "/b%d" % i for i in (6, 5, 4, 3, 2)], got["between"]
-assert got["held"] == [{"record": TASK + "/b1", "name": "Item 1 for Ben", "status": "open"},
-                       {"record": TASK + "/b0", "name": "Item 0 for Ben", "status": "proposed"}] and got["heldCount"] == 2, got["held"]
+assert got["held"] == [{"record": TASK + "/b8", "name": "Send Ben the old deck", "status": "proposed"},
+                       {"record": TASK + "/b7", "name": "Answer Cleo on the launch date", "status": "open"},
+                       {"record": TASK + "/b1", "name": "Item 1 for Ben", "status": "open"},
+                       {"record": TASK + "/b0", "name": "Item 0 for Ben", "status": "proposed"}] and got["heldCount"] == 4, got["held"]
+assert (ADVICE, "b8") in host.records.gets and (ADVICE, "b0") not in host.records.gets, host.records.gets
 assert got["checkedThrough"] == NOW and "ended" not in got, got["checkedThrough"]
 assert host.effects.staged == [] and host.lines == [], (host.effects.staged, host.lines)
 # The first thing read is the preparation the call serves.
@@ -1579,7 +1588,7 @@ assert props["external"] is False, props
 assert [i["title"] for i in props["invite"]] == ["Pricing draft v2", "docs.example.com", "meet.example.com"], props["invite"]
 # The tasks between the two of them, and the ones that only share a person, as references.
 assert props["between"] == [ref(TASK, "b%d" % i) for i in (6, 5, 4, 3, 2)], props["between"]
-assert props["held"] == [ref(TASK, "b1"), ref(TASK, "b0")] and props["heldCount"] == 2, (props["held"], props["heldCount"])
+assert props["held"] == [ref(TASK, "b8"), ref(TASK, "b7"), ref(TASK, "b1"), ref(TASK, "b0")] and props["heldCount"] == 4, (props["held"], props["heldCount"])
 assert props["tasks"] == [ref(TASK, "k1")] and props["sources"] == [ref(SLACK, "d1"), ref(SLACK, "t1"), ref(TASK, "k1")], props
 assert props["checkedAt"] == NOW and props["checkedThrough"] == NOW and props["writtenAt"] == NOW, props
 # What a dossier written before version 5 held is cleared, since a put merges.
@@ -1709,7 +1718,7 @@ assert out["raise"] == 0 and out["dropped"] == [{"raise": "Who owns it.", "why":
 out, host = admitted(event=EVENT + "/pricing", slot=SLOT)
 props = host.effects.staged[0][3]
 assert out == {"kept": 0, "purpose": False, "raise": 0, "dropped": []}, out
-assert props["links"] == [] and props["raise"] == [] and props["checkedAt"] == NOW and props["heldCount"] == 2, props
+assert props["links"] == [] and props["raise"] == [] and props["checkedAt"] == NOW and props["heldCount"] == 4, props
 # A meeting with someone from outside in it says so on its dossier.
 out, host = admitted(event=EVENT + "/outside", slot="2026-11-23T13:00:00Z")
 assert host.effects.staged[0][3]["external"] is True, host.effects.staged
