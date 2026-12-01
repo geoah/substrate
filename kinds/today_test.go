@@ -234,7 +234,7 @@ func TestTheTodayVerdictsAreOneList(t *testing.T) {
 				}
 			}
 			source, _ := d.Data["source"].(string)
-			if !strings.Contains(source, `ANSWER = {"show": "task", "unsure": "task", "settled": "done", "merge": "dismiss", "drop": "dismiss"}`) {
+			if !strings.Contains(source, `ANSWER = {"show": "task", "unsure": None, "settled": "done", "merge": "dismiss", "drop": "dismiss"}`) {
 				t.Errorf("%s's body does not answer each verdict as the contract says", d.ID)
 			}
 		default:
@@ -839,8 +839,11 @@ assert first["ask"] == ('Prepare the meeting "Meeting own": event %s/own, slot 2
 # A computed occurrence is not a record a reference could hold to: the ask
 # names it by its own id and is about its series.
 assert asked[5]["subjects"] == [SERIES + "/weekly"] and asked[5]["slot"] == "2026-11-21T18:00:00Z", asked[5]
-# The calendars are read once each, however many events are on them.
-assert sorted(g[1] for g in host.records.gets if g[0] == CALENDAR) == ["gone", "hidden", "own", "second", "team", "theirs"], host.records.gets
+# The calendars are read in one call, however many there are and however
+# many events are on them: a get for each would be a call per colleague
+# whose calendar the owner follows.
+assert not [g for g in host.records.gets if g[0] == CALENDAR], host.records.gets
+assert len([r for r in host.records.reads if r[0] == (CALENDAR,)]) == 1, host.records.reads
 # One read of the calendar: the window from now to 24 hours on.
 windows = [r for r in host.records.reads if r[0] == (EVENT, SERIES)]
 assert [r[1] for r in windows] == [{"at": {"gte": NOW, "lt": "2026-11-22T09:00:00Z"}}], windows
@@ -855,12 +858,30 @@ done = dict(dossiers, own=checked("own", "2026-11-21T09:05:00Z"))
 host = Host(day(LONDON, events=events, dossiers=done))
 prepare.main(fire("2026-11-21T09:15:00Z"), host)
 assert EVENT + "/own" not in [a["event"] for a in asks(host)], asks(host)
-# It changes after that check: a new ask, under another id.
-moved = [meeting("own", "2026-11-21T13:00:00Z", updated="2026-11-21T09:10:00Z") if e["id"] == "own" else e for e in events]
-host = Host(day(LONDON, events=moved, dossiers=done))
+# It changes after that check: a new ask, under another id. What it is
+# called, when it is, who is invited or what the invitation says is a change.
+was = {ids[EVENT + "/own"]: record(PREPARATION, ids[EVENT + "/own"], NOW, reason="meeting")}
+for change in ({"title": "Meeting own, in the big room"}, {"description": "Bring the draft."}, {"attendees": [ME, BEN, {"value": "cleo@example.com"}]},
+               {"endsAt": "2026-11-21T14:00:00Z"}):
+    moved = [meeting("own", "2026-11-21T13:00:00Z", updated="2026-11-21T09:10:00Z", **change) if e["id"] == "own" else e for e in events]
+    host = Host(day(LONDON, events=moved, dossiers=done, asked=was))
+    out2 = prepare.main(fire("2026-11-21T09:15:00Z"), host)["output"]["asked"]
+    later = dict(zip([a["event"] for a in asks(host)], out2))
+    assert EVENT + "/own" in later and later[EVENT + "/own"] != ids[EVENT + "/own"], (change, later, ids)
+# A REPLY TO THE INVITATION IS NOT A CHANGE. It moves the event's last
+# change and nothing a preparation rests on: the check that answered the
+# ask for this very event stands, however many people reply.
+replied = [meeting("own", "2026-11-21T13:00:00Z", updated="2026-11-21T09:10:00Z",
+                   attendees=[ME, dict(BEN, responseStatus="tentative")]) if e["id"] == "own" else e for e in events]
+host = Host(day(LONDON, events=replied, dossiers=done, asked=was))
+prepare.main(fire("2026-11-21T09:15:00Z"), host)
+assert EVENT + "/own" not in [a["event"] for a in asks(host)], asks(host)
+assert prepare.need(host, replied[[e["id"] for e in replied].index("own")], done["own"], instant("2026-11-21T09:15:00Z"), was) is None
+# Where that ask is no longer there to tell, it is asked once, under the same id as before.
+host = Host(day(LONDON, events=replied, dossiers=done))
 out2 = prepare.main(fire("2026-11-21T09:15:00Z"), host)["output"]["asked"]
 later = dict(zip([a["event"] for a in asks(host)], out2))
-assert EVENT + "/own" in later and later[EVENT + "/own"] != ids[EVENT + "/own"], (later, ids)
+assert later.get(EVENT + "/own") == ids[EVENT + "/own"], (later, ids)
 # The check before it starts is its own record: asked once, hours after the
 # first, and not the first one over again.
 assert prepare.meeting_id(events[15], "soon") == ids[EVENT + "/soon"] != prepare.meeting_id(events[15], "new")
@@ -899,7 +920,7 @@ assert [a["event"] for a in asks(host)] == [EVENT + "/n%d" % i for i in (6, 7, 8
 # changes is a new need, asked for at once.
 host = Host(day(LONDON, events=many[:1], asked=twice, dossiers={"n0": checked("n0", "2026-11-21T07:50:00Z")}))
 assert prepare.main(fire(NOW), host)["output"]["asked"] == []
-changed = meeting("n0", "2026-11-21T10:00:00Z", updated="2026-11-21T08:55:00Z")
+changed = meeting("n0", "2026-11-21T10:00:00Z", updated="2026-11-21T08:55:00Z", title="Meeting n0, with an agenda")
 host = Host(day(LONDON, events=[changed], asked=twice))
 assert prepare.main(fire(NOW), host)["output"]["asked"] == [prepare.meeting_id(changed, "new")]
 # A list whose cursor never moves is read once more and then left.
@@ -1184,10 +1205,10 @@ world = {
     ]},
     MAIL: {
         "g1": record(MAIL, "g1", "2026-11-17T16:00:00Z", at="2026-11-17T16:00:00Z", threadId="th1", subject="Harbor pricing draft v2",
-                     snippet="Attached is the Harbor pricing draft with the new tiers.", to=[{"name": "Ada Park", "value": "Ada@example.com"}],
+                     body="Attached is the Harbor pricing draft with the new tiers.", to=[{"name": "Ada Park", "value": "Ada@example.com"}],
                      cc=[{"name": "Ben Ortiz", "value": "ben@example.com"}], **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]}),
         "g2": record(MAIL, "g2", "2026-11-17T12:00:00Z", at="2026-11-17T12:00:00Z", threadId="th2", subject="Invitation: Harbor pricing draft",
-                     snippet="You have been invited to Harbor pricing draft.", **{"from": [{"value": "calendar@example.com"}]}),
+                     body="You have been invited to Harbor pricing draft.", **{"from": [{"value": "calendar@example.com"}]}),
     },
     TRANSCRIPT: {
         "x1": record(TRANSCRIPT, "x1", "2026-11-16T15:40:00Z", at="2026-11-16T15:00:00Z", title="Platform weekly", text=NOTES,
@@ -1455,11 +1476,11 @@ assert gather.speaks("[00:12] **Ada Park** (host): Yes.", "Ada Park") and gather
 assert not gather.speaks("- Ada to write the handbook outline.", "Ada Park") and not gather.speaks("Ben: ask Ada Park.", "Ada Park")
 # A mail that names no thread is one candidate by itself, not the same as every other such mail.
 loose = dict(world)
-loose[MAIL] = {i: record(MAIL, i, at, at=at, subject="Harbor pricing draft, " + i, snippet="About the Harbor pricing draft.",
+loose[MAIL] = {i: record(MAIL, i, at, at=at, subject="Harbor pricing draft, " + i, body="About the Harbor pricing draft.",
                          **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
                for i, at in (("l1", "2026-11-17T10:00:00Z"), ("l2", "2026-11-17T11:00:00Z"))}
 # The mirror names a mail's thread by reference: two mails of one thread are one candidate.
-loose[MAIL].update({i: record(MAIL, i, at, at=at, subject="Harbor pricing draft tiers", snippet="More on the Harbor pricing draft.",
+loose[MAIL].update({i: record(MAIL, i, at, at=at, subject="Harbor pricing draft tiers", body="More on the Harbor pricing draft.",
                               thread=ref(P + "google/gmailthread", "th7"), **{"from": [{"name": "Ben Ortiz", "value": "ben@example.com"}]})
                     for i, at in (("l3", "2026-11-17T12:00:00Z"), ("l4", "2026-11-17T13:00:00Z"))})
 got, host = packet("pricing", SLOT, loose)
@@ -1551,6 +1572,28 @@ assert not admit.stands("I can … approve", "I can never approve this.") and no
 assert not admit.stands("I can approve", "I can never approve this.")
 # Where the source itself has one, it is part of the passage.
 assert admit.stands("the draft … and the tiers", "We read the draft … and the tiers.")
+# WHAT A PACKET SHOWS OF A LONG RECORD IS PARTS OF IT, and between two that
+# are not next to each other it puts a mark no quote stands across: not
+# with the mark copied, not with an ellipsis for it, not with nothing.
+parts = "Ben: we agreed the tiers.\n" + admit.BREAK + "\nNext steps\n- Ada to send the draft."
+assert admit.stands("we agreed the tiers", parts) and admit.stands("Ada to send the draft", parts)
+for joined in ("we agreed the tiers. Next steps", "we agreed the tiers. … Next steps", "we agreed the tiers. " + admit.BREAK + " Next steps"):
+    assert not admit.stands(joined, parts) and not advise.stands(joined, parts), joined
+assert admit.BREAK == advise.BREAK == gather.BREAK == evidence.BREAK == "[…]"
+# The notes of a meeting: the turns that name the owner, then its next steps,
+# which are not next to each other, so nothing is quoted across the two.
+long = "\n\n".join(["Cleo: The venue is booked."] * 3 + ["Ben: Ada should own the budget sheet."] + ["Cleo: More about the venue."] * 30
+                   + ["Next steps\n- Ben to share the sheet."])
+shown = gather.excerpt(long, names=["Ada"])
+assert gather.BREAK in shown and admit.stands("Ada should own the budget sheet", shown) and admit.stands("Ben to share the sheet", shown), shown
+assert not admit.stands("More about the venue. Next steps", shown) and not admit.stands("More about the venue. … Next steps", shown), shown
+# The turns about arranging to meet: the ones around each read on, and
+# where turns are left out between two of them the mark says so.
+talk = "\n\n".join(["Ben: Shall we book a call about Harbor next week?", "Ada: Yes."] + ["Cleo: Other things."] * 9
+                   + ["Ben: Let us schedule the Harbor review for Friday.", "Ada: Fine."])
+about = gather.lines_about(talk, ["Harbor"])
+assert about.count(gather.BREAK) == 1 and admit.stands("Shall we book a call about Harbor next week? Ada: Yes.", about), about
+assert not admit.stands("Cleo: Other things. Cleo: Other things. Cleo: Other things. Cleo: Other things. Cleo: Other things.", about), about
 # A quote begins and ends where words do: no part of a word, on either side.
 assert not admit.stands("not approve the budget", "I cannot approve the budget.")
 assert not admit.stands("I can", "I can't approve the budget.") and admit.stands("I can't approve", "I can't approve the budget.")
@@ -1624,6 +1667,8 @@ assert props["links"] == [
      "title": "Decide the annual tier", "at": "2026-11-18", "quote": None, "why": "This meeting settles it.", "url": None, "inferred": False},
 ], props["links"]
 assert props["purpose"] == "Ben asked for this time to go over the pricing draft with you.", props["purpose"]
+# The purpose names the link it rests on, so a reader drops it with that link.
+assert props["purposeFrom"] == ids[0], (props["purposeFrom"], ids)
 assert props["raise"] == ["Whether the annual tier keeps the discount.", "Who decides the annual tier."], props["raise"]
 assert props["raiseFrom"] == [{"text": "Whether the annual tier keeps the discount.", "link": ids[1]},
                               {"text": "Who decides the annual tier.", "link": ids[2]}], props["raiseFrom"]
@@ -1844,14 +1889,14 @@ for message in [
 ]:
     desk[SLACK][message["id"]] = message
 desk[MAIL]["g3"] = record(MAIL, "g3", "2026-11-18T09:00:00Z", at="2026-11-18T09:00:00Z", threadId="th1", subject="Re: Harbor pricing draft v2",
-                          snippet="Thanks, I have what I need.", labelIds=["SENT"], **{"from": [{"value": "ada@example.com", "self": True}]})
+                          body="Thanks, I have what I need.", labelIds=["SENT"], **{"from": [{"value": "ada@example.com", "self": True}]})
 desk[MAIL]["g4"] = record(MAIL, "g4", "2026-11-22T09:00:00Z", at="2026-11-22T09:00:00Z", threadId="th1", subject="Re: Harbor pricing draft v2",
-                          snippet="Not sent yet at the moment of the check.", **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
+                          body="Not sent yet at the moment of the check.", **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
 # A thread the mirror names by reference, as the current one does: the
 # owner's own mail in it is told by the address it was sent from.
 for id, at, sender, words in (("h1", "2026-11-17T10:00:00Z", {"name": "Cleo Vance", "value": "cleo@example.com"}, "Can you confirm the venue?"),
                               ("h2", "2026-11-17T11:00:00Z", {"value": "Ada@example.com"}, "Confirmed, the venue is booked.")):
-    desk[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, "th9"), subject="Venue", snippet=words, **{"from": [sender]})
+    desk[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, "th9"), subject="Venue", body=words, **{"from": [sender]})
 for t in [
     task("p1", "2026-11-18T22:00:00Z", "Send the vendor list to finance", "proposed", origin=ref(SLACK, "s1"),
          originAt="2026-11-18T10:00:00Z", people=[ref(CONTACT, "c-cleo")]),
@@ -1869,7 +1914,7 @@ for t in [
     task("pv", "2026-11-17T22:00:00Z", "Confirm the venue", "proposed", origin=ref(MAIL, "h1"), originAt="2026-11-17T10:00:00Z"),
     # The same thread already answered once; the same thing to do, for the
     # same person; and a second suggestion made from the same message, later.
-    task("q1", "2026-11-18T12:00:00Z", "Vendor list for finance", "done", origin=ref(SLACK, "s2")),
+    task("q1", "2026-11-18T12:00:00Z", "Vendor list for finance", "done", origin=ref(SLACK, "s2"), completedAt="2026-11-18T12:30:00Z"),
     task("q2", "2026-11-19T12:00:00Z", "Find time to go over the draft with Ben", "open", people=[ref(CONTACT, "c-ben")]),
     task("p0", "2026-11-19T23:00:00Z", "Book time with Ben about the draft", "proposed", origin=ref(SLACK, "d1"), originAt="2026-11-19T10:00:30Z"),
 ]:
@@ -1912,7 +1957,7 @@ assert got["quietSince"] == "2026-11-18T11:05:00Z", got["quietSince"]
 assert got["incomplete"] == [] and "omitted" not in source and "originUnread" not in got, got
 # A task made from the same thread, whatever became of it, says what was decided there.
 assert got["similar"] == [{"path": TASK + "/q1", "name": "Vendor list for finance", "status": "done", "said": "2026-11-18", "saidAt": "2026-11-18T12:00:00Z",
-                           "why": "made from the same thread", "description": ""}], got["similar"]
+                           "doneAt": "2026-11-18T12:30:00Z", "why": "made from the same thread", "description": ""}], got["similar"]
 # The owner's last corrections, each with the name of the task it was about
 # where that task is still there: they are about other suggestions.
 assert got["corrections"] == [
@@ -2045,10 +2090,27 @@ assert shown == ["d1"] + ["c%02d" % i for i in range(11, 50)] + ["d4"] and got["
 mails = copy.deepcopy(desk)
 for i in range(24):
     mails[MAIL]["m%02d" % i] = record(MAIL, "m%02d" % i, NOW, at="2026-11-18T%02d:00:00Z" % i, threadId="th1", subject="Re: Harbor pricing draft v2",
-                                      snippet="Reply %d." % i, **{"from": [{"value": "cleo@example.com"}]})
+                                      body="Reply %d." % i, **{"from": [{"value": "cleo@example.com"}]})
 got, host = packet_of("p3", mails)
 shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
 assert shown == ["g1"] + ["m%02d" % i for i in range(5, 9)] + ["g3"] + ["m%02d" % i for i in range(9, 24)] and got["incomplete"] == ["mail thread: earlier mails than the 20 shown are not shown"], (shown, got["incomplete"])
+# A mail is read by its own words where the store holds them, up to a cap
+# of its own, and a longer one is said to be cut. Where the store holds only
+# the opening its provider shows, that is said of the read: two hundred
+# characters of a mail are not the mail.
+whole = copy.deepcopy(desk)
+whole[MAIL]["g3"]["properties"].update(body="Thanks. " + "The venue is booked for Thursday. " * 60, snippet="Thanks. The venue is")
+got, host = packet_of("p3", whole)
+last = got["source"]["messages"][-1]
+assert "booked for Thursday" in last["text"] and len(last["text"]) > 1900 and "cut" not in last and got["incomplete"] == [], (len(last["text"]), got["incomplete"])
+whole[MAIL]["g3"]["properties"]["body"] = "Thanks. " + "The venue is booked for Thursday. " * 200
+got, host = packet_of("p3", whole)
+assert got["source"]["messages"][-1].get("cut") is True and got["incomplete"] == ["1 message is cut short"], got["incomplete"]
+assert evidence.MAIL_TEXT == 4000 and len(got["source"]["messages"][-1]["text"]) <= evidence.MAIL_TEXT + 2
+del whole[MAIL]["g3"]["properties"]["body"]
+got, host = packet_of("p3", whole)
+assert got["source"]["messages"][-1]["text"].endswith("Thanks. The venue is"), got["source"]["messages"][-1]
+assert got["incomplete"] == ["mail: only the opening of 1 mail is stored, not its words"], got["incomplete"]
 # A message cut at its cap is said to be cut.
 cut = copy.deepcopy(desk)
 cut[SLACK]["s2"]["properties"]["text"] = "Sent it. " + "x" * 1400
@@ -2067,6 +2129,19 @@ host = Host(store, BODIES)
 host.records = Failing(store)
 got = evidence.main(tool(preparation=asked, task=TASK + "/p1"), host)["output"]
 assert got["similar"] == [] and got["incomplete"] == ["1 read failed, so something may be missing"] and len(host.lines) == 1, (got["incomplete"], host.lines)
+# And nothing is settled, merged or dropped on a packet with a read that
+# failed: what was not read may be what answers it. To show it, or to say
+# unsure, needs no more than was read.
+assert got["readFailed"] is True and "readFailed" not in packet_of("p1")[0], got
+host = Host(store, BODIES)
+host.records = Failing(store)
+out = advise.main(tool(preparation=asked, task=TASK + "/p1", verdict="settled", reason="You sent it.", evidence=SLACK + "/s2",
+                       quote="Sent it to finance just now."), host)["output"]
+assert "could not be read" in out["refused"] and host.effects.staged == [], out
+host = Host(store, BODIES)
+host.records = Failing(store)
+out = advise.main(tool(preparation=asked, task=TASK + "/p1", verdict="unsure", reason="Part of it could not be read."), host)["output"]
+assert out == {"written": "unsure"}, out
 # The turns of a meeting that name the owner are always in the passage, also
 # when the task quotes words from another part of it; then its next steps.
 talk = "\n\n".join(["Cleo: The venue is booked for the offsite and the catering is ordered."] * 12
@@ -2140,6 +2215,14 @@ refused_("p2", "only when that task is done", verdict="settled", reason="An open
 refused_("p2", "only when that task is done", verdict="settled", reason="Another suggestion covers it.", evidence=TASK + "/p0")
 out, host = advised_("p1", verdict="settled", reason="You marked the vendor list done on Wednesday 18 November.", evidence=TASK + "/q1")
 assert out == {"written": "settled"} and written(host, "p1")["evidence"] == ref(TASK, "q1"), out
+# DONE BEFORE THIS WAS ASKED IS AN EARLIER MATTER: last month's report does
+# not settle this week's request for one. And a done task that does not say
+# when it was done settles nothing: a time missing on either side refuses.
+earlier = copy.deepcopy(desk)
+earlier[TASK]["q1"]["properties"]["completedAt"] = "2026-11-18T09:59:00Z"
+refused_("p1", "was done before this one was said", store=earlier, verdict="settled", reason="You marked it done.", evidence=TASK + "/q1")
+del earlier[TASK]["q1"]["properties"]["completedAt"]
+refused_("p1", "a time is missing", store=earlier, verdict="settled", reason="You marked it done.", evidence=TASK + "/q1")
 # What the task was made from settles it only as a tracker item closed since:
 # not one closed before the task was said (send the postmortem for the closed
 # incident), and not one that says closed and not when.
@@ -2226,7 +2309,10 @@ assert (props["waiting"], props["evidence"], props["mergeInto"]) == (None, None,
 # ---- unsure: it cannot be told, and that is an answer ------------------------------
 out, host = advised_("p3", verdict="unsure", reason="The mail does not say who is to reply.", quote="ignored", evidence=MAIL + "/g1")
 props = written(host, "p3")
-assert out == {"written": "unsure"} and (props["verdict"], props["answer"]) == ("unsure", "task"), props
+# UNSURE STANDS FOR NO OPTION. A reader that knows no verdicts selects the
+# advised option above a Save: "task" there would make every doubtful
+# suggestion a task, so the answer is cleared and that reader shows none.
+assert out == {"written": "unsure"} and (props["verdict"], props["answer"]) == ("unsure", None) and "answer" in props, props
 assert {k: props[k] for k in CLEAR} == CLEAR and props["reason"] == "The mail does not say who is to reply.", props
 # Where what the task was made from could not be read, nothing shows it
 # settled, the same as another, or someone else's: only unsure is written.
@@ -2251,7 +2337,7 @@ for was, said_ in (({"verdict": "drop", "answer": "dismiss"}, "drop"), ({"verdic
     out, host = advised_("p3", advice_was(**was), verdict="drop", reason="The mail was sent to a list.")
     assert list(out) == ["refused", "unconfirmed"] and said_ in out["unconfirmed"] and "unsure" in out["unconfirmed"], (was, out)
     props = written(host, "p3")
-    assert (props["verdict"], props["answer"], props["reason"]) == ("unsure", "task", "The earlier advice could not be confirmed on re-check."), props
+    assert (props["verdict"], props["answer"], props["reason"]) == ("unsure", None, "The earlier advice could not be confirmed on re-check."), props
     assert {k: props[k] for k in CLEAR} == CLEAR, props
 # An earlier show, an earlier unsure, and no advice at all: a refusal writes nothing.
 for was in ({"verdict": "show", "answer": "task"}, {"verdict": "unsure", "answer": "task"}, {"answer": "task"}):

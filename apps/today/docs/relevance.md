@@ -91,6 +91,7 @@ written: `since`, `after`, `readFirst`. Added in version 5, all optional:
 | `checkedAt`      | datetime                            | When it was checked. A dossier without it was written before version 5 and is not drawn                   |
 | `checkedThrough` | datetime                            | How far the read of the sources went                                                                      |
 | `validUntil`     | datetime                            | The meeting's end                                                                                         |
+| `purposeFrom`    | string                              | The `id` of the link the purpose rests on; none where it rests on the invitation (version 7)              |
 
 A link:
 
@@ -132,6 +133,27 @@ reads every correction that names a link, on whatever dossier it was said.
   that link again, for this occurrence or any other of the series.
 - A meeting with no dossier, or one without `checkedAt`, draws its time, people and join link and
   nothing else.
+
+## What version 7 tightened
+
+Found by a review of the code before it was merged, and held by tests in `kinds/today_test.go`:
+
+- **A quote stands in one part of a record.** What a packet shows of a long note or transcript is parts
+  of it, and between two that are not next to each other it puts the mark `[…]`. No quote stands across
+  the mark, with it copied or without.
+- **A reply to an invitation prepares nothing.** A meeting's ask is keyed by the event's time, title,
+  people and invitation text, not by its `updated`, which every reply moves.
+- **A purpose leaves with its link.** The dossier's `purposeFrom` is the `id` of the link the purpose
+  rests on; the app draws no purpose once the owner says that link is not related.
+- **A dossier always says until when it holds:** `validUntil` is the event's end, or its start where it
+  has none.
+- **A mail is read by its own words** (`body`), up to 4,000 characters, the newest mails of a thread
+  first. Where the store holds only the opening its provider shows, `incomplete` says so.
+- **A similar task settles a suggestion only when it was done at or after the time the suggestion was
+  said** (`doneAt`, the task's `completedAt`). A missing time refuses.
+- **Nothing is settled, merged or dropped on a packet with a read that failed** (`readFailed`).
+- **The calendars are read in one call**, so `prepare` stays inside its budget however many calendars
+  the owner follows.
 
 ## How a suggested task is checked
 
@@ -184,8 +206,9 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `checkedThrough` | datetime                              | How far the read of the sources went                                                                                                                                             |
 | `quietSince`     | datetime                              | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
 
-`answer` is always written too, for a reader that knows only it: `show` and `unsure` are `task`,
-`settled` is `done`, `merge` and `drop` are `dismiss`.
+`answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
+and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above
+a Save would otherwise make every doubtful suggestion a task.
 
 ### What the app draws
 

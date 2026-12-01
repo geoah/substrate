@@ -132,6 +132,16 @@ data:
   # from the task's own time and from the day it is for, and `prepare` checks
   # a suggestion for as long as it is one, and once more where its advice
   # was written before this version.
+  # Also 7, from the review before the merge: `unsure` writes no `answer`
+  # (an app that knows no verdicts selected "Make it a task" for it); a
+  # quote stands in one part of a record, never across the `[…]` a packet
+  # puts between two; a meeting's ask is keyed by the event's time, title,
+  # people and text, so a reply to the invitation prepares nothing; the
+  # dossier's `purposeFrom` (a new property) lets a purpose leave with its
+  # link; a mail is read by its `body`, not its two-hundred-character
+  # opening; a similar task settles only when done since the task was said;
+  # no verdict to settle, merge or drop on a packet with a failed read; and
+  # the calendars are read in one call.
   version: 7
 ---
 # ---- the bundle document: the install unit ------------------------------------

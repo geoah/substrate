@@ -95,6 +95,10 @@ data:
       description: "what the meeting rests on, best first, at most 3: a list
         of {id, relation, label, record: path, thread: path, title, at: datetime,
         quote, why, url, inferred: bool}"
+    purposeFrom:
+      type: string
+      description: the `id` of the link the purpose rests on; none where it
+        rests on the invitation's own words (version 7)
     raiseFrom:
       type: json
       description: "each thing to raise and the link it rests on: a list of

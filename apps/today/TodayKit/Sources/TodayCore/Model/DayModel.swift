@@ -724,6 +724,9 @@ public struct Dossier: Equatable, Sendable {
 
     public var id: String
     public var purpose: String?
+    /// The id of the link the purpose rests on (today 7); none where it
+    /// rests on the invitation's own words.
+    public var purposeFrom: String?
     public var raise: [String]
     public var raiseFrom: [Raise]
     /// At most three, the best first.
@@ -749,6 +752,7 @@ public struct Dossier: Equatable, Sendable {
         guard record.kind == TodayKinds.dossier else { return nil }
         id = record.id
         purpose = record["purpose"]?.text.flatMap(Advice.kept)
+        purposeFrom = record["purposeFrom"]?.text
         raise = (record["raise"]?.array ?? []).compactMap(\.text)
         raiseFrom = (record["raiseFrom"]?.array ?? []).compactMap { value in value["text"]?.text.map { Raise(text: $0, link: value["link"]?.text) } }
         links = (record["links"]?.array ?? []).compactMap(Link.init)

@@ -8,9 +8,10 @@
 # from the packet `evidence` gives, and `advise` checks in code that what the
 # verdict rests on is in that packet before it lands (advise.yaml). It is
 # checked again when the task changes and at least once a day, so
-# `checkedAt` says how fresh it is. `answer` is always written beside
-# `verdict`, for a reader that knows only it: show and unsure are task,
-# settled is done, merge and drop are dismiss.
+# `checkedAt` says how fresh it is. `answer` is written beside `verdict`
+# for a reader that knows only it: show is task, settled is done, merge and
+# drop are dismiss. `unsure` writes none (today 7): a reader that selects
+# the advised option would otherwise make every doubtful suggestion a task.
 #
 # `unsure` is the check saying it cannot tell whose the task is or whether
 # it was done: a reader draws the suggestion as it would with no advice,
@@ -35,7 +36,7 @@ data:
   label:
     singular: Advice
     plural: Advice
-  displayTemplate: "{answer}: {reason}"
+  displayTemplate: "{reason}"
   properties:
     task:
       type: reference
@@ -46,8 +47,8 @@ data:
       description: the suggested task this is about
     answer:
       type: enum
-      required: true
-      description: what the assistant suggests
+      description: what the assistant suggests; none where its check is not
+        sure (version 7)
       values:
         - value: task
           label: Make it a task

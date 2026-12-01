@@ -219,6 +219,7 @@ public enum TodayFixtures {
                 [
                     "slot": ts("19:30"),
                     "purpose": "The checkpoint call you set up with the data platform group, to agree who keeps the custody records.",
+                    "purposeFrom": "l-euai-setup",
                     "links": [
                         link(
                             "l-euai-setup", "arranged", "Arranged here", record: said("m-euai-setup"), title: "#eu-ai-act, 6 messages",

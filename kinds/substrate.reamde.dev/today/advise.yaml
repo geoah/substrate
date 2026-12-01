@@ -137,11 +137,13 @@ data:
       settled  names what shows it done, which is one of: a message of the thread strictly later than the
                one the task was made from, with the line of it that answers quoted; a calendar event made
                strictly after the task was said; the source itself, where it is a tracker item closed
-               since; a similar task that is done. A time that is missing on either side refuses
+               since; a similar task done at or after the time the task was said. A time that is missing
+               on either side refuses
       merge    names a similar task that is open, or one suggested earlier than this one
       drop     quotes the sentence that shows it is someone else's, or that nothing is asked, as show does
 
-    No verdict to settle, merge or drop is written while what the task was made from could not be read.
+    No verdict to settle, merge or drop is written while what the task was made from could not be read,
+    or while any read of the packet failed (`readFailed`): what was not read may be what answers it.
     What fails is refused with the reason, and the verdict is not written. An earlier verdict to settle,
     merge or drop that this check could not confirm does not stand either: a refusal turns it to `unsure`,
     and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
@@ -158,7 +160,9 @@ data:
     PREPARATION = "substrate.reamde.dev/today/preparation"
     EVIDENCE = "substrate.reamde.dev/today/evidence"
     TASK = "substrate.reamde.dev/tasks/task"
-    ANSWER = {"show": "task", "unsure": "task", "settled": "done", "merge": "dismiss", "drop": "dismiss"}
+    # The option a verdict stands for, for a reader that knows no verdicts. `unsure` stands for none: a
+    # reader that selects the advised option above a Save would make every doubtful suggestion a task.
+    ANSWER = {"show": "task", "unsure": None, "settled": "done", "merge": "dismiss", "drop": "dismiss"}
     NEGATIVE = ("settled", "merge", "drop")
     STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
     BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
@@ -166,6 +170,9 @@ data:
 
 
     # ---- a quote stands: the same code in admit.py and advise.py ----------------------
+    BREAK = "[…]"   # between two parts of one record that are not next to each other in it
+
+
     def _flat(text):
         text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
         text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
@@ -188,16 +195,20 @@ data:
         """Whether a quote stands in a source: one contiguous passage of it, word for word once marks,
         spacing and case are set aside, that begins and ends where words do. It holds at least three
         letters or digits, two of them together. Nothing joins two parts: an ellipsis stands only where
-        the source has one."""
-        needle, hay = _flat(quote if isinstance(quote, str) else ""), _flat(source if isinstance(source, str) else "")
+        the source has one, and never across the mark a packet puts between two parts of a record."""
+        needle = _flat(quote if isinstance(quote, str) else "")
         if len(re.findall(r"[^\W_]", needle)) < 3 or not re.search(r"[^\W_]{2}", needle):
             return False
-        at = hay.find(needle)
-        while at >= 0:
-            end = at + len(needle)
-            if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
-                return True
-            at = hay.find(needle, at + 1)
+        # What a packet shows of a long record is parts of it, with BREAK between two that are not next
+        # to each other there. A quote stands in one part: across a break it would join two places.
+        for part in (source if isinstance(source, str) else "").split(BREAK):
+            hay = _flat(part)
+            at = hay.find(needle)
+            while at >= 0:
+                end = at + len(needle)
+                if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
+                    return True
+                at = hay.find(needle, at + 1)
         return False
     # ---- end of the shared code -------------------------------------------------------
 
@@ -256,6 +267,8 @@ data:
             return props, None
         if verdict in NEGATIVE and packet.get("originUnread"):
             return None, "what the task was made from could not be read, so nothing shows it settled, the same as another, or not the owner's; say unsure"
+        if verdict in NEGATIVE and packet.get("readFailed"):
+            return None, "part of what the task rests on could not be read, so nothing shows it settled, the same as another, or not the owner's; say unsure"
         messages = source.get("messages") or []
         words = {m["path"]: m.get("text") or "" for m in messages}
         if source.get("path") and source.get("text"):
@@ -308,6 +321,12 @@ data:
             elif evidence is not None and evidence in similar:
                 if similar[evidence].get("status") != "done":
                     return None, "a similar task settles it only when that task is done"
+                # Done before this was asked is an earlier matter: last month's report does not settle this week's.
+                done = _at(host, similar[evidence].get("doneAt"))
+                if said is None or done is None:
+                    return None, "a time is missing, so it cannot be told that the similar task was done after this one was said"
+                if done < said:
+                    return None, "that task was done before this one was said, so it cannot settle it"
             else:
                 return None, ("a settled verdict names a record of the packet: a later message of the thread, a calendar event made since, "
                               "the source itself where it was closed since, or a similar task that is done")

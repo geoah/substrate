@@ -115,6 +115,8 @@ data:
 
     BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
     TEXT = 1200              # characters of one message
+    MAIL_TEXT = 4000         # and of one mail, which says in one what a thread says in many
+    BREAK = "[…]"            # between two parts of one record that are not next to each other in it
     REPLIES = 60             # the newest replies of a thread that are read
     DIRECT = 40              # the newest messages of a direct conversation's window
     MAILS = 20               # the newest mails of a thread
@@ -377,7 +379,7 @@ data:
         # The mirror names a mail's thread by reference; an earlier version of it by `threadId`.
         thread = _ref(props.get("thread"))
         where = {"thread": {"eq": thread}} if thread else ({"threadId": {"eq": props["threadId"]}} if props.get("threadId") else None)
-        rows, notes = [origin], []
+        rows, notes, openings = [origin], [], 0
         if where is not None:
             where["at"] = {"lte": _iso(as_of)}
             found = _list(host, [MAIL], where, limit=MAILS + 1, order="at:desc")
@@ -395,15 +397,30 @@ data:
             sender = (p.get("from") or [{}])[0]
             address = sender.get("value") or ""
             sent = any(re.search(r"(^|[^A-Za-z])SENT$", str(_ref(label) or label)) for label in p.get("labels") or p.get("labelIds") or [])
-            whole = _clean((p.get("subject") or "") + "\n" + (p.get("snippet") or p.get("body") or ""), 10 ** 9)
+            # The mail's own words where the store holds them; else the opening its provider shows, which
+            # is said of the read: a mail read by its first two hundred characters is not read whole.
+            if not p.get("body") and p.get("snippet"):
+                openings += 1
+            whole = _clean((p.get("subject") or "") + "\n" + (p.get("body") or p.get("snippet") or ""), 10 ** 9)
             mail = {"at": p.get("at"), "by": sender.get("name") or address or "someone",
                     "mine": (isinstance(address, str) and address.lower() in owner["emails"]) or bool(sender.get("self")) or sent,
                     "to": _names(p.get("to"), owner), "cc": _names(p.get("cc"), owner),
-                    "text": _clean(whole), "path": row["kind"] + "/" + row["id"]}
-            if len(whole) > TEXT:
+                    "text": _clean(whole, MAIL_TEXT), "path": row["kind"] + "/" + row["id"]}
+            if len(whole) > MAIL_TEXT:
                 mail["cut"] = True
             out.append(mail)
-        return out, notes
+        # The newest mails are kept inside SHOWN, and always the one the task was made from.
+        used, kept = 0, []
+        for mail in reversed(out):
+            size = len(mail["text"])
+            if mail["path"] == origin["kind"] + "/" + origin["id"] or used + size <= SHOWN:
+                kept.append(mail)
+                used += size
+        if len(kept) < len(out):
+            notes.append("mail thread: %d earlier %s not shown" % (len(out) - len(kept), "mail is" if len(out) - len(kept) == 1 else "mails are"))
+        if openings:
+            notes.append("mail: only the opening of %d %s is stored, not %s" % (openings, "mail" if openings == 1 else "mails", "its words" if openings == 1 else "their words"))
+        return list(reversed(kept)), notes
 
 
     def passage(text, hint, cap=2400, names=(), words=()):
@@ -449,7 +466,7 @@ data:
             if not any(part in other for other in kept):
                 kept.append(part)
         if kept:
-            return _clean("\n…\n".join(kept), cap + 600), found or len(plain) <= cap
+            return _clean(("\n%s\n" % BREAK).join(kept), cap + 600), found or len(plain) <= cap
         return _clean(plain, cap), len(plain) <= cap
 
 
@@ -500,6 +517,7 @@ data:
                 continue
             when = p.get("originAt") or row.get("createdAt") or ""
             out.append({"path": TASK + "/" + row["id"], "name": p.get("name"), "status": p.get("status"), "said": when[:10], "saidAt": when or None,
+                        "doneAt": p.get("completedAt") if p.get("status") == "done" else None,
                         "why": "made from the same thread" if same_thread else "named alike, for the same person", "description": _clean(p.get("description"), 260)})
         return out[:6]
 
@@ -607,4 +625,8 @@ data:
         out["incomplete"] = incomplete
         if unread:
             out["originUnread"] = True
+        # A read that failed, or a part of the thread that could not be read: `advise` writes no verdict
+        # to settle, merge or drop on such a packet.
+        if failed or any("could not be read" in note for note in incomplete):
+            out["readFailed"] = True
         return {"output": out}

@@ -17,7 +17,9 @@
 # never looked at again. Now each meeting of the owner's in the next 24 hours
 # is asked for by itself, when it has no dossier checked since the event
 # last changed, and again shortly before it starts when the check is hours
-# old. Which meetings are the owner's is decided here, in code: the event is
+# old. An event has changed when its time, title, people or invitation text
+# did (today 7): a reply to the invitation moves its `updated` and nothing
+# else, and asks for nothing. Which meetings are the owner's is decided here, in code: the event is
 # on a calendar of their own, is not cancelled, is an ordinary event, is not
 # declined by them, has someone else in it and has not ended.
 #
@@ -38,7 +40,7 @@
 # Each agent runs against its own daily cap, never the owner's assistant's.
 #
 # ASKING TWICE IS ONE RECORD. Every id is derived from what is asked (the
-# occurrence and the event's last change; the day, the quarter hour and the
+# occurrence and the event's time, title, people and text; the day, the quarter hour and the
 # tasks; the mark), and each put is create-only, so a second fire for the
 # same thing writes nothing and runs nothing.
 #
@@ -236,10 +238,14 @@ data:
         path = _ref((event.get("properties") or {}).get("calendar"))
         if not path:
             return False
-        if path not in calendars:
-            kind, _, id = path.rpartition("/")
-            calendars[path] = _read(host, kind, host.records.get, kind, id)
-        props = (calendars[path] or {}).get("properties")
+        kind = path.rpartition("/")[0]
+        if kind not in calendars:
+            # Every calendar of that kind in one read: a get for each would be one call per colleague
+            # whose calendar the owner follows, against this body's budget of calls.
+            calendars[kind] = True
+            for row in _all(host, [kind], limit=400):
+                calendars["%s/%s" % (kind, row.get("id"))] = row
+        props = (calendars.get(path) or {}).get("properties")
         if props is None or props.get("hidden"):
             return False
         return bool(props.get("primary")) or props.get("accessRole") == "owner"
@@ -271,29 +277,48 @@ data:
         return others > 0
 
 
-    def need(host, event, dossier, now):
+    def need(host, event, dossier, now, before=None):
         """Why a meeting needs preparing, or None: it has no dossier, or one
         never checked ("new"); the event changed since the check
         ("changed"); or it starts within SOON and the check is older than
-        STALE ("soon")."""
+        STALE ("soon").
+
+        A reply to an invitation moves the event's `updated` and changes
+        nothing a preparation rests on. So an event written since the check
+        has changed only where this shape of it (`shape`) was not asked for
+        before that check: `before` holds the asks that are there, by id."""
         props = event.get("properties") or {}
         checked = _at(host, ((dossier or {}).get("properties") or {}).get("checkedAt"))
         if checked is None:
             return "new"
         updated = _at(host, props.get("updated"))
         if updated is not None and updated > checked:
-            return "changed"
+            asked = [_at(host, (before or {}).get(id, {}).get("createdAt")) for id in (meeting_id(event, "changed"), meeting_id(event, "changed", True))]
+            if not any(at is not None and at <= checked for at in asked):
+                return "changed"
         start = _at(host, props.get("at"))
         if start is not None and start - now <= SOON and now - checked > STALE:
             return "soon"
         return None
 
 
+    def shape(event):
+        """What of an event a preparation rests on: when it is, what it is
+        called, who is invited and what the invitation says. Not `updated`,
+        which every reply to the invitation moves: a meeting of forty would
+        be prepared forty times over."""
+        props = event.get("properties") or {}
+        who = sorted({str(a.get("value") or a.get("email") or "").lower() for a in props.get("attendees") or []
+                      if isinstance(a, dict) and not a.get("resource")})
+        return "\x1f".join([props.get("at") or "", props.get("endsAt") or "", props.get("title") or props.get("summary") or "",
+                            ",".join(who), props.get("description") or ""])
+
+
     def meeting_id(event, why, again=False):
-        """One id for one need: the occurrence, the event's last change and,
+        """One id for one need: the occurrence, the shape of the event and,
         for the check shortly before it starts, that word. `again` is the
         one more ask of a need whose first ask left no checked dossier."""
-        parts = [event.get("id") or "", (event.get("properties") or {}).get("updated") or ""]
+        parts = [event.get("id") or "", shape(event)]
         if why == "soon":
             parts.append("soon")
         if again:
@@ -348,7 +373,7 @@ data:
         for event in meetings[:MAX_LOOKED_AT]:
             if wanted >= MAX_MEETINGS:
                 break
-            why = need(host, event, _read(host, DOSSIER, host.records.get, DOSSIER, event["id"]), now)
+            why = need(host, event, _read(host, DOSSIER, host.records.get, DOSSIER, event["id"]), now, before)
             if why is None:
                 continue
             # A meeting in hand, or out of asks, is passed over before it

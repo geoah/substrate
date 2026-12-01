@@ -218,13 +218,22 @@ extension DayEngine {
     /// the one other person in it. Nothing else reaches a meeting: the app
     /// joins no task to one by who is in it (docs/relevance.md). What only
     /// shares a person (`held`) is not about the meeting, and is not here.
+    /// Nor is one that was finished or given up since the dossier was written.
     func tasks(of meeting: Meeting) -> [TaskItem] {
         guard let dossier = day.dossier(meeting) else { return [] }
         let gone = day.unrelated[dossier.path] ?? []
         var seen: Set<String> = []
         return (dossier.links.filter { !gone.contains($0.id) }.compactMap(\.task) + dossier.between).compactMap { id in
             seen.insert(id).inserted ? day.task(id) : nil
-        }
+        }.filter { $0.isOpen || $0.isProposed }
+    }
+
+    /// A dossier's purpose as it is drawn: none where the link it rests on
+    /// is one the owner said is not related, since what it said went with it.
+    func purpose(of dossier: Dossier?) -> String? {
+        guard let dossier, let purpose = dossier.purpose else { return nil }
+        if let from = dossier.purposeFrom, (day.unrelated[dossier.path] ?? []).contains(from) { return nil }
+        return purpose
     }
 
     /// What the owner's corrections say without words: the same on every
@@ -300,7 +309,7 @@ extension DayEngine {
         let chips = Chips(
             people: who.compactMap { entry in entry.person.map { PersonChip(id: $0.path, label: $0.short, badge: $0.badge) } })
         var card = MeetingCard(
-            meta: meta.isEmpty ? nil : Words.cap(meta.joined(separator: ", ")), chips: chips, purpose: dossier?.purpose,
+            meta: meta.isEmpty ? nil : Words.cap(meta.joined(separator: ", ")), chips: chips, purpose: purpose(of: dossier),
             overlap: overlap(of: meeting).map(card),
             join: meeting.join.flatMap { url in
                 soon
@@ -355,7 +364,7 @@ extension DayEngine {
         let who = people(meeting)
         let attends = attends(meeting)
         // Its purpose, or nothing: never a task.
-        var line = day.dossier(meeting)?.purpose
+        var line = purpose(of: day.dossier(meeting))
         // Hours ahead the time says enough: the count is for the hour before.
         let isNext = nextMeeting?.id == meeting.id && meeting.start.timeIntervalSince(now) <= DayEngine.countWindow
         // While the two wait for a choice they are their times and titles, and one line that asks.

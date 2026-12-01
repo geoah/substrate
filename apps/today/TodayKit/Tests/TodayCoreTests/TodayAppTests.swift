@@ -2915,6 +2915,11 @@ struct DossierTests {
         await harness.send(.notRelated(meeting: "euai", link: "l-other"))
         await harness.send(.notRelated(meeting: "viktor", link: "l-euai-setup"))
         #expect(writes(harness).isEmpty)
+        // The purpose rests on a link too, and goes with it: on the card and on the meeting's line in the day.
+        #expect(after.card.purpose != nil)
+        await harness.send(.notRelated(meeting: "euai", link: "l-euai-setup"))
+        guard case let .meeting(last) = await harness.presentation.page(.meeting("euai")) else { return #expect(Bool(false)) }
+        #expect(last.card.purpose == nil && last.card.related.isEmpty)
     }
 
     @Test func notRelatedIsOfferedOnlyWhereACorrectionCanSayWhy() async throws {

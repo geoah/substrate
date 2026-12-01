@@ -44,6 +44,9 @@ LABEL = {"arranged": "Arranged here", "previous": "Previous occurrence", "subjec
 
 
 # ---- a quote stands: the same code in admit.py and advise.py ----------------------
+BREAK = "[…]"   # between two parts of one record that are not next to each other in it
+
+
 def _flat(text):
     text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
@@ -66,16 +69,20 @@ def stands(quote, source):
     """Whether a quote stands in a source: one contiguous passage of it, word for word once marks,
     spacing and case are set aside, that begins and ends where words do. It holds at least three
     letters or digits, two of them together. Nothing joins two parts: an ellipsis stands only where
-    the source has one."""
-    needle, hay = _flat(quote if isinstance(quote, str) else ""), _flat(source if isinstance(source, str) else "")
+    the source has one, and never across the mark a packet puts between two parts of a record."""
+    needle = _flat(quote if isinstance(quote, str) else "")
     if len(re.findall(r"[^\W_]", needle)) < 3 or not re.search(r"[^\W_]{2}", needle):
         return False
-    at = hay.find(needle)
-    while at >= 0:
-        end = at + len(needle)
-        if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
-            return True
-        at = hay.find(needle, at + 1)
+    # What a packet shows of a long record is parts of it, with BREAK between two that are not next
+    # to each other there. A quote stands in one part: across a break it would join two places.
+    for part in (source if isinstance(source, str) else "").split(BREAK):
+        hay = _flat(part)
+        at = hay.find(needle)
+        while at >= 0:
+            end = at + len(needle)
+            if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
+                return True
+            at = hay.find(needle, at + 1)
     return False
 # ---- end of the shared code -------------------------------------------------------
 
@@ -275,6 +282,7 @@ def main(input, host):
     purpose = input.get("purpose") or {}
     purpose_text = _short(purpose.get("text"), 240)
     rests = purpose.get("from")
+    purpose_from = None
     if not purpose_text:
         purpose_text = None
     elif rests == "invite":
@@ -289,6 +297,9 @@ def main(input, host):
     elif not position.get(rests):
         dropped.append({"purpose": True, "why": "it rests on nothing that was kept"})
         purpose_text = None
+    else:
+        # The link it rests on, so a reader drops the purpose with a link the owner says is not related.
+        purpose_from = kept[position[rests] - 1]["id"]
     raise_ = []
     for item in (input.get("raise") or [])[:MAX_RAISE + 2]:
         text, rests = _short(item.get("text"), 200), item.get("from")
@@ -314,11 +325,12 @@ def main(input, host):
         "external": bool(meeting.get("external")),
         "checkedAt": now,
         "checkedThrough": packet.get("checkedThrough") or now,
-        "validUntil": meeting.get("end"),
+        # An event that says no end holds until it starts: a dossier always says until when.
+        "validUntil": meeting.get("end") or meeting.get("start"),
         "writtenAt": now,
     }
     # A put merges into the record that is there, so what no longer stands is cleared by name: the
     # purpose of an earlier check, and what a dossier written before version 5 held.
-    props.update({"purpose": purpose_text, "since": None, "after": None, "readFirst": None})
+    props.update({"purpose": purpose_text, "purposeFrom": purpose_from, "since": None, "after": None, "readFirst": None})
     host.effects.put(DOSSIER, meeting["path"].rpartition("/")[2], properties=props)
     return {"output": {"kept": len(kept), "purpose": bool(purpose_text), "raise": len(raise_), "dropped": dropped}}

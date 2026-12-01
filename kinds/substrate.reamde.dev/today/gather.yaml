@@ -154,6 +154,7 @@ data:
     SUBJECT_READ = 60        # hits of one sort of record that are asked for
     SUBJECT_HITS = 8         # and how many of them are looked at, after the cut by date
     ONE_WORD = 6             # letters a title's only distinctive word needs to be searched for
+    BREAK = "[…]"            # between two parts of one record that are not next to each other in it
     MAX_BETWEEN = 1          # tasks open between the owner and the one other person that are shown
     ADVICE_READ = 20         # suggested tasks whose check is read to see whether they are still open
     GONE = ("settled", "merge", "drop")   # verdicts of a check that say a suggestion is no longer open
@@ -558,7 +559,7 @@ data:
             found = re.search(r"(?im)^[^\w\n]*%s[^\w\n]*$" % heading, plain)
             if found:
                 parts.append(plain[found.start():found.start() + 1500])
-        body = "\n…\n".join(parts) if parts else plain[:cap]
+        body = ("\n%s\n" % BREAK).join(parts) if parts else plain[:cap]
         return _clean(body, cap)
 
 
@@ -575,17 +576,20 @@ data:
         """The turns of a transcript in which any of `words` is said next to arranging to meet."""
         plain = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
         turns = re.split(r"\n\s*\n", plain)
-        keep = []
+        keep = set()
         for i, turn in enumerate(turns):
             if SCHEDULING.search(turn) and any(re.search(r"\b%s\b" % re.escape(w), turn, re.I) for w in words):
-                keep.extend(turns[max(0, i - 2):i + 4])
-            if sum(len(k) for k in keep) > cap:
+                keep.update(range(max(0, i - 2), min(len(turns), i + 4)))
+            if sum(len(turns[k]) for k in keep) > cap:
                 break
-        seen, out = set(), []
-        for turn in keep:
-            if turn not in seen:
-                seen.add(turn)
-                out.append(turn.strip())
+        # Turns next to each other read on; where some are left out between two, BREAK says so, and no
+        # quote stands across it.
+        out, last = [], None
+        for i in sorted(keep):
+            if last is not None and i != last + 1:
+                out.append(BREAK)
+            out.append(turns[i].strip())
+            last = i
         return _clean("\n".join(out), cap)
 
 
@@ -651,7 +655,7 @@ data:
         out, seen = [], set(skip)
         for row in rows:
             props = row.get("properties") or {}
-            text = props.get("text") or props.get("snippet") or props.get("body") or ""
+            text = props.get("text") or props.get("body") or props.get("snippet") or ""
             heading = props.get("subject") or props.get("title") or ""
             path = row["kind"] + "/" + row["id"]
             if path in seen or not about(heading + " " + text, words, phrase) or NOTICES.search(heading):

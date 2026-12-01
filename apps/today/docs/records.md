@@ -374,6 +374,7 @@ and cleared when a meeting is checked: `since`, `after`, `readFirst`. Added in v
 | `checkedAt`      | datetime                            | When it was checked. A dossier without it was written before version 5 and is not drawn                 |
 | `checkedThrough` | datetime                            | How far the read of the sources went                                                                    |
 | `validUntil`     | datetime                            | The meeting's end                                                                                       |
+| `purposeFrom`    | string                              | The `id` of the link the purpose rests on; none where it rests on the invitation (version 7)            |
 
 A link:
 
@@ -458,8 +459,9 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
 | `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
 
-`answer` is always written too, for a reader that knows only it: `show` and `unsure` are `task`,
-`settled` is `done`, `merge` and `drop` are `dismiss`. A later check with another verdict clears what the earlier one rested on
+`answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
+and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above
+a Save would otherwise make every doubtful suggestion a task. A later check with another verdict clears what the earlier one rested on
 (`quote`, `quoteFrom`, `waiting`, `evidence`, `mergeInto`) and leaves `objectedAt` and `objection`.
 
 What the app draws of an advice:
