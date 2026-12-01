@@ -79,8 +79,8 @@ The rules are the engine's, and a test pins each:
 - **Nothing is joined to a meeting.** A meeting's line is its purpose or
   nothing, and its card holds what its dossier holds: the records that bear
   on it, each with the line that proves it and why, what to raise, what the
-  invitation links, what is open between the owner and the one other
-  person, and one closed line for what only names someone in it. "Not
+  invitation links, and the one task open between the owner and the one
+  other person. "Not
   related" on a link is the owner's correction, and the link leaves. A
   meeting with no dossier is its time, its people and its join link.
 - **Other.** Every suggestion can be answered in the owner's own words:
@@ -91,7 +91,8 @@ The rules are the engine's, and a test pins each:
   with that said: the same record, with the reason and no words to type.
 - **Heard means said.** A suggestion says "Heard" only with the time its
   words were said; one whose record does not say is "Suggested", with the
-  time it was written. It fades by the first.
+  time it was written. It is gone after a week with nothing new said
+  about it.
 - **What yesterday left is part of the plan.** A task that was due and is
   still open is the first section of the plan page, by name, with its own
   list and nothing chosen for the owner. Saved, the plan keeps a row in the

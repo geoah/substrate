@@ -386,8 +386,28 @@ struct SaveCardTests {
         }
         // A group's Save counts what is answered: the security group holds the one Moss is not sure of.
         #expect(page.groups[3].save?.button?.title == "Save 2 answers")
+        // A suggestion fades by the days nothing new was said about it: heard nine days ago, its thread answered
+        // in five days ago, it has two days left.
         let ben = try #require(page.groups[4].items.last)
-        #expect(ben.fade == .init(level: 2, label: "Fading. Gone on Tuesday."))
+        #expect(ben.id == "o-ben" && ben.fade == .init(level: 2, label: "Fading. Gone on Saturday."))
+        #expect(page.rule == "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory.")
+        // Where no check read its thread, its own words are all there is to count from.
+        func fade(_ change: (inout TodayApp.State) -> Void) throws -> SuggestedItem.Fade {
+            try #require(try suggestedPage("08:30", edit: change).groups.flatMap(\.items).first { $0.id == "o-ben" }).fade
+        }
+        let advice = RecordFold.key(TodayKinds.advice, "o-ben")
+        let task = RecordFold.key(TodayKinds.task, "o-ben")
+        #expect(
+            try fade { $0.linked.records[advice]?.properties["quietSince"] = nil }
+                == .init(level: 3, label: "Over a week with nothing new. It is gone tonight unless you answer."))
+        // A time the check gives that has not come is not believed.
+        #expect(try fade { $0.linked.records[advice]?.properties["quietSince"] = .string(TodayFixtures.stamp(TodayFixtures.at("09:00", day: 3))) }.level == 3)
+        // One for a day stays until a week after that day: for tomorrow it has not begun to fade.
+        let tomorrow = try fade { state in
+            state.linked.records[advice]?.properties["quietSince"] = nil
+            state.linked.records[task]?.properties["dueDay"] = .string("2026-11-20")
+        }
+        #expect(tomorrow == .init(level: 0, label: "Nine days old. It is gone after a week with nothing new."))
     }
 
     @Test func whatMossWouldDropIsOneClosedGroupAtTheEndWithEveryOptionStillThere() throws {

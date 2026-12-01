@@ -10,11 +10,12 @@ checker reads the source and not a summary of it:
   subject    records found by the title's distinctive words
   task       open and suggested tasks made from any of the above, or found by the title
 
-Sharing a person is never a signal by itself. For a meeting with one other person the tasks that person
-asked for (the first of a task's `people`, or its only one) come back apart, as `between`, but a
-suggested one whose check found it done, a duplicate or not the owner's. Every other task that only
-shares a person comes back in `held` (at most twelve, with their number in `heldCount`). It writes
-nothing.
+Sharing a person is never a signal by itself. For a meeting with one other person, one task that
+person asked for (the first of a task's `people`, or its only one) comes back apart, as `between`: the
+newest one the owner took on, and where there is none the newest that is still a suggestion, unless
+its check found it done, a duplicate or not the owner's. It is a task like any other, not a kind of
+its own. A task that only shares a person with the meeting is not in the packet at all (today 7). It
+writes nothing.
 
 EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read, unless it is there, is
@@ -59,10 +60,9 @@ MAX_TAGS_IN_ALL = 40     # and of one packet
 SUBJECT_READ = 60        # hits of one sort of record that are asked for
 SUBJECT_HITS = 8         # and how many of them are looked at, after the cut by date
 ONE_WORD = 6             # letters a title's only distinctive word needs to be searched for
-MAX_BETWEEN = 5
+MAX_BETWEEN = 1          # tasks open between the owner and the one other person that are shown
 ADVICE_READ = 20         # suggested tasks whose check is read to see whether they are still open
 GONE = ("settled", "merge", "drop")   # verdicts of a check that say a suggestion is no longer open
-MAX_HELD = 12
 # Words a title is made of that say nothing about its subject.
 PLAIN = set("""a an and the of for to with in on at by from sync standup stand up weekly daily monthly biweekly
 meeting call chat catch catchup check checkin 1:1 1on1 one team all hands review session discussion intro
@@ -626,13 +626,16 @@ def invite_links(event):
 
 
 def tasks_for(host, others, candidates, words, phrase, large, as_of, replay, cache):
-    """The open and suggested tasks, sorted into the ones made from a candidate, the ones found by the
-    title, the ones between the owner and one other person, and those that only share a person.
+    """The open and suggested tasks that belong to a meeting: the ones made from a candidate and the
+    ones found by the title, and apart from them the one that is open between the owner and one other
+    person.
 
     A task is between the two of them when the other person is who asked for it: the first of its
     `people`, which is the asker, or its only one. Being tagged on someone else's request is sharing a
-    person. A suggested task its check found done, a duplicate or not the owner's is not open between
-    them either; a replay cannot know what a check said then, so it reads none."""
+    person, and a task that only shares a person is not the meeting's. Of the ones they asked for, one
+    comes back: the newest the owner took on, and where there is none the newest suggestion its check
+    has not found done, a duplicate or not the owner's. A replay cannot know what a check said then,
+    so it reads none."""
     # A replay cannot know what was open then, so it reads every task written before the moment.
     where = None if replay else {"status": {"in": ["open", "proposed"]}}
     live = [t for t in _list(host, [TASK], where, limit=800 if replay else 400, order="createdAt:desc")
@@ -643,33 +646,35 @@ def tasks_for(host, others, candidates, words, phrase, large, as_of, replay, cac
         for m in c.get("messages") or []:
             sources.add(m["path"])
     contacts = {p["contact"] for p in others if p.get("contact")}
-    linked, between, held = [], [], []
-    looked = [0]
-
-    def gone(task):
-        if replay or (task.get("properties") or {}).get("status") != "proposed" or len(between) >= MAX_BETWEEN or looked[0] >= ADVICE_READ:
-            return False
-        looked[0] += 1
-        advice = _get(host, ADVICE + "/" + task["id"], cache)
-        return ((advice or {}).get("properties") or {}).get("verdict") in GONE
+    linked, asked = [], []
     for task in live:
         props = task.get("properties") or {}
         origin = _ref(props.get("origin"))
         text = (props.get("name") or "") + " " + (props.get("description") or "")
         people = [_ref(p) for p in props.get("people") or []]
-        named = set(people) & contacts
         entry = {"record": TASK + "/" + task["id"], "name": props.get("name"), "status": props.get("status"),
                  "said": (props.get("originAt") or task.get("createdAt") or "")[:10], "description": _clean(props.get("description"), 500), "origin": origin}
         if origin in sources:
             linked.append(dict(entry, via="task", why="made from a candidate"))
         elif words and about(text, words, phrase):
             linked.append(dict(entry, via="task", why="found by the title's words"))
-        elif named and not large and len(others) == 1 and people[0] in contacts and not gone(task):
-            between.append(entry)
-        elif named:
-            held.append(entry)
-    # Past the first few, the tasks between two people only share a person too.
-    return linked[:6], between[:MAX_BETWEEN], held + between[MAX_BETWEEN:]
+        elif not large and len(others) == 1 and people and people[0] in contacts:
+            asked.append((task["id"], entry))
+    # What the owner took on comes before what is only suggested; each newest first, as they were read.
+    between = [entry for _, entry in asked if entry["status"] != "proposed"][:MAX_BETWEEN]
+    looked = 0
+    for rid, entry in asked:
+        if len(between) >= MAX_BETWEEN or looked >= ADVICE_READ:
+            break
+        if entry["status"] != "proposed":
+            continue
+        if not replay:
+            looked += 1
+            advice = _get(host, ADVICE + "/" + rid, cache)
+            if ((advice or {}).get("properties") or {}).get("verdict") in GONE:
+                continue
+        between.append(entry)
+    return linked[:6], between
 
 
 def main(input, host):
@@ -748,9 +753,7 @@ def main(input, host):
                                  [c["record"] for c in candidates], not external)
     else:
         words, phrase = [], None
-    linked, between, held = tasks_for(host, present, candidates, words, phrase, large, as_of, replay is not None, cache)
-    if large:
-        held = []
+    linked, between = tasks_for(host, present, candidates, words, phrase, large, as_of, replay is not None, cache)
     for task in linked:
         candidates.append({"via": "task", "kind": "task, " + task["status"], "title": task["name"], "record": task["record"], "key": task["record"],
                            "at": task["said"], "text": task["description"], "why": task["why"], "origin": task["origin"]})
@@ -769,7 +772,5 @@ def main(input, host):
         "invite": invite_links(event),
         "candidates": candidates,
         "between": between,
-        "held": [{"record": t["record"], "name": t["name"], "status": t["status"]} for t in held[:MAX_HELD]],
-        "heldCount": len(held),
         "checkedThrough": _iso(as_of),
     }}

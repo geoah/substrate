@@ -472,7 +472,8 @@ enum HandScenes {
         SuggestedItem(
             id: id, title: title, origin: origin, quote: quote,
             fade: SuggestedItem.Fade(
-                level: fade, label: fade == 0 ? "" : fade == 1 ? "Starts to fade tomorrow." : "Past two weeks. It is gone tonight unless you answer."),
+                level: fade,
+                label: fade == 0 ? "" : fade == 1 ? "Starts to fade tomorrow." : "Over a week with nothing new. It is gone tonight unless you answer."),
             chips: Chips(project: project, people: people),
             options: OptionList(
                 .round,

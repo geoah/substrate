@@ -22,7 +22,8 @@ The verdict is kept only when what it rests on is in the packet `evidence` gives
 No verdict to settle, merge or drop is written while what the task was made from could not be read.
 What fails is refused with the reason, and the verdict is not written. An earlier verdict to settle,
 merge or drop that this check could not confirm does not stand either: a refusal turns it to `unsure`,
-and the answer says so. It writes one `today/advice`, the id the task's own.
+and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
+as the packet gives it: when anything was last said where the task was made, which `fade` counts from.
 
 A replay (`{"args": {...}, "replay": {...}}`, handed by a harness that runs this body itself, never an
 argument) skips the preparation.
@@ -250,7 +251,7 @@ def main(input, host):
     if packet["task"].get("status") != "proposed":
         return {"output": {"skipped": "the task is no longer a suggestion"}}
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now}
+    stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now, "quietSince": packet.get("quietSince")}
     props, why = decide(input, packet, host)
     if why is not None:
         was = unconfirm(host, rid, path, stamps)

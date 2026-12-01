@@ -107,19 +107,20 @@ data:
       type: reference
       trait: substrate.reamde.dev/core/lifecycle
       repeated: true
-      description: for a meeting with one other person, the open and suggested
-        tasks that name them, newest first, at most 5
+      description: for a meeting with one other person, the one task they
+        asked you for that is still open; the newest you took on, else the
+        newest suggestion
     held:
       type: reference
       trait: substrate.reamde.dev/core/lifecycle
       repeated: true
-      description: tasks that share a person with the meeting and nothing
-        else, at most 12; they are not about this meeting
+      description: no longer written (version 7); before it, tasks that share
+        a person with the meeting and nothing else
     heldCount:
       type: int
       min: 0
-      description: how many such tasks there are in all; 0 for a meeting of
-        more than eight people
+      description: no longer counted (version 7), always 0; before it, how
+        many such tasks there were
     external:
       type: bool
       description: whether someone invited is from outside your organisation,

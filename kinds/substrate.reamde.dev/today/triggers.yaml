@@ -21,7 +21,8 @@ metadata:
 data:
   properties:
     enabled: true
-    label: Suggested tasks nobody answered fade after two weeks
+    label: Suggested tasks nobody answered fade after a week with nothing
+      new
     source:
       schedule:
         recurrence: "FREQ=DAILY"

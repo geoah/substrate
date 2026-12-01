@@ -67,8 +67,8 @@ named day whole.
 
 Each suggested task carries `originAt`, when its words were said, and says
 that day as a date in its description: most are a day or two old, three are
-a week or more, and one (fifteen days) is past the two weeks after which the
-package's daily `fade` abandons it. The trigger runs at 03:10 UTC on a
+a week or more, which is past the seven quiet days after which the
+package's daily `fade` abandons a suggestion. The trigger runs at 03:10 UTC on a
 server left up overnight, and `substratectl function call
 substrate.reamde.dev/today/fade` runs it now; `seed.py` puts the suggestion
 back. One dismissed suggestion carries a `today/correction`, what the owner

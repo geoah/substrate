@@ -22,11 +22,13 @@
 # declined by them, has someone else in it and has not ended.
 #
 # A SUGGESTION IS CHECKED, AND CHECKED AGAIN. Each fire asks for one batch
-# of at most six suggested tasks said in the last two weeks: first the ones
-# with no advice, the most lately said first, then the ones whose advice is
-# a day old or older than the task's last change, the oldest check first.
-# A task asked about in the last two hours waits, so one whose check fails
-# is not asked about at every fire.
+# of at most six suggested tasks: first the ones with no advice, the most
+# lately said first, then the ones whose advice is a day old, older than the
+# task's last change, or written before a check said since when its thread
+# is quiet (today 7), the oldest check first. A task asked about in the last
+# two hours waits, so one whose check fails is not asked about at every
+# fire. A suggestion is checked for as long as it is one: `fade` takes it
+# after seven quiet days, and what the check reads is what tells it so.
 #
 # WHAT A DAY COSTS IN RUNS. One run of the preparer per meeting that changed
 # or was never checked, and one more for a meeting checked hours before it
@@ -134,9 +136,6 @@ data:
     # How many suggested tasks one check names, so one run of the checker
     # stays inside its own budget of turns and tool calls.
     MAX_CHECK = 6
-    # A suggestion is looked at while what it came from was said this lately,
-    # which is as long as `fade` keeps it.
-    SAID_WITHIN = datetime.timedelta(days=14)
     # Advice is checked again when it is this old.
     RECHECK = datetime.timedelta(hours=20)
     # A task a check named this lately is not named again yet, so one whose
@@ -421,13 +420,14 @@ data:
 
     def to_check(host, tasks, advice, lately, now):
         """The suggested tasks to check now, in order: first the ones no
-        advice names, the most lately said first (the oldest are about to
-        fade); then the ones whose advice was never checked, was checked
-        more than RECHECK ago, or was checked before the task last changed,
+        advice names, the most lately said first; then the ones whose
+        advice was never checked, was checked more than RECHECK ago, was
+        checked before the task last changed, or does not say since when its
+        thread is quiet (written before today 7, and `fade` counts from it),
         the oldest check first."""
         fresh, again = [], []
         for task in tasks:
-            if "%s/%s" % (TASK, task["id"]) in lately or now - _said(host, task) > SAID_WITHIN:
+            if "%s/%s" % (TASK, task["id"]) in lately:
                 continue
             record = advice.get(task["id"])
             if record is None:
@@ -435,7 +435,8 @@ data:
                 continue
             checked = _at(host, (record.get("properties") or {}).get("checkedAt"))
             changed = _at(host, task.get("updatedAt"))
-            if checked is None or now - checked > RECHECK or (changed is not None and changed > checked):
+            quiet = (record.get("properties") or {}).get("quietSince")
+            if checked is None or not quiet or now - checked > RECHECK or (changed is not None and changed > checked):
                 again.append((checked or EPOCH, task))
         fresh.sort(key=lambda t: (_said(host, t), t.get("id") or ""), reverse=True)
         again.sort(key=lambda pair: (pair[0], pair[1].get("id") or ""))

@@ -154,7 +154,7 @@ STEPS = [
 # words becomes that moment as a date ("on Wednesday 18 November at 21:37"),
 # never today, tomorrow or a weekday alone: what is written into a record is
 # read on a later day. Most are a day or two old, three are a week or more,
-# and one is past the two weeks after which `fade` abandons it.
+# which is past the seven quiet days after which `fade` abandons one.
 SUGGESTED = [
     ("p-kenji", "Sync with Kenji about the stopped VMs", "security", "high", ["kenji"], "You said {when}: “I will catch Kenji in the morning, we are in the same office”", True, "task", "You said in the morning.", (1, "21:37")),
     ("p-tomas", "Fix the 1:1 clash with Tomas", "other", "medium", ["tomas"], "You said {when}: “Yes. Fixing it.”", False, "task", "You see Tomas at 14:20, and Thursdays at 14:00 are free on your calendar.", (1, "15:06")),
@@ -288,8 +288,9 @@ REPEATING = {"standup": "FREQ=DAILY", "weekly": "FREQ=WEEKLY"}
 # of a record this repository does not hold (no provider is connected), so
 # such a link carries the `url` of its own page. `said` is (days ago, time).
 #
-#   tomas   a 1:1: one link, what is open between the two (`between`) and what
-#           only names Tomas (`held`), which the card folds into one line
+#   tomas   a 1:1 as versions 5 and 6 wrote it: one link, what is open between
+#           the two (`between`) and what only names Tomas (`held`), which the
+#           card folds into one line. Version 7 writes one task and no `held`
 #   euai    its purpose and three links, one arranged, one a guess (`inferred`)
 #           and one a task, something to raise from one of them, and what the
 #           invitation links

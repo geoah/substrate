@@ -649,27 +649,44 @@ SET_UP = {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", timez
 `
 
 const todayFadeAndPrepareCheck = `
-# ---- fade: two weeks, by when what the suggestion came from was said ------------
+# ---- fade: seven quiet days, by what was said last about the suggestion ----------
 store = {
     PREFERENCE: SET_UP,
     TASK: {
         "old": record(TASK, "old", "2026-11-01T09:00:00Z", status="proposed", name="old"),
-        "edge": record(TASK, "edge", "2026-11-07T03:10:00Z", status="proposed", name="exactly two weeks"),
-        "new": record(TASK, "new", "2026-11-08T09:00:00Z", status="proposed", name="thirteen days"),
+        "edge": record(TASK, "edge", "2026-11-14T03:10:00Z", status="proposed", name="exactly seven days"),
+        "new": record(TASK, "new", "2026-11-14T09:00:00Z", status="proposed", name="six days"),
         "open": record(TASK, "open", "2026-10-01T09:00:00Z", status="open", name="an old task that is not a suggestion"),
         # Written down yesterday, by an importer, from words three weeks old:
         # its age is the words', so it is the oldest of all.
         "carried": record(TASK, "carried", "2026-11-20T22:59:00Z", status="proposed", name="said three weeks ago",
                           originAt="2026-10-30T15:06:00Z"),
-        # Written three weeks ago with the time of words said last week, and
+        # Written three weeks ago with the time of words said this week, and
         # with the time of words not said yet, which is not believed.
-        "kept": record(TASK, "kept", "2026-11-01T09:00:00Z", status="proposed", name="said last week",
-                       originAt="2026-11-14T09:00:00Z"),
+        "kept": record(TASK, "kept", "2026-11-01T09:00:00Z", status="proposed", name="said this week",
+                       originAt="2026-11-16T09:00:00Z"),
         "ahead": record(TASK, "ahead", "2026-11-01T08:00:00Z", status="proposed", name="a time after now",
                         originAt="2026-12-01T00:00:00Z"),
+        # Said weeks ago, and its thread: answered three days ago; silent
+        # since two days after; "answered" at a time that has not come.
+        "answered": record(TASK, "answered", "2026-11-02T09:00:00Z", status="proposed", name="its thread goes on"),
+        "silent": record(TASK, "silent", "2026-11-03T09:00:00Z", status="proposed", name="its thread stopped"),
+        "later": record(TASK, "later", "2026-11-04T09:00:00Z", status="proposed", name="its thread ends after now"),
+        # Said weeks ago for a day: yesterday, which keeps it a week more,
+        # and one eleven days gone.
+        "dated": record(TASK, "dated", "2026-11-01T10:00:00Z", status="proposed", name="for yesterday", dueDay="2026-11-20"),
+        "passed": record(TASK, "passed", "2026-11-01T09:30:00Z", status="proposed", name="for a day long gone", dueDay="2026-11-10"),
+    },
+    ADVICE: {
+        "answered": record(ADVICE, "answered", "2026-11-03T09:00:00Z", task=ref(TASK, "answered"), verdict="show", quietSince="2026-11-18T09:00:00Z"),
+        "silent": record(ADVICE, "silent", "2026-11-04T09:00:00Z", task=ref(TASK, "silent"), verdict="show", quietSince="2026-11-05T09:00:00Z"),
+        "later": record(ADVICE, "later", "2026-11-05T09:00:00Z", task=ref(TASK, "later"), verdict="show", quietSince="2026-12-05T09:00:00Z"),
+        # Advice written before version 7 says nothing of its thread.
+        "old": record(ADVICE, "old", "2026-11-02T09:00:00Z", task=ref(TASK, "old"), verdict="unsure"),
+        "new": record(ADVICE, "new", "2026-11-15T09:00:00Z", task=ref(TASK, "new"), verdict="show", quietSince="2026-11-15T09:00:00Z"),
     },
     # A preparation is per meeting and per batch of tasks, so it goes after
-    # two days, not two weeks: the one of exactly that age with the older.
+    # two days: the one of exactly that age with the older.
     PREPARATION: {
         "d20261101": record(PREPARATION, "d20261101", "2026-11-01T06:30:00Z", reason="morning"),
         "m-gone": record(PREPARATION, "m-gone", "2026-11-18T12:00:00Z", reason="meeting"),
@@ -680,15 +697,31 @@ store = {
 }
 host = Host(store)
 out = fade.main(fire("2026-11-21T03:10:00Z"), host)
-assert out == {"output": {"abandoned": 4, "deleted": 3}}, out
+assert out == {"output": {"abandoned": 7, "deleted": 3}}, out
 patches = [e for e in host.effects.staged if e[0] == "patch"]
-assert [e[2] for e in patches] == ["carried", "ahead", "old", "edge"], patches
+assert [e[2] for e in patches] == ["carried", "ahead", "old", "passed", "silent", "later", "edge"], patches
 for e in patches:
     # Under the version it read, and losing that race is a skip: a task the
     # owner answered meanwhile is never abandoned.
     assert e[1] == TASK and e[3] == {"status": "abandoned"} and e[4] == {"if_version": 3, "on_conflict": "yield"}, e
 deleted = [e[1:3] for e in host.effects.staged if e[0] == "delete"]
 assert deleted == [(PREPARATION, "d20261101"), (PREPARATION, "m-gone"), (PREPARATION, "c-edge")], deleted
+# Only a suggestion old enough by its own words has its advice read.
+read = [g[1] for g in host.records.gets if g[0] == ADVICE]
+assert "answered" in read and "dated" in read and "new" not in read and "kept" not in read and "open" not in read, read
+assert fade.AFTER == datetime.timedelta(days=7)
+# One fire reads the advice of so many, oldest first, and abandons none of
+# the ones it did not get to: they wait for the next day's fire.
+fade.ADVICE_READ = 3
+host = Host(store)
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 3
+assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old"], host.effects.staged
+fade.ADVICE_READ = 150
+# Where there is no advice to read, a suggestion's own words and its day are
+# all there is: the one whose thread goes on is taken with the rest.
+host = Host({k: v for k, v in store.items() if k != ADVICE})
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 8
+assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old", "passed", "answered", "silent", "later", "edge"]
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.
@@ -922,7 +955,7 @@ def suggested(id, created, changed=None, **properties):
 def advised(id, at=None):
     properties = {"answer": "task", "task": ref(TASK, id)}
     if at:
-        properties.update(verdict="show", checkedAt=at)
+        properties.update(verdict="show", checkedAt=at, quietSince="2026-11-18T09:00:00Z")
     return record(ADVICE, id, "2026-11-19T08:01:00Z", **properties)
 
 
@@ -933,35 +966,40 @@ tasks = {t["id"]: t for t in [
     suggested("n1", "2026-11-20T10:00:00Z"),
     suggested("n2", "2026-11-21T08:00:00Z", originAt="2026-11-13T10:00:00Z"),
     suggested("n3", "2026-11-19T09:00:00Z", originAt="2026-11-19T08:55:00+00:00"),
-    # Said more than two weeks ago: fade takes it, nothing checks it.
-    suggested("faded", "2026-11-21T07:00:00Z", originAt="2026-11-01T10:00:00Z"),
+    # Said three weeks ago and still a suggestion: checked like any other,
+    # since what the check reads tells fade whether its thread is quiet.
+    suggested("longago", "2026-11-21T07:00:00Z", originAt="2026-11-01T10:00:00Z"),
     # Advice from before version 5 carries no check; one checked 26 hours
     # ago and one 21 hours ago are due; one checked exactly 20 hours ago and
     # one this morning are not; one checked this morning whose task changed
-    # since is.
+    # since is, and so is one checked this morning by a version that did not
+    # say since when its thread is quiet.
     suggested("r0", "2026-11-18T09:00:00Z"),
     suggested("r1", "2026-11-18T09:01:00Z"),
     suggested("r2", "2026-11-18T09:02:00Z"),
     suggested("edge", "2026-11-18T09:03:00Z"),
     suggested("today", "2026-11-18T09:04:00Z"),
     suggested("r4", "2026-11-18T09:05:00Z", changed="2026-11-21T03:00:00Z"),
+    suggested("pre7", "2026-11-18T09:06:00Z"),
 ]}
 tasks["open"] = record(TASK, "open", "2026-11-20T08:00:00Z", status="open", name="Not a suggestion")
 advice = {a["id"]: a for a in [
     advised("r0"), advised("r1", "2026-11-20T10:00:00Z"), advised("r2", "2026-11-20T15:00:00Z"),
     advised("edge", "2026-11-20T16:00:00Z"), advised("today", "2026-11-21T02:00:00Z"), advised("r4", "2026-11-21T02:00:00Z"),
+    advised("pre7", "2026-11-21T02:00:00Z"),
 ]}
+del advice["pre7"]["properties"]["quietSince"]
 host = Host(day(LONDON, tasks, advice))
 out = prepare.main(fire(NOON), host)
 assert len(out["output"]["asked"]) == 1 and out["output"]["asked"][0].startswith("c"), out
 props = asks(host)[0]
 assert props["reason"] == "check" and props["day"] == "2026-11-21", props
-assert props["subjects"] == [TASK + "/" + i for i in ("n1", "n3", "n2", "r0", "r1", "r2")], props["subjects"]
-assert props["ask"].startswith("Check 6 suggested tasks") and all(TASK + "/" + i + ": Task " + i in props["ask"] for i in ("n1", "r2")), props["ask"]
+assert props["subjects"] == [TASK + "/" + i for i in ("n1", "n3", "n2", "longago", "r0", "r1")], props["subjects"]
+assert props["ask"].startswith("Check 6 suggested tasks") and all(TASK + "/" + i + ": Task " + i in props["ask"] for i in ("n1", "r1")), props["ask"]
 assert props["ask"].endswith("\nPass preparation %s to every tool call." % out["output"]["asked"][0]), props["ask"]
-assert "Not a suggestion" not in props["ask"] and "faded" not in props["ask"], props["ask"]
+assert "Not a suggestion" not in props["ask"], props["ask"]
 order = prepare.to_check(host, list(tasks.values()), advice, set(), instant(NOON))
-assert [t["id"] for t in order if t["id"] != "open"] == ["n1", "n3", "n2", "r0", "r1", "r2", "r4"], [t["id"] for t in order]
+assert [t["id"] for t in order if t["id"] != "open"] == ["n1", "n3", "n2", "longago", "r0", "r1", "r2", "pre7", "r4"], [t["id"] for t in order]
 assert prepare.MAX_CHECK == 6 and prepare.RECHECK == datetime.timedelta(hours=20)
 # The advice is read by the tasks' own paths, never as the whole kind under a
 # limit: advice is kept for good, and a limited read of all of it would one
@@ -975,13 +1013,13 @@ first = out["output"]["asked"][0]
 # quarter hour the tasks that batch named wait two hours, so the ones after
 # them are asked for, and one whose check fails is not asked about at every
 # fire: the one checked 20 hours and a quarter ago is due by now, ahead of
-# the one checked this morning.
+# the two checked this morning.
 host = Host(day(LONDON, tasks, advice))
 assert prepare.main(fire("2026-11-21T12:14:00Z"), host)["output"]["asked"] == [first]
-was = {first: record(PREPARATION, first, NOON, reason="check", subjects=[ref(TASK, i) for i in ("n1", "n3", "n2", "r0", "r1", "r2")])}
+was = {first: record(PREPARATION, first, NOON, reason="check", subjects=[ref(TASK, i) for i in ("n1", "n3", "n2", "longago", "r0", "r1")])}
 host = Host(day(LONDON, tasks, advice, was))
 second = prepare.main(fire("2026-11-21T12:15:00Z"), host)["output"]["asked"]
-assert len(second) == 1 and second[0] != first and asks(host)[0]["subjects"] == [TASK + "/edge", TASK + "/r4"], asks(host)
+assert len(second) == 1 and second[0] != first and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("r2", "edge", "pre7", "r4")], asks(host)
 host = Host(day(LONDON, tasks, advice, was))
 prepare.main(fire("2026-11-21T14:00:00Z"), host)
 assert asks(host)[0]["subjects"][:3] == [TASK + "/n1", TASK + "/n3", TASK + "/n2"], asks(host)
@@ -1244,16 +1282,22 @@ assert [c["key"] for c in got["candidates"]] == [
 assert got["invite"] == [{"title": "Pricing draft v2", "url": "https://files.example.com/draft.pdf"},
                          {"title": "docs.example.com", "url": "https://docs.example.com/harbor-agenda"},
                          {"title": "meet.example.com", "url": "https://meet.example.com/abc"}], got["invite"]
-# One other person: the open and suggested tasks they asked for come back
-# apart, the newest five, and the rest only share a person: one they are
-# tagged on that someone else asked for, and a suggestion the check found
-# done. A done one is neither.
-assert [t["record"] for t in got["between"]] == [TASK + "/b%d" % i for i in (6, 5, 4, 3, 2)], got["between"]
-assert got["held"] == [{"record": TASK + "/b8", "name": "Send Ben the old deck", "status": "proposed"},
-                       {"record": TASK + "/b7", "name": "Answer Cleo on the launch date", "status": "open"},
-                       {"record": TASK + "/b1", "name": "Item 1 for Ben", "status": "open"},
-                       {"record": TASK + "/b0", "name": "Item 0 for Ben", "status": "proposed"}] and got["heldCount"] == 4, got["held"]
-assert (ADVICE, "b8") in host.records.gets and (ADVICE, "b0") not in host.records.gets, host.records.gets
+# One other person: of what they asked for, one task comes back apart, the
+# newest the owner took on. Not the newer suggestion, not one they are
+# tagged on that someone else asked for, not a done one. What only shares a
+# person is not in the packet at all, and while a task the owner took on is
+# there no suggestion's check is read.
+assert [t["record"] for t in got["between"]] == [TASK + "/b6"], got["between"]
+assert "held" not in got and "heldCount" not in got, sorted(got)
+assert not [g for g in host.records.gets if g[0] == ADVICE], host.records.gets
+assert gather.MAX_BETWEEN == 1
+# Where they asked for nothing the owner took on, the newest suggestion
+# stands in: not the one its check found done, which is read and passed over.
+only = dict(world)
+only[TASK] = {i: t for i, t in world[TASK].items() if not (i.startswith("b") and t["properties"]["status"] == "open" and i != "b7")}
+suggestion, host = packet("pricing", SLOT, store=only)
+assert [t["record"] for t in suggestion["between"]] == [TASK + "/b0"], suggestion["between"]
+assert (ADVICE, "b8") in host.records.gets and (ADVICE, "b0") in host.records.gets, host.records.gets
 assert got["checkedThrough"] == NOW and "ended" not in got, got["checkedThrough"]
 assert host.effects.staged == [] and host.lines == [], (host.effects.staged, host.lines)
 # The first thing read is the preparation the call serves.
@@ -1355,7 +1399,7 @@ assert [(c["via"], c["record"]) for c in got["candidates"]] == [("series", TRANS
 previous = got["candidates"][0]
 assert previous["title"] == "Platform weekly, 2026-11-16" and previous["url"] == "https://notes.example.com/x1", previous
 assert "Ada to write the handbook outline by Thursday 26 November." in previous["text"], previous["text"]
-assert got["between"] == [] and got["held"] == [] and got["heldCount"] == 0, (got["between"], got["held"])
+assert got["between"] == [] and "held" not in got, got["between"]
 looked_up = [r[1]["contact"]["eq"] for r in host.records.reads if r[0] == (SLACK_USER,)]
 assert looked_up == [CONTACT + "/c-ada"] and not [r for r in host.records.reads if r[0] == (SLACK_ROOM,)], host.records.reads
 assert [g for g in host.records.gets if g[0] == ADDRESS or (g[0] == CONTACT and g[1] != "c-ada")] == [], host.records.gets
@@ -1459,7 +1503,7 @@ for rows, calls in (([world[TASK]["k1"]], 2), ([], 1)):
 # the meeting, what its invitation links, and no candidates, without a failure.
 bare = {EVENT: world[EVENT], KIND: {}}
 got, host = packet("pricing", SLOT, bare)
-assert got["candidates"] == [] and got["between"] == [] and got["held"] == [] and got["heldCount"] == 0, got
+assert got["candidates"] == [] and got["between"] == [] and "held" not in got, got
 assert len(got["invite"]) == 3 and [p["name"] for p in got["meeting"]["people"]] == ["Ben Ortiz"] and host.lines == [], (got, host.lines)
 # With mail and no chat, no tasks and no account to read, the people are
 # still read: the attendee the event marks as the account is then the owner,
@@ -1586,9 +1630,11 @@ assert props["raiseFrom"] == [{"text": "Whether the annual tier keeps the discou
 assert props["event"] == ref(EVENT, "pricing") and props["slot"] == SLOT and props["validUntil"] == "2026-11-23T10:30:00Z", props
 assert props["external"] is False, props
 assert [i["title"] for i in props["invite"]] == ["Pricing draft v2", "docs.example.com", "meet.example.com"], props["invite"]
-# The tasks between the two of them, and the ones that only share a person, as references.
-assert props["between"] == [ref(TASK, "b%d" % i) for i in (6, 5, 4, 3, 2)], props["between"]
-assert props["held"] == [ref(TASK, "b8"), ref(TASK, "b7"), ref(TASK, "b1"), ref(TASK, "b0")] and props["heldCount"] == 4, (props["held"], props["heldCount"])
+# The one task between the two of them, as a reference. What only shares a
+# person is not written (today 7), and what an earlier dossier held of it is
+# cleared, since a put merges.
+assert props["between"] == [ref(TASK, "b6")], props["between"]
+assert props["held"] == [] and props["heldCount"] == 0, (props["held"], props["heldCount"])
 assert props["tasks"] == [ref(TASK, "k1")] and props["sources"] == [ref(SLACK, "d1"), ref(SLACK, "t1"), ref(TASK, "k1")], props
 assert props["checkedAt"] == NOW and props["checkedThrough"] == NOW and props["writtenAt"] == NOW, props
 # What a dossier written before version 5 held is cleared, since a put merges.
@@ -1718,7 +1764,7 @@ assert out["raise"] == 0 and out["dropped"] == [{"raise": "Who owns it.", "why":
 out, host = admitted(event=EVENT + "/pricing", slot=SLOT)
 props = host.effects.staged[0][3]
 assert out == {"kept": 0, "purpose": False, "raise": 0, "dropped": []}, out
-assert props["links"] == [] and props["raise"] == [] and props["checkedAt"] == NOW and props["heldCount"] == 4, props
+assert props["links"] == [] and props["raise"] == [] and props["checkedAt"] == NOW and props["heldCount"] == 0, props
 # A meeting with someone from outside in it says so on its dossier.
 out, host = admitted(event=EVENT + "/outside", slot="2026-11-23T13:00:00Z")
 assert host.effects.staged[0][3]["external"] is True, host.effects.staged
@@ -1860,6 +1906,8 @@ assert source["messages"][1]["text"] == "Sent it to finance just now.", source["
 # A chat tag reads as a name, and as "you" where it is the owner's, so the checker can tell who was asked.
 assert source["messages"][2]["text"] == "Thanks @you, got it. @Ben Ortiz is copied in.", source["messages"]
 assert got["now"] == NOW, got["now"]
+# Since when the thread is quiet: its newest message, which fade counts seven days from.
+assert got["quietSince"] == "2026-11-18T11:05:00Z", got["quietSince"]
 # The whole of it was read: nothing is missing, and the source says nothing was left out.
 assert got["incomplete"] == [] and "omitted" not in source and "originUnread" not in got, got
 # A task made from the same thread, whatever became of it, says what was decided there.
@@ -1899,6 +1947,7 @@ assert "task" in evidence.main(tool(preparation="c-1", task=TASK + "/p1"), Host(
 host = Host(desk, BODIES)
 got = evidence.main(replayed("2026-11-18T10:30:00Z", task=TASK + "/p1"), host)["output"]
 assert got["now"] == "2026-11-18T10:30:00Z" and [m["path"] for m in got["source"]["messages"]] == [SLACK + "/s1"], got["source"]
+assert got["quietSince"] == "2026-11-18T10:00:00Z", got["quietSince"]
 assert evidence.main(tool(preparation=asked, task=TASK + "/p1", asOf="2026-11-18T10:30:00Z"), Host(checking, BODIES))["output"]["now"] == NOW
 
 # A direct message has no thread: what was said in the same conversation from
@@ -1907,6 +1956,9 @@ got, host = packet_of("p2")
 source = got["source"]
 assert source["where"] == "a direct message", source
 assert [m["path"] for m in source["messages"]] == [SLACK + "/" + i for i in ("d5", "d1", "d2", "d4")], source["messages"]
+# A conversation is no thread: what the two said since, about anything, does
+# not keep the suggestion, which is quiet since it was said.
+assert got["quietSince"] == got["task"]["said"] < source["messages"][-1]["at"], (got["quietSince"], source["messages"][-1]["at"])
 # The calendar since: meetings made strictly after it was said that have its
 # person in them. Not one made two months ago, and not a crowd. Held is said
 # only of one whose end is known and has passed; of the others nothing is known.
@@ -1930,6 +1982,8 @@ got, host = packet_of("p3")
 assert got["source"]["where"] == "a mail thread", got["source"]
 assert [(m["path"], m["by"], m["mine"], m["to"], m["cc"]) for m in got["source"]["messages"]] == [
     (MAIL + "/g1", "Cleo Vance", False, ["you"], ["Ben Ortiz"]), (MAIL + "/g3", "ada@example.com", True, [], [])], got["source"]["messages"]
+# A mail thread is quiet since its newest mail.
+assert got["quietSince"] == got["source"]["messages"][-1]["at"] > got["task"]["said"], (got["quietSince"], got["task"]["said"])
 # The mirror names the thread by reference, and the owner by the address the mail is from.
 got, host = packet_of("pv")
 assert [(m["path"], m["mine"]) for m in got["source"]["messages"]] == [(MAIL + "/h1", False), (MAIL + "/h2", True)], got["source"]["messages"]
@@ -1943,6 +1997,8 @@ assert [m["path"] for m in got["source"]["messages"]] == [MAIL + "/g1"] and not 
 got, host = packet_of("p4")
 assert got["source"]["where"] == "a meeting: Platform weekly" and "Ada to write the handbook outline" in got["source"]["text"], got["source"]
 assert got["incomplete"] == [], got["incomplete"]
+# A meeting has no thread either: quiet since the task was said.
+assert got["quietSince"] == got["task"]["said"], (got["quietSince"], got["task"]["said"])
 # A record of any other kind: what it is, its state, when it was closed and its words.
 got, host = packet_of("p5")
 assert (got["source"]["where"], got["source"]["state"], got["source"]["closedAt"], got["source"]["text"]) == (
@@ -2047,6 +2103,8 @@ def written(host, id):
     op, kind, rid, props, how = host.effects.staged[0]
     assert (op, kind, rid, how) == ("put", ADVICE, id, {"if_absent": False}), host.effects.staged[0]
     assert props["task"] == ref(TASK, id) and props["checkedAt"] == NOW and props["checkedThrough"] == NOW, props
+    # Every advice says since when the task's thread is quiet, as the packet has it.
+    assert props["quietSince"] and props["quietSince"] <= NOW, props
     return props
 
 
@@ -2065,6 +2123,7 @@ out, host = advised_("p1", verdict="settled", reason="You sent it to finance on 
 props = written(host, "p1")
 assert out == {"written": "settled"} and host.functions.called == [(EVIDENCE, {"task": TASK + "/p1", "preparation": "c-1"})], (out, host.functions.called)
 assert (props["verdict"], props["answer"], props["evidence"]) == ("settled", "done", ref(SLACK, "s2")), props
+assert props["quietSince"] == "2026-11-18T11:05:00Z", props["quietSince"]
 assert (props["quote"], props["quoteFrom"]) == ("Sent it to finance just now.", ref(SLACK, "s2")) and props["mergeInto"] is None and props["waiting"] is None, props
 # THE MESSAGE THE TASK WAS MADE FROM NEVER SETTLES IT: the ask is not its own answer.
 refused_("p1", "does not settle it", verdict="settled", reason="Cleo asked on Wednesday 18 November.", evidence=SLACK + "/s1", quote="can you send the vendor list")

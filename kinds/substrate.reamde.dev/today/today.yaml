@@ -43,11 +43,13 @@
 #   urgentchecker  an agent, run by a trigger on a `preparation` for an
 #                urgent mark. It reads with the query tool and writes one
 #                `urgentcheck`, and nothing else.
-#   fade         daily: a suggested task nobody answered in two weeks is
-#                abandoned. The owner's rule carried out by an automation.
-#                The two weeks run from when what it came from was said (the
-#                task's `originAt`), not from when the suggestion was written.
-#                It also deletes preparations older than two days.
+#   fade         daily: a suggested task nobody answered, about which
+#                nothing new was said for seven days, is abandoned. The
+#                owner's rule carried out by an automation. The days run
+#                from when what it came from was said (the task's
+#                `originAt`), from the newest message of its thread as its
+#                check read it, and from the day it is for, whichever is
+#                latest. It also deletes preparations older than two days.
 #   stampurgent  stamps a task with the urgent checker's verdict on its mark.
 #   stamporigin  stamps a task that names its origin with when that was said,
 #                where its maker left `originAt` out.
@@ -119,7 +121,18 @@ data:
   # one), and not a suggestion whose check says settled, merge or drop. On the
   # first day of version 5 a 1:1 listed five tasks of which the other person
   # had asked for one: the rest only tagged them.
-  version: 6
+  # 7 (2026-12-01): the owner's answers to what version 5 took as defaults.
+  # A meeting holds linked items only: `between` is one task, the newest the
+  # other person of a 1:1 asked for that the owner took on, else the newest
+  # suggestion that stands, and tasks that only share a person are no longer
+  # read or written (`held` is cleared, `heldCount` is 0). A suggestion
+  # nobody answers is abandoned after seven days with nothing new said where
+  # it was made, not two weeks after it was said: `evidence` and `advise`
+  # put `quietSince` on the advice (a new property), `fade` counts from it,
+  # from the task's own time and from the day it is for, and `prepare` checks
+  # a suggestion for as long as it is one, and once more where its advice
+  # was written before this version.
+  version: 7
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Eleven kinds, eight functions and three agents. The triggers (triggers.yaml)

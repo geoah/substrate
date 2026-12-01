@@ -146,7 +146,11 @@ public enum TodayFixtures {
             "verdict": "show", "quote": "A week off and a bottle of something good are yours. What do you drink?", "quoteFrom": .string(origin("p-marco")),
         ],
         "p-origin": ["verdict": "unsure"],
-        "o-ben": ["verdict": "show", "quote": "I will send some action items over after the weekend.", "quoteFrom": .string(origin("o-ben"))],
+        // Said nine days ago, and its thread was answered in five days ago: that is what its fading counts from.
+        "o-ben": [
+            "verdict": "show", "quote": "I will send some action items over after the weekend.", "quoteFrom": .string(origin("o-ben")),
+            "quietSince": .string(stamp(at("16:20", day: -5))),
+        ],
         "p-casey": ["verdict": "settled", "evidence": .string(said("m-rename"))],
         "o-farid": ["verdict": "merge", "mergeInto": .string("\(taskKind)/t-contrib")],
         "o-maya": ["verdict": "drop"],

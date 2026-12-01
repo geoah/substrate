@@ -100,6 +100,11 @@ data:
     checkedThrough:
       type: datetime
       description: how far the read of the sources went
+    quietSince:
+      type: datetime
+      description: when anything was last said where the task was made, its
+        thread's newest message or else when it was said; an unanswered suggestion
+        leaves the list seven days later
     objectedAt:
       type: datetime
       description: when the assistant objected to your dismissing it; it objects

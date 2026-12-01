@@ -195,7 +195,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated)                                                                                              | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path], chosen: path or "both", at: datetime, message: text, sentAt: datetime}]`; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
-| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime) | the `advise` function, for the checker |
+| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
 | `today/reviewmark`  | the list's id, or `unfiled` | `project` (reference at `lifecycle`, cascade), `through` (datetime, required)                                                                                                                                                                                                                                                                                                       | the app, on "Got it"              |
 | `today/dossier`     | the occurrence's id         | `event` (reference, any: the event or its series), `slot` (datetime: the occurrence's start), `purpose` (string), `raise` (string, repeated), `tasks` (reference at `lifecycle`, repeated), `sources` (reference, any, repeated), `writtenAt` (datetime); since version 5 `links` (json), `raiseFrom` (json), `invite` (json), `between` and `held` (reference at `lifecycle`, repeated), `heldCount` (int), `external` (bool), `checkedAt`, `checkedThrough` and `validUntil` (datetime); `since` (markdown), `after` (string) and `readFirst` (reference, any, repeated) are no longer written | the `admit` function, for the preparer |
@@ -225,9 +225,11 @@ never meets a record already there.
 
 The package also holds:
 
-- **Function `fade`**, on a daily schedule: a `tasks/task` still `proposed` two weeks after what it came
-  from was said ([`originAt`](#when-a-tasks-words-were-said-originat), else when it was created) is
-  abandoned, under the version it read, so a task the owner answers meanwhile is left alone. It also
+- **Function `fade`**, on a daily schedule: a `tasks/task` still `proposed` seven days after anything new
+  was said about it is abandoned. The days run from the latest of when what it came from was said
+  ([`originAt`](#when-a-tasks-words-were-said-originat), else when it was created), the newest message of
+  the thread it was made in (`quietSince` on its `today/advice`, which each check writes) and the end of
+  the day it is for (`dueDay`). Until version 7 it was two weeks from when it was said. It is abandoned under the version it read, so a task the owner answers meanwhile is left alone. It also
   deletes `today/preparation` records older than two days. An automation carrying out the owner's rule,
   not the assistant. It does nothing until the app has written `today/preference`, so adding the package
   alone abandons nothing.
@@ -333,8 +335,8 @@ candidates before it and checks every claim after it. An empty space is a correc
      this one), `subject` (threads, mail and notes found by the title's own words, when it has two or
      more that are not people's names or the plain words meetings are called by, or one of six letters
      or more for a meeting that happens once) and `task` (open and suggested tasks made from one of
-     those, or found by the title). Beside them: what the invitation links, the tasks between the owner
-     and one other person, and the tasks that only share a person. Sharing a person is never a signal,
+     those, or found by the title). Beside them: what the invitation links and, for a meeting with one
+     other person, one task that person asked the owner for. Sharing a person is never a signal,
      and a meeting of more than eight people gets nothing by person at all: how many are coming is
      counted off the invitation before anyone is looked up. A meeting with someone from outside the
      owner's organisation is marked `external`, and nothing found in the chat by its title's words is
@@ -365,9 +367,9 @@ and cleared when a meeting is checked: `since`, `after`, `readFirst`. Added in v
 | `links`          | json, a list, at most 3, best first | `{id, relation, label, record, thread, title, at, quote, why, url, inferred}` (below)                   |
 | `raiseFrom`      | json, a list                        | `{text, link}`: each thing to raise and the `id` of the link it rests on. `raise` holds the same texts  |
 | `invite`         | json, a list, at most 4             | `{title, url}`: what the invitation itself links (its attachments and the addresses in its description) |
-| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: the open and suggested tasks that name them, newest first, at most 5 |
-| `held`           | reference at `lifecycle`, repeated  | Tasks that share a person with the meeting and nothing else, at most 12                                 |
-| `heldCount`      | int                                 | How many such tasks there are in all. 0 for a meeting of more than eight people                         |
+| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: one task that person asked for, the newest the owner took on and else the newest suggestion (one since version 7) |
+| `held`           | reference at `lifecycle`, repeated  | Empty since version 7; before it, tasks that share a person with the meeting and nothing else           |
+| `heldCount`      | int                                 | 0 since version 7                                                                                       |
 | `external`       | bool                                | True when someone invited is from outside the owner's organisation, by the domains of their accounts    |
 | `checkedAt`      | datetime                            | When it was checked. A dossier without it was written before version 5 and is not drawn                 |
 | `checkedThrough` | datetime                            | How far the read of the sources went                                                                    |
@@ -398,9 +400,9 @@ What the app draws of a dossier:
      `quote` as a quotation, `why`, a button that opens the source, and a "Not related" button.
   3. "To raise": the `raise` lines.
   4. What the invitation links: one button a link.
-  5. For one other person: "Open between you and <given name>", the `between` tasks as task lines.
-  6. One closed line, "<heldCount> other open items name someone here and are not about this meeting",
-     which opens in place to the `held` task lines.
+  5. For one other person: "Open between you and <given name>", the `between` task as a task line.
+  6. Only for a dossier written by version 5 or 6: one closed line, "<heldCount> other open items name
+     someone here and are not about this meeting", which opens in place to the `held` task lines.
   7. "Checked at <time>" from `checkedAt`, as the quietest line.
 - "Not related" writes a `today/correction` with `subject` the dossier's path, `reason: notrelated`,
   `link` the link's `id` and `text` "Not related", and the link leaves the card. `admit` never offers
@@ -412,10 +414,10 @@ What the app draws of a dossier:
 
 ### How a suggested task is checked
 
-1. `prepare` writes a `today/preparation` with `reason: check` naming up to six suggested tasks said
-   within the last two weeks: the ones with no advice, the most lately said first, then the ones whose
-   advice has no `checkedAt`, was checked more than 20 hours ago, or was checked before the task last
-   changed, the oldest check first. One batch every fifteen minutes while any waits. A task a check
+1. `prepare` writes a `today/preparation` with `reason: check` naming up to six suggested tasks: the
+   ones with no advice, the most lately said first, then the ones whose advice has no `checkedAt` or no
+   `quietSince`, was checked more than 20 hours ago, or was checked before the task last changed, the
+   oldest check first. One batch every fifteen minutes while any waits. A task a check
    named in the last two hours waits, so one whose check fails is not asked about at every fire.
 2. The `checker` agent runs on it with two tools and no other: `today/evidence` (function, reads only),
    which answers one task's packet, and `today/advise` (function), which reads that packet again itself
@@ -454,6 +456,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November"                                                                                       |
 | `checkedAt`      | datetime                       | When it was checked                                                                                                                                               |
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
+| `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
 
 `answer` is always written too, for a reader that knows only it: `show` and `unsure` are `task`,
 `settled` is `done`, `merge` and `drop` are `dismiss`. A later check with another verdict clears what the earlier one rested on
@@ -663,7 +666,8 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
 - **`originAt`** (datetime, tasks 5): when what the task was made from was said or happened. The line
   under a suggestion says "Heard" with that time. A record without it says "Suggested" with the record's own
   `createdAt`, which is when the suggestion was written and not when anyone said anything. A suggestion's
-  age, for the fade after a week and the end after two, is counted from `originAt` where it is set.
+  age is counted from `originAt` where it is set; its fading is counted from the last thing said about it
+  (the `fade` function, above).
 - **`description`** as Markdown. A record's path in brackets, such as `(source: <authority>/<package>/<kind>/<id>)`,
   is not shown: where the words came from is the task's `origin`. A bare path in a sentence is drawn as that
   record's pill, as the kit draws one. A writer should put no path in the prose at all. A task that is

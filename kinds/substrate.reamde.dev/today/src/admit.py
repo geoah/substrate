@@ -306,8 +306,9 @@ def main(input, host):
         "raiseFrom": raise_,
         "invite": packet.get("invite") or [],
         "between": [{"ref": t["record"]} for t in packet.get("between") or []],
-        "held": [{"ref": t["record"]} for t in packet.get("held") or []],
-        "heldCount": packet.get("heldCount") or 0,
+        # Tasks that only share a person are not written since today 7; an earlier dossier's are cleared.
+        "held": [],
+        "heldCount": 0,
         "tasks": [{"ref": l["record"]} for l in kept if l["relation"] == "task"],
         "sources": [{"ref": l["record"]} for l in kept],
         "external": bool(meeting.get("external")),

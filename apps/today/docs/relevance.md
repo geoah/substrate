@@ -1,6 +1,6 @@
 # What belongs on a meeting and on a suggestion
 
-The contract between the `today` package (version 6) and the app for what is attached to a meeting and
+The contract between the `today` package (version 7) and the app for what is attached to a meeting and
 what is said about a suggested task. Before version 5 the app joined tasks to a meeting itself, by a
 shared attendee; that join is gone. The app draws what these records hold and nothing of its own.
 
@@ -37,8 +37,8 @@ body itself can hand it.
 2. The `preparer` agent runs on that record. It has two tools and no other way to read or write:
    - `today/gather` (function, reads only) answers the packet for one meeting: the meeting, the people,
      and numbered candidates, each found by a hard signal (`arranged`, `series`, `subject`, `task`), plus
-     what the invitation links, the tasks between the owner and one other person, and the tasks that only
-     share a person. The event is the one row of exactly the kind and id asked for that starts at the
+     what the invitation links and, for a meeting with one other person, one task that person asked the
+     owner for. The event is the one row of exactly the kind and id asked for that starts at the
      slot asked for; anything else answers "no such event at that time".
    - `today/admit` (function) takes the agent's choice, reads the packet again itself, checks every
      link in code and writes the dossier. What fails is dropped.
@@ -84,9 +84,9 @@ written: `since`, `after`, `readFirst`. Added in version 5, all optional:
 | `links`          | json, a list, at most 3, best first | `{id, relation, label, record, thread, title, at, quote, why, url, inferred}` (below)                     |
 | `raiseFrom`      | json, a list                        | `{text, link}`: each thing to raise and the `id` of the link it rests on. `raise` holds the same texts    |
 | `invite`         | json, a list, at most 4             | `{title, url}`: what the invitation itself links (its attachments and the addresses in its description)   |
-| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: the open and suggested tasks that person asked for (the first of a task's `people`, or its only one), newest first, at most 5. Not one they are only tagged on, and not a suggestion whose check says settled, merge or drop (version 6) |
-| `held`           | reference at `lifecycle`, repeated  | Tasks that share a person with the meeting and nothing else, at most 12                                   |
-| `heldCount`      | int                                 | How many such tasks there are in all. 0 for a meeting of more than eight people                           |
+| `between`        | reference at `lifecycle`, repeated  | For a meeting with one other person: one task that person asked for (the first of a task's `people`, or its only one), the newest the owner took on and else the newest suggestion. Not one they are only tagged on, and not a suggestion whose check says settled, merge or drop (version 6). One at most since version 7, five before. It is a task like any other, not a kind of its own |
+| `held`           | reference at `lifecycle`, repeated  | Empty since version 7: a task that only shares a person is not the meeting's. Versions 5 and 6 listed up to 12 |
+| `heldCount`      | int                                 | 0 since version 7                                                                                         |
 | `external`       | bool                                | True when someone invited is from outside the owner's organisation, by the domains of their accounts      |
 | `checkedAt`      | datetime                            | When it was checked. A dossier without it was written before version 5 and is not drawn                   |
 | `checkedThrough` | datetime                            | How far the read of the sources went                                                                      |
@@ -123,9 +123,9 @@ reads every correction that names a link, on whatever dossier it was said.
      `quote` as a quotation, `why`, a button that opens the source, and a "Not related" button.
   3. "To raise": the `raise` lines.
   4. What the invitation links: one button a link.
-  5. For one other person: "Open between you and <given name>", the `between` tasks as task lines.
-  6. One closed line, "<heldCount> other open items name someone here and are not about this meeting",
-     which opens in place to the `held` task lines.
+  5. For one other person: "Open between you and <given name>", the `between` task as a task line.
+  6. Only for a dossier written by version 5 or 6: one closed line, "<heldCount> other open items name
+     someone here and are not about this meeting", which opens in place to the `held` task lines.
   7. "Checked at <time>" from `checkedAt`, as the quietest line.
 - "Not related" writes a `today/correction` with `subject` the dossier's path, `reason: notrelated`,
   `link` the link's `id` and `text` "Not related", and the link leaves the card. `admit` never offers
@@ -135,9 +135,10 @@ reads every correction that names a link, on whatever dossier it was said.
 
 ## How a suggested task is checked
 
-1. `prepare` writes a `today/preparation` with `reason: check` naming up to six suggested tasks said
-   within the last two weeks: the ones with no advice, then the ones whose advice was checked more than
-   20 hours ago or before the task last changed. One batch at each fire, so every 15 minutes while any
+1. `prepare` writes a `today/preparation` with `reason: check` naming up to six suggested tasks: the
+   ones with no advice, then the ones whose advice was checked more than 20 hours ago, before the task
+   last changed, or by a version that did not write `quietSince`. A suggestion is checked for as long
+   as it is one. One batch at each fire, so every 15 minutes while any
    waits. A task a check named in the last two hours waits, so one whose check fails, or whose verdict
    is refused, is not asked about at every fire.
 2. The `checker` agent runs on it with two tools and no other way to read or write: `today/evidence`
@@ -181,6 +182,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `waiting`        | string                                | For `show`: who is waiting and since when, such as "Ana Lima, since Monday 23 November"                                                                                          |
 | `checkedAt`      | datetime                              | When it was checked                                                                                                                                                              |
 | `checkedThrough` | datetime                              | How far the read of the sources went                                                                                                                                             |
+| `quietSince`     | datetime                              | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
 
 `answer` is always written too, for a reader that knows only it: `show` and `unsure` are `task`,
 `settled` is `done`, `merge` and `drop` are `dismiss`.

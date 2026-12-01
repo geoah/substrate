@@ -3,7 +3,9 @@
 Input: {"preparation": "<id>", "task": "<kind>/<id>"}. Output: the task, what it was made from (the
 thread, with what was said after it, the newest end of it first in the reading), what the calendar holds
 with its people since, the tasks that may be the same thing, and the owner's last corrections. Where
-the read is not whole, `incomplete` says what is missing. It reads and writes nothing.
+the read is not whole, `incomplete` says what is missing. `quietSince` is when anything was last said
+where the task was made: the newest message of its thread, and where it was not made in a thread (a
+direct conversation, a meeting, a tracker item) when it was said. It reads and writes nothing.
 
 EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read, unless it is there, is
@@ -234,8 +236,8 @@ def slack_thread(host, origin, cache, owner, as_of):
     """The thread a chat message is in: its first message, the message the task was made from, and
     the newest REPLIES of it, in time order. In a direct message, which has no threads, the newest
     DIRECT said in the same conversation from two hours before it to ten days after. Answers where it
-    was said, the messages, how many of the thread are not shown, and what to say of the read where it
-    is not whole."""
+    was said, the messages, how many of the thread are not shown, what to say of the read where it
+    is not whole, and whether it is a thread."""
     props = origin.get("properties") or {}
     path = origin["kind"] + "/" + origin["id"]
     at = _at(host, props.get("at"))
@@ -273,7 +275,7 @@ def slack_thread(host, origin, cache, owner, as_of):
     elif omitted:
         notes.append("conversation: %d earlier %s not shown" % (omitted, "message" if omitted == 1 else "messages"))
     where = "a direct message" if props.get("channelType") == "im" else "a group direct message" if props.get("channelType") == "mpim" else "a channel"
-    return where, [_message(host, r, cache, owner) for r in shown], omitted, notes
+    return where, [_message(host, r, cache, owner) for r in shown], omitted, notes, threaded
 
 
 def _names(entries, owner):
@@ -466,14 +468,18 @@ def main(input, host):
     thread_paths = {origin_path} if origin_path else set()
     # What of the read is not whole. A checker that reads it does not settle, merge or drop on it.
     incomplete = []
+    # The messages of the thread it was made in, where it was made in one: the newest of them is when
+    # anything was last said there.
+    thread = []
     unread = origin_path is not None and origin is None
     if unread:
         incomplete.append("the origin could not be read")
     if origin is not None:
         oprops = origin.get("properties") or {}
         if origin["kind"] == SLACK:
-            where, messages, omitted, notes = slack_thread(host, origin, cache, owner, as_of)
+            where, messages, omitted, notes, threaded = slack_thread(host, origin, cache, owner, as_of)
             source.update({"where": where, "messages": messages})
+            thread = messages if threaded else []
             if omitted:
                 source["omitted"] = omitted
             incomplete += notes
@@ -481,6 +487,7 @@ def main(input, host):
         elif origin["kind"] == MAIL:
             messages, notes = mail_thread(host, origin, owner, as_of)
             source.update({"where": "a mail thread", "messages": messages})
+            thread = messages
             incomplete += notes
             thread_paths.update(m["path"] for m in messages)
         elif origin["kind"].endswith("/transcript"):
@@ -496,6 +503,10 @@ def main(input, host):
         if cut:
             incomplete.append("%d %s cut short" % (cut, "message is" if cut == 1 else "messages are"))
     people = [_ref(p) for p in props.get("people") or [] if _ref(p)]
+    # Both ends of the thread are read, so its newest message is among these. Nothing said after the
+    # moment of the read counts, and neither does a time before the task's own.
+    spoken = [at for at in (_at(host, m.get("at")) for m in thread) if at is not None and at <= as_of]
+    quiet = max(spoken + ([said] if said is not None else []), default=None)
     out = {
         "owner": {"name": owner["name"] or "the owner"},
         "now": _iso(as_of),
@@ -506,6 +517,7 @@ def main(input, host):
         "calendar": calendar_since(host, people, said, as_of, cache),
         "similar": similar(host, task, thread_paths, as_of),
         "corrections": corrections(host, cache),
+        "quietSince": _iso(quiet) if quiet is not None else None,
         "checkedThrough": _iso(as_of),
     }
     failed = _FAILED.pop(id(host), [])

@@ -163,6 +163,10 @@ public struct Advice: Equatable, Sendable {
     /// Who is waiting and since when: "Ana Lima, since Monday 23 November".
     public var waiting: String?
     public var checkedAt: Date?
+    /// When anything was last said where the task was made, as the check
+    /// read it: its thread's newest message, or else when it was said
+    /// (today 7). A suggestion nobody answers is gone seven days after.
+    public var quietSince: Date?
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.advice else { return nil }
@@ -181,6 +185,7 @@ public struct Advice: Equatable, Sendable {
         evidence = record["evidence"]?.referencePath
         waiting = record["waiting"]?.text.flatMap(Self.kept)
         checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
+        quietSince = record["quietSince"]?.text.flatMap(Timestamp.parse)
     }
 
     /// A text with something in it.
