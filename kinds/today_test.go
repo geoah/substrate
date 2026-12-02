@@ -528,6 +528,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	}
 }
 
+// (What the prompt gives as an example, and each limit it states, is also
+// run through the code that holds it: todayPromptCheck, below.)
+//
 // THE CHECKER'S NEW WORDS ARE DEFINED, NOT LEFT TO TASTE. Each of the four
 // steps is a test to apply in a fixed order, a question and a brief each
 // have a length and a rule for what they may not hold, a fact is a passage
@@ -591,6 +594,14 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 	if len(arguments) != 17 {
 		t.Errorf("advise declares %d arguments (%v), want the nine of version 7 and eight more", len(arguments), arguments)
 	}
+	// The call the prompt writes out names exactly the arguments the card
+	// declares, in the card's order: one that is only in the prompt would be
+	// passed and silently ignored, and one only on the card never passed.
+	_, call, found := strings.Cut(flat, "Call advise once for that task: {")
+	call, _, closed := strings.Cut(call, "}")
+	if !found || !closed || !slices.Equal(strings.Split(call, ", "), arguments) {
+		t.Errorf("the prompt's call of advise names {%s}, want exactly %v", call, arguments)
+	}
 }
 
 // THE TODAY PACKAGE'S BODIES HOLD ITS RULES. `fade` abandons a suggested
@@ -633,8 +644,18 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	for id := range want {
 		t.Fatalf("the tree declares no function %s", id)
 	}
+	// The checker's prompt goes beside the bodies: what it gives as an example
+	// or lists as a limit is run through the code that holds it.
+	prompt, err := fs.ReadFile(kinds.All(), todayRef+"/src/checker.prompt.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "checker.prompt.txt"), prompt, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayNamesCheck + todayStampsCheck
+		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayPromptCheck +
+		todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -4142,6 +4163,99 @@ out, props = starts(step="answer", question="Can you send the vendor list to fin
 assert props["question"] == "Can you send the vendor list to finance, as @Ben Ortiz asked?" and "dropped" not in out, out
 assert advise.addresses("See https://a.example/x, mail b@c.example, host d.example, 10.0.0.1 and @eve.") == [
     ("a web address", "https://a.example/x"), ("a mail address", "b@c.example"), ("a host name", "d.example"), ("a host name", "10.0.0.1"), ("a tag", "@eve")]
+`
+
+const todayPromptCheck = `
+# ==== the checker's prompt and the code say the same thing ====
+# A prompt that holds the right words is not yet a prompt the code agrees
+# with. So what it GIVES AS AN EXAMPLE is run through advise, which must judge
+# it as the prompt says; and each LIST and LIMIT it states is read out of it
+# and held to the one the code keeps. A rule changed in one place and not the
+# other fails here.
+import re
+
+PROMPT = " ".join(open("checker.prompt.txt", encoding="utf-8").read().split())
+
+
+def said_after(words, closing="."):
+    """The quoted examples the prompt gives right after some words of its own, up to the end of that sentence."""
+    assert words in PROMPT, words
+    rest = PROMPT.split(words, 1)[1]
+    return re.findall(r'"([^"]+)"', rest[:rest.index(closing) + 1])
+
+
+# WHO HAS IT. Each promise the prompt names asks nobody, in code too.
+promises = said_after("The owner's own promise to ask moves nothing", ":")
+assert len(promises) >= 2 and all("Andrei" in line for line in promises), promises
+for line in promises:
+    got, why = hand(thread_(CLEO, ("me", line + ".")), "Andrei")
+    assert got is None and "a promise to ask" in why, (line, got, why)
+# Each group it names is nobody.
+groups = said_after("A group is nobody")
+assert len(groups) >= 2, groups
+for group in groups:
+    got, why = hand(thread_(CLEO, ("me", "Can %s send me the deck?" % group)), group)
+    assert got is None and "never a group" in why, (group, got, why)
+# A question back to whoever asked moves nothing.
+assert "A question back to whoever asked for the task moves nothing either" in PROMPT
+assert "who asked for the task" in hand(thread_(CLEO, ("me", "Cleo, which deck do you mean?")), "Cleo Vance")[1]
+# The line it gives for someone taking it does take it, and what it says takes nothing does not.
+taking = said_after("says they are doing it or will come back with it", ")")
+assert len(taking) == 1, taking
+got, why = hand(thread_(CLEO, ("Dana Reyes", taking[0] + ".")))
+assert why is None and (got["holderName"], got["holderWhy"]) == ("Dana Reyes", "taken"), (taking, got, why)
+nothing = said_after("A thanks, a question, a thumbs-up or a")
+assert nothing == ["sounds good"], nothing
+for line in ("Thanks.", "Is it still needed?", nothing[0].capitalize() + "."):
+    assert "does not say its author is doing it" in hand(thread_(CLEO, ("Dana Reyes", line)))[1], line
+# Only the newest message, only an open task, only on show: said there, held here.
+for words in ("Look at the newest message in \x60source.messages\x60, whoever wrote it, and at no earlier one", "For an open task you show, say who has it",
+              "For a suggested task leave it out too."):
+    assert words in PROMPT, words
+assert "wrote there after that message" in hand(thread_(CLEO, ASK, ("Cleo Vance", "Thanks both.")), "Andrei", at=2)[1]
+assert "only a task the owner took on" in hand(thread_(CLEO, ASK, status="proposed"), "Andrei")[1]
+
+# HOW IT STARTS. The four steps, the two lengths and the number of facts are the code's.
+steps = re.search(r"Then \x60(\w+)\x60\..*?Then \x60(\w+)\x60\..*?Then \x60(\w+)\x60\..*?it is \x60(\w+)\x60", PROMPT).groups()
+assert sorted(steps) == sorted(advise.STEPS), (steps, advise.STEPS)
+assert "in at most %d characters, ending with a question mark" % advise.QUESTION in PROMPT
+assert "in at most {:,} characters".format(advise.BRIEF) in PROMPT and ("up to three passages" in PROMPT) == (advise.FACTS == 3)
+# The words a brief never gives as an instruction: the prompt's list is the code's, and each one is refused.
+listed = re.search(r"It holds no instruction to ([a-z, ]+) or change anything", PROMPT).group(1).replace(",", " ").split()
+assert sorted(listed) == sorted(advise.ACTS), (listed, advise.ACTS)
+for verb in listed:
+    brief_dropped("it tells the agent to " + verb, "Read the thread.\n" + verb.capitalize() + " it." + END)
+# Its last sentence, as the prompt spells it.
+last = re.search(r'and its last sentence is "([^"]+)"', PROMPT).group(1)
+assert last == advise.LAST, last
+brief_dropped("its last sentence is not", "Read the thread.")
+# Prose, and no place the packet does not show: each mark and each address the prompt rules out is refused.
+assert "no code, no command line, no backtick, pipe or semicolon" in PROMPT
+for mark in ("\x60", "|", ";"):
+    brief_dropped("a code span or a mark of a command line", "Read the list %s report it." % mark + END)
+assert "it holds no web address, host name, mail address or tag that is not in the packet word for word" in PROMPT
+for place in ("https://example.org/x", "vendors.example.org", "list@example.org", "@nobody"):
+    brief_dropped("that is not in the packet word for word", "Read what %s says." % place + END)
+# A question: its mark, and no address.
+assert "It holds no web address, host name or mail address." in PROMPT
+for text in ("Can you send it to list@example.org?", "Is it at https://example.org/x?", "Is vendors.example.org the place?", "Send the list"):
+    out, props = starts(step="answer", question=text)
+    assert props["question"] is None and [d["what"] for d in out["dropped"]] == ["question"], (text, out)
+# No key, token or password: the prompt asks, and the code does not take one.
+assert "Never write a key, a token or a password" in PROMPT and advise.secret("the key " + SHAPES[0][1]) is not None
+
+# LOOKS DONE. The states that say closed, as the prompt lists them twice, are the code's; so is what makes a review one given.
+for stated in re.findall(r"\x60state\x60 says ([a-z, ]+ or [a-z]+)", PROMPT):
+    words = stated.replace(",", " ").replace(" or ", " ").split()
+    assert sorted(set(words) | {"canceled"}) == sorted(advise.CLOSED), (words, advise.CLOSED)
+assert len(re.findall(r"\x60state\x60 says", PROMPT)) == 2 and PROMPT.count("that approves or asks for changes") == 2
+refused8("orv", "that review only comments", verdict="settled", reason="You commented.", evidence=REVIEW + "/rv5")
+# WAITING. The line the prompt gives as an example is one the code keeps, and the rule beside it is held.
+example = said_after("as one line of text such as")
+out, props = starts(base=dict(SHOW, waiting=example[0]))
+assert example == ["Ana Lima, since Monday 23 November"] and props["waiting"] == example[0] and "dropped" not in out, (example, out)
+# The verdicts an open task may get are the three the prompt names, and advise refuses the other two.
+assert "Never merge or drop an open task: advise refuses both." in PROMPT and advise.TAKEN == ("show", "unsure", "settled")
 `
 
 const todayNamesCheck = `
