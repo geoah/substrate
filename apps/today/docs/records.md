@@ -193,21 +193,27 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated)                                                                                              | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text) and `sessionStart` (string holding `{prompt}`)                                                                                              | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path], chosen: path or "both", at: datetime, message: text, sentAt: datetime}]`; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
-| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime) | the `advise` function, for the checker |
+| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step` (enum `answer check open none`), `question` (string), `facts` (json), `brief` (text), `asker` (string), `askedAt` (datetime), `holder` (enum `owner person`), `holderName` (string), `holderSince` (datetime), `holderQuote` (string), `holderFrom` (reference, any), and no `answer` for an open task | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
 | `today/reviewmark`  | the list's id, or `unfiled` | `project` (reference at `lifecycle`, cascade), `through` (datetime, required)                                                                                                                                                                                                                                                                                                       | the app, on "Got it"              |
 | `today/dossier`     | the occurrence's id         | `event` (reference, any: the event or its series), `slot` (datetime: the occurrence's start), `purpose` (string), `raise` (string, repeated), `tasks` (reference at `lifecycle`, repeated), `sources` (reference, any, repeated), `writtenAt` (datetime); since version 5 `links` (json), `raiseFrom` (json), `invite` (json), `between` and `held` (reference at `lifecycle`, repeated), `heldCount` (int), `external` (bool), `checkedAt`, `checkedThrough` and `validUntil` (datetime); `since` (markdown), `after` (string) and `readFirst` (reference, any, repeated) are no longer written | the `admit` function, for the preparer |
 | `today/returnpoint` | the record's id             | binds `temporal(point)`; `record` (reference, any, required), `mark` (enum `note viewed arrived`), `text` (string)                                                                                                                                                                                                                                                                  | the app                           |
 | `today/rule`        | minted                      | `text` (string, required), `scope` (enum `source person channel kind sender`, required), `match` (string, required), `effect` (enum `hold raise briefing skip include urgent`, required), `from` (reference, any), `enabled` (bool, default true)                                                                                                                                   | the owner                         |
-| `today/preparation` | by what is asked            | `day` (date, required), `reason` (enum `meeting check urgent`, required; `morning` and `advice` are no longer written), `ask` (text, required: what is asked for, in full, ending with the record's own id for a meeting and a check), `subjects` (reference, any, repeated), `event` (string: a meeting's path) and `slot` (datetime: its start). Deleted after two days |
-| `today/urgentcheck` | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `verdict` (enum `cannotwait canwait`, required), `reason` (string), `checkedAt` (datetime). The app does not read it: `stampurgent` turns it into the task's stamps |
+| `today/preparation` | by what is asked            | `day` (date, required), `reason` (enum `meeting check urgent`, required; `morning` and `advice` are no longer written), `ask` (text, required: what is asked for, in full, ending with the record's own id for a meeting and a check), `subjects` (reference, any, repeated), `event` (string: a meeting's path) and `slot` (datetime: its start); since version 8 `checks` (enum `suggested open`: which tasks a check names). Deleted after two days | the `prepare` function |
+| `today/urgentcheck` | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `verdict` (enum `cannotwait canwait`, required), `reason` (string), `checkedAt` (datetime). The app does not read it: `stampurgent` turns it into the task's stamps | the urgent checker |
+| `today/session`     | the host's name and the session's id | binds `temporal(point)`: `at` is when it was last active; `name` (string, required), `tool`, `host`, `project` (string), `state` (enum `running waiting finished failed`), `startedAt`, `visitedAt`, `settledAt` (datetime), `lastLine` and `question` (string, at most 280 characters each), `url` (url), `links` (url, repeated). Since version 8 | a reader on the owner's machine |
+| `today/receipt`     | chosen by the device        | binds `temporal(point)`: `at` is when Send was pressed; `task` (reference at `lifecycle`, not required, no cascade), `act` (enum `reply`), `to` (string), `text` (text), `target` (json: `{provider, channel, thread}`), `state` (enum `sending sent refused unknown`), `result` (json), `url` (url), `approved` (enum `send`), `error` (string). Since version 8 | the app, and nothing else |
 
 Version 5 of the package changes what a dossier and an advice hold, how each is written, and adds two
 properties to a correction: [below](#what-belongs-on-a-meeting-and-on-a-suggestion-version-5), and as the
 contract the app was built against, [relevance.md](relevance.md). The app reads the new properties tolerantly
 and still reads an advice that names only its `answer`.
+
+Version 8 checks open tasks too, says how each thing starts and who has it, and adds the two kinds at the
+foot of the table: [below](#what-to-work-on-and-where-each-thing-starts-version-8). Everything in it is
+additive: a reader of version 7 reads on.
 
 What the digest means: for one project, what came in after `since` and up to `until`. The app shows the
 items newer than that project's `today/reviewmark.through` as "what is happening", and the items between
@@ -246,6 +252,8 @@ The package also holds:
   - `c…`, `reason: check`: at most six suggested tasks to check, one batch a fire
     ([how a suggested task is checked](#how-a-suggested-task-is-checked)). No trigger fires when a
     suggestion arrives.
+  - `o…`, `reason: check` with `checks: open` (version 8): at most four open tasks that name an origin,
+    one batch a fire and twelve a day ([how an open task is checked](#how-an-open-task-is-checked)).
   - `u…`, `reason: urgent`: the check of one urgent mark an automation or the API set.
 
   It asks for nothing until the app has written `today/preference`, and nothing while `assistantPrepares`
@@ -261,9 +269,10 @@ The package also holds:
   which only a harness that runs a body itself can hand it.
 - **Agent `preparer`**, run by a trigger on each new `today/preparation` with `reason: meeting`, with the
   record as its message. Its only tools are `gather` and `admit`, and it writes only `today/dossier`.
-- **Agent `checker`**, run by a trigger on each new `today/preparation` with `reason: check`. Its only
+- **Agent `checker`**, run by a trigger on each new `today/preparation` with `reason: check`, of
+  suggested tasks or of open ones. Its only
   tools are `evidence` and `advise`, and it writes only `today/advice`. It holds no query and no write
-  tool, so no verdict is written past `advise`'s check.
+  tool, so no verdict is written past `advise`'s check. 8 turns, 24 tool calls and 300 seconds a run.
 - **Agent `urgentchecker`**, run by a trigger on each new `today/preparation` with `reason: urgent`. It
   reads around the one task with the query tool and writes one `today/urgentcheck` with the write tool,
   which reaches that kind alone. 4 turns, 8 tool calls and 60 cents a day.
@@ -478,6 +487,197 @@ What the app draws of an advice:
 - A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
 
+## What to work on and where each thing starts (version 8)
+
+Version 7 checked suggestions and nothing else: of 80 open tasks, 68 had no advice at all, so the day
+could not say who was waiting, where a thing started, or that it was already done. Version 8 checks the
+open tasks too, within limits, and an advice says more. Everything is additive. The package still
+requires nothing and names no provider's function or kind in a declaration: its bodies read a
+provider's kinds by name inside a wrapper that answers nothing where the kind is not declared, so a
+repository without the chat or the code host keeps working.
+
+Three rules behind it. A model proposes; code keeps only what it can check. What fails beside a verdict
+is left out and the verdict stands, so nothing here costs a second call. And nothing is closed, sent or
+handed on for the owner: a task that looks done is offered, a task someone else has is shown as theirs
+with the line that says so.
+
+### How an open task is checked
+
+1. `prepare` writes a `today/preparation` with `reason: check` and `checks: open`, under an id that
+   starts `o`, naming at most four open tasks that name an `origin`. One such batch a fire, after the
+   batch of suggestions, and twelve a day of the owner's: the day's own preparation records are counted
+   before anything else is read. A task is asked about when:
+   - no check ever read it (no advice, or one without `checkedAt`);
+   - its place moved since the check read it (`checkedThrough`);
+   - its check is older than a day, or than four days once the task was said more than two weeks ago.
+
+   First the ones the day's list of what is next would show, by what the task says of itself: `priority`
+   `high` or `urgent`, `dueDay` today or before, in today's plan's `picked`, `notBefore` within today, or
+   said within two weeks. Then the rest. In each: the ones never checked, the most lately said first;
+   then the ones whose place moved; then the ones whose check is old; each the oldest check first. A task
+   a check named in the last two hours waits, as a suggestion does. The newest 200 open tasks are looked
+   at.
+2. **What moved is one read, however many tasks wait.** The read that lists the open tasks expands
+   `origin`, so each task comes with its origin and no origin is read by itself. An origin written since
+   the check (`updatedAt`: a tracker item closed, a pull request merged) has moved. For the rest one
+   reverse read answers: the newest 200 messages that point at any of the tasks' places, after the oldest
+   `checkedThrough` among them. A place is a chat message's thread (its first message, or the message
+   itself, which a first reply would name), a direct conversation for a message outside a thread, and a
+   mail's thread. Each task is held to its own check, not to the oldest. A place past those 200 messages
+   is found by its check growing old instead.
+3. The `checker` runs on the record as it does for suggestions, with the same two tools. The `ask` says
+   these are open tasks and which rules apply, and each packet says it again in `task.status`.
+
+What `evidence` adds to the packet, for every task:
+
+| Key                   | What                                                                                                                                         |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pulls`               | The pull requests the origin is or names by address, three at most, the origin first: `{path, title, url, state, mergedAt, closedAt, reviews}`, `state` one of `open`, `closed`, `merged`. `reviews` are the owner's own, submitted strictly after the task was said: `{path, at, state, text}`. A pending one and a dismissed one are not listed. The owner is who the connected code accounts sign in as |
+| `ownCorrections`      | What the owner said about this very task, the newest six: `{text, reason, at}`                                                               |
+| `sentByApp`           | On a message of the owner's own that carries an app's id: an app posted it in their name                                                     |
+| `source.completeFrom` | Where a part of the thread is not shown: since when every message said there is in the packet. Absent where the whole of it is shown         |
+
+A pull request is found by its page address in the origin's own words (`https://<host>/<owner>/<repo>/pull/<n>`,
+as a chat link writes it too), matched against the mirrored pull requests' `htmlUrl` in one read. Nothing
+of the code host is read where the origin is no pull request and names none.
+
+For an open task a direct conversation is read up to now, not ten days from the ask. Where it holds more
+than forty messages, the twelve said right after the ask are kept with the newest twenty-eight, and
+`incomplete` says so: an ask is most often answered by the next thing said, and who has been silent since
+is told at its end. A suggestion's conversation is still read ten days on, and past those ten days
+`completeFrom` is the moment of the read.
+
+What `advise` takes for an open task (its `status` is `open`):
+
+| Verdict   | It needs                                                                                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `show`    | As for a suggestion: `quote` and `quoteFrom`                                                                                                                         |
+| `unsure`  | A reason                                                                                                                                                             |
+| `settled` | `evidence`, on one of three grounds and no other, each strictly after the task was said: a message of the owner's own (`mine`), later than the one the task was made from, with the line that answers as `quote`; the origin itself, closed since (a tracker item, a pull request merged or closed); a review of the owner's own in `pulls` |
+| `merge`   | Refused: the owner already took it on                                                                                                                                |
+| `drop`    | Refused                                                                                                                                                              |
+
+Someone else's message, a meeting made since and a similar task settle a suggestion and never a task the
+owner took on. A suggestion may also be settled by the owner's own review. An open task's advice carries
+no `answer`: the write clears it. A refusal turns an earlier `settled`, `merge` or `drop` to `unsure`, as
+before, and clears what the earlier check said of how it starts and who has it.
+
+### `today/advice`, added in version 8
+
+All optional. The checker proposes eight of them, and `asker`, `askedAt` and `holderSince` are code's.
+`advise` checks each against the packet it reads itself, drops what fails, and still writes the verdict.
+Its answer then lists what it dropped: `{"written": "show", "dropped": [{"what": "question", "why": "…"}]}`.
+
+| Property      | Type                           | What, and what `advise` holds it to                                                                                                                  |
+| ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `step`        | enum `answer check open none`  | The first real step. `answer`: a line from the owner settles it and nothing has to be looked up first. `check`: something must be read, run or looked up before any honest answer. `open`: the work is in a place itself (a review, a document, a form). `none`: nothing to do now. Any other word is dropped |
+| `question`    | string                         | The one thing the owner is being asked, never an answer. Kept only for `answer`, and only at 140 characters or fewer                                 |
+| `brief`       | text                           | The brief for an agent session: what to read or run, what to bring back, and that nothing is to be changed. Kept only for `check`, and only at 1,200 characters or fewer. Its lines are kept |
+| `facts`       | json, a list, at most 3        | `{record, quote}`: `record` is a record the packet holds words of (a message, the source, a similar task, a calendar event, a pull request, a review) and `quote` one contiguous passage of them, as a quote is. A name and a description of one task are two parts, and no quote stands across them |
+| `asker`       | string                         | Who asked: the author of the message the task was made from, as the packet names them. Written by code, never taken from the model. None where the owner said it themselves, where the author could not be named, and where the task was not made from a message |
+| `askedAt`     | datetime                       | When that message was said. Written by code                                                                                                          |
+| `holder`      | enum `owner person`            | Who has it. Absent reads as `owner`. `person` is held to the rule below                                                                              |
+| `holderName`  | string                         | The person the owner is waiting on, as the thread names them                                                                                         |
+| `holderSince` | datetime                       | When the owner asked them: the time of the `holderFrom` message. Written by code                                                                     |
+| `holderQuote` | string                         | The line in which the owner asked them, word for word                                                                                                |
+| `holderFrom`  | reference, any                 | The owner's asking message                                                                                                                           |
+
+`holder: person` is written only when all of this holds, and is left out otherwise:
+
+- `holderFrom` is a message of the owner's own in the packet, strictly later than the one the task was
+  made from, and `holderQuote` is one contiguous passage of it;
+- `holderName` is someone else than the owner, who wrote in the packet or is named in that message;
+- nobody of that name wrote there later (two names are one person's when every word of the shorter is a
+  word of the longer), and no later message is by someone who could not be named;
+- every later message is in the packet: no read failed, and where `source.completeFrom` is given the
+  message is at or after it;
+- no `today/correction` of this task with `reason: withme` is later than that message. `advise` reads
+  the task's own corrections by `subject` for this, the newest one, and leaves the hand-over out where
+  that read fails.
+
+The owner's own promise ("I will ask Andrei") asks nobody and moves nothing: that is the checker's to
+tell, by its prompt. A later check that proposes no hand-over clears the earlier one.
+
+What the app draws of it is the app's ([the seam](seam.md)). What the records promise: a `step` is the
+checker's judgement and the app may show another button; `asker` and `askedAt` are a name and a time
+code wrote, fit for a line such as "Lena asked Tue 1 Dec 18:55"; a task whose advice says `holder:
+person` is waiting on `holderName` since `holderSince`; and a task whose advice is `settled` looks
+done, with `evidence` the record that shows it.
+
+### `today/session` (id: the host's name and the session's id)
+
+One of the owner's agent sessions. A reader that runs where the owner's agent host runs writes it, one
+record a session the owner opened themselves, never a helper one of them started. No function or agent
+of this package writes the kind.
+
+| Property     | Type            | What                                                                                              |
+| ------------ | --------------- | ------------------------------------------------------------------------------------------------- |
+| `name`       | string, required | What the session is called in its host                                                           |
+| `tool`       | string          | The agent it runs, as its host names it                                                           |
+| `host`       | string          | The machine its host runs on                                                                      |
+| `project`    | string          | The project it works in                                                                           |
+| `state`      | enum `running waiting finished failed` | Whether it runs, waits for the owner, or has ended                         |
+| `startedAt`  | datetime        | When the owner opened it                                                                          |
+| `at`         | datetime        | When it was last active: the `temporal(point)` it binds                                           |
+| `visitedAt`  | datetime        | When the owner last looked at it; absent where they never did                                     |
+| `settledAt`  | datetime        | When it finished or failed                                                                        |
+| `lastLine`   | string          | The end of what it last said, with anything shaped like a key or a token replaced. At most 280 characters: a longer value is refused, so a writer cuts after it replaces |
+| `question`   | string          | What it asked the owner, where it waits. At most 280 characters                                   |
+| `url`        | url             | Its own address in its host                                                                       |
+| `links`      | url, repeated   | The addresses it names: a pull request, an issue, a thread                                        |
+
+**The time it was last active is `at`, not `activeAt`.** The design named the property `activeAt` and
+bound the trait at it. A binding may move a temporal point onto `at`, `endsAt` or `dueAt` and no other
+name (`internal/vocabulary/load.go`, "is not a hot property"), so the session binds `temporal(point)`
+as it is and the point keeps the trait's own name.
+
+### `today/receipt` (id: chosen by the device)
+
+What was sent from the day planner in the owner's name. The app writes it and nothing else does. It is
+kept in the state `sending`, under an id the device chose, before anything goes out; that id is the key
+the post is made under. `task` is not required and does not cascade: a receipt outlives its task.
+
+| Property   | Type                                 | What                                                                         |
+| ---------- | ------------------------------------ | ---------------------------------------------------------------------------- |
+| `task`     | reference at `lifecycle`             | The task it answers, where it answers one                                    |
+| `act`      | enum `reply`                         | What was done                                                                |
+| `to`       | string                               | Where it went, in words: "To Lena, direct message"                           |
+| `text`     | text                                 | What was sent, as the owner wrote it                                         |
+| `target`   | json                                 | `{provider, channel, thread}`, as the provider takes it                      |
+| `state`    | enum `sending sent refused unknown`  | How far it got. `unknown` and a `sending` found later mean it may have gone  |
+| `result`   | json                                 | What the provider answered                                                   |
+| `url`      | url                                  | The address of the message, once sent                                        |
+| `approved` | enum `send`                          | How the owner approved it                                                    |
+| `error`    | string                               | For `refused`, the provider's words; for `unknown`, what failed              |
+| `at`       | datetime                             | When Send was pressed: the `temporal(point)` it binds                        |
+
+### The smaller additions
+
+- **`today/correction.reason` gains `withme`**: "Give it to me" on a task a check said the owner is
+  waiting on someone for, with `subject` the task. It holds until the owner asks someone again: `advise`
+  writes no `holder: person` while one of these is later than the message the hand-over rests on.
+- **`today/preference` gains `recipe`** (text: what the owner adds to every brief; absent is none) **and
+  `sessionStart`** (string: the address that starts a new session in the owner's agent host, with
+  `{prompt}` where the brief goes; a value without `{prompt}` is refused). Absent, the app offers only
+  "Copy the brief". Nothing in the package reads either.
+- **`today/preparation` gains `checks`** (enum `suggested open`), on a check alone. A check written
+  before version 8 has none and named suggestions. With the id's first letter (`c` or `o`) it is how the
+  two sorts of check are counted apart by `day`. `fade` still deletes a preparation after two days, so a
+  count over a longer span is taken from the checker's own runs, each of which has the preparation as its
+  message, or from the kind's history.
+
+### What it runs under
+
+| Function   | Reads                 | Budget             | Timeout |
+| ---------- | --------------------- | ------------------ | ------- |
+| `prepare`  | every kind (`*`), since an origin is a record of any | 90 calls, 3,000 rows, as before | 20 s |
+| `evidence` | every kind, as before | 160 calls, 3,000 rows, as before | 30 s |
+| `advise`   | `preparation`, `advice`, and now `correction` | 8 calls, 8 rows, as before | 45 s |
+
+No budget was raised: a fire of `prepare` at its worst is about 73 calls and 2,700 rows. The checker's
+deadline is 300 seconds, from 240, because one `advise` call now carries a question, a brief and facts;
+its turns (8), tool calls (24) and daily spend are unchanged.
+
 ## When a task's words were said: `originAt`
 
 `tasks/task`, added in version 5 of the tasks package:
@@ -574,7 +774,7 @@ suggested, or what to do instead, in their words.
 
 | Kind               | Id     | Properties                                                                                          |
 | ------------------ | ------ | --------------------------------------------------------------------------------------------------- |
-| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`) and `link` (string: a dossier link's `id`) |
+| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`, and since version 8 `withme`) and `link` (string: a dossier link's `id`) |
 
 - **The app writes it**, one per answer of "Other" on a suggestion, with an id it chooses (a UUIDv7, as it
   chooses a task's), `subject` the suggested task's full path and `text` what the owner typed. It is
@@ -592,6 +792,9 @@ suggested, or what to do instead, in their words.
 - **The same words go to the assistant** with the task as context, and the instruction `today-correct`
   has it do what they ask: change the task, move it, or mark it abandoned, and say in one sentence what it
   did. It writes no correction itself. Where the assistant cannot be reached the record is still written.
+- **"Give it to me"** (today 8) is a correction with `subject` the task, `reason: withme` and `text` the
+  option's words. `advise` reads it ([above](#todayadvice-added-in-version-8)), and `evidence` hands a
+  task's own corrections to the checker as `ownCorrections`.
 - **The package reads them in two places** (today 5). `admit` reads every correction that names a
   `link`, on whatever dossier it was said, and never offers that link: a link's id is the same at the
   next occurrence of a repeating meeting, so "Not related" holds for the series. `evidence` hands the

@@ -32,10 +32,32 @@
 # fire. A suggestion is checked for as long as it is one: `fade` takes it
 # after seven quiet days, and what the check reads is what tells it so.
 #
+# AN OPEN TASK IS CHECKED TOO, WITHIN LIMITS (today 8). A task the owner
+# took on that names what it was made from is asked about in batches of its
+# own, after the suggestions: at most four tasks a batch, one such batch a
+# fire, and twelve such batches a day, counted off the day's own
+# preparation records. One is asked about when it has no checked advice;
+# when its place moved since the check read it; or when its check is older
+# than a day, or than four days once the task is older than two weeks. The
+# ones the day's list of what is next would show come first (flagged high,
+# due, on today's plan, said within two weeks), then the rest; in each, the
+# ones never checked, then the ones whose place moved, then the ones whose
+# check is old. A check says which it names in `checks`, and an id that
+# starts `o`, so what the two cost is counted apart.
+#
+# WHAT MOVED IS ONE READ, HOWEVER MANY TASKS WAIT. The read that lists the
+# open tasks carries each one's origin beside it, so the origin's own last
+# write (a tracker item closed, a pull request merged) costs no read. What
+# was said since is one reverse read for all of them: the newest messages
+# that point at any of their threads, direct conversations or mail threads,
+# after the oldest check among them. A place past the read's two hundred
+# newest messages is found by its check growing old instead.
+#
 # WHAT A DAY COSTS IN RUNS. One run of the preparer per meeting that changed
 # or was never checked, and one more for a meeting checked hours before it
 # starts. One run of the checker per fire while a suggestion waits, six
-# tasks a run, so a hundred open suggestions are about seventeen runs a day.
+# tasks a run, so a hundred open suggestions are about seventeen runs a day;
+# and at most twelve more for open tasks, four tasks a run.
 # One run of the urgent checker for each urgent mark an automation sets.
 # Each agent runs against its own daily cap, never the owner's assistant's.
 #
@@ -43,6 +65,13 @@
 # occurrence and the event's time, title, people and text; the day, the quarter hour and the
 # tasks; the mark), and each put is create-only, so a second fire for the
 # same thing writes nothing and runs nothing.
+#
+# IT READS EVERY KIND (today 8), AND STILL WRITES ONE. A task's origin is a
+# record of any kind, and what is said in its thread is a provider's, which
+# this package cannot require: so the grant is `*`, which never reaches a
+# token, a credential or a secret, and every read goes through a wrapper
+# that answers nothing where a kind is not declared. What it writes is
+# preparation records and nothing else.
 #
 # A MEETING IN HAND IS NOT COUNTED, AND A FAILED ONE IS TRIED ONCE MORE. A
 # meeting whose preparation was asked for in the last thirty minutes is in
@@ -59,10 +88,10 @@
 # turns all of it off. Its `prepareAt` is no longer read: nothing waits for
 # a morning hour.
 #
-# The calendar kinds are the google provider's and the task is the tasks
-# package's, neither of which this package can require (today.yaml): they
-# are granted by a package glob, and every read of them goes through a
-# wrapper that answers nothing where the kind is not declared.
+# The calendar kinds are the google provider's, the chat's are the slack
+# provider's and the task is the tasks package's, none of which this package
+# can require (today.yaml): every read of them goes through a wrapper that
+# answers nothing where the kind is not declared.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: substrate.reamde.dev/today/prepare
@@ -73,21 +102,16 @@ data:
     Work out what has not been prepared for the owner's day and ask for it
     by writing preparation records: one for each meeting of theirs in the
     next 24 hours that has no dossier checked since the event last changed,
-    one batch of suggested tasks to check at each fire, and one per urgent
-    mark an automation sets. It calls no model.
+    one batch of suggested tasks to check at each fire, one batch of open
+    tasks to check at each fire up to twelve a day, and one per urgent mark
+    an automation sets. It calls no model.
   runtime: python
   timeout: PT20S
   effect: write
   permissions:
     reads:
       kinds:
-        - providers.substrate.reamde.dev/google/*
-        - substrate.reamde.dev/tasks/*
-        - substrate.reamde.dev/today/preference
-        - substrate.reamde.dev/today/advice
-        - substrate.reamde.dev/today/dossier
-        - substrate.reamde.dev/today/urgentcheck
-        - substrate.reamde.dev/today/preparation
+        - "*"
       budgets:
         calls: 90
         rows: 3000
@@ -98,10 +122,12 @@ data:
 
     A schedule fire is the quarter-hourly pass: one `preparation` for each
     meeting of the owner's in the next 24 hours that needs one (at most
-    MAX_MEETINGS), and one for a batch of suggested tasks to check (at most
-    MAX_CHECK). A record delivery names one calendar event that changed,
-    which is asked for at once where it is such a meeting, or one task whose
-    urgent mark nobody has checked. Every ask names what it is about.
+    MAX_MEETINGS), one for a batch of suggested tasks to check (at most
+    MAX_CHECK), and one for a batch of open tasks to check (at most
+    MAX_OPEN_CHECK, and MAX_OPEN_BATCHES of them a day). A record delivery
+    names one calendar event that changed, which is asked for at once where
+    it is such a meeting, or one task whose urgent mark nobody has checked.
+    Every ask names what it is about.
     """
 
     import datetime
@@ -120,6 +146,9 @@ data:
     URGENTCHECK = "substrate.reamde.dev/today/urgentcheck"
     DOSSIER = "substrate.reamde.dev/today/dossier"
     PREPARATION = "substrate.reamde.dev/today/preparation"
+    PLAN = "substrate.reamde.dev/today/plan"
+    CHAT = "providers.substrate.reamde.dev/slack/message"
+    MAIL = "providers.substrate.reamde.dev/google/gmailmessage"
 
     # How far ahead a meeting is prepared, and how many one fire asks for.
     AHEAD = datetime.timedelta(hours=24)
@@ -148,6 +177,25 @@ data:
     MAX_SUGGESTED = 400
     # How many tasks one read of their advice names.
     ADVICE_PAGE = 100
+    # The checks of the last ASKED_WITHIN that are read to tell: four a
+    # quarter hour, a batch of suggestions and a batch of open tasks each.
+    MAX_LATELY = 20
+
+    # Open tasks are checked in batches of their own: so many tasks a batch,
+    # one batch a fire, and so many batches a day of the owner's.
+    MAX_OPEN_CHECK = 4
+    MAX_OPEN_BATCHES = 12
+    # The newest open tasks that name an origin that are looked at.
+    MAX_OPEN = 200
+    # An open task's check is made again when it is this old, and this old
+    # once the task itself was said longer ago than OLD.
+    RECHECK_OPEN = datetime.timedelta(days=1)
+    RECHECK_OLD = datetime.timedelta(days=4)
+    OLD = datetime.timedelta(days=14)
+    # The newest messages one read of what moved answers, and the places it
+    # names (a reverse read names 256 at most).
+    MOVED_READ = 200
+    MAX_PLACES = 250
 
     EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
@@ -432,9 +480,9 @@ data:
 
 
     def _asked_lately(host, now):
-        """The tasks a check named within ASKED_WITHIN."""
+        """The tasks a check named within ASKED_WITHIN, suggested or open."""
         out = set()
-        for record in _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=12, order="createdAt:desc,id"):
+        for record in _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=MAX_LATELY, order="createdAt:desc,id"):
             at = _at(host, record.get("createdAt"))
             if at is None or now - at >= ASKED_WITHIN:
                 continue
@@ -470,22 +518,190 @@ data:
 
     def check_ask(tasks):
         lines = ["Check %d suggested %s: for each, read what it was made from and decide whether it is still "
-                 "the owner's and still open." % (len(tasks), "task" if len(tasks) == 1 else "tasks")]
+                 "the owner's and still open. These are suggestions, so the rules for a suggested task apply."
+                 % (len(tasks), "task" if len(tasks) == 1 else "tasks")]
         lines += ["- %s/%s: %s" % (TASK, t["id"], _name((t.get("properties") or {}).get("name"))) for t in tasks]
         return "\n".join(lines)
 
 
-    def _checks(host, day, now, asked):
+    def _lately(host, now, memo):
+        """The tasks a check named lately, read once a fire for both sorts
+        of check."""
+        if "lately" not in memo:
+            memo["lately"] = _asked_lately(host, now)
+        return memo["lately"]
+
+
+    def _checks(host, day, now, asked, memo):
         tasks = _all(host, [TASK], {"status": {"eq": "proposed"}}, limit=MAX_SUGGESTED, order="createdAt:desc,id")
         if not tasks:
             return
-        batch = to_check(host, tasks, _advice(host, tasks), _asked_lately(host, now), now)[:MAX_CHECK]
+        batch = to_check(host, tasks, _advice(host, tasks), _lately(host, now, memo), now)[:MAX_CHECK]
         if not batch:
             return
         ids = sorted(t["id"] for t in batch)
         quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
         asked.append(_ask(host, "c" + _digest(day.isoformat(), quarter, *ids), day, "check", check_ask(batch),
-                          ["%s/%s" % (TASK, t["id"]) for t in batch]))
+                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="suggested"))
+
+
+    # ---- open tasks -------------------------------------------------------------
+
+    def _open_tasks(host):
+        """The open tasks that name what they were made from, the newest
+        written first, and each one's origin by its path. The read carries
+        the origins beside the tasks (it expands the reference), so no
+        origin is read by itself, however many tasks there are."""
+        tasks, origins, after = [], {}, None
+        while len(tasks) < MAX_OPEN:
+            query = {"filter": {"kinds": [TASK], "properties": {"status": {"eq": "open"}, "origin": {"exists": True}}},
+                     "orderBy": "createdAt:desc,id", "first": min(200, MAX_OPEN - len(tasks)), "expand": ["origin"]}
+            if after:
+                query["after"] = after
+            page = _read(host, TASK, host.list, **query) or {}
+            rows = page.get("records") or []
+            if not rows:
+                break
+            tasks.extend(rows)
+            origins.update(page.get("included") or {})
+            cursor = page.get("cursor")
+            if not cursor or cursor == after:
+                break
+            after = cursor
+        return tasks, origins
+
+
+    def place(origin):
+        """Where what an origin started goes on, as the record later
+        messages point at: a chat message's thread (its first message, or
+        the message itself, which a first reply would name), a direct
+        conversation for a message outside any thread, a mail's thread.
+        None for anything else: a tracker item or a meeting's notes say
+        they moved by their own last write."""
+        kind, props = origin.get("kind"), origin.get("properties") or {}
+        if kind == CHAT:
+            root = _ref(props.get("parent"))
+            if root or props.get("replyCount"):
+                return root or "%s/%s" % (kind, origin.get("id"))
+            if props.get("channelType") in ("im", "mpim") and _ref(props.get("channel")):
+                return _ref(props.get("channel"))
+            return "%s/%s" % (kind, origin.get("id"))
+        if kind == MAIL:
+            return _ref(props.get("thread"))
+        return None
+
+
+    def moved(host, waiting):
+        """The ids of the tasks whose place moved since their check read
+        it. `waiting` is each task with its origin and how far its check
+        read. An origin written since has moved. For the rest ONE read
+        answers, whatever their number: the newest messages that point at
+        any of their places, after the oldest check among them."""
+        out, places, kinds = set(), {}, set()
+        for task, origin, through in waiting:
+            if origin is None:
+                continue
+            changed = _at(host, origin.get("updatedAt"))
+            if changed is not None and changed > through:
+                out.add(task["id"])
+                continue
+            where = place(origin)
+            if where and (where in places or len(places) < MAX_PLACES):
+                places.setdefault(where, []).append((task["id"], through))
+                kinds.add(origin["kind"])
+        if not places:
+            return out
+        oldest = min(through for held in places.values() for _, through in held)
+        page = _read(host, "what was said since", host.list, first=MOVED_READ, orderBy="at:desc", filter={
+            "kinds": sorted(kinds), "referencing": {"refs": sorted(places)}, "properties": {"at": {"gt": _instant(oldest)}}})
+        for row in (page or {}).get("records") or []:
+            props = row.get("properties") or {}
+            at = _at(host, props.get("at"))
+            for name in ("parent", "root", "channel", "thread"):
+                for id, through in places.get(_ref(props.get(name)), ()):
+                    if at is not None and at > through:
+                        out.add(id)
+        return out
+
+
+    def next_shows(host, task, picked, zone, today, now):
+        """Whether the day's list of what is next would show an open task,
+        by what the task says of itself: flagged high or urgent, due today
+        or before, picked in today's plan or moved to today, or said within
+        OLD."""
+        props = task.get("properties") or {}
+        if props.get("priority") in ("high", "urgent"):
+            return True
+        due = props.get("dueDay")
+        if isinstance(due, str) and due[:10] <= today.isoformat():
+            return True
+        if "%s/%s" % (TASK, task["id"]) in picked:
+            return True
+        start = _at(host, props.get("notBefore"))
+        if start is not None and start.astimezone(zone).date() == today:
+            return True
+        return now - _said(host, task) <= OLD
+
+
+    def open_to_check(host, tasks, origins, advice, lately, picked, zone, today, now):
+        """The open tasks to check now, in order. One is asked about when
+        no check ever read it; when its place moved since its check read
+        it; or when its check is older than RECHECK_OPEN (RECHECK_OLD once
+        the task was said longer ago than OLD). First the ones the day's
+        list of what is next would show, then the rest; in each, the ones
+        never checked, the most lately said first, then the ones whose
+        place moved, then the ones whose check is old, each the oldest
+        check first."""
+        fresh, old, waiting = [], [], []
+        for task in tasks:
+            path = "%s/%s" % (TASK, task["id"])
+            if path in lately:
+                continue
+            props = (advice.get(task["id"]) or {}).get("properties") or {}
+            checked = _at(host, props.get("checkedAt"))
+            if checked is None:
+                fresh.append(task)
+            elif now - checked > (RECHECK_OLD if now - _said(host, task) > OLD else RECHECK_OPEN):
+                old.append((checked, task))
+            else:
+                origin = origins.get(_ref((task.get("properties") or {}).get("origin")))
+                waiting.append((task, origin, _at(host, props.get("checkedThrough")) or checked, checked))
+        gone = moved(host, [entry[:3] for entry in waiting]) if waiting else set()
+        order = [(0, (EPOCH - _said(host, task)).total_seconds(), task) for task in fresh]
+        order += [(1, (checked - EPOCH).total_seconds(), task) for task, _, _, checked in waiting if task["id"] in gone]
+        order += [(2, (checked - EPOCH).total_seconds(), task) for checked, task in old]
+        order.sort(key=lambda entry: (0 if next_shows(host, entry[2], picked, zone, today, now) else 1, entry[0], entry[1], entry[2].get("id") or ""))
+        return [task for _, _, task in order]
+
+
+    def open_ask(tasks):
+        lines = ["Check %d open %s the owner already took on: for each, read what it was made from and decide whether "
+                 "it is still open, looks done, or cannot be told. These are open tasks, so the rules for an open task "
+                 "apply: show, settled on one of the three grounds, or unsure, and never merge or drop."
+                 % (len(tasks), "task" if len(tasks) == 1 else "tasks")]
+        lines += ["- %s/%s: %s" % (TASK, t["id"], _name((t.get("properties") or {}).get("name"))) for t in tasks]
+        return "\n".join(lines)
+
+
+    def _open_checks(host, day, zone, now, asked, memo):
+        """One batch of open tasks to check, unless the day's batches are
+        spent. The cap is read off the day's own preparation records, before
+        anything else is, so a day that is spent costs one read a fire."""
+        spent = _all(host, [PREPARATION], {"checks": {"eq": "open"}, "day": {"eq": day.isoformat()}}, limit=MAX_OPEN_BATCHES)
+        if len(spent) >= MAX_OPEN_BATCHES:
+            return
+        tasks, origins = _open_tasks(host)
+        if not tasks:
+            return
+        plan = _read(host, PLAN, host.records.get, PLAN, "d" + day.strftime("%Y%m%d"))
+        picked = {_ref(pick) for pick in ((plan or {}).get("properties") or {}).get("picked") or []}
+        batch = open_to_check(host, tasks, origins, _advice(host, tasks), _lately(host, now, memo), picked, zone, day, now)[:MAX_OPEN_CHECK]
+        if not batch:
+            return
+        ids = sorted(t["id"] for t in batch)
+        quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
+        asked.append(_ask(host, "o" + _digest(day.isoformat(), quarter, *ids), day, "check", open_ask(batch),
+                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="open"))
 
 
     # ---- an urgent mark ---------------------------------------------------------
@@ -560,5 +776,8 @@ data:
             return {"output": {"asked": asked}}
 
         _meetings(host, _window(host, now), now, zone, asked)
-        _checks(host, day, now, asked)
+        memo = {}
+        _checks(host, day, now, asked, memo)
+        # After the suggestions, in a batch of their own: the open tasks.
+        _open_checks(host, day, zone, now, asked, memo)
         return {"output": {"asked": asked}}

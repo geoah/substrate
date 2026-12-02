@@ -52,7 +52,9 @@ func TestTheTodayAgentsHoldOnlyTheirTools(t *testing.T) {
 		todayRef + "/checker": {
 			tools:  []string{todayRef + "/evidence", todayRef + "/advise"},
 			writes: []string{todayRef + "/advice"},
-			turns:  8, toolCalls: 24, deadlineSeconds: 240, centsPerDay: 150,
+			// The deadline is longer since version 8: one advise call carries
+			// a question, a brief and facts beside its verdict.
+			turns: 8, toolCalls: 24, deadlineSeconds: 300, centsPerDay: 150,
 		},
 		todayRef + "/urgentchecker": {
 			tools:  []string{coreQueryRef, coreWriteRef},
@@ -372,6 +374,199 @@ func TestTodaySourcesAreEmbedded(t *testing.T) {
 	}
 }
 
+// VERSION 8 IS ADDITIVE, AND ITS TWO NEW KINDS ARE NOBODY'S HERE TO WRITE
+// (proposal 111). An advice gains how a thing starts and who has it, every
+// property optional, so a reader of version 7 reads on. A session is written
+// by a reader on the owner's machine and a receipt by the app: no function
+// and no agent of this package holds a write on either, so a record of what
+// was sent in the owner's name is never a model's. A receipt outlives its
+// task: its reference is not required and does not cascade. The limits the
+// functions run under are the ones their headers state.
+func TestTodayVersionEightIsAdditive(t *testing.T) {
+	values := func(property map[string]any) []string {
+		var out []string
+		for _, v := range asList(property["values"]) {
+			value, _ := asMapping(v)["value"].(string)
+			out = append(out, value)
+		}
+		return out
+	}
+	kindsSeen := map[string]map[string]any{}
+	var version any
+	for _, d := range readTreeDocuments(t) {
+		if d.ID == todayRef && d.Kind == vocabulary.DocPackage {
+			version = d.Data["version"]
+		}
+		if !strings.HasPrefix(d.ID, todayRef+"/") {
+			continue
+		}
+		switch d.Kind {
+		case vocabulary.DocKind:
+			kindsSeen[strings.TrimPrefix(d.ID, todayRef+"/")] = d.Data
+		case vocabulary.DocFunction, vocabulary.DocAgent:
+			permissions, _ := d.Data["permissions"].(map[string]any)
+			for _, v := range asList(permissions["writes"]) {
+				if kind, _ := v.(string); kind == todayRef+"/session" || kind == todayRef+"/receipt" || kind == "*" {
+					t.Errorf("%s may write %s; a session is its reader's and a receipt the app's", d.ID, kind)
+				}
+			}
+			reads := asMapping(permissions["reads"])
+			budgets := asMapping(reads["budgets"])
+			want := map[string][2]int{
+				todayRef + "/prepare": {90, 3000}, todayRef + "/evidence": {160, 3000}, todayRef + "/advise": {8, 8},
+			}
+			if w, ok := want[d.ID]; ok && d.Kind == vocabulary.DocFunction {
+				if budgets["calls"] != w[0] || budgets["rows"] != w[1] {
+					t.Errorf("%s reads under %v calls and %v rows, want %d and %d", d.ID, budgets["calls"], budgets["rows"], w[0], w[1])
+				}
+			}
+			if d.ID == todayRef+"/advise" && !slices.Contains(asList(reads["kinds"]), any(todayRef+"/correction")) {
+				t.Errorf("%s does not read the task's own corrections: %v", d.ID, reads["kinds"])
+			}
+		}
+	}
+	if version != 8 {
+		t.Errorf("the today package is at version %v, want 8", version)
+	}
+	property := func(kind, name string) map[string]any {
+		t.Helper()
+		data, ok := kindsSeen[kind]
+		if !ok {
+			t.Fatalf("the today package declares no kind %s", kind)
+		}
+		p := asMapping(asMapping(data["properties"])[name])
+		if len(p) == 0 {
+			t.Errorf("%s declares no property %s", kind, name)
+		}
+		return p
+	}
+	for name, want := range map[string]string{
+		"step": "enum", "question": "string", "facts": "json", "brief": "text", "asker": "string", "askedAt": "datetime",
+		"holder": "enum", "holderName": "string", "holderSince": "datetime", "holderQuote": "string", "holderFrom": "reference",
+	} {
+		if p := property("advice", name); p["type"] != want || p["required"] == true || p["default"] != nil {
+			t.Errorf("advice.%s: type %v, required %v, default %v; want an optional %s with no default", name, p["type"], p["required"], p["default"], want)
+		}
+	}
+	if got := values(property("advice", "step")); !slices.Equal(got, []string{"answer", "check", "open", "none"}) {
+		t.Errorf("advice.step takes %v", got)
+	}
+	if got := values(property("advice", "holder")); !slices.Equal(got, []string{"owner", "person"}) {
+		t.Errorf("advice.holder takes %v", got)
+	}
+	if got := values(property("correction", "reason")); !slices.Contains(got, "withme") {
+		t.Errorf("correction.reason takes %v, want withme among them", got)
+	}
+	if got := values(property("preparation", "checks")); !slices.Equal(got, []string{"suggested", "open"}) {
+		t.Errorf("preparation.checks takes %v", got)
+	}
+	if p := property("preference", "recipe"); p["type"] != "text" {
+		t.Errorf("preference.recipe is %v, want text", p["type"])
+	}
+	// An address that starts a session holds the place the brief goes.
+	if p := property("preference", "sessionStart"); p["type"] != "string" || p["pattern"] != `\{prompt\}` {
+		t.Errorf("preference.sessionStart: type %v, pattern %v", p["type"], p["pattern"])
+	}
+
+	for _, kind := range []string{"session", "receipt"} {
+		if ids := asMapping(kindsSeen[kind]["ids"]); ids["type"] != "named" {
+			t.Errorf("%s ids are %v, want named: its writer chooses the id", kind, ids["type"])
+		}
+		if traits := asList(kindsSeen[kind]["traits"]); !slices.Equal(traits, []any{"substrate.reamde.dev/core/temporal(point)"}) {
+			t.Errorf("%s binds %v, want the temporal point", kind, traits)
+		}
+	}
+	if p := property("session", "name"); p["required"] != true {
+		t.Errorf("session.name is not required")
+	}
+	if got := values(property("session", "state")); !slices.Equal(got, []string{"running", "waiting", "finished", "failed"}) {
+		t.Errorf("session.state takes %v", got)
+	}
+	for _, name := range []string{"lastLine", "question"} {
+		if p := property("session", name); p["pattern"] != `^[\s\S]{0,280}$` {
+			t.Errorf("session.%s is held by %v, want at most 280 characters", name, p["pattern"])
+		}
+	}
+	if p := property("session", "links"); p["type"] != "url" || p["repeated"] != true {
+		t.Errorf("session.links: type %v, repeated %v", p["type"], p["repeated"])
+	}
+	for _, name := range []string{"tool", "host", "project", "startedAt", "visitedAt", "settledAt", "url"} {
+		property("session", name)
+	}
+	task := property("receipt", "task")
+	if task["trait"] != "substrate.reamde.dev/core/lifecycle" || task["required"] == true || task["onDelete"] != nil || task["mustExist"] == true {
+		t.Errorf("receipt.task: %v; want pinned at lifecycle, not required, and neither cascading nor held to a task that is there", task)
+	}
+	for name, want := range map[string][]string{"act": {"reply"}, "state": {"sending", "sent", "refused", "unknown"}, "approved": {"send"}} {
+		if got := values(property("receipt", name)); !slices.Equal(got, want) {
+			t.Errorf("receipt.%s takes %v, want %v", name, got, want)
+		}
+	}
+	for _, name := range []string{"to", "text", "target", "result", "url", "error"} {
+		property("receipt", name)
+	}
+	for kind, data := range kindsSeen {
+		for name, p := range asMapping(data["properties"]) {
+			if kind != "session" && kind != "receipt" {
+				continue
+			}
+			if asMapping(p)["required"] == true && !(kind == "session" && name == "name") {
+				t.Errorf("%s.%s is required; only a session's name is", kind, name)
+			}
+		}
+	}
+}
+
+// THE CHECKER'S NEW WORDS ARE DEFINED, NOT LEFT TO TASTE. Each of the four
+// steps is a test to apply in a fixed order, a question and a brief each
+// have a length and a rule for what they may not hold, a fact is a passage
+// and never the model's sentence, and a hand-over is three conditions with
+// the owner's own promise ruled out by name. An open task has a section of
+// its own. The prompt names every argument `advise` declares, so the two
+// cannot drift.
+func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
+	var prompt string
+	var arguments []string
+	for _, d := range readTreeDocuments(t) {
+		switch {
+		case d.ID == todayRef+"/checker" && d.Kind == vocabulary.DocAgent:
+			prompt, _ = d.Data["prompt"].(string)
+		case d.ID == todayRef+"/advise" && d.Kind == vocabulary.DocFunction:
+			for _, v := range asList(d.Data["arguments"]) {
+				name, _ := asMapping(v)["name"].(string)
+				arguments = append(arguments, name)
+			}
+		}
+	}
+	flat := strings.Join(strings.Fields(prompt), " ")
+	for _, want := range []string{
+		"Ask these three questions in this order and stop at the first yes",
+		"Then `open`.", "Then `answer`.", "Then `check`.", "If none is a yes it is `none`",
+		"In doubt between `answer` and `check` it is `answer`.",
+		"in at most 140 characters", "never an answer", "it is the first one asked",
+		"in at most 1,200 characters", "that nothing is to be changed", "its last sentence is \"Change nothing.\"",
+		"It holds no instruction to send, post, merge, apply or change anything",
+		"Never your own sentence and never a summary.",
+		"`holder` is `person` only when all of these hold",
+		"The owner's own promise to do something",
+		"Open tasks. A task whose `status` is `open` is one the owner already took on.",
+		"on one of three grounds and no other", "Never merge or drop an open task",
+		"Do not call it again for what it dropped.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the checker's prompt does not say %q", want)
+		}
+	}
+	for _, name := range arguments {
+		if !strings.Contains(prompt, name) {
+			t.Errorf("the checker's prompt never names advise's argument %s", name)
+		}
+	}
+	if len(arguments) != 17 {
+		t.Errorf("advise declares %d arguments (%v), want the nine of version 7 and eight more", len(arguments), arguments)
+	}
+}
+
 // THE TODAY PACKAGE'S BODIES HOLD ITS RULES. `fade` abandons a suggested
 // task two weeks after what it came from was said. `prepare` decides in code
 // which events are meetings of the owner's and which need preparing, and
@@ -412,7 +607,8 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	for id := range want {
 		t.Fatalf("the tree declares no function %s", id)
 	}
-	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayStampsCheck
+	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
+		todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -590,12 +786,47 @@ class Functions:
         return self.bodies[function].main({"mode": "call", "args": input}, self.host).get("output")
 
 
+def points_at(record, refs):
+    """Whether any reference a record holds, single or repeated, is one of refs."""
+    for value in record["properties"].values():
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, dict) and item.get("ref") in refs:
+                return True
+    return False
+
+
 class Host:
     Compacted = type("Compacted", (Exception,), {})
 
     def __init__(self, store, bodies=None):
         self.records, self.effects, self.observed, self.lines = Records(store), Effects(), Observed(), []
         self.functions = Functions(self, bodies or {})
+        self.listed = []
+
+    def list(self, filter=None, orderBy=None, first=None, after=None, expand=None):
+        """The list as the host takes it whole, for what records.list does
+        not carry: ids, the reverse read (referencing.refs) and expand, whose
+        referents come beside the page by their paths."""
+        filter = filter or {}
+        self.listed.append({"filter": filter, "orderBy": orderBy, "first": first, "expand": expand})
+        rows = self.records.list(filter.get("kinds") or [], where=filter.get("properties"), order=orderBy)["records"]
+        if "ids" in filter:
+            rows = [r for r in rows if r["id"] in filter["ids"]]
+        if "referencing" in filter:
+            refs = set(filter["referencing"].get("refs") or [filter["referencing"].get("ref")])
+            rows = [r for r in rows if points_at(r, refs)]
+        rows = rows[:first] if first else rows
+        page = {"records": rows}
+        if expand:
+            page["included"] = {}
+            for row in rows:
+                for name in expand:
+                    value = row["properties"].get(name)
+                    path = value.get("ref") if isinstance(value, dict) else value
+                    kind, _, id = (path or "").rpartition("/")
+                    if id in (self.records.store.get(kind) or {}):
+                        page["included"][path] = self.records.store[kind][id]
+        return page
 
     def version(self, record):
         return int((record or {}).get("version") or 0)
@@ -1015,6 +1246,10 @@ out = prepare.main(fire(NOON), host)
 assert len(out["output"]["asked"]) == 1 and out["output"]["asked"][0].startswith("c"), out
 props = asks(host)[0]
 assert props["reason"] == "check" and props["day"] == "2026-11-21", props
+# A check says which tasks it names, by a property and by its id's first
+# letter, so what suggestions and open tasks cost is counted apart; and its
+# ask says which rules apply.
+assert props["checks"] == "suggested" and "the rules for a suggested task apply" in props["ask"].split("\n")[0], props
 assert props["subjects"] == [TASK + "/" + i for i in ("n1", "n3", "n2", "longago", "r0", "r1")], props["subjects"]
 assert props["ask"].startswith("Check 6 suggested tasks") and all(TASK + "/" + i + ": Task " + i in props["ask"] for i in ("n1", "r1")), props["ask"]
 assert props["ask"].endswith("\nPass preparation %s to every tool call." % out["output"]["asked"][0]), props["ask"]
@@ -1022,6 +1257,9 @@ assert "Not a suggestion" not in props["ask"], props["ask"]
 order = prepare.to_check(host, list(tasks.values()), advice, set(), instant(NOON))
 assert [t["id"] for t in order if t["id"] != "open"] == ["n1", "n3", "n2", "longago", "r0", "r1", "r2", "pre7", "r4"], [t["id"] for t in order]
 assert prepare.MAX_CHECK == 6 and prepare.RECHECK == datetime.timedelta(hours=20)
+# No open task names what it was made from here: nothing is asked of them,
+# and nothing is read of what moved.
+assert [l["filter"].get("referencing") for l in host.listed] == [None] and not [e for e in host.effects.staged if e[2].startswith("o")], host.listed
 # The advice is read by the tasks' own paths, never as the whole kind under a
 # limit: advice is kept for good, and a limited read of all of it would one
 # day miss some and ask for it again.
@@ -2370,15 +2608,713 @@ for name, value in (("quoteFrom", [SLACK + "/s1"]), ("evidence", {"ref": SLACK +
     assert list(out) == ["refused"] and name in out["refused"] and "is a string" in out["refused"] and host.functions.called == [], (name, out)
 refused_("p3", "a reason is needed", verdict="unsure")
 refused_("p3", "a reason is needed", verdict="unsure", reason="   ")
-# A task the owner answered meanwhile is no longer a suggestion: skipped, nothing written.
-out, host = advised_("k1", verdict="unsure", reason="Not clear.")
-assert out == {"skipped": "the task is no longer a suggestion"} and host.effects.staged == [], out
+# A task that was closed meanwhile is neither a suggestion nor open: skipped, nothing written.
+out, host = advised_("k5", verdict="unsure", reason="Not clear.")
+assert out == {"skipped": "the task is closed: it is neither a suggestion nor open"} and host.effects.staged == [], out
 out, host = advised_("nobody", verdict="unsure", reason="Not clear.")
 assert out == {"refused": "no such task"} and host.effects.staged == [], out
 # A replay needs no preparation.
 host = Host(desk, BODIES)
 host.functions.call = lambda function, input=None: evidence.main(replayed(NOW, **input), host)["output"]
 assert advise.main({"args": {"task": TASK + "/p1", "verdict": "unsure", "reason": "Not clear."}, "replay": {"asOf": NOW}}, host)["output"] == {"written": "unsure"}
+`
+
+const todayOpenTasksCheck = `
+# ==== today 8: open tasks are checked too, and a verdict says how a thing starts ====
+THREAD = P + "google/gmailthread"
+PULL, REVIEW, CODE_ACCOUNT, CODE_USER = P + "github/pullrequest", P + "github/review", P + "github/account", P + "github/user"
+PLAN = "substrate.reamde.dev/today/plan"
+
+
+def held(id, created, origin, said=None, **properties):
+    """An open task the owner took on, made from a record."""
+    task = record(TASK, id, created, status="open", name="Task " + id, origin=origin, originAt=said or created, **properties)
+    task["updatedAt"] = created
+    return task
+
+
+def read_at(id, at, through=None, **properties):
+    return record(ADVICE, id, at, task=ref(TASK, id), verdict="show", checkedAt=at, checkedThrough=through or at, **properties)
+
+
+def written_at(row, at):
+    row["updatedAt"] = at
+    return row
+
+
+# ---- prepare: a batch of open tasks, after the suggestions ---------------------------
+# Seven that no check ever read: two said this week, four the day's list
+# would show for another reason (flagged high, due, on today's plan, moved to
+# today), and one that is only old. Then the ones a check read: four whose
+# place moved since, one whose thread moved before its check, one whose check
+# is a day old, and two said three weeks ago whose checks are two and five
+# days old.
+NOTE8 = "ada.example.com/notes/note"
+open_tasks = {t["id"]: t for t in [
+    held("r1", "2026-11-19T22:00:00Z", ref(NOTE8, "n-r1"), "2026-11-19T10:00:00Z"),
+    held("r2", "2026-11-16T22:00:00Z", ref(NOTE8, "n-r2"), "2026-11-16T10:00:00Z"),
+    held("f1", "2026-10-30T22:00:00Z", ref(NOTE8, "n-f1"), "2026-10-30T10:00:00Z", priority="high"),
+    held("d1", "2026-10-29T22:00:00Z", ref(NOTE8, "n-d1"), "2026-10-29T10:00:00Z", dueDay="2026-11-20"),
+    held("pl", "2026-10-28T22:00:00Z", ref(NOTE8, "n-pl"), "2026-10-28T10:00:00Z"),
+    held("nb", "2026-10-27T22:00:00Z", ref(NOTE8, "n-nb"), "2026-10-27T10:00:00Z", notBefore="2026-11-21T15:00:00Z"),
+    held("old1", "2026-10-31T22:00:00Z", ref(NOTE8, "n-old1"), "2026-10-31T10:00:00Z"),
+    held("mv-thread", "2026-11-18T22:00:00Z", ref(SLACK, "T2"), "2026-11-18T10:00:00Z"),
+    held("mv-dm", "2026-11-17T22:00:00Z", ref(SLACK, "D1"), "2026-11-17T10:00:00Z"),
+    held("mv-mail", "2026-10-30T23:00:00Z", ref(MAIL, "M1"), "2026-10-30T11:00:00Z"),
+    held("mv-note", "2026-11-15T22:00:00Z", ref(NOTE8, "n-moved"), "2026-11-15T10:00:00Z"),
+    held("quiet", "2026-11-18T23:00:00Z", ref(SLACK, "R2"), "2026-11-18T11:00:00Z"),
+    held("stale-new", "2026-11-16T23:00:00Z", ref(NOTE8, "n-stale"), "2026-11-16T11:00:00Z"),
+    held("fresh-old", "2026-10-30T23:30:00Z", ref(NOTE8, "n-fresh"), "2026-10-30T11:30:00Z"),
+    held("stale-old", "2026-10-29T23:00:00Z", ref(NOTE8, "n-staleold"), "2026-10-29T11:00:00Z"),
+    # Named by a check an hour ago: it waits, as a suggestion does.
+    held("lately", "2026-11-20T22:00:00Z", ref(NOTE8, "n-lately"), "2026-11-20T10:00:00Z"),
+]}
+# Made from nothing, and closed with an origin: neither is asked about.
+open_tasks["typed"] = record(TASK, "typed", "2026-11-20T08:00:00Z", status="open", name="Typed by hand")
+open_tasks["closed"] = record(TASK, "closed", "2026-11-20T08:00:00Z", status="done", name="Done", origin=ref(NOTE8, "n-r1"))
+open_advice = {a["id"]: a for a in [
+    read_at("mv-thread", "2026-11-21T09:30:00Z"), read_at("mv-dm", "2026-11-21T08:00:00Z"), read_at("mv-mail", "2026-11-21T07:00:00Z"),
+    read_at("mv-note", "2026-11-21T06:00:00Z"), read_at("quiet", "2026-11-21T11:00:00Z"),
+    read_at("stale-new", "2026-11-20T11:00:00Z"), read_at("fresh-old", "2026-11-19T12:00:00Z"), read_at("stale-old", "2026-11-16T12:00:00Z"),
+]}
+OLD_NOTE = "2026-11-01T09:00:00Z"
+places = {
+    NOTE8: {i: written_at(record(NOTE8, i, OLD_NOTE, at=OLD_NOTE, title=i), OLD_NOTE) for i in
+            ("n-r1", "n-r2", "n-f1", "n-d1", "n-pl", "n-nb", "n-old1", "n-stale", "n-fresh", "n-staleold", "n-lately")},
+    SLACK: {m["id"]: written_at(m, m["properties"]["at"]) for m in [
+        # A thread whose first message is T1: the task was made from its reply T2, and T3 was said after the check.
+        said("T1", "2026-11-18T09:00:00Z", "u-cleo", "Who takes the rota?", "c-launch", replyCount=2),
+        said("T2", "2026-11-18T10:00:00Z", "u-ben", "Ada, can you?", "c-launch", parent=ref(SLACK, "T1")),
+        said("T3", "2026-11-21T10:00:00Z", "u-cleo", "Any news?", "c-launch", parent=ref(SLACK, "T1")),
+        # A direct conversation: a message after the check, about anything.
+        said("D1", "2026-11-17T10:00:00Z", "u-ben", "Can you look at the draft?", "d-ben", channelType="im"),
+        said("D2", "2026-11-21T11:00:00Z", "u-ben", "Lunch?", "d-ben", channelType="im"),
+        # A message with no replies when it was checked, and its first reply before that check.
+        said("R2", "2026-11-18T11:00:00Z", "u-cleo", "Ada, the handbook?", "c-launch"),
+        said("R3", "2026-11-21T10:45:00Z", "u-cleo", "Still needed.", "c-launch", parent=ref(SLACK, "R2")),
+    ]},
+    MAIL: {i: written_at(record(MAIL, i, at, at=at, thread=ref(THREAD, "th-x"), subject="Venue", body="About the venue."), at)
+           for i, at in (("M1", "2026-10-30T11:00:00Z"), ("M2", "2026-11-21T09:00:00Z"))},
+}
+# The one that moved by itself: a tracker item written after its check.
+places[NOTE8]["n-moved"] = written_at(record(NOTE8, "n-moved", OLD_NOTE, at=OLD_NOTE, title="Closed since", state="closed"), "2026-11-21T10:30:00Z")
+PLANNED = {"d20261121": record(PLAN, "d20261121", "2026-11-21T07:00:00Z", day="2026-11-21", picked=[ref(TASK, "pl")])}
+ASKED_OPEN = {"o-was": record(PREPARATION, "o-was", "2026-11-21T11:00:00Z", reason="check", checks="open", day="2026-11-21", subjects=[ref(TASK, "lately")])}
+
+
+def open_day(tasks=None, advice=None, asked=None, **kinds):
+    store = day(LONDON, open_tasks if tasks is None else tasks, open_advice if advice is None else advice, ASKED_OPEN if asked is None else asked)
+    store.update(places)
+    store[PLAN] = PLANNED
+    store.update(kinds)
+    return store
+
+
+host = Host(open_day())
+out = prepare.main(fire(NOON), host)["output"]["asked"]
+props = asks(host)[0]
+# One batch of four, under an id of its own sort, that says what it names.
+assert len(out) == 1 and out[0].startswith("o") and props["reason"] == "check" and props["checks"] == "open" and props["day"] == "2026-11-21", (out, props)
+assert props["subjects"] == [TASK + "/" + i for i in ("r1", "r2", "f1", "d1")], props["subjects"]
+assert prepare.MAX_OPEN_CHECK == 4 and prepare.MAX_OPEN_BATCHES == 12
+# The ask says these are open tasks and which rules apply, and names itself.
+first_line = props["ask"].split("\n")[0]
+assert first_line.startswith("Check 4 open tasks the owner already took on") and "never merge or drop" in first_line, first_line
+assert TASK + "/r1: Task r1" in props["ask"] and props["ask"].endswith("\nPass preparation %s to every tool call." % out[0]), props["ask"]
+assert host.effects.staged[0][4] == {"if_absent": True}, host.effects.staged
+# THE ORDER. First what the day's list of what is next would show (said within
+# two weeks, flagged high, due, on today's plan, moved to today), then the
+# rest. In each: never checked, the most lately said first; then the ones
+# whose place moved; then the ones whose check is old; the oldest check first.
+full = Host(open_day(asked={}))
+tasks_, origins_ = prepare._open_tasks(full)
+assert set(t["id"] for t in tasks_) == set(open_tasks) - {"typed", "closed"} and len(origins_) == len(tasks_) == 16, (sorted(origins_), len(tasks_))
+ordered = prepare.open_to_check(full, tasks_, origins_, open_advice, {TASK + "/lately"}, {TASK + "/pl"}, prepare._zone("Europe/London"),
+                                datetime.date(2026, 11, 21), instant(NOON))
+assert [t["id"] for t in ordered] == ["r1", "r2", "f1", "d1", "pl", "nb", "mv-note", "mv-dm", "mv-thread", "stale-new",
+                                      "old1", "mv-mail", "stale-old"], [t["id"] for t in ordered]
+# Not asked about: one whose thread moved before its own check read it, one
+# said three weeks ago whose check is two days old (four days is its bound),
+# one a check named an hour ago, one made from nothing and one that is closed.
+assert not {"quiet", "fresh-old", "lately", "typed", "closed"} & {t["id"] for t in ordered}
+assert prepare.RECHECK_OPEN == datetime.timedelta(days=1) and prepare.RECHECK_OLD == datetime.timedelta(days=4) and prepare.OLD == datetime.timedelta(days=14)
+# What the day would show, by what the task says of itself.
+shows = lambda t, picked=(): prepare.next_shows(full, t, set(picked), prepare._zone("Europe/London"), datetime.date(2026, 11, 21), instant(NOON))
+assert shows(open_tasks["f1"]) and shows(open_tasks["d1"]) and shows(open_tasks["nb"]) and shows(open_tasks["r2"]) and not shows(open_tasks["old1"])
+assert shows(open_tasks["pl"], [TASK + "/pl"]) and not shows(open_tasks["pl"])
+assert shows(held("due-today", OLD_NOTE, ref(NOTE8, "n-r1"), dueDay="2026-11-21")) and not shows(held("due-later", OLD_NOTE, ref(NOTE8, "n-r1"), dueDay="2026-11-22"))
+assert not shows(held("later", OLD_NOTE, ref(NOTE8, "n-r1"), notBefore="2026-11-22T09:00:00Z")) and shows(held("now", OLD_NOTE, ref(NOTE8, "n-r1"), priority="urgent"))
+
+# WHAT MOVED IS ONE READ FOR ALL OF THEM. The tasks come with their origins
+# beside them, so no origin is read by itself; an origin written since its
+# check has moved with no read at all; and what was said since is one
+# reverse read: the newest messages that point at any of their threads,
+# conversations and mail threads, after the oldest check among them.
+assert [l["expand"] for l in host.listed] == [["origin"], None] and len(host.listed) == 2, host.listed
+assert host.listed[0]["filter"] == {"kinds": [TASK], "properties": {"status": {"eq": "open"}, "origin": {"exists": True}}}, host.listed[0]
+assert host.listed[1] == {"filter": {"kinds": [MAIL, SLACK], "referencing": {"refs": sorted([SLACK + "/T1", SLACK_ROOM + "/d-ben", THREAD + "/th-x", SLACK + "/R2"])},
+                                     "properties": {"at": {"gt": "2026-11-21T07:00:00Z"}}},
+                          "orderBy": "at:desc", "first": prepare.MOVED_READ, "expand": None}, host.listed[1]
+assert prepare.MOVED_READ == 200 and not [g for g in host.records.gets if g[0] in (SLACK, MAIL, NOTE8, THREAD, SLACK_ROOM)], host.records.gets
+# Where a place is: a reply's thread is its first message, a message nobody
+# answered is its own, a direct message outside a thread is its conversation,
+# a mail is its thread, and a tracker item has none.
+assert [prepare.place(places[SLACK][i]) for i in ("T2", "T1", "R2", "D1")] == [SLACK + "/T1", SLACK + "/T1", SLACK + "/R2", SLACK_ROOM + "/d-ben"]
+assert prepare.place(places[MAIL]["M1"]) == THREAD + "/th-x" and prepare.place(places[NOTE8]["n-moved"]) is None
+went = lambda *ids: prepare.moved(Host(open_day()), [(open_tasks[i], places[open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[0]][open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[2]],
+                                                    instant(open_advice[i]["properties"]["checkedThrough"])) for i in ids])
+assert went("mv-thread", "mv-dm", "mv-mail", "mv-note", "quiet", "fresh-old") == {"mv-thread", "mv-dm", "mv-mail", "mv-note"}
+# Each is held to its own check, not to the oldest among them.
+assert went("quiet", "mv-mail") == {"mv-mail"} and went("quiet") == set() and went("fresh-old") == set()
+# An origin that could not be read is not said to have moved, and nothing is read for it.
+alone = Host(open_day())
+assert prepare.moved(alone, [(open_tasks["mv-thread"], None, instant("2026-11-21T09:30:00Z"))]) == set() and alone.listed == [], alone.listed
+
+# A second fire in the same quarter hour is the same record. The next fire
+# passes over the four a check has just named.
+host = Host(open_day())
+assert prepare.main(fire("2026-11-21T12:10:00Z"), host)["output"]["asked"] == out
+was_open = dict(ASKED_OPEN, **{out[0]: record(PREPARATION, out[0], NOON, reason="check", checks="open", day="2026-11-21",
+                                              subjects=[ref(TASK, i) for i in ("r1", "r2", "f1", "d1")])})
+host = Host(open_day(asked=was_open))
+second = prepare.main(fire("2026-11-21T12:15:00Z"), host)["output"]["asked"]
+assert len(second) == 1 and second != out and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("pl", "nb", "mv-note", "mv-dm")], asks(host)
+
+# AFTER THE SUGGESTIONS, IN A BATCH OF THEIR OWN: one fire asks for six
+# suggestions and for four open tasks, as two records, never one of both.
+both = dict(open_tasks, **{i: t for i, t in tasks.items() if i != "open"})
+host = Host(open_day(tasks=both, advice=dict(open_advice, **advice)))
+out2 = prepare.main(fire(NOON), host)["output"]["asked"]
+assert [i[0] for i in out2] == ["c", "o"] and [a["checks"] for a in asks(host)] == ["suggested", "open"], out2
+assert len(asks(host)[0]["subjects"]) == 6 and len(asks(host)[1]["subjects"]) == 4, asks(host)
+assert not set(asks(host)[0]["subjects"]) & set(asks(host)[1]["subjects"])
+# The tasks a check named lately are read once a fire, for both sorts of check.
+assert len([r for r in host.records.reads if r[0] == (PREPARATION,) and r[1] == {"reason": {"eq": "check"}}]) == 1, host.records.reads
+
+# TWELVE SUCH BATCHES A DAY. The day's own records are counted before
+# anything else is read: with twelve written nothing more is asked, and
+# nothing of the open tasks is read; with eleven one more is; and the batches
+# of another day, or of suggestions, are not counted.
+def batches(n, day_="2026-11-21", checks="open"):
+    return {"o%02d" % i: record(PREPARATION, "o%02d" % i, "2026-11-20T23:%02d:00Z" % i, reason="check", checks=checks, day=day_, subjects=[]) for i in range(n)}
+
+
+host = Host(open_day(asked=batches(12)))
+assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.listed == [] and host.effects.staged == [], (host.listed, host.effects.staged)
+for spent in (batches(11), batches(12, day_="2026-11-20"), batches(12, checks="suggested")):
+    host = Host(open_day(asked=spent))
+    got = prepare.main(fire(NOON), host)["output"]["asked"]
+    assert len(got) == 1 and got[0].startswith("o"), (sorted(spent)[:1], got)
+# The day is the owner's: at noon UTC it is already the 22nd in Auckland,
+# whose batches are counted and not London's.
+far = open_day(asked=batches(12))
+far[PREFERENCE] = {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", timezone="Pacific/Auckland")}
+host = Host(far)
+assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1 and asks(host)[0]["day"] == "2026-11-22", asks(host)
+
+# A REPOSITORY WITHOUT THE CHAT OR THE MAIL: the tasks are still asked about,
+# when they have no check and when their check is old. An origin of a kind
+# this repository does not hold is not there to read, so nothing is said to
+# have moved, nothing is read for it, and nothing fails or is logged.
+bare_ = open_day(asked={})
+del bare_[SLACK], bare_[MAIL]
+host = Host(bare_)
+got = prepare.main(fire(NOON), host)["output"]["asked"]
+assert len(got) == 1 and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("lately", "r1", "r2", "f1")] and host.lines == [], (asks(host), host.lines)
+assert len(host.listed) == 1, host.listed
+# With the chat and no mail, the one read names the chat's kind alone.
+chat_only = open_day(asked={})
+del chat_only[MAIL]
+host = Host(chat_only)
+prepare.main(fire(NOON), host)
+assert host.listed[1]["filter"]["kinds"] == [SLACK] and host.listed[1]["filter"]["referencing"]["refs"] == sorted([SLACK + "/T1", SLACK_ROOM + "/d-ben", SLACK + "/R2"]), host.listed[1]
+assert host.lines == [], host.lines
+# Nothing waits: nothing is asked, and the day's cap is not spent on an empty batch.
+calm = {i: open_tasks[i] for i in ("quiet", "fresh-old", "typed", "closed")}
+host = Host(open_day(tasks=calm, asked={}))
+assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.effects.staged == [], host.effects.staged
+# A task that changes asks for no check of itself by a delivery: the pass does.
+host = Host(open_day())
+assert prepare.main(delivery(open_tasks["r1"]), host) == {"output": {"asked": []}} and host.listed == []
+# The open tasks are read page after page, their origins with each page, and
+# a cursor that never moves ends the read.
+class Paged(Host):
+    def __init__(self, store, size, stuck=False):
+        Host.__init__(self, store)
+        self.size, self.stuck = size, stuck
+
+    def list(self, filter=None, orderBy=None, first=None, after=None, expand=None):
+        page = Host.list(self, filter, orderBy, None, after, expand)
+        start = 0 if self.stuck else int(after or 0)
+        rows = page["records"][start:start + self.size]
+        more = start + self.size < len(page["records"])
+        return {"records": rows, "included": page.get("included") or {}, "cursor": "same" if self.stuck else (str(start + self.size) if more else None)}
+
+
+paged = Paged(open_day(), 5)
+tasks_, origins_ = prepare._open_tasks(paged)
+assert len(tasks_) == 16 and len({t["id"] for t in tasks_}) == 16 and len(paged.listed) == 4 and len(origins_) == 16, (len(tasks_), len(paged.listed))
+stuck = Paged(open_day(), 5, stuck=True)
+assert len(prepare._open_tasks(stuck)[0]) == 10 and len(stuck.listed) == 2, len(stuck.listed)
+assert prepare.MAX_OPEN == 200 and prepare.MAX_PLACES == 250 and prepare.MAX_LATELY == 20
+
+# ---- evidence: an open task is read up to now, with what it names ---------------------
+gh = copy.deepcopy(desk)
+gh[CODE_USER] = {"gh-ada": record(CODE_USER, "gh-ada", NOW, login="ada"), "gh-ben": record(CODE_USER, "gh-ben", NOW, login="ben")}
+gh[CODE_ACCOUNT] = {"gh": record(CODE_ACCOUNT, "gh", NOW, user=ref(CODE_USER, "gh-ada"))}
+
+
+def pull(id, number, title, **more):
+    properties = dict(at="2026-11-17T09:00:00Z", number=number, pullRequestTitle=title, state="open", htmlUrl="https://github.com/acme/harbor/pull/%d" % number)
+    properties.update(more)
+    return record(PULL, id, "2026-11-17T09:00:00Z", **properties)
+
+
+def review(id, on, by, at, state="approved", **more):
+    properties = dict(pullRequest=ref(PULL, on), user=ref(CODE_USER, by), state=state, **more)
+    if at:
+        properties["at"] = at
+    return record(REVIEW, id, at or NOW, **properties)
+
+
+gh[PULL] = {p_["id"]: p_ for p_ in [
+    pull("pr12", 12, "New pricing tiers"), pull("pr13", 13, "Tier names", state="closed", merged=True, mergedAt="2026-11-19T12:00:00Z", closedAt="2026-11-19T12:00:00Z"),
+    pull("pr14", 14, "Docs", state="closed", closedAt="2026-11-20T08:00:00Z"), pull("pr15", 15, "A fourth"),
+    pull("pr16", 16, "The origin itself", state="closed", merged=True, mergedAt="2026-11-20T10:00:00Z", closedAt="2026-11-20T10:00:00Z", body="Rename the tiers."),
+]}
+gh[REVIEW] = {r_["id"]: r_ for r_ in [
+    # The owner's own, after the ask: listed. Before it, someone else's, one
+    # still pending and one that was dismissed: not.
+    review("rv1", "pr12", "gh-ada", "2026-11-19T09:00:00Z", body="Looks right, ship it."),
+    review("rv0", "pr12", "gh-ada", "2026-11-18T14:00:00Z"),
+    review("rv2", "pr12", "gh-ben", "2026-11-19T10:00:00Z"),
+    review("rv3", "pr13", "gh-ada", None, state="pending"),
+    review("rv4", "pr13", "gh-ada", "2026-11-19T11:00:00Z", state="dismissed"),
+    review("rv5", "pr13", "gh-ada", "2026-11-19T11:30:00Z", state="commented"),
+    review("rv6", "pr16", "gh-ada", "2026-11-19T16:00:00Z", state="changesrequested"),
+]}
+for message in [
+    # An ask that names three pull requests by address, as the chat writes
+    # a link, and a fourth past the three that are read.
+    said("v1", "2026-11-18T15:00:00Z", "u-cleo", "Can you review <https://github.com/acme/harbor/pull/12|the tiers PR> and "
+         "https://github.com/acme/harbor/pull/13/files today? Also <https://github.com/acme/harbor/pull/14> and https://github.com/acme/harbor/pull/15.",
+         "c-launch"),
+    # The owner's own words, posted by an app in their name.
+    said("s4", "2026-11-18T11:10:00Z", "u-ada", "The list is in the finance folder.", "c-launch", parent=ref(SLACK, "s1"), appId="A0TODAY"),
+    said("s5", "2026-11-18T11:20:00Z", "u-cleo", "Found it.", "c-launch", parent=ref(SLACK, "s1"), appId="A0OTHER"),
+]:
+    gh[SLACK][message["id"]] = message
+gh[SLACK]["s1"]["properties"]["replyCount"] = 4
+for t in [
+    task("orv", "2026-11-18T22:00:00Z", "Review the tiers pull request", "open", origin=ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z"),
+    task("srv", "2026-11-18T22:00:00Z", "Review the tiers pull request for Cleo", "proposed", origin=ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z"),
+    task("opr", "2026-11-17T22:00:00Z", "Review the rename", "open", origin=ref(PULL, "pr16"), originAt="2026-11-17T09:00:00Z"),
+    task("os1", "2026-11-18T22:00:00Z", "Send the vendor list to finance", "open", origin=ref(SLACK, "s1"), originAt="2026-11-18T10:00:00Z",
+         people=[ref(CONTACT, "c-cleo")]),
+    task("os2", "2026-11-19T22:00:00Z", "Find a time with Ben for the draft", "open", origin=ref(SLACK, "d1"), originAt="2026-11-19T10:00:00Z",
+         people=[ref(CONTACT, "c-ben")]),
+    task("os5", "2026-11-12T22:00:00Z", "Sign the renewal", "open", origin=ref(NOTE, "n1")),
+    task("os0", "2026-09-20T22:00:00Z", "Book a call about the audit", "open", origin=ref(SLACK, "d0"), originAt="2026-09-20T09:30:00Z"),
+    task("ps0", "2026-09-20T22:00:00Z", "Book a call about the audit with Ben", "proposed", origin=ref(SLACK, "d0"), originAt="2026-09-20T09:30:00Z"),
+    task("omine", "2026-11-19T22:00:00Z", "Send the invite", "open", origin=ref(SLACK, "d2"), originAt="2026-11-19T10:05:00Z"),
+]:
+    gh[TASK][t["id"]] = t
+gh[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-20T12:00:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
+gh[CORRECTION]["own2"] = record(CORRECTION, "own2", "2026-11-20T08:00:00Z", subject=ref(TASK, "os2"), reason="other", text="It is about the tiers draft")
+
+got, host = packet_of("orv", gh)
+assert got["task"]["status"] == "open", got["task"]
+# THE PULL REQUESTS THE ORIGIN NAMES, by their own page address, three at
+# most, each with its state, when it was merged or closed, and the owner's
+# own reviews submitted strictly after the task was said.
+assert [(p_["path"], p_["title"], p_["state"], p_["mergedAt"], p_["closedAt"]) for p_ in got["pulls"]] == [
+    (PULL + "/pr12", "#12 New pricing tiers", "open", None, None),
+    (PULL + "/pr13", "#13 Tier names", "merged", "2026-11-19T12:00:00Z", "2026-11-19T12:00:00Z"),
+    (PULL + "/pr14", "#14 Docs", "closed", None, "2026-11-20T08:00:00Z")], got["pulls"]
+assert got["pulls"][0]["url"] == "https://github.com/acme/harbor/pull/12" and evidence.MAX_PULLS == 3
+assert got["pulls"][0]["reviews"] == [{"path": REVIEW + "/rv1", "at": "2026-11-19T09:00:00Z", "state": "approved", "text": "Looks right, ship it."}], got["pulls"][0]
+assert got["pulls"][1]["reviews"] == [{"path": REVIEW + "/rv5", "at": "2026-11-19T11:30:00Z", "state": "commented"}] and got["pulls"][2]["reviews"] == [], got["pulls"]
+# They are found by address in one read, and the reviews in one more.
+assert [r[1] for r in host.records.reads if r[0] == (PULL,)] == [{"htmlUrl": {"in": ["https://github.com/acme/harbor/pull/%d" % n for n in (12, 13, 14)]}}], host.records.reads
+assert [r[1] for r in host.records.reads if r[0] == (REVIEW,)] == [{"pullRequest": {"in": [PULL + "/pr%d" % n for n in (12, 13, 14)]},
+                                                                    "user": {"in": [CODE_USER + "/gh-ada"]}, "at": {"gt": "2026-11-18T15:00:00Z"}}], host.records.reads
+# The origin itself a pull request: it is the first of them, marked so, and
+# its own closing is the source's.
+got, host = packet_of("opr", gh)
+assert [(p_["path"], p_.get("origin"), p_["state"]) for p_ in got["pulls"]] == [(PULL + "/pr16", True, "merged")], got["pulls"]
+assert got["pulls"][0]["reviews"] == [{"path": REVIEW + "/rv6", "at": "2026-11-19T16:00:00Z", "state": "changesrequested"}], got["pulls"]
+assert (got["source"]["where"], got["source"]["closedAt"]) == ("pullrequest", "2026-11-20T10:00:00Z") and not [r for r in host.records.reads if r[0] == (PULL,)], got["source"]
+# An origin that names none: nothing of the code host is read at all.
+got, host = packet_of("os1", gh)
+assert got["pulls"] == [] and not [r for r in host.records.reads if r[0] in ((PULL,), (REVIEW,), (CODE_ACCOUNT,))], host.records.reads
+# A REPOSITORY WITHOUT THE CODE HOST: the addresses find nothing, and nothing fails or is logged.
+nohub = {k: v for k, v in gh.items() if k not in (PULL, REVIEW, CODE_ACCOUNT, CODE_USER)}
+got, host = packet_of("orv", nohub)
+assert got["pulls"] == [] and got["incomplete"] == [] and "readFailed" not in got and host.lines == [], (got["pulls"], got["incomplete"], host.lines)
+# And one without the chat: the task is still read, and says what could not be.
+nochat = {k: v for k, v in gh.items() if not k.startswith(P + "slack/")}
+got, host = packet_of("orv", nochat)
+assert got["task"]["status"] == "open" and got["pulls"] == [] and got["originUnread"] is True and host.lines == [], (got, host.lines)
+
+# AN APP SENT IT IN THE OWNER'S NAME: said of the owner's own messages, and of nobody else's.
+got, host = packet_of("os1", gh)
+flags = {m["path"].rpartition("/")[2]: m.get("sentByApp") for m in got["source"]["messages"]}
+assert flags == {"s1": None, "s2": None, "s3": None, "s4": True, "s5": None}, flags
+# THE TASK'S OWN CORRECTIONS, the newest first, each with when it was said.
+got, host = packet_of("os2", gh)
+assert got["ownCorrections"] == [{"text": "Give it to me", "reason": "withme", "at": "2026-11-20T12:00:00Z"},
+                                 {"text": "It is about the tiers draft", "reason": "other", "at": "2026-11-20T08:00:00Z"}], got["ownCorrections"]
+assert [r[1] for r in host.records.reads if r[0] == (CORRECTION,)] == [None, {"subject": {"eq": TASK + "/os2"}}], host.records.reads
+assert packet_of("os1", gh)[0]["ownCorrections"] == []
+
+# THE CONVERSATION UP TO NOW, NOT TEN DAYS FROM THE ASK. A suggestion made
+# from a direct message of two months ago is read ten days on; an open task
+# made from the same message is read to this moment.
+got, host = packet_of("ps0", gh)
+assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["d0"], got["source"]["messages"]
+# What was said after those ten days is not shown, so nobody's silence since can be claimed.
+assert got["source"]["completeFrom"] == NOW, got["source"]
+got, host = packet_of("os0", gh)
+assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["d0", "d9", "d3", "d5", "d1", "d2", "d4"], got["source"]["messages"]
+assert "completeFrom" not in got["source"] and got["incomplete"] == [], (got["source"].get("completeFrom"), got["incomplete"])
+# A long one: the twelve said right after the ask, and the newest twenty-eight,
+# with a word that more was said between. From the oldest of that newest run
+# on, everything said is shown.
+busy8 = copy.deepcopy(gh)
+for i in range(50):
+    at = prepare._instant(instant("2026-11-19T10:10:00Z") + datetime.timedelta(minutes=i))
+    busy8[SLACK]["c%02d" % i] = said("c%02d" % i, at, "u-ben", "And another thing, %d." % i, "d-ben", channelType="im")
+got, host = packet_of("os2", busy8)
+shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
+assert shown == ["d1", "d2"] + ["c%02d" % i for i in range(11)] + ["c%02d" % i for i in range(23, 50)] + ["d4"], shown
+assert evidence.FIRST == 12 and evidence.DIRECT == 40 and len(shown) == 41
+assert got["incomplete"] == ["conversation: more was said since than is shown; shown are what was said right after it and the newest 28 messages"], got["incomplete"]
+assert got["source"]["completeFrom"] == "2026-11-19T10:33:00Z", got["source"]["completeFrom"]
+# A long thread says the same of its newest run.
+got, host = packet_of("pl", long)
+assert got["source"]["completeFrom"] == "2026-11-10T09:40:00Z", got["source"]["completeFrom"]
+# Where the room cut the newest run short, it is whole only from where the cut ended.
+run = [said("w%d" % i, "2026-11-10T10:0%d:00Z" % i, "u-cleo", "Reply.", "c-launch") for i in (5, 4, 3, 2, 1)]
+assert evidence._whole_from(Host(desk), run, [run[0], run[1], run[4]], True, instant(NOW)) == "2026-11-10T10:04:00Z"
+assert evidence._whole_from(Host(desk), run, [], True, instant(NOW)) == NOW and evidence._whole_from(Host(desk), run, run, False, instant(NOW)) is None
+# A mail thread too: of more than twenty, and of mails too long for the room.
+got, host = packet_of("p3", mails)
+assert got["source"]["completeFrom"] == "2026-11-18T05:00:00Z", got["source"]["completeFrom"]
+heavy = copy.deepcopy(desk)
+for i in range(8):
+    heavy[MAIL]["hv%d" % i] = record(MAIL, "hv%d" % i, NOW, at="2026-11-19T0%d:00:00Z" % i, threadId="th1", subject="Re: Harbor pricing draft v2",
+                                     body="The venue. " * 354, **{"from": [{"value": "cleo@example.com"}]})
+got, host = packet_of("p3", heavy)
+# A short mail older than the ones left out is still shown, and is no part of the unbroken newest run.
+shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
+assert shown == ["g1", "g3", "hv3", "hv4", "hv5", "hv6", "hv7"], shown
+assert got["source"]["completeFrom"] == "2026-11-19T03:00:00Z" and got["incomplete"] == ["mail thread: 3 earlier mails are not shown"], (got["source"]["completeFrom"], got["incomplete"])
+# A replay reads the task's own corrections as they stood at its moment.
+then = evidence.main(replayed("2026-11-20T10:00:00Z", task=TASK + "/os2"), Host(gh, BODIES))["output"]
+assert [c["text"] for c in then["ownCorrections"]] == ["It is about the tiers draft"], then["ownCorrections"]
+
+# ---- advise: an open task is the owner's already ---------------------------------------
+def open_(id, store=None, **args):
+    return advised_(id, gh if store is None else store, **args)
+
+
+def refused8(id, why, store=None, **args):
+    out, host = open_(id, store, **args)
+    assert list(out) == ["refused"] and why in out["refused"] and host.effects.staged == [], (args, out, host.effects.staged)
+
+
+# Shown, with the sentence that asks it, and no answer: that is a suggestion's.
+out, host = open_("os1", verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/s1",
+                  quote="can you send the vendor list to finance?", waiting="Cleo Vance, since Wednesday 18 November")
+props = written(host, "os1")
+assert out == {"written": "show"} and (props["verdict"], props["answer"]) == ("show", None) and "answer" in props, props
+assert props["waiting"] == "Cleo Vance, since Wednesday 18 November", props
+out, host = open_("os1", verdict="unsure", reason="It cannot be told whether the list arrived.")
+assert out == {"written": "unsure"} and written(host, "os1")["answer"] is None, out
+# A suggestion still carries its answer.
+out, host = open_("srv", verdict="show", reason="Cleo asked you.", quoteFrom=SLACK + "/v1", quote="Can you review")
+assert written(host, "srv")["answer"] == "task", host.effects.staged
+# NEVER MERGED OR DROPPED: the owner already took it on.
+for args in ({"verdict": "merge", "mergeInto": TASK + "/q1"}, {"verdict": "drop", "quoteFrom": SLACK + "/s1", "quote": "can you send the vendor list"}):
+    refused8("os1", "the owner already took this task on", reason="Not needed.", **args)
+# A refusal turns an earlier verdict to drop, from when it was a suggestion, to unsure, with no answer.
+dropped_once = dict(gh)
+dropped_once[ADVICE] = {"os1": record(ADVICE, "os1", "2026-11-19T09:00:00Z", task=ref(TASK, "os1"), verdict="drop", answer="dismiss", step="answer",
+                                      question="Old?", holder="person", holderName="Ben Ortiz")}
+out, host = open_("os1", dropped_once, verdict="drop", reason="Not yours.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list")
+props = written(host, "os1")
+assert list(out) == ["refused", "unconfirmed"] and (props["verdict"], props["answer"]) == ("unsure", None), (out, props)
+# What the earlier check said of how it starts and who has it goes with it; who asked is the message's own.
+assert (props["step"], props["question"], props["holder"], props["holderName"]) == (None, None, None, None) and props["asker"] == "Cleo Vance", props
+
+# LOOKS DONE ON ONE OF THREE GROUNDS, each strictly after the task was said.
+# 1. A later message of the owner's own, with the line quoted.
+out, host = open_("os1", verdict="settled", reason="You sent it to finance on Wednesday 18 November.", evidence=SLACK + "/s2", quote="Sent it to finance just now.")
+props = written(host, "os1")
+assert out == {"written": "settled"} and (props["evidence"], props["quoteFrom"], props["answer"]) == (ref(SLACK, "s2"), ref(SLACK, "s2"), None), props
+# One an app sent in their name is theirs too.
+out, host = open_("os1", verdict="settled", reason="An app sent it in your name on Wednesday 18 November.", evidence=SLACK + "/s4", quote="The list is in the finance folder.")
+assert out == {"written": "settled"}, out
+# Someone else's message does not, whatever it says: that settles a suggestion.
+refused8("os1", "not the owner's own", verdict="settled", reason="Cleo said she got it.", evidence=SLACK + "/s3", quote="got it")
+refused8("os1", "quote the line of that message", verdict="settled", reason="You sent it.", evidence=SLACK + "/s2")
+refused8("os1", "does not settle it", verdict="settled", reason="Cleo asked.", evidence=SLACK + "/s1", quote="can you send the vendor list")
+# Nor a meeting made since, nor a similar task that is done.
+refused8("os2", "settle a suggestion only", verdict="settled", reason="A meeting with Ben was made.", evidence=EVENT + "/pricing")
+refused8("os1", "settle a suggestion only", verdict="settled", reason="You marked the vendor list done.", evidence=TASK + "/q1")
+refused8("os2", "a task the owner took on looks done only by", verdict="settled", reason="It looks done.", evidence=TASK + "/k4")
+refused8("os2", "a task the owner took on looks done only by", verdict="settled", reason="It looks done.")
+# 2. The source itself, closed since: a tracker item, a pull request merged or closed.
+out, host = open_("os5", verdict="settled", reason="The renewal was signed on Friday 13 November.", evidence=NOTE + "/n1")
+assert out == {"written": "settled"} and written(host, "os5")["evidence"] == ref(NOTE, "n1"), out
+out, host = open_("opr", verdict="settled", reason="It was merged on Friday 20 November.", evidence=PULL + "/pr16")
+assert out == {"written": "settled"} and written(host, "opr")["evidence"] == ref(PULL, "pr16"), out
+# Strictly after: closed at the very moment the task was said is not since.
+onthedot8 = copy.deepcopy(gh)
+onthedot8[TASK]["os5"]["properties"]["originAt"] = "2026-11-13T10:00:00Z"
+refused8("os5", "closed before the task was said", onthedot8, verdict="settled", reason="Closed.", evidence=NOTE + "/n1")
+# 3. A review of the owner's own on a pull request the source is or names.
+out, host = open_("orv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
+props = written(host, "orv")
+assert out == {"written": "settled"} and props["evidence"] == ref(REVIEW, "rv1") and props["quote"] is None, props
+out, host = open_("opr", verdict="settled", reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")
+assert out == {"written": "settled"}, out
+# Someone else's review, the owner's from before the ask, a pending one and a
+# dismissed one are not in the packet, and a pull request the origin only names does not settle by being merged.
+for other in (REVIEW + "/rv2", REVIEW + "/rv0", REVIEW + "/rv3", REVIEW + "/rv4", PULL + "/pr13"):
+    refused8("orv", "a task the owner took on looks done only by", verdict="settled", reason="Reviewed.", evidence=other)
+# A suggestion is settled by the owner's own review too.
+out, host = open_("srv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
+assert out == {"written": "settled"} and written(host, "srv")["answer"] == "done", out
+# A time that is missing refuses, and so does a review not later than the task.
+REVIEWED = {"task": {"path": TASK + "/t", "said": "2026-11-18T10:00:00Z", "status": "open"}, "source": {"path": "a/b/c/1"},
+            "pulls": [{"path": "a/b/p/1", "reviews": [{"path": "a/b/r/1", "at": "2026-11-18T10:00:00Z", "state": "approved"}]}]}
+APPROVED = {"verdict": "settled", "reason": "You approved it.", "evidence": "a/b/r/1"}
+assert "submitted before the task was said" in advise.decide(APPROVED, REVIEWED, Host({}))[1]
+REVIEWED["pulls"][0]["reviews"][0]["at"] = "2026-11-18T10:00:01Z"
+assert advise.decide(APPROVED, REVIEWED, Host({})) == ({"task": {"ref": TASK + "/t"}, "verdict": "settled", "answer": None, "reason": "You approved it.", "quote": None,
+                                                         "quoteFrom": None, "waiting": None, "evidence": {"ref": "a/b/r/1"}, "mergeInto": None}, None)
+REVIEWED["pulls"][0]["reviews"][0]["at"] = None
+assert "a time is missing" in advise.decide(APPROVED, REVIEWED, Host({}))[1]
+
+# ---- advise: who asked, and when, is the message's own -----------------------------------
+out, host = open_("os1", verdict="unsure", reason="Not clear.", asker="Someone Else", askedAt="2026-01-01T00:00:00Z")
+props = written(host, "os1")
+assert (props["asker"], props["askedAt"]) == ("Cleo Vance", "2026-11-18T10:00:00Z"), props
+# The owner's own words ask nobody, and neither does a meeting or a tracker item.
+for id in ("omine", "os5"):
+    props = written(open_(id, verdict="unsure", reason="Not clear.")[1], id)
+    assert (props["asker"], props["askedAt"]) == (None, None) and "asker" in props, (id, props)
+assert advise.asked_by({"source": {"path": "a/b/c/1", "messages": [{"path": "a/b/c/1", "by": "someone", "at": "2026-11-18T10:00:00Z"}]}}, Host({})) == {"asker": None, "askedAt": None}
+assert advise.asked_by({"source": {"path": "a/b/c/1", "messages": [{"path": "a/b/c/1", "by": "Ben Ortiz", "at": None}]}}, Host({})) == {"asker": None, "askedAt": None}
+
+# ---- advise: how it starts, each part kept only where code can check it ------------------
+SHOW = dict(verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list to finance?")
+NONE8 = {name: None for name in ("step", "question", "brief", "facts", "holder", "holderName", "holderSince", "holderQuote", "holderFrom")}
+out, host = open_("os1", **SHOW)
+assert out == {"written": "show"} and {k: written(host, "os1")[k] for k in NONE8} == NONE8, written(host, "os1")
+# The step, with its one question.
+out, host = open_("os1", step="answer", question="Can you send the vendor list to finance?", **SHOW)
+props = written(host, "os1")
+assert out == {"written": "show"} and (props["step"], props["question"], props["brief"]) == ("answer", "Can you send the vendor list to finance?", None), (out, props)
+# WHAT FAILS IS DROPPED, AND THE VERDICT STANDS: the answer says what and why.
+for args, kept, what in [
+    (dict(step="reply"), {"step": None}, "step"),
+    (dict(step=["answer"]), {"step": None}, "step"),
+    # A question goes with answer, a brief with check.
+    (dict(step="check", question="Can you send it?"), {"step": "check", "question": None}, "question"),
+    (dict(question="Can you send it?"), {"step": None, "question": None}, "question"),
+    (dict(step="answer", brief="Read the thread. Change nothing."), {"step": "answer", "brief": None}, "brief"),
+    (dict(step="open", brief="Read the thread. Change nothing."), {"step": "open", "brief": None}, "brief"),
+    # At most 140 characters of question and 1,200 of brief.
+    (dict(step="answer", question="Can you send " + "the list " * 15 + "?"), {"step": "answer", "question": None}, "question"),
+    (dict(step="check", brief="Read. " * 201), {"step": "check", "brief": None}, "brief"),
+    (dict(step="answer", question={"text": "Can you?"}), {"step": "answer", "question": None}, "question"),
+    (dict(step="check", brief=["Read."]), {"step": "check", "brief": None}, "brief"),
+    (dict(facts="Sent it to finance just now."), {"facts": None}, "facts"),
+    (dict(holder="team"), {"holder": None}, "holder"),
+]:
+    out, host = open_("os1", **dict(SHOW, **args))
+    props = written(host, "os1")
+    assert out["written"] == "show" and [d["what"] for d in out["dropped"]] == [what] and {k: props[k] for k in kept} == kept, (args, out, props)
+assert advise.QUESTION == 140 and advise.BRIEF == 1200 and advise.FACTS == 3
+edge = "Can you send it? " * 8 + "Yes?"
+assert len(edge) == 140 and written(open_("os1", step="answer", question=edge, **SHOW)[1], "os1")["question"] == edge
+# A brief keeps its lines.
+out, host = open_("os1", step="check", brief="  Read the thread in #launch.  \n Bring back whether finance has the list.\nChange nothing. ", **SHOW)
+assert out == {"written": "show"} and written(host, "os1")["brief"] == "Read the thread in #launch.\nBring back whether finance has the list.\nChange nothing.", written(host, "os1")
+long_brief = "Read the vendor thread. " * 49 + "Change nothing."
+assert len(long_brief) <= 1200 and written(open_("os1", step="check", brief=long_brief, **SHOW)[1], "os1")["brief"] == long_brief
+out, host = open_("os1", step="none", holder="owner", **SHOW)
+assert out == {"written": "show"} and (written(host, "os1")["step"], written(host, "os1")["holder"]) == ("none", "owner"), out
+
+# FACTS ARE PASSAGES OF THE PACKET, WORD FOR WORD: a message, a similar task,
+# a calendar event, a pull request, a review. Three at most.
+gh[TASK]["q3"] = task("q3", "2026-11-19T13:00:00Z", "Find a time for the draft review with Ben", "open", people=[ref(CONTACT, "c-ben")], description="Ben prefers mornings.")
+FOUND = dict(verdict="show", reason="Ben asked you on Thursday 19 November.", quoteFrom=SLACK + "/d1", quote="Can we find a time on Friday", step="answer")
+out, host = open_("os2", facts=[
+    {"record": SLACK + "/d2", "quote": "I will send an invite for Monday at 10."},
+    {"record": EVENT + "/pricing", "quote": "Harbor pricing draft"},
+    {"record": TASK + "/q3", "quote": "Ben prefers mornings."},
+], **FOUND)
+props = written(host, "os2")
+assert out == {"written": "show"} and props["facts"] == [
+    {"record": SLACK + "/d2", "quote": "I will send an invite for Monday at 10."}, {"record": EVENT + "/pricing", "quote": "Harbor pricing draft"},
+    {"record": TASK + "/q3", "quote": "Ben prefers mornings."}], (out, props["facts"])
+out, host = open_("os2", facts=[
+    # A record the packet does not hold; words that record does not hold; the
+    # model's own sentence; a name and a description joined; not an object.
+    {"record": TASK + "/k4", "quote": "Something of nobody's"},
+    {"record": SLACK + "/d2", "quote": "I will send an invite for Tuesday"},
+    {"record": SLACK + "/d1", "quote": "Ben wants to meet on Friday"},
+    {"record": TASK + "/q3", "quote": "with Ben Ben prefers mornings"},
+    "Can we find a time on Friday",
+    {"record": SLACK + "/d1", "quote": "Can we find a time on Friday"},
+    {"record": SLACK + "/d1", "quote": "Can we find a time on Friday"},
+    {"record": TASK + "/q3", "quote": "Find a time for the draft review with Ben"},
+    {"record": SLACK + "/d4", "quote": "Booked it for Monday"},
+    {"record": SLACK + "/d5", "quote": "Are you around today?"},
+], **FOUND)
+props = written(host, "os2")
+assert props["facts"] == [{"record": SLACK + "/d1", "quote": "Can we find a time on Friday"}, {"record": TASK + "/q3", "quote": "Find a time for the draft review with Ben"},
+                          {"record": SLACK + "/d4", "quote": "Booked it for Monday"}], props["facts"]
+assert [(d["what"], d["why"]) for d in out["dropped"]] == [
+    ("facts[1]", "its record is not one the packet holds words of"), ("facts[2]", "its quote is not one contiguous passage of that record"),
+    ("facts[3]", "its quote is not one contiguous passage of that record"), ("facts[4]", "its quote is not one contiguous passage of that record"),
+    ("facts[5]", "its record is not one the packet holds words of"), ("facts[7]", "the same fact twice"), ("facts[10]", "over the limit of 3")], out["dropped"]
+# A pull request by its title, and the owner's review by its words.
+out, host = open_("orv", verdict="show", reason="Cleo asked you.", quoteFrom=SLACK + "/v1", quote="Can you review", step="open",
+                  facts=[{"record": PULL + "/pr12", "quote": "New pricing tiers"}, {"record": REVIEW + "/rv1", "quote": "Looks right, ship it."},
+                         {"record": PULL + "/pr13", "quote": "merged"}])
+assert [f["record"] for f in written(host, "orv")["facts"]] == [PULL + "/pr12", REVIEW + "/rv1"] and [d["what"] for d in out["dropped"]] == ["facts[3]"], out
+assert written(open_("os1", facts=[], **SHOW)[1], "os1")["facts"] is None
+
+# ---- advise: who has it -----------------------------------------------------------------------
+# Cleo asks Ada; Ada asks Ben, by name, in a message of her own later than
+# the ask; Ben has written nothing there since. The owner is waiting on Ben.
+for message in [
+    said("h1", "2026-11-18T14:00:00Z", "u-cleo", "Ada, can you confirm the cutover date with the vendor?", "c-launch", replyCount=3),
+    said("h2", "2026-11-18T14:10:00Z", "u-ada", "<@UBEN> can you ask the vendor for the cutover date?", "c-launch", parent=ref(SLACK, "h1")),
+    said("h3", "2026-11-18T14:20:00Z", "u-cleo", "Thanks both.", "c-launch", parent=ref(SLACK, "h1")),
+    said("h0", "2026-11-18T13:55:00Z", "u-ada", "Dana, are you free?", "c-launch"),
+    # In the conversation with Ben: Ada asks him back, a day after his ask.
+    said("d6", "2026-11-20T10:00:00Z", "u-ada", "Which draft do you mean, the pricing one or the tiers?", "d-ben", channelType="im"),
+]:
+    gh[SLACK][message["id"]] = message
+gh[TASK]["oh"] = task("oh", "2026-11-18T22:00:00Z", "Confirm the cutover date", "open", origin=ref(SLACK, "h1"), originAt="2026-11-18T14:00:00Z")
+gh[CORRECTION] = {k: v for k, v in gh[CORRECTION].items() if k != "own1"}
+ASKED8 = dict(verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/h1", quote="can you confirm the cutover date with the vendor?")
+BEN = dict(holder="person", holderName="Ben Ortiz", holderFrom=SLACK + "/h2", holderQuote="can you ask the vendor for the cutover date?")
+out, host = open_("oh", **dict(ASKED8, **BEN))
+props = written(host, "oh")
+assert out == {"written": "show"}, out
+# Since when is the message's own time, never the model's.
+assert (props["holder"], props["holderName"], props["holderSince"], props["holderQuote"], props["holderFrom"]) == (
+    "person", "Ben Ortiz", "2026-11-18T14:10:00Z", "can you ask the vendor for the cutover date?", ref(SLACK, "h2")), props
+# It reads the task's own corrections by subject for that, and nothing else of them.
+assert [r for r in host.records.reads if r[0] == (CORRECTION,)][-1][1:] == ({"subject": {"eq": TASK + "/oh"}, "reason": {"eq": "withme"}}, 1, "createdAt:desc"), host.records.reads
+
+
+def kept_by_owner(why, store=None, id="oh", base=ASKED8, **args):
+    out, host = open_(id, store, **dict(base, **args))
+    props = written(host, id)
+    assert out["written"] == "show" and [d["what"] for d in out["dropped"]] == ["holder"] and why in out["dropped"][0]["why"], (args, out)
+    assert (props["holder"], props["holderName"], props["holderSince"], props["holderQuote"], props["holderFrom"]) == (None, None, None, None, None), props
+
+
+# The message is not the owner's own, is not in the packet, or is none.
+kept_by_owner("a message of the owner's own", **dict(BEN, holderFrom=SLACK + "/h3", holderQuote="Thanks both."))
+kept_by_owner("a message of the owner's own", **dict(BEN, holderFrom=SLACK + "/h0", holderQuote="are you free?"))
+kept_by_owner("a message of the owner's own", **{k: v for k, v in BEN.items() if k != "holderFrom"})
+# Not later than the one the task was made from: the owner's own ask, made into a task, hands nothing on.
+gh[TASK]["oh2"] = task("oh2", "2026-11-18T22:00:00Z", "Get the cutover date from Ben", "open", origin=ref(SLACK, "h2"), originAt="2026-11-18T14:10:00Z")
+kept_by_owner("not later than the one the task was made from", id="oh2", base=dict(verdict="show", reason="You asked Ben.", quoteFrom=SLACK + "/h2", quote="can you ask the vendor"), **BEN)
+# The line is not in that message.
+kept_by_owner("not one contiguous passage", **dict(BEN, holderQuote="please ask the vendor today"))
+kept_by_owner("not one contiguous passage", **{k: v for k, v in BEN.items() if k != "holderQuote"})
+# The person is the owner, nobody, or someone the thread does not hold.
+for nobody in ("Ada Park", "Ada", "you", "the owner", "someone", "", None, ["Ben Ortiz"]):
+    kept_by_owner("someone else than the owner", **dict(BEN, holderName=nobody))
+kept_by_owner("nobody who wrote in the packet and is not named in that message", **dict(BEN, holderName="Dana Reyes"))
+# Named in the message, or someone who wrote there, by the name the thread uses.
+assert written(open_("oh", **dict(ASKED8, **dict(BEN, holderName="Ben")))[1], "oh")["holderName"] == "Ben"
+# THEY HAVE WRITTEN SINCE: the owner is not waiting on them.
+answered = copy.deepcopy(gh)
+answered[SLACK]["h4"] = said("h4", "2026-11-18T14:30:00Z", "u-ben", "On it.", "c-launch", parent=ref(SLACK, "h1"))
+kept_by_owner("wrote there after that message", answered, **BEN)
+kept_by_owner("wrote there after that message", answered, **dict(BEN, holderName="Ben"))
+# Someone who could not be named wrote after it: it may be them.
+unnamed = copy.deepcopy(gh)
+unnamed[SLACK]["h4"] = said("h4", "2026-11-18T14:30:00Z", "u-gone", "Done.", "c-launch", parent=ref(SLACK, "h1"))
+kept_by_owner("could not be named", unnamed, **BEN)
+# NOT EVERYTHING SAID AFTER IT IS SHOWN: nobody's silence is taken on trust.
+hidden = copy.deepcopy(gh)
+hidden[SLACK]["h1"]["properties"]["replyCount"] = 70
+for i in range(64):
+    at = prepare._instant(instant("2026-11-19T09:00:00Z") + datetime.timedelta(minutes=i))
+    hidden[SLACK]["hx%02d" % i] = said("hx%02d" % i, at, "u-cleo", "Reply %d." % i, "c-launch", parent=ref(SLACK, "h1"))
+got, host = packet_of("oh", hidden)
+assert SLACK + "/h2" not in [m["path"] for m in got["source"]["messages"]] and got["source"]["completeFrom"] == "2026-11-19T09:04:00Z", got["source"]["completeFrom"]
+kept_by_owner("a message of the owner's own", hidden, **BEN)
+PART = {"owner": {"name": "Ada Park"}, "source": {"path": "a/b/c/1", "completeFrom": "2026-11-18T12:00:00Z", "messages": [
+    {"path": "a/b/c/1", "at": "2026-11-18T10:00:00Z", "by": "Cleo Vance", "mine": False, "text": "Ada, the date?"},
+    {"path": "a/b/c/2", "at": "2026-11-18T11:00:00Z", "by": "the owner", "mine": True, "text": "Ben, can you ask the vendor?"},
+    {"path": "a/b/c/9", "at": "2026-11-18T13:00:00Z", "by": "Cleo Vance", "mine": False, "text": "Anything?"}]}}
+HAND = {"holderFrom": "a/b/c/2", "holderQuote": "can you ask the vendor?", "holderName": "Ben"}
+assert "not everything said after that message is shown" in advise.handed(HAND, PART, Host({CORRECTION: {}}), TASK + "/t")[1]
+whole = copy.deepcopy(PART)
+del whole["source"]["completeFrom"]
+assert advise.handed(HAND, whole, Host({CORRECTION: {}}), TASK + "/t") == ({"holder": "person", "holderName": "Ben", "holderSince": "2026-11-18T11:00:00Z",
+                                                                            "holderQuote": "can you ask the vendor?", "holderFrom": {"ref": "a/b/c/2"}}, None)
+# From a moment at or before the message on, everything is shown: it stands.
+whole["source"]["completeFrom"] = "2026-11-18T11:00:00Z"
+assert advise.handed(HAND, whole, Host({CORRECTION: {}}), TASK + "/t")[1] is None
+# A read that failed, a time that is missing, and a later message at no time that can be read.
+assert "part of the read failed" in advise.handed(HAND, dict(whole, readFailed=True), Host({CORRECTION: {}}), TASK + "/t")[1]
+untimed = copy.deepcopy(whole)
+untimed["source"]["messages"][1]["at"] = None
+assert "a time is missing" in advise.handed(HAND, untimed, Host({CORRECTION: {}}), TASK + "/t")[1]
+untimed = copy.deepcopy(whole)
+untimed["source"]["messages"].append({"path": "a/b/c/10", "at": None, "by": "Ben Ortiz", "mine": False, "text": "Asked them."})
+assert "wrote there after that message" in advise.handed(HAND, untimed, Host({CORRECTION: {}}), TASK + "/t")[1]
+
+# "GIVE IT TO ME" HOLDS UNTIL THE OWNER ASKS SOMEONE AGAIN. In the
+# conversation with Ben, Ada asked him back on Friday at 10:00.
+BACK = dict(holder="person", holderName="Ben", holderFrom=SLACK + "/d6", holderQuote="Which draft do you mean")
+DRAFT = dict(verdict="show", reason="Ben asked you on Thursday 19 November.", quoteFrom=SLACK + "/d1", quote="Can we find a time on Friday")
+props = written(open_("os2", **dict(DRAFT, **BACK))[1], "os2")
+assert (props["holder"], props["holderName"], props["holderSince"]) == ("person", "Ben", "2026-11-20T10:00:00Z"), props
+taken = copy.deepcopy(gh)
+taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-20T12:00:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
+kept_by_owner("the owner took it back after that message", taken, id="os2", base=DRAFT, **BACK)
+# Said before the owner asked again, it no longer holds; said of another task, or as another answer, it never did.
+taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-20T09:30:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
+taken[CORRECTION]["own3"] = record(CORRECTION, "own3", "2026-11-20T13:00:00Z", subject=ref(TASK, "oh"), reason="withme", text="Give it to me")
+taken[CORRECTION]["own4"] = record(CORRECTION, "own4", "2026-11-20T13:00:00Z", subject=ref(TASK, "os2"), reason="other", text="It is about the tiers")
+assert written(open_("os2", taken, **dict(DRAFT, **BACK))[1], "os2")["holder"] == "person"
+assert advise.taken_back(Host(taken), TASK + "/os2") == instant("2026-11-20T09:30:00Z") and advise.taken_back(Host(gh), TASK + "/os1") is None
+# Where the owner's word cannot be read, the hand-over is not written over it.
+class Deaf(Records):
+    def list(self, kinds, where=None, first=None, after=None, order=None):
+        if tuple(kinds) == (CORRECTION,) and "reason" in (where or {}):
+            raise Refused("the store is busy")
+        return Records.list(self, kinds, where, first, after, order)
+
+
+store, asked = to_check_(gh, TASK + "/os2")
+host = Host(store, BODIES)
+host.records = Deaf(store)
+out = advise.main(tool(preparation=asked, task=TASK + "/os2", **dict(DRAFT, **BACK)), host)["output"]
+assert out["written"] == "show" and "could not be read" in out["dropped"][0]["why"] and host.effects.staged[0][3]["holder"] is None, out
+# A repository whose corrections are not a kind: nobody could have said it.
+assert advise.taken_back(Host({}), TASK + "/os2") is None
+# A later check with nothing to say of it clears what an earlier one wrote.
+out, host = open_("os2", **DRAFT)
+assert out == {"written": "show"} and written(host, "os2")["holder"] is None and "holderFrom" in written(host, "os2"), out
+# Two names may be one person's when every word of the shorter is in the longer.
+assert advise._same("Ben", "Ben Ortiz") and advise._same("@Ben Ortiz", "ben ortiz") and not advise._same("Ben", "Benjamin Ortiz") and not advise._same("", "Ben")
+assert advise._named("Ben Ortiz", "@Ben Ortiz can you ask?") and advise._named("Ben", "Ben, can you ask?") and not advise._named("Ben", "Benjamin can you ask?")
+assert not advise._named("B", "B can you ask?") and not advise._named("Ben", None)
 `
 
 const todayStampsCheck = `

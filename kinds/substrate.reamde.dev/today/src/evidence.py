@@ -1,4 +1,4 @@
-"""What one suggested task rests on, read from the records: the packet a checker judges.
+"""What one task rests on, suggested or open, read from the records: the packet a checker judges.
 
 Input: {"preparation": "<id>", "task": "<kind>/<id>"}. Output: the task, what it was made from (the
 thread, with what was said after it, the newest end of it first in the reading), what the calendar holds
@@ -6,6 +6,14 @@ with its people since, the tasks that may be the same thing, and the owner's las
 the read is not whole, `incomplete` says what is missing. `quietSince` is when anything was last said
 where the task was made: the newest message of its thread, and where it was not made in a thread (a
 direct conversation, a meeting, a tracker item) when it was said. It reads and writes nothing.
+
+Since today 8 the packet also holds `pulls`, the pull requests the origin is or names by address, each
+with its state and the owner's own reviews submitted after the task was said; `ownCorrections`, what the
+owner said about this very task; `sentByApp` on a message of the owner's that an app posted in their
+name; and, where a part of the thread is not shown, `source.completeFrom`: every message said there
+from that moment on is in the packet, so a claim that someone has been silent since a message stands
+only for a message at or after it. For an OPEN task a direct conversation is read up to now, not ten
+days from the ask: what was said right after the ask, and the newest end.
 
 EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read, unless it is there, is
@@ -27,6 +35,7 @@ MAIL = P + "google/gmailmessage"
 SLACK, SLACK_USER = P + "slack/message", P + "slack/user"
 ADDRESS = P + "google/emailaddress"
 GOOGLE_ACCOUNT, SLACK_ACCOUNT = P + "google/account", P + "slack/account"
+PULL, REVIEW, CODE_ACCOUNT = P + "github/pullrequest", P + "github/review", P + "github/account"
 CONTACT = "substrate.reamde.dev/core/contact"
 TASK = "substrate.reamde.dev/tasks/task"
 CORRECTION = "substrate.reamde.dev/today/correction"
@@ -45,6 +54,14 @@ AFTER = datetime.timedelta(days=10)
 CALENDAR_AHEAD = datetime.timedelta(days=21)
 MAX_TAGS = 6             # chat tags of one message that are read as names
 MAX_TAGS_IN_ALL = 30     # and of one packet
+FIRST = 12               # messages right after the ask that an open task's long conversation keeps
+MAX_PULLS = 3            # pull requests the origin is or names that are read
+REVIEWS = 6              # the owner's own reviews of them that are read, the newest first
+REVIEW_TEXT = 240        # characters of one review's own words
+OWN = 6                  # the task's own corrections that are read, the newest first
+# A pull request's page address, wherever its code host is: it is matched against the mirrored pull
+# requests by their own page address, so an address that is not one finds nothing.
+PULL_URL = re.compile(r"https?://[^\s<>|\"'()\[\]]+/pull/\d+")
 # The reads of one run that failed, by the host that made them, so the packet can say so.
 _FAILED = {}
 
@@ -215,16 +232,26 @@ def _message(host, row, cache, owner):
            "reactions": [r.get("name") for r in props.get("reactions") or [] if any(_ref(u) in owner["users"] for u in r.get("users") or [])]}
     if len(whole) > TEXT:
         out["cut"] = True
+    # A message that carries an app's id was posted by that app in the author's name: an agent of the
+    # owner's, or their day planner sending what they wrote. It is still theirs, and the packet says so.
+    if mine and props.get("appId"):
+        out["sentByApp"] = True
     return out
 
 
-def _fit(rows, always):
+def _size(row):
+    return min(len((row.get("properties") or {}).get("text") or ""), TEXT)
+
+
+def _fit(rows, always, reserved=()):
     """The rows whose words fit in SHOWN, in time order: the newest are kept, and the ones in
-    `always` (the first of the thread, and what the task was made from) whatever the room."""
-    kept, used, full = [], 0, False
+    `always` (the first of the thread, and what the task was made from) whatever the room. The ones
+    in `reserved` are kept too, and their words are counted before the newest take what is left."""
+    kept, full = [], False
+    used = sum(_size(row) for row in rows if row["id"] in reserved and row["id"] not in always)
     for row in sorted(rows, key=_said, reverse=True):
-        size = min(len((row.get("properties") or {}).get("text") or ""), TEXT)
-        if row["id"] in always:
+        size = _size(row)
+        if row["id"] in always or row["id"] in reserved:
             kept.append(row)
         elif not full and used + size <= SHOWN:
             kept.append(row)
@@ -234,34 +261,61 @@ def _fit(rows, always):
     return sorted(kept, key=_said)
 
 
-def slack_thread(host, origin, cache, owner, as_of):
+def _whole_from(host, newest, shown, partial, as_of):
+    """Since when everything said is shown, where a part is not: the oldest message of the unbroken
+    newest run that is shown. `newest` is what the newest-first read answered, in that order. None
+    where nothing was left out."""
+    if not partial:
+        return None
+    have, since = {row["id"] for row in shown}, None
+    for row in newest:
+        at = _at(host, (row.get("properties") or {}).get("at"))
+        if row["id"] not in have or at is None:
+            break
+        since = at
+    return _iso(since if since is not None else as_of)
+
+
+def slack_thread(host, origin, cache, owner, as_of, to_now=False):
     """The thread a chat message is in: its first message, the message the task was made from, and
     the newest REPLIES of it, in time order. In a direct message, which has no threads, the newest
-    DIRECT said in the same conversation from two hours before it to ten days after. Answers where it
-    was said, the messages, how many of the thread are not shown, what to say of the read where it
-    is not whole, and whether it is a thread."""
+    DIRECT said in the same conversation from two hours before it to ten days after. For an open task
+    (`to_now`) that conversation is read up to now, and where it holds more than DIRECT the FIRST said
+    right after the ask are kept with the newest: an ask is most often answered by the next thing said,
+    and who has been silent since is told at its end. Answers where it was said, the messages, how many
+    of the thread are not shown, what to say of the read where it is not whole, whether it is a
+    thread, and since when everything said is shown where a part is not."""
     props = origin.get("properties") or {}
     path = origin["kind"] + "/" + origin["id"]
     at = _at(host, props.get("at"))
     root = _ref(props.get("parent")) or path
     opener = _get(host, root, cache) if root != path else origin
     first = opener or origin
-    rows, unread, notes = [], 0, []
+    rows, unread, notes, newest, early, more, until = [], 0, [], [], [], False, as_of
     threaded = bool((first.get("properties") or {}).get("replyCount")) or root != path
     if threaded:
         # The newest end is read: what settles a thread is said at its end, not at its start.
         replies = [r for r in _list(host, [SLACK], {"parent": {"eq": root}, "at": {"lt": _iso(as_of)}}, limit=REPLIES + 1, order="at:desc")
                    if r["id"] != first["id"]]
-        rows = replies[:REPLIES]
+        rows, newest = replies[:REPLIES], replies[:REPLIES]
         count = (first.get("properties") or {}).get("replyCount")
         unread = max((count if isinstance(count, int) and not isinstance(count, bool) else 0) - len(rows), 1 if len(replies) > REPLIES else 0)
         if opener is None:
             notes.append("thread: its first message could not be read")
     elif props.get("channelType") in ("im", "mpim") and at is not None:
-        window = _list(host, [SLACK], {"channel": {"eq": _ref(props.get("channel"))},
-                                       "at": {"gte": _iso(at - BEFORE), "lt": _iso(min(at + AFTER, as_of))}}, limit=DIRECT + 1, order="at:desc")
-        rows = window[:DIRECT]
-        if len(window) > DIRECT:
+        room, until = {"eq": _ref(props.get("channel"))}, as_of if to_now else min(at + AFTER, as_of)
+        window = _list(host, [SLACK], {"channel": room, "at": {"gte": _iso(at - BEFORE), "lt": _iso(until)}}, limit=DIRECT + 1, order="at:desc")
+        rows, newest = window[:DIRECT], window[:DIRECT]
+        more = len(window) > DIRECT
+        if more and to_now:
+            # Both ends of a long conversation: the newest, and what was said right after the ask.
+            rows, newest = window[:DIRECT - FIRST], window[:DIRECT - FIRST]
+            held = {r["id"] for r in rows}
+            early = [r for r in _list(host, [SLACK], {"channel": room, "at": {"gte": _iso(at), "lt": _iso(until)}}, limit=FIRST + 1, order="at")
+                     if r["id"] not in held and r["id"] != origin["id"]][:FIRST]
+            rows = rows + early
+            notes.append("conversation: more was said since than is shown; shown are what was said right after it and the newest %d messages" % (DIRECT - FIRST))
+        elif more:
             notes.append("conversation: more was said around it than the %d messages shown" % DIRECT)
     have = {r["id"] for r in rows}
     for must in (first, origin):
@@ -270,14 +324,16 @@ def slack_thread(host, origin, cache, owner, as_of):
             rows.append(must)
             if threaded and must is not first:
                 unread = max(unread - 1, 0)  # a reply past the ones read, shown all the same
-    shown = _fit(rows, {first["id"], origin["id"]})
+    shown = _fit(rows, {first["id"], origin["id"]}, {r["id"] for r in early})
     omitted = unread + len(rows) - len(shown)
     if omitted and threaded:
         notes.append("thread: %d earlier %s not shown" % (omitted, "reply" if omitted == 1 else "replies"))
     elif omitted:
         notes.append("conversation: %d earlier %s not shown" % (omitted, "message" if omitted == 1 else "messages"))
     where = "a direct message" if props.get("channelType") == "im" else "a group direct message" if props.get("channelType") == "mpim" else "a channel"
-    return where, [_message(host, r, cache, owner) for r in shown], omitted, notes, threaded
+    # A suggestion's conversation is read ten days on from the ask: past that, nothing is shown.
+    since = _iso(as_of) if until < as_of else _whole_from(host, newest, shown, bool(omitted) or more, as_of)
+    return where, [_message(host, r, cache, owner) for r in shown], omitted, notes, threaded, since
 
 
 def _names(entries, owner):
@@ -298,11 +354,12 @@ def mail_thread(host, origin, owner, as_of):
     # The mirror names a mail's thread by reference; an earlier version of it by `threadId`.
     thread = _ref(props.get("thread"))
     where = {"thread": {"eq": thread}} if thread else ({"threadId": {"eq": props["threadId"]}} if props.get("threadId") else None)
-    rows, notes, openings = [origin], [], 0
+    rows, notes, openings, newest, more = [origin], [], 0, [], False
     if where is not None:
         where["at"] = {"lte": _iso(as_of)}
         found = _list(host, [MAIL], where, limit=MAILS + 1, order="at:desc")
-        rows = found[:MAILS]
+        rows, newest = found[:MAILS], found[:MAILS]
+        more = len(found) > MAILS
         if len(found) > MAILS:
             notes.append("mail thread: earlier mails than the %d shown are not shown" % MAILS)
         if origin["id"] not in {r["id"] for r in rows}:
@@ -339,7 +396,16 @@ def mail_thread(host, origin, owner, as_of):
         notes.append("mail thread: %d earlier %s not shown" % (len(out) - len(kept), "mail is" if len(out) - len(kept) == 1 else "mails are"))
     if openings:
         notes.append("mail: only the opening of %d %s is stored, not %s" % (openings, "mail" if openings == 1 else "mails", "its words" if openings == 1 else "their words"))
-    return list(reversed(kept)), notes
+    # Since when every mail of the thread is shown, where some are not: the unbroken newest run.
+    since = None
+    if more or len(kept) < len(out):
+        have, since = {mail["path"] for mail in kept}, _iso(as_of)
+        for row in newest:
+            when = _at(host, (row.get("properties") or {}).get("at"))
+            if row["kind"] + "/" + row["id"] not in have or when is None:
+                break
+            since = _iso(when)
+    return list(reversed(kept)), notes, since
 
 
 def passage(text, hint, cap=2400, names=(), words=()):
@@ -457,6 +523,63 @@ def corrections(host, cache):
     return out
 
 
+def own_corrections(host, path, as_of):
+    """What the owner said about this very task, the newest first, each with when: a check reads
+    them so that the owner's word on a task is not overruled by the next reading of its thread."""
+    out = []
+    for row in _list(host, [CORRECTION], {"subject": {"eq": path}}, limit=OWN, order="createdAt:desc"):
+        if (_at(host, row.get("createdAt")) or as_of) > as_of:
+            continue
+        p = row.get("properties") or {}
+        out.append({"text": p.get("text"), "reason": p.get("reason"), "at": row.get("createdAt")})
+    return out
+
+
+def pulls(host, origin, text, said, as_of):
+    """The pull requests the origin is or names by address, MAX_PULLS at most, the origin first: each
+    with its state, when it was merged or closed, and the owner's own reviews of it submitted strictly
+    after the task was said. The owner is who the connected code accounts sign in as. A review still
+    pending has no time and one that was dismissed asks for another, so neither is listed. Nothing is
+    read where the origin is no pull request and names none."""
+    rows = [origin] if origin["kind"] == PULL else []
+    own = ((origin.get("properties") or {}).get("htmlUrl") or "") if rows else ""
+    named = []
+    for address in PULL_URL.findall(text or ""):
+        if address != own and address not in named:
+            named.append(address)
+    named = named[:MAX_PULLS - len(rows)]
+    if named:
+        found = {(r.get("properties") or {}).get("htmlUrl"): r for r in _list(host, [PULL], {"htmlUrl": {"in": named}}, limit=MAX_PULLS)}
+        rows += [found[address] for address in named if address in found]
+    if not rows:
+        return []
+    mine = sorted({user for user in (_ref((a.get("properties") or {}).get("user")) for a in _list(host, [CODE_ACCOUNT], limit=10)) if user})
+    paths = [row["kind"] + "/" + row["id"] for row in rows]
+    reviews = {}
+    if mine and said is not None:
+        where = {"pullRequest": {"in": paths}, "user": {"in": mine}, "at": {"gt": _iso(said)}}
+        for row in _list(host, [REVIEW], where, limit=REVIEWS, order="at:desc"):
+            p = row.get("properties") or {}
+            when = _at(host, p.get("at"))
+            if when is None or when <= said or when > as_of or p.get("state") in ("pending", "dismissed"):
+                continue
+            entry = {"path": row["kind"] + "/" + row["id"], "at": p.get("at"), "state": p.get("state")}
+            if p.get("body"):
+                entry["text"] = _clean(p.get("body"), REVIEW_TEXT)
+            reviews.setdefault(_ref(p.get("pullRequest")), []).append(entry)
+    out = []
+    for row, path in zip(rows, paths):
+        p = row.get("properties") or {}
+        merged = bool(p.get("merged") or p.get("mergedAt"))
+        entry = {"path": path, "title": ("#%s %s" % (p.get("number") or "", p.get("pullRequestTitle") or "")).strip(), "url": p.get("htmlUrl"),
+                 "state": "merged" if merged else p.get("state"), "mergedAt": p.get("mergedAt"), "closedAt": p.get("closedAt"),
+                 "reviews": sorted(reviews.get(path) or [], key=lambda r: r["at"])}
+        if row is origin:
+            entry["origin"] = True
+        out.append(entry)
+    return out
+
+
 def main(input, host):
     # A direct call, a host call and an agent's tool call hand the caller's arguments under `args`. A
     # replay is asked for beside them, never among them: no argument reaches it.
@@ -484,6 +607,10 @@ def main(input, host):
     said = _at(host, props.get("originAt")) or _at(host, task.get("createdAt"))
     source = {"path": origin_path, "kind": (origin_path or "").split("/")[-2] if origin_path else None}
     thread_paths = {origin_path} if origin_path else set()
+    # A task the owner took on is read up to now: what settles it, or who has it, may be said any day.
+    taken = props.get("status") == "open"
+    # The origin's own words, whole, which are searched for the pull requests it names.
+    words, since = "", None
     # What of the read is not whole. A checker that reads it does not settle, merge or drop on it.
     incomplete = []
     # The messages of the thread it was made in, where it was made in one: the newest of them is when
@@ -495,7 +622,8 @@ def main(input, host):
     if origin is not None:
         oprops = origin.get("properties") or {}
         if origin["kind"] == SLACK:
-            where, messages, omitted, notes, threaded = slack_thread(host, origin, cache, owner, as_of)
+            where, messages, omitted, notes, threaded, since = slack_thread(host, origin, cache, owner, as_of, taken)
+            words = oprops.get("text") or ""
             source.update({"where": where, "messages": messages})
             thread = messages if threaded else []
             if omitted:
@@ -503,7 +631,8 @@ def main(input, host):
             incomplete += notes
             thread_paths.update(m["path"] for m in messages)
         elif origin["kind"] == MAIL:
-            messages, notes = mail_thread(host, origin, owner, as_of)
+            messages, notes, since = mail_thread(host, origin, owner, as_of)
+            words = (oprops.get("subject") or "") + "\n" + (oprops.get("body") or oprops.get("snippet") or "")
             source.update({"where": "a mail thread", "messages": messages})
             thread = messages
             incomplete += notes
@@ -512,11 +641,15 @@ def main(input, host):
             text, found = passage(oprops.get("text"), props.get("description"), names=[(owner["name"] or "").split(" ")[0]],
                                   words=re.split(r"[^A-Za-z0-9]+", props.get("name") or ""))
             source.update({"where": "a meeting: " + (oprops.get("title") or ""), "at": oprops.get("at"), "text": text})
+            words = oprops.get("text") or ""
             if not found:
                 incomplete.append("meeting: the part the task came from was not found in the transcript, and its opening is shown")
         else:
             source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": oprops.get("title"), "state": oprops.get("state") or oprops.get("status"),
                            "closedAt": oprops.get("closedAt") or oprops.get("mergedAt") or oprops.get("completedAt") or oprops.get("canceledAt"), "text": _clean(oprops.get("body") or oprops.get("description") or oprops.get("text"))})
+            words = oprops.get("body") or oprops.get("description") or oprops.get("text") or ""
+        if since is not None:
+            source["completeFrom"] = since
         cut = sum(1 for m in source.get("messages") or [] if m.get("cut"))
         if cut:
             incomplete.append("%d %s cut short" % (cut, "message is" if cut == 1 else "messages are"))
@@ -535,6 +668,8 @@ def main(input, host):
         "calendar": calendar_since(host, people, said, as_of, cache),
         "similar": similar(host, task, thread_paths, as_of),
         "corrections": corrections(host, cache),
+        "ownCorrections": own_corrections(host, path, as_of),
+        "pulls": pulls(host, origin, words if isinstance(words, str) else "", said, as_of) if origin is not None else [],
         "quietSince": _iso(quiet) if quiet is not None else None,
         "checkedThrough": _iso(as_of),
     }

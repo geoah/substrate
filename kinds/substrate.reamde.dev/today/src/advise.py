@@ -1,7 +1,8 @@
-"""A checker's verdict on one suggested task, checked in code before it is written.
+"""A checker's verdict on one task, suggested or open, checked in code before it is written.
 
 Input: {"preparation", "task", "verdict": show | unsure | merge | settled | drop, "reason", "quote",
-"quoteFrom", "evidence", "mergeInto", "waiting"}.
+"quoteFrom", "evidence", "mergeInto", "waiting"}, and beside the verdict (today 8) "step", "question",
+"brief", "facts", "holder", "holderName", "holderQuote" and "holderFrom".
 
 EVERY CALL SERVES ONE PREPARATION: `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read and nothing written,
@@ -15,8 +16,9 @@ The verdict is kept only when what it rests on is in the packet `evidence` gives
   settled  names what shows it done, which is one of: a message of the thread strictly later than the
            one the task was made from, with the line of it that answers quoted; a calendar event made
            strictly after the task was said; the source itself, where it is a tracker item closed
-           since; a similar task done at or after the time the task was said. A time that is missing
-           on either side refuses
+           since; a similar task done at or after the time the task was said; a review of the owner's
+           own, submitted strictly after the task was said, on a pull request the source is or names.
+           A time that is missing on either side refuses
   merge    names a similar task that is open, or one suggested earlier than this one
   drop     quotes the sentence that shows it is someone else's, or that nothing is asked, as show does
 
@@ -27,6 +29,30 @@ merge or drop that this check could not confirm does not stand either: a refusal
 and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
 as the packet gives it: when anything was last said where the task was made, which `fade` counts from.
 
+AN OPEN TASK IS ONE THE OWNER ALREADY TOOK ON (its status is `open`), so whose it is is not judged
+again: `merge` and `drop` are refused, `show` and `unsure` are as for a suggestion, and `settled`
+stands on one of three grounds and no other, each strictly after the task was said: a later message of
+the owner's own, with the line quoted; the source itself closed since; a review of the owner's own on
+a pull request the source is or names. Someone else's message, a meeting made since and a similar
+task settle a suggestion and never a task the owner took on. Its advice carries no `answer`.
+
+WHAT A VERDICT CARRIES BESIDE ITSELF IS KEPT ONLY WHERE CODE CAN CHECK IT, and what fails is left out
+without failing the verdict; the answer names it under `dropped`:
+
+  step      answer, check, open or none
+  question  only for `answer`, at most QUESTION characters
+  brief     only for `check`, at most BRIEF characters
+  facts     at most FACTS of {record, quote}: the record is one the packet holds words of, and the
+            quote one contiguous passage of them
+  holder    `person` only where `holderFrom` is a message of the owner's own in the packet, strictly
+            later than the one the task was made from, with `holderQuote` a passage of it;
+            `holderName` is someone else, who wrote in the packet or is named in that message; nobody
+            of that name wrote there later, and every later message is in the packet; and the owner
+            said no "Give it to me" (a `withme` correction of this task, read here by its subject)
+            later than it
+
+`asker`, `askedAt` and `holderSince` are never the model's: each is read off the message itself.
+
 A replay (`{"args": {...}, "replay": {...}}`, handed by a harness that runs this body itself, never an
 argument) skips the preparation.
 """
@@ -35,6 +61,7 @@ import datetime
 import re
 
 ADVICE = "substrate.reamde.dev/today/advice"
+CORRECTION = "substrate.reamde.dev/today/correction"
 PREPARATION = "substrate.reamde.dev/today/preparation"
 EVIDENCE = "substrate.reamde.dev/today/evidence"
 TASK = "substrate.reamde.dev/tasks/task"
@@ -42,7 +69,18 @@ TASK = "substrate.reamde.dev/tasks/task"
 # reader that selects the advised option above a Save would make every doubtful suggestion a task.
 ANSWER = {"show": "task", "unsure": None, "settled": "done", "merge": "dismiss", "drop": "dismiss"}
 NEGATIVE = ("settled", "merge", "drop")
+# A task whose status is one of these is checked: a suggestion, or one the owner took on.
+CHECKED = ("proposed", "open")
+# The verdicts a task the owner took on may have: it is theirs already, so never merge or drop.
+TAKEN = ("show", "unsure", "settled")
+THREE = ("a task the owner took on looks done only by a later message of the owner's own with the line that answers quoted, "
+         "by what it was made from being closed since, or by a review of the owner's own on a pull request it is or names")
 STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
+STEPS = ("answer", "check", "open", "none")
+QUESTION, BRIEF, FACTS = 140, 1200, 3
+# What a verdict carries beside itself. A put merges, so each is cleared by name where it is not kept.
+BESIDE = ("step", "question", "brief", "facts", "asker", "askedAt", "holder", "holderName", "holderSince", "holderQuote", "holderFrom")
+NOBODY = ("", "you", "me", "someone", "the owner", "owner")
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
 UNCONFIRMED = "The earlier advice could not be confirmed on re-check."
 
@@ -135,11 +173,15 @@ def bound(host, args, path, now):
 def decide(args, packet, host):
     """The advice as it would be written, or why the verdict is refused."""
     verdict, task, source = args["verdict"], packet["task"], packet.get("source") or {}
+    # A task the owner took on: whose it is is not judged again, and it is no suggestion to answer.
+    taken = task.get("status") == "open"
     reason = _short(args.get("reason"), 200)
     if not reason:
         return None, "a reason is needed"
+    if taken and verdict not in TAKEN:
+        return None, "the owner already took this task on, so it is not merged or dropped; say show, settled or unsure"
     # A put merges into the advice that is there, so what an earlier verdict rested on is cleared by name.
-    props = {"task": {"ref": task["path"]}, "verdict": verdict, "answer": ANSWER[verdict], "reason": reason,
+    props = {"task": {"ref": task["path"]}, "verdict": verdict, "answer": None if taken else ANSWER[verdict], "reason": reason,
              "quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "mergeInto": None}
     if verdict == "unsure":
         return props, None
@@ -170,7 +212,11 @@ def decide(args, packet, host):
         evidence, origin = args.get("evidence") or args.get("quoteFrom"), source.get("path")
         at = {m["path"]: m.get("at") for m in messages}
         calendar = {e["path"]: e for e in packet.get("calendar") or []}
+        # The packet lists a pull request's reviews only where they are the owner's own.
+        reviews = {r["path"]: r for pull in packet.get("pulls") or [] for r in pull.get("reviews") or []}
         if evidence is not None and evidence in at and evidence != origin:
+            if taken and not any(m["path"] == evidence and m.get("mine") for m in messages):
+                return None, "that message is not the owner's own: " + THREE
             # A later message of the thread, with the line of it that answers or accepts.
             first, then = _at(host, at.get(origin)), _at(host, at[evidence])
             if first is None or then is None:
@@ -181,6 +227,14 @@ def decide(args, packet, host):
             if not stands(quote, words.get(evidence)):
                 return None, "a message settles it by a line: quote the line of that message that answers or accepts, one contiguous passage, copied exactly"
             props.update({"quote": quote, "quoteFrom": {"ref": evidence}})
+        elif evidence is not None and evidence in reviews:
+            then = _at(host, reviews[evidence].get("at"))
+            if said is None or then is None:
+                return None, "a time is missing, so it cannot be told that the review came after the task was said"
+            if then <= said:
+                return None, "that review was submitted before the task was said, so it cannot settle it"
+        elif taken and evidence is not None and (evidence in calendar or evidence in similar):
+            return None, "a meeting made since and a similar task settle a suggestion only: " + THREE
         elif evidence is not None and evidence in calendar:
             made = _at(host, calendar[evidence].get("made"))
             if said is None or made is None:
@@ -190,11 +244,12 @@ def decide(args, packet, host):
         elif evidence is not None and evidence == origin:
             # What the task was made from settles it only as a tracker item that was closed since.
             if not source.get("closedAt"):
-                return None, "what the task was made from does not settle it: name a later message, a calendar event made since, or a similar task that is done"
+                return None, "what the task was made from does not settle it: " + (THREE if taken else "name a later message, a calendar event made since, or a similar task that is done")
             closed = _at(host, source.get("closedAt"))
             if said is None or closed is None:
                 return None, "a time is missing, so it cannot be told that it was closed after the task was said"
-            if closed < said:
+            # For a task the owner took on, each ground is strictly after the task was said.
+            if closed < said or (taken and closed == said):
                 return None, "it was closed before the task was said, so that does not settle it"
         elif evidence is not None and evidence in similar:
             if similar[evidence].get("status") != "done":
@@ -205,9 +260,11 @@ def decide(args, packet, host):
                 return None, "a time is missing, so it cannot be told that the similar task was done after this one was said"
             if done < said:
                 return None, "that task was done before this one was said, so it cannot settle it"
+        elif taken:
+            return None, "a settled verdict names a record of the packet: " + THREE
         else:
             return None, ("a settled verdict names a record of the packet: a later message of the thread, a calendar event made since, "
-                          "the source itself where it was closed since, or a similar task that is done")
+                          "the source itself where it was closed since, a similar task that is done, or a review of the owner's own")
         props["evidence"] = {"ref": evidence}
         return props, None
     # merge: an open task, or a suggestion made before this one, so two suggestions cannot name each other.
@@ -220,6 +277,205 @@ def decide(args, packet, host):
         return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
     props["mergeInto"] = {"ref": target["path"]}
     return props, None
+
+
+def _words(name):
+    """A name as its words, lower case, without a tag's mark."""
+    return [w for w in re.split(r"[^\w']+", _flat(name if isinstance(name, str) else "")) if w]
+
+
+def _same(one, other):
+    """Whether two names may be one person's: every word of the shorter is a word of the longer, so
+    "Andrei" is "Andrei Popa". It errs to yes, which keeps a task with the owner."""
+    one, other = set(_words(one)), set(_words(other))
+    return bool(one) and bool(other) and (one <= other or other <= one)
+
+
+def _named(name, text):
+    """Whether a name stands in a text as whole words."""
+    needle, hay = " ".join(_words(name)), _flat(text if isinstance(text, str) else "")
+    if len(re.findall(r"[^\W_]", needle)) < 2:
+        return False
+    at = hay.find(needle)
+    while at >= 0:
+        end = at + len(needle)
+        if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
+            return True
+        at = hay.find(needle, at + 1)
+    return False
+
+
+def quotable(packet):
+    """The words of every record of the packet, by its path: what a fact may be quoted from. Two
+    parts of one record are kept apart by the mark no quote stands across."""
+    source, words = packet.get("source") or {}, {}
+
+    def add(path, text):
+        if path and text:
+            words[path] = (words[path] + "\n" + BREAK + "\n" + text) if words.get(path) else text
+    for m in source.get("messages") or []:
+        add(m.get("path"), m.get("text"))
+    add(source.get("path"), source.get("text"))
+    for t in packet.get("similar") or []:
+        add(t.get("path"), t.get("name"))
+        add(t.get("path"), t.get("description"))
+    for e in packet.get("calendar") or []:
+        add(e.get("path"), e.get("title"))
+    for pull in packet.get("pulls") or []:
+        add(pull.get("path"), pull.get("title"))
+        for review in pull.get("reviews") or []:
+            add(review.get("path"), review.get("text"))
+    return words
+
+
+def asked_by(packet, host):
+    """Who asked and when, read off the message the task was made from as the packet has it: its
+    author's name and its time. None of either where the owner said it themselves, where the author
+    could not be named, or where the task was not made from a message. Never the model's."""
+    source = packet.get("source") or {}
+    first = next((m for m in source.get("messages") or [] if m.get("path") == source.get("path")), None) or {}
+    name, at = first.get("by"), _at(host, first.get("at"))
+    if first.get("mine") or at is None or not isinstance(name, str) or name.strip().lower() in NOBODY:
+        return {"asker": None, "askedAt": None}
+    return {"asker": _short(name, 80), "askedAt": at.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def taken_back(host, path):
+    """When the owner last said "Give it to me" of this task: the time of the newest `withme`
+    correction whose subject it is, None where there is none, and False where that could not be
+    read, so that a hand-over is not written over the owner's word unread."""
+    try:
+        page = host.records.list([CORRECTION], where={"subject": {"eq": path}, "reason": {"eq": "withme"}}, first=1, order="createdAt:desc") or {}
+    except Exception as error:  # noqa: BLE001
+        if "unknown type" in str(error):
+            return None  # no correction kind here, so nobody said it
+        host.log("advise: the task's corrections could not be read: %s" % str(error)[:200])
+        return False
+    rows = page.get("records") or []
+    if not rows:
+        return None
+    return _at(host, rows[0].get("createdAt")) or False
+
+
+def handed(args, packet, host, path):
+    """The hand-over as it would be written, or why it does not stand. The owner asked a named person
+    for something, in a message of their own later than the one the task was made from, and that
+    person has not written there since. Whether a line asks someone or only promises to is the
+    checker's to tell, by its prompt; what code can hold is held here, and each part errs towards
+    leaving the task with the owner."""
+    source = packet.get("source") or {}
+    messages = source.get("messages") or []
+    where = args.get("holderFrom")
+    message = next((m for m in messages if isinstance(where, str) and m.get("path") == where), None)
+    if message is None or not message.get("mine"):
+        return None, "`holderFrom` names a message of the owner's own in the packet, by its `path`"
+    asked = next((m.get("at") for m in messages if m.get("path") == source.get("path")), None)
+    then, first = _at(host, message.get("at")), _at(host, asked)
+    if then is None or first is None:
+        return None, "a time is missing, so it cannot be told that the owner asked after the task was said"
+    if then <= first:
+        return None, "that message is not later than the one the task was made from"
+    quote = _short(args.get("holderQuote"), 300)
+    if not stands(quote, message.get("text")):
+        return None, "`holderQuote` is not one contiguous passage of the message `holderFrom` names"
+    name = _short(args.get("holderName"), 80)
+    if not _words(name) or " ".join(_words(name)) in NOBODY or _same(name, (packet.get("owner") or {}).get("name")):
+        return None, "`holderName` is someone else than the owner, by name"
+    wrote = any(not m.get("mine") and _same(name, m.get("by")) for m in messages)
+    if not wrote and not _named(name, message.get("text")):
+        return None, "`holderName` is nobody who wrote in the packet and is not named in that message"
+    if packet.get("readFailed"):
+        return None, "part of the read failed, so it cannot be told that they have not written since"
+    if source.get("completeFrom"):
+        whole = _at(host, source.get("completeFrom"))
+        if whole is None or then < whole:
+            return None, "not everything said after that message is shown, so it cannot be told that they have not written since"
+    for m in messages:
+        at = _at(host, m.get("at"))
+        if m.get("mine") or (at is not None and at <= then):
+            continue
+        by = m.get("by") if isinstance(m.get("by"), str) else ""
+        if by.strip().lower() in NOBODY:
+            return None, "someone who could not be named wrote there after that message"
+        if _same(name, by):
+            return None, "%s wrote there after that message, so the owner is not waiting on them" % name
+    back = taken_back(host, path)
+    if back is False:
+        return None, "what the owner said of this task could not be read"
+    if back is not None and back > then:
+        return None, "the owner took it back after that message"
+    return {"holder": "person", "holderName": name, "holderSince": then.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "holderQuote": quote, "holderFrom": {"ref": where}}, None
+
+
+def beside(args, packet, host, path):
+    """What a verdict carries beside itself, each kept only where code can check it against the
+    packet, and what was left out with why. Nothing here fails the verdict: a part that does not
+    stand is dropped and the rest is written."""
+    kept, dropped = dict.fromkeys(BESIDE), []
+
+    def drop(what, why):
+        dropped.append({"what": what, "why": why})
+    step = args.get("step")
+    if step is not None:
+        if isinstance(step, str) and step.strip().lower() in STEPS:
+            kept["step"] = step.strip().lower()
+        else:
+            drop("step", "it is one of answer, check, open or none")
+    question = args.get("question")
+    if question is not None:
+        text = _short(question, 10 ** 6)
+        if not text:
+            drop("question", "it is a string")
+        elif kept["step"] != "answer":
+            drop("question", "a question is kept only with the step answer")
+        elif len(text) > QUESTION:
+            drop("question", "it is longer than %d characters" % QUESTION)
+        else:
+            kept["question"] = text
+    brief = args.get("brief")
+    if brief is not None:
+        # A brief is prose in lines: its line breaks stay, and the spaces around them go.
+        text = "\n".join(line.strip() for line in brief.strip().split("\n")) if isinstance(brief, str) else ""
+        if not text:
+            drop("brief", "it is a string")
+        elif kept["step"] != "check":
+            drop("brief", "a brief is kept only with the step check")
+        elif len(text) > BRIEF:
+            drop("brief", "it is longer than %d characters" % BRIEF)
+        else:
+            kept["brief"] = text
+    facts = args.get("facts")
+    if facts is not None and not isinstance(facts, list):
+        drop("facts", "it is a list of {record, quote}")
+    elif facts:
+        words, held = quotable(packet), []
+        for n, fact in enumerate(facts, 1):
+            record, quote = (fact.get("record"), _short(fact.get("quote"), 300)) if isinstance(fact, dict) else (None, "")
+            if not isinstance(record, str) or record not in words:
+                drop("facts[%d]" % n, "its record is not one the packet holds words of")
+            elif not stands(quote, words[record]):
+                drop("facts[%d]" % n, "its quote is not one contiguous passage of that record")
+            elif {"record": record, "quote": quote} in held:
+                drop("facts[%d]" % n, "the same fact twice")
+            elif len(held) >= FACTS:
+                drop("facts[%d]" % n, "over the limit of %d" % FACTS)
+            else:
+                held.append({"record": record, "quote": quote})
+        kept["facts"] = held or None
+    holder = args.get("holder")
+    holder = holder.strip().lower() if isinstance(holder, str) else holder
+    if holder == "person":
+        hand, why = handed(args, packet, host, path)
+        if why is None:
+            kept.update(hand)
+        else:
+            drop("holder", why)
+    elif holder == "owner":
+        kept["holder"] = "owner"
+    elif holder is not None:
+        drop("holder", "it is owner or person")
+    return kept, dropped
 
 
 def unconfirm(host, rid, path, stamps):
@@ -236,6 +492,8 @@ def unconfirm(host, rid, path, stamps):
         return None
     props = {"task": {"ref": path}, "verdict": "unsure", "answer": ANSWER["unsure"], "reason": UNCONFIRMED,
              "quote": None, "quoteFrom": None, "waiting": None, "evidence": None, "mergeInto": None}
+    # Nothing the earlier check proposed stands with it: how it starts and who has it are cleared too.
+    props.update(dict.fromkeys(BESIDE))
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)
     return verdict
@@ -267,16 +525,23 @@ def main(input, host):
     packet = host.functions.call(EVIDENCE, asked) or {}
     if packet.get("refused") or packet.get("error"):
         return {"output": {"refused": packet.get("refused") or packet["error"]}}
-    if packet["task"].get("status") != "proposed":
-        return {"output": {"skipped": "the task is no longer a suggestion"}}
+    if packet["task"].get("status") not in CHECKED:
+        return {"output": {"skipped": "the task is closed: it is neither a suggestion nor open"}}
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now, "quietSince": packet.get("quietSince")}
+    # Who asked and when is the message's own, whatever the verdict, and is written with every check.
+    stamps.update(asked_by(packet, host))
     props, why = decide(input, packet, host)
     if why is not None:
         was = unconfirm(host, rid, path, stamps)
         if was is None:
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
+    more, dropped = beside(input, packet, host, path)
+    props.update(more)
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)
-    return {"output": {"written": verdict}}
+    out = {"written": verdict}
+    if dropped:
+        out["dropped"] = dropped
+    return {"output": out}

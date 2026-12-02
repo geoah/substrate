@@ -5,7 +5,8 @@
 #
 # No trigger fires on a suggested task arriving: suggestions arrive all day,
 # and a run of a model for each would cost more than its check is worth. The
-# quarter-hourly pass asks for a check of six at a time.
+# quarter-hourly pass asks for a check of six at a time, and of four open
+# tasks at a time, up to twelve such batches a day (today 8).
 #
 # The record triggers on a task and on a calendar event name the tasks
 # package's and the google provider's kinds, which this package cannot
@@ -31,7 +32,8 @@ data:
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/fade
 ---
 # Every fifteen minutes: the meetings of the next 24 hours that have no
-# checked dossier, and one batch of suggested tasks to check (prepare.yaml).
+# checked dossier, one batch of suggested tasks to check and one of open
+# tasks (prepare.yaml).
 # The id is the one it had while it fired every half hour for a morning ask
 # (today 1 to 4): an upgrade writes a shipped trigger over the stored one at
 # the same id and deletes none, so a new id would leave the old trigger
@@ -42,7 +44,7 @@ metadata:
 data:
   properties:
     enabled: true
-    label: Your meetings and suggested tasks are checked every 15 minutes
+    label: Your meetings and tasks are checked every 15 minutes
     source:
       schedule:
         recurrence: "FREQ=MINUTELY;INTERVAL=15"
@@ -127,17 +129,17 @@ data:
         when: record != null && record.properties.reason == "meeting"
     callable: substrate.reamde.dev/core/agent/substrate.reamde.dev/today/preparer
 ---
-# A check of suggested tasks `prepare` asks for, the checker makes
-# (checker.yaml). It runs against the checker's own daily spend, apart from
-# the preparer's. The guard is `check` alone: the checker holds no tool that
-# could make an urgent check, and an urgent mark is the next trigger's.
+# A check of suggested tasks or of open ones `prepare` asks for, the checker
+# makes (checker.yaml). It runs against the checker's own daily spend, apart
+# from the preparer's. The guard is `check` alone: the checker holds no tool
+# that could make an urgent check, and an urgent mark is the next trigger's.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-checker-on-preparation
 data:
   properties:
     enabled: true
-    label: Suggested tasks are checked as asked
+    label: Suggested and open tasks are checked as asked
     source:
       record:
         kinds:

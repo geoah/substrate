@@ -1,0 +1,87 @@
+# one thing sent from a day planner in the owner's name (today 8): their own
+# words, where they went, and what the provider answered. The app writes it
+# and nothing else does: no function or agent of this package holds a write
+# on it, so a record here is always the owner's own Send.
+#
+# IT IS KEPT BEFORE ANYTHING GOES OUT, under an id its writer chose, in the
+# state `sending`. That id is the key the post is made under, so a post
+# asked for twice is one message, and a record left in `sending` or
+# `unknown` says the message may have gone: a reader offers no second Send
+# until a read of the thread settles it. `sent` holds the message's address,
+# `refused` the provider's words.
+#
+# A RECEIPT OUTLIVES ITS TASK. `task` is pinned at core's lifecycle trait
+# (see today.yaml), is not required and does not cascade: closing or
+# deleting the task leaves what was sent in the owner's name on record.
+#
+# `at` is the trait's point: when the owner pressed Send.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/today/receipt
+data:
+  authority: substrate.reamde.dev
+  package: today
+  description: >-
+    One thing sent from your day planner in your name: your words, where they
+    went, how you approved it, and whether it was sent, refused, or may have
+    gone.
+  purpose: primary
+  ids:
+    type: named
+  names:
+    singular: receipt
+  label:
+    singular: Sent in your name
+    plural: Sent in your name
+  traits:
+    - substrate.reamde.dev/core/temporal(point)
+  displayTemplate: "{to|text}"
+  properties:
+    task:
+      type: reference
+      trait: substrate.reamde.dev/core/lifecycle
+      description: the task it answers, where it answers one; the receipt
+        stays when the task goes
+    act:
+      type: enum
+      description: what was done
+      values:
+        - value: reply
+          label: A reply
+    to:
+      type: string
+      description: where it went, in words, such as "To Lena, direct message"
+    text:
+      type: text
+      description: what was sent, as you wrote it
+    target:
+      type: json
+      description: "where it went, as the provider takes it: {provider, channel,
+        thread}"
+    state:
+      type: enum
+      description: how far it got
+      values:
+        - value: sending
+          label: Being sent
+        - value: sent
+          label: Sent
+        - value: refused
+          label: Refused
+        - value: unknown
+          label: It may have gone
+    result:
+      type: json
+      description: what the provider answered
+    url:
+      type: url
+      description: the address of the message, once it was sent
+    approved:
+      type: enum
+      description: how you approved it
+      values:
+        - value: send
+          label: Your Send
+    error:
+      type: string
+      description: for refused, the provider's words; for unknown, what failed

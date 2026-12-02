@@ -327,6 +327,57 @@ func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *t
 		}
 	}
 
+	// WHAT VERSION 8 ADDS LANDS HERE TOO, WITHOUT TASKS (proposal 111). A
+	// session is its reader's to name and a receipt the app's, so a person
+	// writes each under an id of their own choosing. The engine holds what
+	// the declarations say: a session's last line to 280 characters, its
+	// time of last activity under the trait's own `at` (a binding moves a
+	// temporal point onto no other name, so `activeAt` is not a property),
+	// a receipt to no task at all, since it outlives one, and the address
+	// that starts a session to holding the place its brief goes.
+	for _, kind := range []string{"session", "receipt"} {
+		if _, err := ds.KindByRef(ctx, todayID+"/"+kind); err != nil {
+			t.Fatalf("the kind %s did not land: %v", kind, err)
+		}
+	}
+	put := func(kind, id string, properties map[string]any) error {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: todayID + "/" + kind, ID: id, Properties: properties})
+		return err
+	}
+	if err := put("session", "studio:s-1", map[string]any{
+		"name": "Vendor endpoint claims", "state": "waiting", "at": "2026-12-02T12:29:00Z", "lastLine": strings.Repeat("x", 280),
+		"question": "Shall I ask the vendor for a token?", "links": []any{"https://github.com/example/core/pull/4201"},
+	}); err != nil {
+		t.Errorf("a session under its writer's id: %v", err)
+	}
+	for why, properties := range map[string]map[string]any{
+		"a last line of 281 characters": {"name": "s", "lastLine": strings.Repeat("x", 281)},
+		"a question of 281 characters":  {"name": "s", "question": strings.Repeat("x", 281)},
+		"no name":                       {"state": "running"},
+		"activeAt":                      {"name": "s", "activeAt": "2026-12-02T12:29:00Z"},
+		"a state nobody declared":       {"name": "s", "state": "asking"},
+	} {
+		if err := put("session", "studio:s-2", properties); !errors.Is(err, substrate.ErrValidation) {
+			t.Errorf("a session with %s was not refused as a validation error: %v", why, err)
+		}
+	}
+	if err := put("receipt", "device-chosen-key-1", map[string]any{
+		"act": "reply", "state": "sending", "approved": "send", "to": "To Lena, direct message", "text": "Yes, Thursday works.",
+		"target": map[string]any{"provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "thread": nil},
+		"at":     "2026-12-02T11:43:00Z",
+	}); err != nil {
+		t.Errorf("a receipt that names no task, under its writer's id: %v", err)
+	}
+	if err := put("receipt", "device-chosen-key-1", map[string]any{"state": "failed"}); !errors.Is(err, substrate.ErrValidation) {
+		t.Errorf("a receipt in a state nobody declared was not refused: %v", err)
+	}
+	if err := put("preference", "default", map[string]any{"timezone": "Europe/London", "recipe": "Read before you run.", "sessionStart": "https://agents.example.com/new?prompt={prompt}"}); err != nil {
+		t.Errorf("a preference with a recipe and an address that starts a session: %v", err)
+	}
+	if err := put("preference", "default", map[string]any{"sessionStart": "https://agents.example.com/new"}); !errors.Is(err, substrate.ErrValidation) {
+		t.Errorf("an address with no place for the brief was not refused: %v", err)
+	}
+
 	// The owner rewords one and retires another; the package is added again.
 	const theirs = "Write to me plainly, and keep it short."
 	if _, err := ds.Patch(ctx, substrate.ActorPerson, instructionKind, "today-voice", substrate.PatchInput{

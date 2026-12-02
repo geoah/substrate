@@ -1,5 +1,5 @@
-# the checker's verdict on one suggested task: the option a reader marks as
-# suggested. The id is the task's own, so there is one advice per task and a
+# the checker's verdict on one task, suggested or open (today 8): for a
+# suggestion, the option a reader marks as suggested. The id is the task's own, so there is one advice per task and a
 # writer upserts; that is why the ids are named. `task` is pinned at core's
 # lifecycle trait rather than the tasks package's task (see today.yaml): a
 # suggested task is a record waiting in a proposed state, whatever its kind.
@@ -19,6 +19,19 @@
 # always carries what it rests on (`evidence`, `mergeInto`, or a `quote`
 # with `quoteFrom`), and a later check that cannot confirm it turns it to
 # `unsure` (advise.yaml).
+#
+# AN OPEN TASK IS CHECKED TOO (today 8), within limits `prepare` holds. The
+# owner already took it on, so its verdict is `show`, `unsure`, or `settled`
+# on one of three grounds, never `merge` or `drop`, and it carries no
+# `answer`: that property is a suggestion's.
+#
+# WHERE IT STARTS AND WHO HAS IT (today 8). `step`, `question`, `facts` and
+# `brief` say how the thing begins, and `holder` with its four properties
+# says the owner is waiting on someone for it. The checker proposes each and
+# `advise` keeps it only where code can check it against the packet; what
+# fails is left out and the verdict still stands. `asker`, `askedAt` and
+# `holderSince` are never the model's: `advise` reads them off the message
+# itself. A reader that knows none of them draws the advice as before.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -26,8 +39,9 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    What your assistant suggests you do with one suggested task: make it a
-    task, mark it already done, or dismiss it, with one sentence of why.
+    What a check found about one of your tasks, suggested or open: whether
+    it is yours and still open, with one sentence of why, the line it rests
+    on, how it starts and who has it.
   purpose: supporting
   ids:
     type: named
@@ -44,11 +58,11 @@ data:
       required: true
       mustExist: true
       onDelete: cascade
-      description: the suggested task this is about
+      description: the task this is about, suggested or open
     answer:
       type: enum
-      description: what the assistant suggests; none where its check is not
-        sure (version 7)
+      description: for a suggested task, what the assistant suggests; none
+        where its check is not sure (version 7), and none for an open task
       values:
         - value: task
           label: Make it a task
@@ -63,8 +77,8 @@ data:
       type: reference
       kind: any
       description: for already done, the record that shows it, such as a later
-        message, a calendar event made since, the source itself where it was
-        closed, or a similar task that is done
+        message, an event made since, the source itself where it was closed,
+        a similar task that is done, or a review of yours
     verdict:
       type: enum
       description: what the check found
@@ -113,3 +127,56 @@ data:
     objection:
       type: string
       description: the objection, in one sentence
+    step:
+      type: enum
+      description: the first real step, as the check judged it
+      values:
+        - value: answer
+          label: A line from you settles it
+        - value: check
+          label: Something has to be looked up first
+        - value: open
+          label: The work is in a place of its own
+        - value: none
+          label: Nothing to do now
+    question:
+      type: string
+      description: for answer, the one thing you are being asked, in at most
+        140 characters
+    facts:
+      type: json
+      description: "passages that bear on it, at most 3: a list of {record:
+        path, quote}, each quote word for word from that record"
+    brief:
+      type: text
+      description: for check, the brief for an agent session you may start,
+        in at most 1,200 characters; what to read or run and what to bring
+        back, changing nothing
+    asker:
+      type: string
+      description: who asked, as the message the task was made from names
+        them; none where you said it yourself
+    askedAt:
+      type: datetime
+      description: when that message was said
+    holder:
+      type: enum
+      description: who has it; none reads as you
+      values:
+        - value: owner
+          label: You
+        - value: person
+          label: Someone you asked
+    holderName:
+      type: string
+      description: the person you are waiting on, as the thread names them
+    holderSince:
+      type: datetime
+      description: when you asked them
+    holderQuote:
+      type: string
+      description: the line in which you asked them, word for word
+    holderFrom:
+      type: reference
+      kind: any
+      description: the message of yours that line is from

@@ -8,10 +8,18 @@
 # the preparer and the checker hold takes it and serves that record alone.
 #
 # The id says what it is for (`m…` one meeting, `c…` a check of suggested
-# tasks, `u…` an urgent check) and is derived from what is asked, so asking
-# twice for the same thing is one record and one run. `fade` deletes the
-# records after two days. `morning` and `advice` are no longer written
-# (today 5); the values stay so the records already stored remain valid.
+# tasks, `o…` a check of open tasks, `u…` an urgent check) and is derived
+# from what is asked, so asking twice for the same thing is one record and
+# one run. `fade` deletes the records after two days. `morning` and `advice`
+# are no longer written (today 5); the values stay so the records already
+# stored remain valid.
+#
+# A CHECK SAYS WHICH TASKS IT NAMES (today 8). Open tasks are checked in
+# batches of their own, under a cap a fire and a day that `prepare` holds by
+# counting these records, and what the two sorts of check cost is counted
+# apart by the same property: `checks`, with the id's first letter saying it
+# again. A check written before version 8 carries none and named
+# suggestions.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preparation
@@ -20,7 +28,8 @@ data:
   package: today
   description: >-
     One thing that was asked to be prepared for your day, and when: what belongs
-    on one meeting, a check of suggested tasks, or a check of an urgent mark.
+    on one meeting, a check of suggested or open tasks, or a check of an urgent
+    mark.
   purpose: supporting
   ids:
     type: named
@@ -49,7 +58,7 @@ data:
         - value: meeting
           label: One meeting
         - value: check
-          label: A check of suggested tasks
+          label: A check of tasks
         - value: urgent
           label: A check of an urgent mark
     ask:
@@ -62,6 +71,15 @@ data:
       repeated: true
       description: the records it is about, such as the suggested tasks, or
         the meeting's stored event or series
+    checks:
+      type: enum
+      description: for a check, which tasks it names; none on one written
+        before version 8, which named suggested tasks
+      values:
+        - value: suggested
+          label: Suggested tasks
+        - value: open
+          label: Open tasks
     event:
       type: string
       description: for a meeting, the event's path as a window read gives

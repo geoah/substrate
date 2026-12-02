@@ -19,6 +19,12 @@
 # names a link, so "Not related" holds for the series. `evidence` hands the
 # latest corrections to the checker, each with the name of the task it was
 # about.
+#
+# `withme` (today 8) is "Give it to me" on a task a check said the owner is
+# waiting on someone for: `subject` the task. `advise` reads a task's own
+# corrections by subject and writes no `holder: person` on it while one of
+# these is later than the message the hand-over rests on, so the owner's
+# word holds until they ask someone again.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/correction
@@ -59,6 +65,8 @@ data:
           label: Already done
         - value: stillopen
           label: Still open
+        - value: withme
+          label: Give it to me
         - value: other
           label: Something else
     link:

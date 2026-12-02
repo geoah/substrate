@@ -1,8 +1,13 @@
 # What belongs on a meeting and on a suggestion
 
-The contract between the `today` package (version 7) and the app for what is attached to a meeting and
+The contract between the `today` package (version 8) and the app for what is attached to a meeting and
 what is said about a suggested task. Before version 5 the app joined tasks to a meeting itself, by a
 shared attendee; that join is gone. The app draws what these records hold and nothing of its own.
+
+Version 8 checks open tasks too and says how each thing starts and who has it. This page keeps what
+versions 5 to 7 set; what 8 adds is in
+[records.md](records.md#what-to-work-on-and-where-each-thing-starts-version-8), and summed up
+[below](#what-version-8-adds).
 
 The rule behind all of it: nothing reaches the owner's day unless a record says why it belongs there,
 checked against its source shortly before it is shown. An empty space is a correct answer, and "it cannot
@@ -16,7 +21,8 @@ preparation <id> to every tool call."). The four tools the two agents hold (`gat
 refuses, with nothing else read and nothing written, unless:
 
 - it exists and was written within the last 24 hours;
-- its `reason` is `meeting` (for `gather` and `admit`) or `check` (for `evidence` and `advise`);
+- its `reason` is `meeting` (for `gather` and `admit`) or `check` (for `evidence` and `advise`), of
+  suggested tasks or of open ones;
 - for a meeting, the `event` and `slot` arguments are the preparation's own;
 - for a check, the task is one of its `subjects`.
 
@@ -155,6 +161,26 @@ Found by a review of the code before it was merged, and held by tests in `kinds/
 - **The calendars are read in one call**, so `prepare` stays inside its budget however many calendars
   the owner follows.
 
+## What version 8 adds
+
+- **Open tasks are checked too**, in batches of their own: four tasks a batch, one batch a fire, twelve a
+  day, after the suggestions. For an open task the verdict is `show`, `unsure`, or `settled` on one of
+  three grounds, each strictly after the task was said: a later message of the owner's own with the line
+  quoted, the origin itself closed, a review of the owner's own on a pull request the origin is or
+  names. `merge` and `drop` are refused, and no `answer` is written.
+- **An advice says how the thing starts**: `step` (`answer`, `check`, `open`, `none`), with a `question`
+  for `answer`, a `brief` for `check`, and up to three quoted `facts`.
+- **And who has it**: `asker` and `askedAt`, read off the message the task was made from by code, and
+  `holder` with `holderName`, `holderSince`, `holderQuote` and `holderFrom` where the owner asked a named
+  person for it and that person has been silent since.
+- **What fails beside a verdict is dropped, never refused.** `advise` checks each of those against the
+  packet and writes the verdict whatever it keeps of them, so none costs a second call.
+- **A suggestion may be settled by the owner's own review** of a pull request its origin is or names.
+- The packet gains `pulls`, `ownCorrections`, `sentByApp` on the owner's messages an app posted, and
+  `source.completeFrom`.
+- `today/preparation` gains `checks`; `today/correction.reason` gains `withme`; `today/preference`
+  gains `recipe` and `sessionStart`; two kinds are new, `today/session` and `today/receipt`.
+
 ## How a suggested task is checked
 
 1. `prepare` writes a `today/preparation` with `reason: check` naming up to six suggested tasks: the
@@ -174,7 +200,9 @@ meeting a passage that always holds the turns that name the owner); `calendar` (
 after the task was said that have its people in them); `similar` (tasks made from the same thread, or
 named alike for the same person); `corrections` (the owner's last ten, each with the name of the task it
 was about); and `incomplete`, which lists in words what of the read is missing or cut ("thread: 40
-earlier replies not shown", "the origin could not be read").
+earlier replies not shown", "the origin could not be read"). Since version 8 also `pulls` (the pull
+requests the origin is or names, each with the owner's own reviews since the task was said) and
+`ownCorrections` (what the owner said about this very task).
 
 What `advise` writes, by verdict:
 
@@ -182,7 +210,7 @@ What `advise` writes, by verdict:
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `show`    | `quote` and `quoteFrom`: the sentence that makes it the owner's, one contiguous passage of the record `quoteFrom` names, which is a message of the source or the source itself                                                                                                                                                                                                        |
 | `unsure`  | A reason, and nothing else. Whose it is, or whether it was done, cannot be told                                                                                                                                                                                                                                                                                                       |
-| `settled` | `evidence`, one of: a message of the thread strictly later than the one the task was made from, with the line of it that answers as `quote`; a calendar event of the packet made strictly after the task was said; the source itself, where it is a tracker item closed at or after the task was said; a similar task that is `done`. A time that is missing on either side refuses |
+| `settled` | `evidence`, one of: a message of the thread strictly later than the one the task was made from, with the line of it that answers as `quote`; a calendar event of the packet made strictly after the task was said; the source itself, where it is a tracker item closed at or after the task was said; a similar task that is `done`; since version 8 a review of the owner's own in `pulls`. A time that is missing on either side refuses |
 | `merge`   | `mergeInto`: a similar task that is `open`, or one that is `proposed` and was said strictly earlier than this one, so two suggestions cannot merge into each other                                                                                                                                                                                                                    |
 | `drop`    | `quote` and `quoteFrom`, as `show` needs them: the sentence that shows it is someone else's, or that nothing is asked                                                                                                                                                                                                                                                                  |
 
@@ -243,7 +271,8 @@ own words.
 
 `reason` gains `meeting` and `check`. Added: `event` (string: the event's path) and `slot` (datetime)
 for a meeting. `morning` and `advice` are no longer written. The `ask` of a meeting and of a check ends
-with the record's own id, which the agent passes to every tool call.
+with the record's own id, which the agent passes to every tool call. Since version 8 a check says which
+tasks it names in `checks` (`suggested` or `open`), and its `ask` says which rules apply.
 
 ## The urgent checker
 
