@@ -513,6 +513,50 @@ struct SendWorkTests {
         #expect(rig.server.writes.contains { $0.kind == TodayKinds.receipt && $0.properties["state"] == "sent" })
     }
 
+    /// The re-check's ninth finding, over the provider: the reply went, its answer was lost, and by the time
+    /// anyone looks more than a hundred messages follow it. Every look takes the newest hundred and says it left
+    /// some out. The owner opens the thread from the row, sees the reply, and says so.
+    @Test func aBusyConversationIsSettledByTheOwnersWordAfterTheyLooked() async throws {
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        chat.next(.postsUnheard)
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        await rig.tenSeconds()
+        #expect(chat.posts.count == 1 && chat.messages.last?.text == words)
+        // An afternoon of talk follows it.
+        let sent = Int(Double(try #require(chat.messages.last?.ts)) ?? 0)
+        for index in 1 ... 120 { chat.say(.init(ts: "\(sent + 60 + index).000100", name: "Lena Fischer", text: "Message \(index)")) }
+        rig.clock.advance(by: 3 * 3600)
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        #expect(chat.reads.last?["limit"] == 100)
+        var doubt = try #require(await rig.card()?.doubt)
+        #expect(doubt.note == "The thread holds more than could be read from here. Open it to look." && doubt.went == nil && doubt.notGone == nil)
+        // Looked for again, it says the same: no look from here can reach the reply any more.
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        #expect((await rig.card())?.doubt?.went == nil)
+        // The owner opens the thread from the row, and comes back.
+        await rig.harness.send(try #require(doubt.open?.command))
+        await rig.pump()
+        doubt = try #require(await rig.card()?.doubt)
+        #expect(doubt.went != nil && doubt.notGone != nil)
+        await rig.harness.send(try #require(doubt.went?.command))
+        await rig.pump()
+        // Sent, by the owner's word, once: nothing was posted a second time, and the task is done.
+        #expect(chat.posts.count == 1)
+        let taken = rig.server.writes.filter { $0.kind == TodayKinds.receipt }
+        #expect(taken.last?.properties["state"] == "sent" && taken.last?.properties["result"] == ["note": "You said it went."])
+        #expect(await rig.card()?.state == .sent)
+        #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
+    }
+
     /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
     /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
     @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {

@@ -48,6 +48,10 @@ public enum StartEvent: Codable, Equatable, Sendable {
     /// The owner said a reply that may have gone did not: its words come
     /// back to the field.
     case notGone(task: String, receipt: String, text: String)
+    /// The owner said a reply that may have gone went, having opened its
+    /// thread from the row: the receipt is sent by their word, and the
+    /// task is finished as on any sent reply.
+    case saidWent(task: String, receipt: String, at: Date)
     /// The owner went to a task's place.
     case placeOpened(task: String, at: Date)
     /// One of the other answers under a reply's field was picked, or none
@@ -218,10 +222,25 @@ extension TodayApp {
             if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.text = text }
             draft.notFoundAt = nil
             draft.checkProblem = nil
+            draft.undecided = nil
+            draft.unmatched = []
+            draft.openedAt = nil
             draft.notice = nil
             next.starts.replies[task] = draft
+        case let .saidWent(task, _, at):
+            finished(task, at: at, in: &next, from: previous)
         case let .placeOpened(task, at):
             next.starts.opened = StartsState.Opened(task: task, at: at)
+            // The place of a task made from a chat message is its thread. Opened while a reply to it may have
+            // gone, it is the owner's own look for that reply: what their word about it rests on where no look of
+            // the app's can settle it. A reply this device has no time for yet is known of from now.
+            if let doubt = Self.doubts(next).first(where: { $0.task == task }) {
+                var draft = next.starts.replies[task] ?? ReplyDraft()
+                draft.looks(for: doubt.receipt.id)
+                if draft.settlesFrom == nil { draft.settlesFrom = at.addingTimeInterval(Self.seenSettles) }
+                draft.openedAt = at
+                next.starts.replies[task] = draft
+            }
         case let .answerPicked(task, answer):
             // A pick alone is not worth a row in the state: one taken back from nothing leaves none.
             if answer != nil || next.starts.replies[task] != nil { next.starts.replies[task, default: ReplyDraft()].answer = answer }
@@ -412,6 +431,7 @@ extension TodayApp {
         let own = Self.receipt(receipt, state).map { kept in messages.filter(kept.mayBeMine) } ?? []
         if more {
             draft.checkProblem = Self.partlyRead
+            draft.undecided = .partly
         } else if !own.isEmpty {
             draft.checkProblem = Self.cannotTell
             draft.undecided = .cannotTell
@@ -656,11 +676,13 @@ extension TodayApp {
     /// until it does.
     private func seen(_ at: Date, _ next: inout State) {
         let reads = next.linked.link?.signedIn == true && next.linked.link?.online != false
-        for doubt in Self.doubts(next) where doubt.target != nil {
+        // One whose thread cannot be read from here is known of from now as well: the owner's own look for it
+        // counts from the same instant a look of the app's would.
+        for doubt in Self.doubts(next) {
             var draft = next.starts.replies[doubt.task] ?? ReplyDraft()
             draft.looks(for: doubt.receipt.id)
             if draft.settlesFrom == nil { draft.settlesFrom = at.addingTimeInterval(Self.seenSettles) }
-            if reads, draft.early, !draft.checking, let from = draft.settlesFrom, at >= from {
+            if reads, doubt.target != nil, draft.early, !draft.checking, let from = draft.settlesFrom, at >= from {
                 draft.checking = true
                 draft.checkProblem = nil
             }
@@ -732,6 +754,12 @@ enum StartWrites {
     /// writes since), and a record anyone else moved refuses it.
     static func settle(_ receipt: String, _ change: JSONObject, seen version: Int?) -> LocalWrite {
         writes.edit(TodayKinds.receipt, receipt, properties: change, seen: version)
+    }
+
+    /// Sent by the owner's own word, after they looked in the thread: no
+    /// answer of the provider's says so, and the receipt says that.
+    static func saidWent() -> JSONObject {
+        ["state": .string(Receipt.State.sent.rawValue), "error": .null, "result": ["note": .string(Receipt.saidWent)]]
     }
 
     static func sent(ts: String?, url: String?) -> JSONObject {

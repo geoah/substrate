@@ -120,6 +120,10 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// Why a look for a reply that may have gone could not say, where no
     /// other look will say more.
     public enum Undecided: String, Codable, Hashable, Sendable {
+        /// The read left older messages out, and the reply would be among
+        /// them. A look takes the newest the provider gives at once, so
+        /// once more than that follow, every look says the same.
+        case partly
         /// The owner wrote there since, and the reply cannot be told from
         /// that by its words (`unmatched`).
         case cannotTell
@@ -172,6 +176,10 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// The owner's own messages after the one the reply went after that
     /// the last look could not tell from it, the oldest first.
     public var unmatched: [ThreadMessage] = []
+    /// When the owner last opened the thread from the row while the
+    /// receipt in `checkFor` was in doubt: what their own word about it
+    /// rests on, where no look can settle it.
+    public var openedAt: Date?
     /// Which of the other answers under the field is picked, above their
     /// Save. Nothing is written by a pick.
     public var answer: ReplyAnswer?
@@ -198,6 +206,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         early = try container.decodeIfPresent(Bool.self, forKey: .early) ?? false
         undecided = try container.decodeIfPresent(Undecided.self, forKey: .undecided)
         unmatched = try container.decodeIfPresent([ThreadMessage].self, forKey: .unmatched) ?? []
+        openedAt = try container.decodeIfPresent(Date.self, forKey: .openedAt)
         answer = try container.decodeIfPresent(ReplyAnswer.self, forKey: .answer)
     }
 
@@ -213,6 +222,26 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         early = false
         undecided = nil
         unmatched = []
+        openedAt = nil
+    }
+
+    /// Whether the owner's own word may settle a reply that may have gone
+    /// ("It went", "It did not go"), which is only where all of this holds:
+    /// - no look can settle it: its thread cannot be read from here, or
+    ///   the last look could not say and no other will (`undecided`);
+    /// - no look is on its way, and none came too soon to say anything;
+    /// - the owner opened the thread from the row, for this receipt, no
+    ///   earlier than a look that does not find the reply would count: a
+    ///   look of theirs made before the reply could have arrived says as
+    ///   little as one of the app's;
+    /// - the receipt is `unknown`. One still `sending` may be another
+    ///   device's, going out now.
+    /// - Parameter reads: the receipt's thread can be read from its provider.
+    public func ownWord(for receipt: Receipt, reads: Bool) -> Bool {
+        guard receipt.state == .unknown, checkFor == receipt.id, !checking, !early else { return false }
+        guard !reads || undecided != nil else { return false }
+        guard let openedAt, let settlesFrom else { return false }
+        return openedAt >= settlesFrom
     }
 
     /// Whether anything of it is worth keeping.

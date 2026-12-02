@@ -191,7 +191,8 @@ public extension DayEngine {
         var link: SourceLink?
         switch receipt.state {
         case .sent:
-            (state, status) = (.sent, "Sent.")
+            // One settled by the owner's word says so: no answer of the provider's stands behind it.
+            (state, status) = (.sent, receipt.note.map { "Sent. " + Words.dot($0) } ?? "Sent.")
             link = receipt.url.map { SourceLink(id: "message", title: "Open", label: "Open the message", url: $0) } ?? thread
         case .refused:
             (state, status) = (.notSent, receipt.error.map { "Not sent. " + Words.dot($0) } ?? "Not sent.")
@@ -220,7 +221,8 @@ public extension DayEngine {
         guard task.isOpen || task.isProposed else {
             guard let sent = receipts.last(where: { $0.state == .sent }) else { return nil }
             return ReplyCard(
-                id: task.id, state: .sent, ask: ask, goes: sent.to, sent: "Sent at \(clock(sent.at)).", sentLink: receiptLine(sent).link)
+                id: task.id, state: .sent, ask: ask, goes: sent.to, sent: "Sent at \(clock(sent.at))." + (sent.note.map { " " + Words.dot($0) } ?? ""),
+                sentLink: receiptLine(sent).link)
         }
         guard madeFromChat(task) || (advice?.step == .answer && place(of: task) != nil) else { return nil }
         let draft = day.starts.replies[task.id] ?? ReplyDraft()
@@ -362,7 +364,22 @@ public extension DayEngine {
 
     /// What the row says while a look came too soon after the post.
     static let stillChecking = "Still being checked: a reply can take a minute to arrive. The thread is read again then."
+    static let cannotBeRead = "The thread cannot be read from here. Open it to look."
+    /// What the row says where the owner opened the thread before the
+    /// reply could have arrived: that look says as little as one of the
+    /// app's made too soon.
+    static let openAgain = "A reply can take a minute to arrive. Open the thread again to look."
 
+    /// A reply that may have gone, as its row says it.
+    ///
+    /// A look at the thread settles it where one can: found, it went; read
+    /// whole and late enough without it, the owner may say it did not go.
+    /// Where no look can settle it (the thread cannot be read from here,
+    /// it holds more than a look takes, the owner wrote there since in
+    /// other words, the message it hangs under is gone) the row's way
+    /// forward is `open`, and once the owner opened the thread by it, late
+    /// enough for the reply to have been there, it offers both answers as
+    /// their own word (`ReplyDraft.ownWord`). Never before.
     /// - Parameter reads: the thread can be read from its provider.
     internal func replyDoubt(_ task: TaskItem, _ receipt: Receipt, _ draft: ReplyDraft, reads: Bool) -> ReplyCard.Doubt {
         // What a look for another receipt found says nothing of this one.
@@ -370,13 +387,20 @@ public extension DayEngine {
         let checking = own && draft.checking
         // Too soon after the post to count: the core reads again by itself, and the row offers nothing meanwhile.
         let early = own && draft.early && !checking
+        let stuck = !reads || (own && draft.undecided != nil)
+        let says = draft.ownWord(for: receipt, reads: reads)
+        let opened = own ? draft.openedAt : nil
+        // Opened, and that look does not count: it came before a reply could have been there.
+        let again = stuck && !says && !checking && !early && opened != nil && receipt.state == .unknown
         let note: String? =
-            if !reads {
-                "The thread cannot be read from here. Open it to look."
-            } else if checking {
+            if checking {
                 "Looking for it in the thread…"
             } else if early {
                 DayEngine.stillChecking
+            } else if again {
+                DayEngine.openAgain
+            } else if !reads {
+                DayEngine.cannotBeRead
             } else if own, let problem = draft.checkProblem {
                 problem
             } else if own, let at = draft.notFoundAt {
@@ -384,18 +408,27 @@ public extension DayEngine {
             } else {
                 receipt.error.map(Words.dot)
             }
-        // "It did not go" is the owner's to say only once the thread was read for this receipt, whole and late
-        // enough, and does not hold it; and only of a receipt in `unknown`, since one still `sending` may be
-        // another device's, going out now.
-        let mayDeny = reads && own && draft.notFoundAt != nil && receipt.state == .unknown
+        // "It did not go" is the owner's to say once the thread was read for this receipt, whole and late enough,
+        // and does not hold it; and only of a receipt in `unknown`, since one still `sending` may be another
+        // device's, going out now.
+        let missed = reads && own && draft.notFoundAt != nil && receipt.state == .unknown
+        let link = day.links(for: task.origin).first { $0.id == "source" }
         return ReplyCard.Doubt(
-            line: "This may have gone.", text: receipt.text, note: note, link: day.links(for: task.origin).first { $0.id == "source" },
+            line: "This may have gone.", text: receipt.text, note: note, link: link,
             checking: checking || early,
             // No button reads a thread again whose first message is gone: no read by it will answer.
             check: reads && !early && !(own && draft.undecided == .gone)
                 ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
-            notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil,
-            unmatched: own && !checking ? draft.unmatched.map(replyLine) : [])
+            notGone: missed || says ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil,
+            unmatched: own && !checking ? draft.unmatched.map(replyLine) : [],
+            // The thread as a button: it opens the place and has the core remember that the owner went, which is
+            // what their own word rests on. Where no look can settle the reply it is the way forward.
+            open: link.map {
+                ButtonPresentation(
+                    "Open the thread", glyph: .link, role: stuck && !says ? .secondary : .quiet, command: .start(.open(task: task.id)), url: $0.url)
+            },
+            ask: says ? opened.map { "You opened the thread at \(clock($0)). Did your reply go?" } : nil,
+            went: says ? ButtonPresentation("It went", role: .secondary, command: .start(.went(task: task.id))) : nil)
     }
 
     // MARK: Start a session

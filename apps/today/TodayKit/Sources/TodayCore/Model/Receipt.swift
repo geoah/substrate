@@ -59,6 +59,10 @@ public struct Receipt: Equatable, Sendable, Identifiable {
     public var approved: String?
     /// Why it did not go, or why nobody knows.
     public var error: String?
+    /// What its result says beside the message: "You said it went.",
+    /// where it was settled as sent by the owner's own word and by no
+    /// answer of the provider's (`result.note`).
+    public var note: String?
     /// When Send was pressed.
     public var at: Date
     public var version: Int
@@ -68,6 +72,11 @@ public struct Receipt: Equatable, Sendable, Identifiable {
     /// How the `error` of a receipt starts where the app took its send
     /// back before the post was made: nothing went, by the app's own hand.
     public static let withdrew = "Withdrawn before anything was sent."
+
+    /// The `result.note` of a receipt settled as sent by the owner's word.
+    public static let saidWent = "You said it went."
+    /// The `error` of a receipt settled as not sent by the owner's word.
+    public static let saidNotGone = "You said it did not go."
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.receipt else { return nil }
@@ -87,6 +96,7 @@ public struct Receipt: Equatable, Sendable, Identifiable {
         url = record["url"]?.text.flatMap(AgentSession.address) ?? record["result"]?["permalink"]?.text.flatMap(AgentSession.address)
         approved = record["approved"]?.text
         error = record["error"]?.text.flatMap(Advice.kept)
+        note = record["result"]?["note"]?.text.flatMap(Advice.kept)
         at = record["at"]?.text.flatMap(Timestamp.parse) ?? (record.createdDate == .distantPast ? record.updatedDate : record.createdDate)
         version = record.version
     }

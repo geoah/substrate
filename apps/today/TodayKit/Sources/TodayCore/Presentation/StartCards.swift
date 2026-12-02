@@ -27,7 +27,14 @@ public enum StartCommand: Codable, Equatable, Hashable, Sendable {
     case check(task: String)
     /// "It did not go": a reply that may have gone, and that the thread
     /// does not hold, is settled as not sent and the field comes back.
+    /// Where no look can settle it, it is the owner's own word, taken once
+    /// they opened the thread from the row.
     case didNotGo(task: String)
+    /// "It went": a reply that may have gone, which no look at the thread
+    /// can settle, is settled as sent by the owner's own word, and its
+    /// task is finished. Taken only once they opened the thread from the
+    /// row.
+    case went(task: String)
 
     // MARK: Open, and coming back
 
@@ -265,21 +272,36 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var text: String
         /// Why nobody knows, and what the last look at the thread found.
         public var note: String?
-        /// The thread, to look.
+        /// The thread, to look: the same address `open` opens. A view
+        /// draws `open`, which also tells the core that the owner went.
         public var link: SourceLink?
         public var checking: Bool
         public var check: ButtonPresentation?
-        /// Offered once the thread was read and does not hold it.
+        /// "It did not go". Offered once the thread was read and does not
+        /// hold it; and, where no look can settle the reply, beside `went`
+        /// as the owner's own word.
         public var notGone: ButtonPresentation?
         /// What the owner wrote there since that the look could not tell
         /// from this reply by its words, the oldest first: drawn under
         /// `note` as `Since` draws its lines, so the owner sees what the
         /// app saw. Empty otherwise.
         public var unmatched: [Line]
+        /// "Open the thread": a view opens its `url` and sends its
+        /// command, as it acts on `CopyAndOpen.button`. Where no look can
+        /// settle the reply it is the way forward: the two answers are
+        /// offered only once the owner opened the thread by it.
+        public var open: ButtonPresentation?
+        /// "You opened the thread at 11:46. Did your reply go?", over
+        /// `went` and `notGone` where both are the owner's own word.
+        public var ask: String?
+        /// "It went": the owner's own word, where no look can settle the
+        /// reply and they opened the thread from this row.
+        public var went: ButtonPresentation?
 
         public init(
             line: String, text: String, note: String? = nil, link: SourceLink? = nil, checking: Bool = false, check: ButtonPresentation? = nil,
-            notGone: ButtonPresentation? = nil, unmatched: [Line] = []
+            notGone: ButtonPresentation? = nil, unmatched: [Line] = [], open: ButtonPresentation? = nil, ask: String? = nil,
+            went: ButtonPresentation? = nil
         ) {
             self.line = line
             self.text = text
@@ -289,6 +311,9 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
             self.check = check
             self.notGone = notGone
             self.unmatched = unmatched
+            self.open = open
+            self.ask = ask
+            self.went = went
         }
     }
 

@@ -139,6 +139,9 @@ extension TodayApp {
             case let .withdrawn(why):
                 settle(receipt, StartWrites.withdrawn(why: why))
             }
+        case let .start(.saidWent(task, receipt, at)):
+            // By the owner's word: the receipt says it went and that they said so, and its task is finished.
+            settle(receipt, StartWrites.saidWent(), then: Self.closing(previous, task: task, at: at).writes)
         case let .records(.wrote(write)):
             // The receipt of a send taken back between zero and its handing over: it belongs to no send.
             for entry in write.entries where entry.kind == TodayKinds.receipt && entry.method == .put {

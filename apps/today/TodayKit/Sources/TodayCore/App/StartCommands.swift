@@ -64,15 +64,24 @@ extension TodayApp {
             guard signedIn, online, Self.doubts(state).contains(where: { $0.task == id && Self.looksAgain($0, state) }) else { break }
             out.append(.start(.checking(task: id)))
         case let .didNotGo(id):
-            guard let doubt = Self.doubts(state).first(where: { $0.task == id }) else { break }
-            // The owner's to say only once this device read the thread for this receipt, whole and late enough,
-            // and it did not hold it. Where the thread cannot be read, nothing here can say it did not go.
-            guard let draft = state.starts.replies[id], draft.checkFor == doubt.receipt.id, draft.notFoundAt != nil else { break }
+            guard let doubt = Self.doubts(state).first(where: { $0.task == id }), let draft = state.starts.replies[id] else { break }
+            // The owner's to say once this device read the thread for this receipt, whole and late enough, and it
+            // did not hold it; or, where no look can settle it, once they opened the thread from the row and
+            // looked themselves (`ReplyDraft.ownWord`). Never on anything less.
+            let missed = draft.checkFor == doubt.receipt.id && draft.notFoundAt != nil
+            guard missed || draft.ownWord(for: doubt.receipt, reads: doubt.target != nil) else { break }
             // And only of one in `unknown`: a receipt still `sending` may be another device's, going out now.
-            guard doubt.receipt.state == .unknown, let refused = Self.settle(doubt.receipt.id, StartWrites.refused("You said it did not go."), in: state)
+            guard doubt.receipt.state == .unknown, let refused = Self.settle(doubt.receipt.id, StartWrites.refused(Receipt.saidNotGone), in: state)
             else { break }
             wrote(StartWrites.minted(refused, writes.writes.mint))
             out.append(.start(.notGone(task: id, receipt: doubt.receipt.id, text: doubt.receipt.text)))
+        case let .went(id):
+            // Only as the owner's own word after looking: where no look can settle it, and the thread was opened
+            // from the row late enough for the reply to have been there.
+            guard let doubt = Self.doubts(state).first(where: { $0.task == id }), let draft = state.starts.replies[id],
+                draft.ownWord(for: doubt.receipt, reads: doubt.target != nil), Self.settle(doubt.receipt.id, StartWrites.saidWent(), in: state) != nil
+            else { break }
+            out.append(.start(.saidWent(task: id, receipt: doubt.receipt.id, at: now)))
         case let .open(id):
             guard let task = day.task(id) else { break }
             out.append(.start(.placeOpened(task: id, at: now)))

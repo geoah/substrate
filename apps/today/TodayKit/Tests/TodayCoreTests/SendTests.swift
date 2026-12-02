@@ -1042,6 +1042,180 @@ struct SendTests {
         #expect(lucky.writes.first?.entries.first?.properties?["state"] == "sent")
     }
 
+    /// The re-check's ninth finding. Once more than a hundred messages follow the kept point every look says it
+    /// left some out, and the task could neither settle nor be answered again. Where no look can settle a reply,
+    /// the row links the thread, and once the owner has opened it from the row offers the two answers as the
+    /// owner's own word: never before.
+    @Test func whereNoLookCanSettleItTheOwnersWordDoesOnceTheThreadWasOpenedFromTheRow() async throws {
+        let busy = (1 ... 100).map { index in
+            ThreadMessage(ts: TodayFixtures.slackTS("14:00", index), at: TodayFixtures.at("14:00"), name: "Lena Fischer", text: "Message \(index)")
+        }
+        let thread = "https://example.slack.com/archives/D0LENA/p1795114500000100"
+        /// A reply in doubt whose look, hours later, left older messages out.
+        func stuck() async throws -> (Sender, String) {
+            var sender = await Sender.make()
+            await sender.open()
+            let receipt = try await sender.upToThePost()
+            _ = await sender.end(receipt, .unknown("Slack did not answer in time."))
+            await sender.harness.send(.start(.check(task: pilot)))
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: receipt), .read(busy, more: true), at: TodayFixtures.at("15:00"),
+                        asked: TodayFixtures.at("15:00"))))
+            // It is a minute past three by the device's clock too: what the owner does next, they do then.
+            sender.harness.clock.advance(to: TodayFixtures.at("15:01"))
+            sender.harness.clearTrace()
+            return (sender, receipt)
+        }
+        var (sender, receipt) = try await stuck()
+        // The row says why no look can tell, and its way to the thread is a button that tells the core the owner went.
+        var doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.note == "The thread holds more than could be read from here. Open it to look.")
+        #expect(doubt.open == ButtonPresentation("Open the thread", glyph: .link, role: .secondary, command: .start(.open(task: pilot)), url: thread))
+        #expect(doubt.link?.url == thread && doubt.ask == nil)
+        // Neither answer is there before the thread was opened from the row, and neither is taken by any route.
+        #expect(doubt.went == nil && doubt.notGone == nil)
+        await sender.harness.send(.start(.went(task: pilot)))
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        #expect(startWrites(sender.harness).isEmpty && sender.writes.isEmpty)
+        #expect((await sender.receipts()).map(\.state) == [.unknown])
+        // Opened from the row: the two answers, as the owner's own word after looking.
+        await sender.harness.send(try #require(doubt.open?.command))
+        sender.harness.clearTrace()
+        doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.ask == "You opened the thread at 15:01. Did your reply go?")
+        #expect(doubt.went == ButtonPresentation("It went", role: .secondary, command: .start(.went(task: pilot))))
+        #expect(doubt.notGone == ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: pilot))))
+        #expect(doubt.note == "The thread holds more than could be read from here. Open it to look." && doubt.check != nil)
+        // "It went": the receipt is sent, with a note that the owner said so, and the task closes as on any sent reply.
+        await sender.harness.send(try #require(doubt.went?.command))
+        var written = sender.writes
+        #expect(written.count == 2 && written[0].entries.first?.recordID == receipt)
+        #expect(written[0].entries.first?.properties == ["state": "sent", "error": .null, "result": ["note": "You said it went."]])
+        #expect(written[1].entries.map(\.recordID) == [pilot] && written[1].entries[0].properties == ["status": "done"])
+        _ = await sender.hand(written)
+        #expect((await sender.receipts()).map(\.state) == [.sent])
+        #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "done")
+        #expect(await sender.harness.state.notes?.doneAt?[pilot] != nil)
+        let card = try #require(await sender.card())
+        #expect(card.state == .sent && card.sent == "Sent at 11:30. You said it went." && card.doubt == nil)
+        let day = TodayPresenter.day(await sender.harness.state, now: sender.now, calendar: TodayFixtures.calendar)
+        #expect(DayEngine(day).sentToday?.lines.first { $0.id == receipt }?.status == "Sent. You said it went.")
+        // "It did not go": refused by the owner's word, and the field comes back with the text.
+        (sender, receipt) = try await stuck()
+        await sender.harness.send(.start(.open(task: pilot)))
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        written = startWrites(sender.harness)
+        #expect(written.count == 1 && written[0].entries.first?.properties == ["state": "refused", "error": "You said it did not go."])
+        #expect((await sender.receipts()).map(\.state) == [.refused])
+        let back = try #require(await sender.card())
+        #expect(back.state == .writing && back.field?.text == words && back.send != nil && back.doubt == nil)
+        #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "open")
+        // A look that is on its way hides the answers until it says what it found: it may settle it by itself.
+        (sender, receipt) = try await stuck()
+        await sender.harness.send(.start(.open(task: pilot)))
+        await sender.harness.send(.start(.check(task: pilot)))
+        doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.checking && doubt.went == nil && doubt.notGone == nil && doubt.ask == nil)
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.went(task: pilot)))
+        #expect(sender.writes.isEmpty)
+        // It says the same again: the answers are back, since the thread was opened from this row for this reply.
+        await sender.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read(busy, more: true), at: TodayFixtures.at("15:05"), asked: TodayFixtures.at("15:05"))))
+        #expect((await sender.card())?.doubt?.went != nil)
+    }
+
+    /// The owner's own word needs a look of the owner's that could have seen the reply: the thread opened from
+    /// the row once a miss would count, and not a moment before. Held to the second.
+    @Test func theOwnersWordCountsOnlyOnALookTheyMadeLateEnough() async throws {
+        // A reply whose receipt says no message it went after: its thread cannot be read from here at all.
+        let loose = Record(
+            id: "r-loose", kind: TodayKinds.receipt,
+            properties: [
+                "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
+                "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA"], "state": "unknown", "approved": "send",
+                "at": TodayFixtures.ts("09:30"),
+            ], version: 2)
+        let sender = await Sender.make { $0.linked.records[RecordFold.key(loose.kind, loose.id)] = loose }
+        let first = TodayFixtures.at("11:30")
+        var doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.note == "The thread cannot be read from here. Open it to look." && doubt.check == nil && doubt.open != nil)
+        #expect(doubt.went == nil && doubt.notGone == nil)
+        // This device knows of it from now, by its own clock: whoever sent it may have the whole run and the post
+        // before them still. Opened a moment before a miss would count: that look could not have seen it.
+        await sender.harness.deliver(.ticked(first))
+        await sender.harness.deliver(.start(.placeOpened(task: pilot, at: first.addingTimeInterval(74.9))))
+        doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.went == nil && doubt.notGone == nil && doubt.ask == nil)
+        #expect(doubt.note == "A reply can take a minute to arrive. Open the thread again to look." && doubt.open != nil)
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.went(task: pilot)))
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        #expect(sender.writes.isEmpty && startWrites(sender.harness).isEmpty)
+        // Opened at that instant: it counts.
+        await sender.harness.deliver(.start(.placeOpened(task: pilot, at: first.addingTimeInterval(75))))
+        doubt = try #require(await sender.card()?.doubt)
+        #expect(doubt.went != nil && doubt.notGone != nil && doubt.ask == "You opened the thread at 11:31. Did your reply go?")
+        #expect(doubt.note == "The thread cannot be read from here. Open it to look.")
+        // A reply this device has not known of for a moment yet is known of from when the thread was opened: that
+        // look comes too soon as well.
+        let fresh = await Sender.make { $0.linked.records[RecordFold.key(loose.kind, loose.id)] = loose }
+        await fresh.harness.send(.start(.open(task: pilot)))
+        #expect((await fresh.card())?.doubt?.went == nil)
+        #expect((await fresh.card())?.doubt?.note == "A reply can take a minute to arrive. Open the thread again to look.")
+        // One still `sending` may be another device's, going out now: it is not the owner's to settle by a word.
+        var going = loose
+        going.properties["state"] = "sending"
+        let other = await Sender.make { $0.linked.records[RecordFold.key(going.kind, going.id)] = going }
+        await other.harness.deliver(.ticked(first))
+        await other.harness.deliver(.start(.placeOpened(task: pilot, at: first.addingTimeInterval(80))))
+        let theirs = try #require(await other.card()?.doubt)
+        #expect(theirs.went == nil && theirs.notGone == nil && theirs.open != nil)
+        // The other dead ends take the owner's word the same way: a look that cannot tell, and a thread that is gone.
+        for answer in [
+            ThreadRead.read([ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: first, name: "You", mine: true, text: "Other words.")], more: false), .gone,
+        ] {
+            var stuck = await Sender.make()
+            await stuck.open()
+            let receipt = try await stuck.upToThePost()
+            _ = await stuck.end(receipt, .unknown("Slack did not answer in time."))
+            await stuck.harness.send(.start(.check(task: pilot)))
+            await stuck.harness.deliver(
+                .start(.threadRead(task: pilot, for: .settle(receipt: receipt), answer, at: TodayFixtures.at("11:40"), asked: TodayFixtures.at("11:40"))))
+            let unopened = try #require(await stuck.card()?.doubt)
+            #expect(unopened.went == nil && unopened.notGone == nil && unopened.open != nil, "\(answer)")
+            // For a reply this run posted, a miss counts 45 seconds after the last instant its post could begin.
+            await stuck.harness.deliver(.start(.placeOpened(task: pilot, at: stuck.zero.addingTimeInterval(50.9))))
+            #expect((await stuck.card())?.doubt?.went == nil, "\(answer)")
+            await stuck.harness.deliver(.start(.placeOpened(task: pilot, at: stuck.zero.addingTimeInterval(51))))
+            let offered = try #require(await stuck.card()?.doubt)
+            #expect(offered.went != nil && offered.notGone != nil, "\(answer)")
+        }
+        // A look that failed is a look to make again, and a miss has its one answer: neither takes "It went".
+        var failed = await Sender.make()
+        await failed.open()
+        let receipt = try await failed.upToThePost()
+        _ = await failed.end(receipt, .unknown("Slack did not answer in time."))
+        await failed.harness.send(.start(.check(task: pilot)))
+        await failed.harness.deliver(.start(.threadRead(task: pilot, for: .settle(receipt: receipt), .failed("offline"), at: TodayFixtures.at("11:40"))))
+        await failed.harness.send(.start(.open(task: pilot)))
+        await failed.harness.deliver(.start(.placeOpened(task: pilot, at: TodayFixtures.at("11:41"))))
+        doubt = try #require(await failed.card()?.doubt)
+        #expect(doubt.note == "Could not read the thread just now." && doubt.went == nil && doubt.notGone == nil && doubt.check != nil)
+        await failed.harness.send(.start(.check(task: pilot)))
+        await failed.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read([], more: false), at: TodayFixtures.at("11:42"), asked: TodayFixtures.at("11:42"))))
+        doubt = try #require(await failed.card()?.doubt)
+        #expect(doubt.went == nil && doubt.notGone != nil && doubt.note == "Looked at 11:42: your reply is not in the thread.")
+    }
+
     /// The reviewer's fifth finding, at the row: a reply of pictures alone cannot be told from another by its
     /// words, so a message of the owner's that may be it is neither taken for it nor called a miss.
     @Test func aReplyOfPicturesAloneIsNeitherFoundNorMissedByItsWords() async throws {
