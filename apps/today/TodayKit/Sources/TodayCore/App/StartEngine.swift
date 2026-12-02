@@ -92,6 +92,7 @@ extension TodayApp {
     static let taskClosed = "This task was closed."
     static let signInChanged = "The sign-in changed."
     static let wasCleared = "What this device kept was cleared."
+    static let hadGone = "The earlier reply had gone after all."
 
     /// How long the whole run from zero to the post starting may take: the
     /// receipt kept, the thread read. Past it the send is taken back.
@@ -342,7 +343,12 @@ extension TodayApp {
             switch read {
             case let .read(messages, more):
                 if Self.found(receipt, in: messages, next) != nil {
-                    // His own words are there, after where the thread ended before the send: it went.
+                    // His own words are there, after where the thread ended before the send: it went. Said not to
+                    // have gone meanwhile, and sent again: that second send, where it can still be, is taken back.
+                    if draft.phase.withdrawable != nil {
+                        Self.withdraw(&draft, Self.hadGone, in: &next)
+                        next.starts.replies[task] = draft
+                    }
                     let before = next
                     finished(task, at: at ?? .distantPast, in: &next, from: before)
                 } else if more {

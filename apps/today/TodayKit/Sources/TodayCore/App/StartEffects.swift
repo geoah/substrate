@@ -160,7 +160,10 @@ extension TodayApp {
         case let .records(.changed(key, _)):
             // The record of a refused write, read again: the write is made again on the version now seen, where it
             // still says more than the record does (`settle`).
-            if let reference = RecordReference(path: key), reference.kind == TodayKinds.receipt, let wanted = previous.starts.settling[reference.recordID] {
+            // One that is gone is not written to.
+            if let reference = RecordReference(path: key), reference.kind == TodayKinds.receipt, let wanted = previous.starts.settling[reference.recordID],
+                Self.receipt(reference.recordID, state) != nil
+            {
                 settle(reference.recordID, wanted)
             }
         case let .looked(at, _, _), let .ticked(at):

@@ -1129,8 +1129,73 @@ struct SendTests {
         await marker.harness.advance(by: 0.2)
         #expect(marker.writes.isEmpty)
         #expect((await marker.receipts()).map(\.state) == [.refused])
+        // A receipt that is gone when it is read again is not written to at all.
+        var gone = await Self.opened([Self.left("r-own", "sending", at: "11:20")], own: ["r-own"])
+        refused = parked(await gone.hand(gone.writes)[0])
+        await gone.harness.deliver(.records(.queueReported([refused], landed: [])))
+        await gone.harness.advance(by: 0.2)
+        gone.harness.clearTrace()
+        await gone.harness.deliver(.records(.queueReported([], landed: [])))
+        await gone.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.receipt, "r-own"), nil)))
+        await gone.harness.advance(by: 0.2)
+        #expect(gone.writes.isEmpty)
+        #expect(await gone.harness.state.starts.settling.isEmpty)
         // The order a receipt moves in, and no other.
         #expect([Receipt.State.sending, .unknown, .refused, .sent].map(\.rank) == [0, 1, 2, 3])
+    }
+
+    /// The owner said a reply did not go and sent it again, while a look at the thread was still on its way.
+    /// That look finds the first one: the second send is taken back before it posts, and the first is `sent`.
+    @Test func aLookThatFindsTheReplyTakesBackASecondSendOfIt() async throws {
+        for phase in ["counting", "reading"] {
+            var sender = await Sender.make()
+            await sender.open()
+            let first = try await sender.upToThePost()
+            _ = await sender.end(first, .unknown("Slack did not answer in time."))
+            // Looked for, whole and late enough, and not found: his to say, and he says it.
+            await sender.harness.send(.start(.check(task: pilot)))
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: first), .read([], more: false), at: sender.zero.addingTimeInterval(121),
+                        asked: sender.zero.addingTimeInterval(120))))
+            // He looks once more, and without waiting for it says it did not go, and sends again.
+            await sender.harness.send(.start(.check(task: pilot)))
+            await sender.harness.send(.start(.didNotGo(task: pilot)))
+            _ = await sender.hand(startWrites(sender.harness).suffix(1))
+            #expect((await sender.receipts()).map(\.state) == [.refused])
+            var second: String?
+            if phase == "counting" {
+                await sender.harness.send(.start(.send(task: pilot)))
+                #expect(await sender.card()?.state == .counting)
+            } else {
+                second = try await sender.upToTheRead()
+            }
+            // The look answers: the first reply is in the thread after all.
+            sender.harness.clearTrace()
+            let mine = ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: TodayFixtures.at("11:32"), name: "You", mine: true, text: words)
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: first), .read([mine], more: false), at: sender.zero.addingTimeInterval(5),
+                        asked: sender.zero.addingTimeInterval(4))))
+            #expect(!sender.posts, "\(phase): the second send does not go")
+            let changes = sender.writes.flatMap(\.entries).filter { $0.kind == TodayKinds.receipt }
+            #expect(changes.first { $0.recordID == first }?.properties?["state"] == "sent", "\(phase): it went, whatever was said of it")
+            #expect(sender.writes.flatMap(\.entries).contains { $0.kind == TodayKinds.task && $0.properties == ["status": "done"] })
+            if let second {
+                #expect(
+                    changes.first { $0.recordID == second }?.properties
+                        == ["state": "refused", "error": "Withdrawn before anything was sent. The earlier reply had gone after all."])
+                // And its own read, answering clean a moment later, posts nothing.
+                sender.harness.clearTrace()
+                await sender.harness.deliver(
+                    .start(.threadRead(task: pilot, for: .send(receipt: second), .read([], more: false), at: sender.zero.addingTimeInterval(1))))
+                #expect(sender.asked.isEmpty)
+            } else {
+                #expect(sender.asked.contains(.stopCounting(task: pilot)))
+            }
+        }
     }
 
     @Test func theTaskClosesOnSentAloneAndASuggestionAsAlreadyDone() async throws {

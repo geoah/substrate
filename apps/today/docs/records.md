@@ -623,6 +623,8 @@ owner's again with its words, and the row says why.
 - The task is no longer `open` or `proposed` (ticked done, dropped, answered "Not mine", here or on
   another device): looked at when the ten seconds end, and again as the read answers, before the post.
 - The session ended or became another (a sign-out, another token), or what the device kept was cleared.
+- A look at the thread finds an earlier reply to the same task, one the owner had said did not go: that
+  receipt is `sent` after all, the task is finished, and the second send does not post.
 - Time. The ten seconds ending more than five seconds late means the app was not running when they ended.
   From zero, the whole run to the post starting may take 30 seconds, and the post must start within 5
   seconds of its read's answer. Both are weighed by the device's clock, with the instant each answer
@@ -669,11 +671,12 @@ gone) the row links the thread and offers neither a look nor "It did not go".
 the server refuses because the record moved leaves the outbox, the record is read again, and the write is
 made again on the version then seen only where it still says more than the record. A receipt moves from
 `sending` to `unknown` to `refused` to `sent` and never back, so one that is `sent` is never changed
-again, and nothing is forced over what another device wrote. A device keeps the ids of its own sends
-(`sends` in `today-starts.json`) from the moment the ten seconds end until it sees them settled. When it
-starts it patches to `unknown` the ones of those it finds still `sending`: the app closed before the send
-answered. Another device's `sending` receipt is left alone then. Any receipt still `sending` five minutes
-after its `at` is patched to `unknown` by whichever device sees it.
+again, and nothing is forced over what another device wrote; a receipt that is gone when it is read again
+is not written to. A device keeps the ids of its own sends (`sends` in `today-starts.json`) from the
+moment the ten seconds end until it sees them settled. When it starts it patches to `unknown` the ones of
+those it finds still `sending`: the app closed before the send answered. Another device's `sending`
+receipt is left alone then. Any receipt still `sending` five minutes after its `at` is patched to
+`unknown` by whichever device sees it.
 
 **Clearing and signing out.** Clearing what the device kept, and signing out, forget what was typed and
 not sent, where replies go, the place opened last and the ids of the device's own sends, and write
