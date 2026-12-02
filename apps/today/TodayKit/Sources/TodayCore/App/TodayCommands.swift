@@ -472,6 +472,9 @@ public extension TodayApp {
             {
                 wrote(writes.preference(["lastActiveAt": TodayWrites.stamp(now), "timezone": .string(zone)]))
             }
+        case .leftFront:
+            // Said only where a send can still be taken back: leaving with nothing on its way changes nothing.
+            if state.starts.replies.values.contains(where: { $0.phase.withdrawable != nil }) { out.append(.start(.leftFront)) }
         case let .opened(route):
             // The suggested tasks' page is on the screen: a narrowing lasts the visit it was made for.
             if route == .suggested { drafts.filters.arrive() }
@@ -486,6 +489,10 @@ public extension TodayApp {
             out.append(.problemDismissed)
         case .notificationsAsked:
             out.append(.permissionWanted)
+
+        // MARK: Where each thing starts
+        case let .start(command):
+            out += events(for: command, state: state, day: day, engine: engine, writes: writes, now: now)
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }

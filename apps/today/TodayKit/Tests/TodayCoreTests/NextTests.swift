@@ -372,7 +372,8 @@ struct NextTests {
         let marcus = try #require(pane.next.rows.first { $0.id == "task:p-marcus" })
         let open = try #require(marcus.step)
         #expect(open.kind == .open && open.title == "Open" && open.label == "Open in Slack" && open.leaves && !open.opensRow)
-        #expect(open.url?.hasPrefix("https://example.slack.com/archives/") == true && open.command == nil)
+        // Its tap is remembered for the task, so the row stands opened when the owner comes back.
+        #expect(open.url?.hasPrefix("https://example.slack.com/archives/") == true && open.command == .start(.open(task: "p-marcus")))
         // A task made from nothing has no first step: its closed line ends with its tick, and it opens to the task.
         let vendor = try #require(pane.next.rows.first { $0.id == "task:p-vendor" })
         guard case let .tick(tick) = vendor.row.trailing, case .task = vendor.row.body else { return #expect(Bool(false)) }

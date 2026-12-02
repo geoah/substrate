@@ -209,9 +209,6 @@ public struct Day: Sendable {
     public var lists: [ListItem] = []
     public var tasks: [TaskItem] = []
     public var advice: [String: Advice] = [:]
-    /// Who asked for each task and when, by the task's id, as its advice
-    /// says (`Asked`).
-    public var asked: [String: Asked] = [:]
     /// The owner's latest words about each record, by the record's path.
     public var corrections: [String: Correction] = [:]
     /// The links of each dossier the owner said are not related, by the
@@ -258,6 +255,9 @@ public struct Day: Sendable {
     public var server: URL?
     /// The page at its source of each record read for one, by its path.
     public var sources: [String: SourcePage] = [:]
+    /// Where each thing starts and who has it (proposal 111): sessions,
+    /// receipts, replies and what the owner opened (Model/Starts.swift).
+    public var starts = Starts()
 
     public init(now: Date, calendar: Calendar) {
         self.now = now
@@ -317,13 +317,13 @@ public struct Day: Sendable {
     public mutating func take(_ records: some Sequence<Record>) {
         for record in records {
             versions["\(record.kind)/\(record.id)"] = record.version
+            starts.take(record)
             switch record.kind {
             case TodayKinds.list: if let item = ListItem(record) { lists.append(item) }
             case TodayKinds.task: if let item = TaskItem(record) { tasks.append(item) }
             case TodayKinds.advice:
                 guard let item = Advice(record) else { break }
                 advice[item.task] = item
-                asked[item.task] = Asked(record)
             case TodayKinds.correction:
                 guard let item = Correction(record) else { break }
                 if item.reason == Correction.notRelated, let link = item.link {

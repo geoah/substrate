@@ -145,7 +145,7 @@ public extension TodayApp {
                 out.append(.writeGlance(state))
             }
         }
-        return out
+        return out + startEffects(of: event, on: state, from: previous)
     }
 
     /// The contacts open tasks and suggested tasks name that the root has
@@ -188,6 +188,7 @@ public extension TodayApp {
         case .remind: nil
         // A newer day takes the place of one still being made.
         case .writeGlance: "glance"
+        case let .start(effect): startKey(of: effect)
         }
     }
 
@@ -327,6 +328,8 @@ public extension TodayApp {
                 await glance(timeline)
                 return nil
             }
+        case let .start(effect):
+            return perform(effect, in: environment)
         }
     }
 }

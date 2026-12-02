@@ -28,6 +28,7 @@ public enum TodayPresenter {
         day.read = state.linked.loaded && !(state.linked.phase == .reading && state.linked.cursor == nil)
         day.server = state.linked.link?.server
         day.sources = state.sources
+        day.starts.take(state.starts, link: state.linked.link)
         return day
     }
 

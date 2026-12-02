@@ -15,6 +15,8 @@ public enum PagePresentation: Codable, Equatable, Sendable {
     case openTasks(OpenTasksPage)
     /// The thing the route names is not in the repository any more.
     case missing(MissingPage)
+    /// "Not with you now" (Presentation/StartCards.swift).
+    case notWithYou(NotWithYouPage)
 }
 
 public struct MissingPage: Codable, Equatable, Hashable, Sendable {

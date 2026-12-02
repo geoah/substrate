@@ -198,13 +198,6 @@ extension DayEngine {
 
     // MARK: A row
 
-    /// The first step of a task, as the button its row ends with: Open,
-    /// at the page of what it was made from, where that page is read. A
-    /// task made from nothing, or from a record with no page, has none.
-    func firstStep(_ task: TaskItem) -> FirstStep? {
-        day.links(for: task.origin).first { $0.id == "source" }.map(FirstStep.open)
-    }
-
     /// A thing of Next as its row: its title, the reason it is here as its
     /// one line, and what ends it: its first step, else an open task's
     /// tick, else the arrow of what opens in place. It opens to the task

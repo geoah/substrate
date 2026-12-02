@@ -50,7 +50,7 @@ struct PageView<Bottom: View>: View {
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .project, .suggested: EmptyView()
+                case .plan, .projects, .project, .suggested, .notWithYou: EmptyView()
                 }
             } bottom: {
                 field()

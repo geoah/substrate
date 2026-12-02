@@ -186,6 +186,7 @@ public struct Advice: Equatable, Sendable {
         waiting = record["waiting"]?.text.flatMap(Self.kept)
         checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
         quietSince = record["quietSince"]?.text.flatMap(Timestamp.parse)
+        takeStart(record)
     }
 
     /// A text with something in it.
@@ -215,6 +216,31 @@ public struct Advice: Equatable, Sendable {
     /// owner did not choose to close; and where it is not sure it has no
     /// answer to select.
     public var preselects: Bool { !drops && !unsure }
+
+    // Where the task starts and who has it (today 8, proposal 111), read
+    // by `takeStart` in Model/AdviceStart.swift. All optional: an advice
+    // written before today 8 holds none of them.
+
+    /// The first real step, as the checker judged it.
+    public var step: Step?
+    /// For `answer`: the one question the owner is being asked.
+    public var question: String?
+    /// Up to three passages the checker found, each with its record.
+    public var facts: [Fact] = []
+    /// For `check`: the brief for an agent session.
+    public var brief: String?
+    /// Who asked, as the message the task was made from names them, and
+    /// when that message was said. Written by code.
+    public var asker: String?
+    public var askedAt: Date?
+    /// Who has it. Absent reads as the owner.
+    public var holder: Holder?
+    /// The person the owner is waiting on, since when, and the owner's
+    /// asking message: its words and its record's path.
+    public var holderName: String?
+    public var holderSince: Date?
+    public var holderQuote: String?
+    public var holderFrom: String?
 }
 
 /// What the owner said was wrong with something suggested, or what to do
@@ -626,7 +652,17 @@ public struct Preference: Equatable, Sendable {
         if let at = record["prepareAt"]?.text, !at.isEmpty { prepareAt = at }
         assistantPrepares = record["assistantPrepares"]?.bool ?? true
         version = record.version
+        recipe = record["recipe"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        sessionStart = record["sessionStart"]?.text.flatMap(Advice.kept)
     }
+
+    /// What the owner adds to every brief for an agent session (`recipe`,
+    /// today 8); empty for nothing.
+    public var recipe = ""
+    /// The address that opens a new session at the owner's agent host,
+    /// with `{prompt}` where the brief goes (`sessionStart`). Nil where the
+    /// owner keeps none: a brief is then copied and not opened.
+    public var sessionStart: String?
 }
 
 /// What the assistant suggests on a record that exists: an open

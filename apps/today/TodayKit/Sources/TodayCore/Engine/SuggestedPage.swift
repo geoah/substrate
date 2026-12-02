@@ -56,19 +56,21 @@ extension DayEngine {
         var waits: Bool
     }
 
-    /// Who asked, as the task's advice names them (today 8), and nobody
+    /// Who asked, as the task's advice names them (`asker`, today 8, which
+    /// code wrote from the message the task was made from), and nobody
     /// where it does not say: a row never guesses who asked.
-    func askedBy(_ task: TaskItem) -> String? { day.asked[task.id]?.who }
+    func askedBy(_ task: TaskItem) -> String? { day.advice[task.id]?.asker }
 
     /// When a task was asked for: when its advice says the message it was
-    /// made from was said (today 8), else when its own record says its
-    /// words were.
-    func askedAt(_ task: TaskItem) -> Date? { day.asked[task.id]?.at ?? task.originAt }
+    /// made from was said (`askedAt`, today 8), else when its own record
+    /// says its words were.
+    func askedAt(_ task: TaskItem) -> Date? { day.advice[task.id]?.askedAt ?? task.originAt }
 
     /// Who asked for a task and when, as every line that says so reads it:
     /// a suggestion's row ("Lena, Tue 1 Dec 18:55"), the reason of a row of
-    /// Next ("Lena asked Tue 1 Dec 18:55"), and who waits on a project
-    /// ("Lena is waiting: …").
+    /// Next ("Lena asked Tue 1 Dec 18:55"), who waits on a project ("Lena
+    /// is waiting: …"), the line under a reply's quoted ask, and where a
+    /// reply goes ("To Lena, direct message").
     struct Asking: Equatable {
         /// The person as a sentence names them: "Lena".
         var who: String

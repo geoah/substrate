@@ -274,6 +274,7 @@ import TodayCore
         case .plan: "plan"
         case .suggested: "suggested"
         case .openTasks: "tasks"
+        case .notWithYou: "not-with-you"
         }
     }
 

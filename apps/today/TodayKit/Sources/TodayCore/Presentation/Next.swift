@@ -35,15 +35,20 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
 }
 
 /// The first real step of a thing, as the one button its closed line ends
-/// with. `open` and `join` leave the app for the place the thing lives;
-/// `answer` and `session` open the row, where the step is taken.
+/// with, by the design's table (proposal 111). `open` and `join` leave the
+/// app for the place the thing lives; `answer` and `session` open the row,
+/// where the step is taken. A thing with none has no such button: its row
+/// ends with its tick, and opens to the task as it always did.
 public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
-        /// The owner's own line, sent on an explicit Send: it opens the row.
+        /// The owner's own line, sent on an explicit Send: it opens the row
+        /// to the quoted ask and one field.
         case answer
-        /// A brief for an agent session: it opens the row.
+        /// A brief for an agent session: it opens the row to the brief.
         case session
-        /// The place it lives: a message, a pull request, a document, a mail.
+        /// The place it lives: a message, a pull request, a document, a
+        /// mail, a session. It opens the place, and where it is a task's
+        /// the app remembers the owner went.
         case open
         /// A meeting's join link.
         case join
@@ -57,7 +62,9 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     public var label: String
     /// The address `open` and `join` open outside the app.
     public var url: String?
-    /// What a tap sends beside it, where the step is kept: nil for now.
+    /// What a tap sends beside it: that a task's place was opened
+    /// (`.start(.open(task:))`), which keeps the return point. Nil where
+    /// nothing is kept.
     public var command: TodayCommand?
 
     public init(_ kind: Kind, title: String, label: String? = nil, url: String? = nil, command: TodayCommand? = nil) {
@@ -73,6 +80,14 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
 
     /// Open, at the page of what the thing was made from.
     public static func open(_ link: SourceLink) -> FirstStep { FirstStep(.open, title: "Open", label: link.label, url: link.url) }
+
+    /// Open, at a task's place: the tap is remembered for the task.
+    public static func open(_ place: TaskPlace, task: String) -> FirstStep {
+        FirstStep(.open, title: "Open", label: "Open in \(place.name)", url: place.url, command: .start(.open(task: task)))
+    }
+
+    /// Open, at a session's own page at its host.
+    public static func open(session url: String) -> FirstStep { FirstStep(.open, title: "Open", label: "Open the session", url: url) }
 
     /// Join, at a meeting's link.
     public static func join(_ url: String, meeting: String) -> FirstStep { FirstStep(.join, title: "Join", label: "Join \(meeting)", url: url) }
