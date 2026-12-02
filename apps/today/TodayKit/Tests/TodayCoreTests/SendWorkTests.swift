@@ -38,19 +38,37 @@ private final class Taken: RecordWriter, @unchecked Sendable {
 
     private let lock = NSLock()
     private var kept: [Write] = []
+    private var turned: [(method: String, id: String, ifVersion: Int?)] = []
     private var versions: [String: Int] = [:]
+    /// The records another device wrote: a write that names a version is refused unless it names the one held.
+    private var held: Set<String> = []
     let posted: @Sendable () -> Int
 
     init(posted: @escaping @Sendable () -> Int) { self.posted = posted }
 
     var writes: [Write] { lock.withLock { kept } }
+    /// The writes the server refused because the record had moved.
+    var refused: [(method: String, id: String, ifVersion: Int?)] { lock.withLock { turned } }
+
+    /// Another device wrote this record: it stands at this version.
+    func moved(_ kind: String, _ id: String, to version: Int) {
+        lock.withLock {
+            versions["\(kind)/\(id)"] = version
+            held.insert("\(kind)/\(id)")
+        }
+    }
 
     func write(_ method: String, _ kind: String, _ id: String, properties: JSONObject, ifVersion: Int?) async throws -> Int {
         let count = posted()
-        return lock.withLock {
+        return try lock.withLock {
+            let key = "\(kind)/\(id)"
+            if held.contains(key), let ifVersion, ifVersion != versions[key] {
+                turned.append((method, id, ifVersion))
+                throw ServerError(status: 409, code: "conflict", message: "\(key) is at version \(versions[key] ?? 0)")
+            }
             kept.append(Write(kind: kind, id: id, method: method, properties: properties, posted: count))
-            versions["\(kind)/\(id)", default: 0] += 1
-            return versions["\(kind)/\(id)"] ?? 1
+            versions[key, default: 0] += 1
+            return versions[key] ?? 1
         }
     }
 
@@ -105,6 +123,14 @@ private final class Rig: @unchecked Sendable {
         performed = harness.effects.count
     }
 
+    /// Opened over records another launch left, with these kept as the device's own sends: what opening asks
+    /// for is left to be performed.
+    func open(_ records: [Record], own: [String]) async {
+        await startLoad(harness, "11:30", kept: StartsKept(places: TodayFixtures.places, sends: own), clear: false) { state in
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        }
+    }
+
     /// Performs what was asked for since the last time: this part's effects and the outbox's enqueue, each to its
     /// end, their events delivered in order, until nothing more is asked. The ten seconds are left running.
     func pump() async {
@@ -132,7 +158,11 @@ private final class Rig: @unchecked Sendable {
                 case .none, .cancel:
                     break
                 }
-                if case .records(.enqueue) = effect { await flush() }
+                // The link sends what the outbox holds whenever its queue changed.
+                switch effect {
+                case .records(.enqueue), .start(.resolve): await flush()
+                default: break
+                }
             default:
                 break
             }
@@ -312,6 +342,39 @@ struct SendWorkTests {
         guard case let .once(body) = rig.app.perform(overdue, in: rig.environment) else { return #expect(Bool(false)) }
         #expect(await body() == .start(.posted(task: pilot, receipt: "r-late", .withdrawn("It took too long."), at: rig.clock.now)))
         #expect(rig.posts().isEmpty)
+    }
+
+    /// The reviewer's sixth finding, with a real outbox: this device left a send on its way, and another device
+    /// has since found the message and settled the receipt as sent. The mark this device makes as it opens is
+    /// refused by the server and dropped. Nothing is forced over `sent`.
+    @Test func aMarkOfDoubtNeverOverwritesWhatAnotherDeviceSettled() async throws {
+        let rig = try Rig()
+        func receipt(_ state: String, version: Int) -> Record {
+            Record(
+                id: "r-own", kind: TodayKinds.receipt,
+                properties: [
+                    "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
+                    "target": ["provider": .string(slack), "channel": "D0LENA", "after": .string(TodayFixtures.slackTS("09:02"))],
+                    "state": .string(state), "approved": "send", "at": TodayFixtures.ts("11:20"),
+                ], version: version)
+        }
+        rig.server.moved(TodayKinds.receipt, "r-own", to: 3)
+        rig.read("")
+        // What this device holds is the receipt as it left it: `sending`, at version 1.
+        await rig.open([receipt("sending", version: 1)], own: ["r-own"])
+        await rig.pump()
+        // Its mark went out on the version it held, and the server turned it down.
+        #expect(rig.server.refused.map(\.method) == ["PATCH"] && rig.server.refused.first?.ifVersion == 1)
+        #expect(rig.server.writes.isEmpty, "nothing was written over the receipt")
+        // It is not left in the outbox for a retry, or for the owner to force.
+        #expect(await rig.outbox.entries.isEmpty)
+        #expect(rig.harness.effects.contains { if case .start(.resolve) = $0 { true } else { false } })
+        // Read again, the receipt is `sent`, and stays so: nothing more is asked of the server.
+        await rig.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.receipt, "r-own"), receipt("sent", version: 3))))
+        await rig.harness.advance(by: 0.2)
+        await rig.pump()
+        #expect(rig.server.writes.isEmpty && rig.server.refused.count == 1)
+        #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.receipt, "r-own")]?["state"]?.text == "sent")
     }
 
     @Test func aPostThatTimesOutIsSettledByTheThread() async throws {

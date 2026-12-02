@@ -338,8 +338,9 @@ public extension DayEngine {
                 receipt.error.map(Words.dot)
             }
         // "It did not go" is the owner's to say only once the thread was read for this receipt, whole and late
-        // enough, and does not hold it.
-        let mayDeny = reads && own && draft.notFoundAt != nil
+        // enough, and does not hold it; and only of a receipt in `unknown`, since one still `sending` may be
+        // another device's, going out now.
+        let mayDeny = reads && own && draft.notFoundAt != nil && receipt.state == .unknown
         return ReplyCard.Doubt(
             line: "This may have gone.", text: receipt.text, note: note, link: day.links(for: task.origin).first { $0.id == "source" },
             checking: checking || early,

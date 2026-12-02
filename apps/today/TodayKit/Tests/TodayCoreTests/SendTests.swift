@@ -947,73 +947,189 @@ struct SendTests {
         #expect(sender.writes.first?.entries.first?.properties?["state"] == "sent")
     }
 
-    @Test func aSendingReceiptFoundWhenTheAppStartsIsUnknown() async throws {
-        // The app closed while a reply was on its way: its receipt is still `sending`.
-        let stale = Record(
-            id: "0193a1b2-0000-7000-8000-000000000b07", kind: TodayKinds.receipt,
+    /// A receipt as another launch or another device left it.
+    private static func left(_ id: String, _ state: String, at clock: String, version: Int = 1) -> Record {
+        Record(
+            id: id, kind: TodayKinds.receipt,
             properties: [
                 "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
                 "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "after": .string(TodayFixtures.slackTS("09:02"))],
-                "state": "sending", "approved": "send", "at": TodayFixtures.ts("11:20"),
-            ], version: 1)
-        let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
-        let state = TodayFixtures.state(at: "11:30") { state in
-            TodayFixtures.starts(&state)
-            state.linked.records[RecordFold.key(stale.kind, stale.id)] = stale
+                "state": .string(state), "approved": "send", "at": TodayFixtures.ts(clock),
+            ], version: version)
+    }
+
+    /// A device opened with these records, having kept these as its own sends.
+    private static func opened(_ records: [Record], own: [String] = [], at clock: String = "11:30") async -> Sender {
+        let time = TestClock(now: TodayFixtures.at(clock))
+        let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
+        await startLoad(harness, clock, kept: StartsKept(places: TodayFixtures.places, sends: own), clear: false) { state in
+            for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         }
-        await harness.deliver(.discovered(state.discovery ?? TodayFixtures.discovery))
-        await harness.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
-        await harness.deliver(.records(.loaded(Array(state.linked.records.values), cursor: nil, queue: [])))
-        var sender = Sender(harness: harness, clock: "11:30")
-        // Marked as in doubt, once, and looked for in its thread at once.
-        let marks = sender.asked.compactMap { effect -> [LocalWrite]? in if case let .write(writes) = effect { writes } else { nil } }
-        #expect(marks.count == 1 && marks[0].count == 1)
-        #expect(marks[0][0].entries.first?.recordID == stale.id)
-        #expect(marks[0][0].entries.first?.properties == ["state": "unknown", "error": "The app closed before the send answered."])
+        return Sender(harness: harness, clock: clock)
+    }
+
+    @Test func aDevicesOwnSendLeftOnItsWayIsInDoubtWhenItOpens() async throws {
+        // The app closed while a reply of its own was on its way: the receipt is still `sending`, and the device
+        // kept its id.
+        let stale = Self.left("0193a1b2-0000-7000-8000-000000000b07", "sending", at: "11:20")
+        var sender = await Self.opened([stale], own: [stale.id])
+        // Marked as in doubt, once, on the version seen, and looked for in its thread at once.
+        let marks = sender.writes
+        let mark = try #require(marks.first?.entries.first)
+        #expect(marks.count == 1 && mark.recordID == stale.id && mark.method == .patch && mark.baseVersion == 1 && !mark.guarded)
+        #expect(mark.properties == ["state": "unknown", "error": "The app closed before the send answered."])
         #expect(sender.asked.contains { if case .readThread(pilot, .settle(receipt: stale.id), _, _) = $0 { true } else { false } })
         // Before the write is even made it counts as in doubt: no second Send.
         #expect(await sender.card()?.state == .doubt)
-        _ = await sender.hand(marks[0])
+        _ = await sender.hand(marks)
         #expect((await sender.receipts()).map(\.state) == [.unknown])
+        // Settled, it is no longer one the device keeps as its own.
+        #expect(await sender.harness.state.starts.sends.isEmpty)
+        #expect(sender.starts.contains { if case let .saveKept(kept) = $0 { kept.sends.isEmpty } else { false } })
         // The records arriving again mark nothing a second time.
-        harness.clearTrace()
-        await harness.deliver(.records(.loaded(Array(await harness.state.linked.records.values), cursor: nil, queue: sender.queue)))
-        #expect(!sender.asked.contains { if case .write = $0 { true } else { false } })
-        // One of this run that is on its way is not in doubt, and one another device left long ago is.
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.records(.loaded(Array(await sender.harness.state.linked.records.values), cursor: nil, queue: sender.queue)))
+        #expect(sender.writes.isEmpty)
+        // A send is the device's own from zero: its receipt's id is kept before the receipt is even handed over.
         var live = await Sender.make()
         await live.open()
-        let receipt = try await live.upToThePost()
+        let receipt = try await live.sendAndCount()
+        #expect(live.starts.contains { if case let .saveKept(kept) = $0 { kept.sends == [receipt] } else { false } })
+        // One of this run that is on its way is not in doubt, however long it takes.
+        _ = await live.hand(live.writes)
+        await live.keep([LocalWrite(entries: live.queue)])
+        await live.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: live.zero.addingTimeInterval(1))))
         live.harness.clearTrace()
-        await live.harness.deliver(.ticked(live.now.addingTimeInterval(600)))
-        #expect(!live.asked.contains { if case .write = $0 { true } else { false } })
+        await live.harness.deliver(.ticked(live.zero.addingTimeInterval(600)))
+        #expect(live.writes.isEmpty)
         #expect((await live.card())?.state == .sending)
-        #expect((await live.receipts()).map(\.id) == [receipt])
-        let other = await Sender.make { state in
-            var old = stale
-            old.properties["at"] = TodayFixtures.ts("09:00")
-            state.linked.records[RecordFold.key(old.kind, old.id)] = old
+        // What the device kept before it knew of sends reads with none.
+        #expect(try JSONDecoder().decode(StartsKept.self, from: Data(#"{"drafts":{"t":"words"}}"#.utf8)) == StartsKept(drafts: ["t": "words"]))
+    }
+
+    /// The reviewer's sixth finding. Another device is sending right now: its receipt is `sending`, and this
+    /// device opening must not mark it, nor offer to say it did not go.
+    @Test func anotherDevicesSendInProgressIsLeftAlone() async throws {
+        // Send was pressed there a minute ago.
+        let going = Self.left("r-there", "sending", at: "11:29")
+        var sender = await Self.opened([going])
+        #expect(sender.writes.isEmpty, "opening the app marks no send but the device's own")
+        // It shows here as a reply that may have gone, which blocks a second Send from this device too.
+        var card = try #require(await sender.card())
+        #expect(card.state == .doubt && card.send == nil && card.field == nil)
+        // Looked for, whole and late enough by this device's own clock, and not found: still not this device's
+        // to say it did not go, while the receipt is `sending`.
+        let first = TodayFixtures.at("11:30")
+        func look(asked: TimeInterval) async {
+            await sender.harness.send(.start(.check(task: pilot)))
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: "r-there"), .read([], more: false), at: first.addingTimeInterval(asked + 1),
+                        asked: first.addingTimeInterval(asked))))
         }
-        // (At its own start it marks what it finds, as above.) A later look does the same for one that arrives after.
-        await other.harness.deliver(
-            .records(
-                .changed(
-                    RecordFold.key(stale.kind, "r-late"),
-                    {
-                        var late = stale
-                        late.id = "r-late"
-                        late.properties["at"] = TodayFixtures.ts("11:00")
-                        return late
-                    }())))
-        other.harness.clearTrace()
-        await other.harness.deliver(.ticked(other.now.addingTimeInterval(60)))
-        #expect(
-            other.asked.contains {
-                if case let .write(writes) = $0 {
-                    writes.flatMap(\.entries).contains { $0.recordID == "r-late" && $0.properties?["state"] == "unknown" }
-                } else {
-                    false
-                }
-            })
+        await look(asked: 0)
+        await look(asked: 80)
+        card = try #require(await sender.card())
+        #expect(card.doubt?.note == "Looked at 11:31: your reply is not in the thread." && card.doubt?.notGone == nil)
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        #expect(startWrites(sender.harness).isEmpty && sender.writes.isEmpty)
+        // Four minutes after it was sent: nothing. Past five, whoever was sending it is gone, and it is in doubt:
+        // written on the version seen.
+        await sender.harness.deliver(.ticked(TodayFixtures.at("11:33")))
+        #expect(sender.writes.isEmpty)
+        await sender.harness.deliver(.ticked(TodayFixtures.at("11:34").addingTimeInterval(1)))
+        let mark = try #require(sender.writes.first?.entries.first)
+        #expect(sender.writes.count == 1 && mark.recordID == "r-there" && mark.method == .patch && mark.baseVersion == 1 && !mark.guarded)
+        #expect(mark.properties == ["state": "unknown", "error": "The send was never heard of again."])
+        _ = await sender.hand(sender.writes)
+        // In doubt, with this device's own look behind it: now it is the owner's to say.
+        card = try #require(await sender.card())
+        #expect(card.doubt?.notGone != nil)
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        let said = try #require(startWrites(sender.harness).first?.entries.first)
+        #expect(said.method == .patch && said.properties == ["state": "refused", "error": "You said it did not go."] && !said.guarded)
+        #expect(said.baseVersion == 1, "on the version this device holds, which the outbox moves along its own mark")
+    }
+
+    /// Updates of a receipt do not overwrite each other: each is an edit on the version seen, and one the server
+    /// refuses is read again and weighed, never forced.
+    @Test func aReceiptIsWrittenOnTheVersionSeenAndARefusedWriteIsReadAgain() async throws {
+        func parked(_ write: LocalWrite) -> OutboxEntry {
+            var entry = write.entries[0]
+            entry.parked = true
+            entry.conflict = true
+            entry.lastError = "the record changed since version 1"
+            return entry
+        }
+        // This device's post ended in doubt, and its mark says so on the version it holds.
+        var sender = await Sender.make()
+        await sender.open()
+        var receipt = try await sender.upToThePost()
+        var after = await sender.end(receipt, .unknown("Slack did not answer in time."))
+        var entry = try #require(after.first?.entries.first)
+        #expect(entry.method == .patch && !entry.guarded)
+        #expect(entry.baseVersion == (await sender.record(TodayKinds.receipt, receipt))?.version)
+        // The server refuses it: another device found the message meanwhile and settled the receipt. The write
+        // leaves the outbox, and nothing is sent in its place.
+        var refused = parked(after[0])
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.records(.queueReported([refused], landed: sender.landed)))
+        await sender.harness.advance(by: 0.2)
+        #expect(sender.asked == [.resolve([refused.id])])
+        // Reported again while it is being dropped: asked for once.
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.records(.queueReported([refused], landed: sender.landed)))
+        await sender.harness.advance(by: 0.2)
+        #expect(sender.asked.isEmpty)
+        // Gone from the outbox, and its record read again: `sent`. It is never changed again.
+        var settled = Self.left(receipt, "sent", at: "11:30", version: 3)
+        await sender.harness.deliver(.records(.queueReported([], landed: sender.landed)))
+        await sender.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.receipt, receipt), settled)))
+        await sender.harness.advance(by: 0.2)
+        #expect(sender.writes.isEmpty)
+        #expect((await sender.receipts()).map(\.state) == [.sent])
+        #expect(await sender.harness.state.starts.settling.isEmpty)
+        for late in [PostOutcome.unknown("late"), .refused("late"), .withdrawn("late")] {
+            await sender.harness.deliver(.start(.posted(task: pilot, receipt: receipt, late, at: sender.zero.addingTimeInterval(90))))
+        }
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(3600)))
+        #expect(sender.writes.isEmpty, "whatever arrives, a receipt that is sent stays as it is")
+        // The other way round: this device's post answered that it went, and another device had marked the
+        // receipt as in doubt meanwhile. Read again, it is written again on the version now seen: it knows more.
+        var poster = await Sender.make()
+        await poster.open()
+        receipt = try await poster.upToThePost()
+        after = await poster.end(receipt, .sent(ts: "1795174211.000300", url: nil))
+        refused = parked(after[0])
+        poster.harness.clearTrace()
+        await poster.harness.deliver(.records(.queueReported([refused], landed: poster.landed)))
+        await poster.harness.advance(by: 0.2)
+        #expect(poster.asked == [.resolve([refused.id])])
+        settled = Self.left(receipt, "unknown", at: "11:30", version: 2)
+        await poster.harness.deliver(.records(.queueReported([], landed: poster.landed)))
+        await poster.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.receipt, receipt), settled)))
+        await poster.harness.advance(by: 0.2)
+        entry = try #require(poster.writes.first?.entries.first)
+        #expect(poster.writes.count == 1 && entry.recordID == receipt && entry.method == .patch && entry.baseVersion == 2)
+        #expect(entry.properties?["state"] == "sent" && entry.properties?["result"] == ["ts": "1795174211.000300"])
+        // A mark of doubt refused over a receipt that someone knows did not go changes nothing: it would say less.
+        var marker = await Self.opened([Self.left("r-own", "sending", at: "11:20")], own: ["r-own"])
+        refused = parked(await marker.hand(marker.writes)[0])
+        marker.harness.clearTrace()
+        await marker.harness.deliver(.records(.queueReported([refused], landed: [])))
+        await marker.harness.advance(by: 0.2)
+        #expect(marker.asked.contains(.resolve([refused.id])))
+        marker.harness.clearTrace()
+        await marker.harness.deliver(.records(.queueReported([], landed: [])))
+        await marker.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.receipt, "r-own"), Self.left("r-own", "refused", at: "11:20", version: 2))))
+        await marker.harness.advance(by: 0.2)
+        #expect(marker.writes.isEmpty)
+        #expect((await marker.receipts()).map(\.state) == [.refused])
+        // The order a receipt moves in, and no other.
+        #expect([Receipt.State.sending, .unknown, .refused, .sent].map(\.rank) == [0, 1, 2, 3])
     }
 
     @Test func theTaskClosesOnSentAloneAndASuggestionAsAlreadyDone() async throws {

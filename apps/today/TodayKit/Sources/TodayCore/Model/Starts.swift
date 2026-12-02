@@ -225,6 +225,15 @@ public struct StartsState: Codable, Equatable, Sendable {
     /// The receipts found still `sending` when the app opened were marked
     /// as in doubt.
     public var doubted = false
+    /// The receipts this device's own sends went out under and that it
+    /// has not seen settled: kept on the device, so that at the next
+    /// launch it marks as in doubt the sends it left on their way and no
+    /// other device's.
+    public var sends: Set<String> = []
+    /// What a write of a receipt's standing wanted, by the receipt's id,
+    /// where the server refused it because the record had moved since:
+    /// weighed again against the record once that is read, never forced.
+    public var settling: [String: JSONObject] = [:]
     /// The receipts of sends this run took back after zero and before
     /// anything went, each with why. Their records are settled as not
     /// sent; until that write is laid over, they are no reply that may
@@ -245,6 +254,8 @@ public struct StartsState: Codable, Equatable, Sendable {
         keptRead = try container.decodeIfPresent(Bool.self, forKey: .keptRead) ?? false
         doubted = try container.decodeIfPresent(Bool.self, forKey: .doubted) ?? false
         withdrawn = try container.decodeIfPresent([String: String].self, forKey: .withdrawn) ?? [:]
+        sends = try container.decodeIfPresent(Set<String>.self, forKey: .sends) ?? []
+        settling = try container.decodeIfPresent([String: JSONObject].self, forKey: .settling) ?? [:]
     }
 
     /// The receipts this run knows the standing of, whatever their record
@@ -255,28 +266,44 @@ public struct StartsState: Codable, Equatable, Sendable {
 }
 
 /// What the device keeps of it across launches (`today-starts.json` in the
-/// repository's folder): where replies go, and what was typed and not
-/// sent. A send that was counting down when the app closed is not kept: it
-/// never went.
+/// repository's folder): where replies go, what was typed and not sent,
+/// and the receipts of this device's own sends that it has not seen
+/// settled. A send that was counting down when the app closed is not
+/// kept: it never went.
 public struct StartsKept: Codable, Equatable, Sendable {
+    /// How a place is read. Places kept under another number were worked
+    /// out by other rules (a conversation of unknown kind was a channel),
+    /// and are read again rather than answered by.
+    public static let reading = 2
+
+    public var reading: Int
     public var places: [String: ReplyPlace]
     /// What is typed on each task, by its id.
     public var drafts: [String: String]
+    /// The receipts of this device's own sends not seen settled, by id.
+    public var sends: [String]
 
-    public init(places: [String: ReplyPlace] = [:], drafts: [String: String] = [:]) {
+    public init(places: [String: ReplyPlace] = [:], drafts: [String: String] = [:], sends: [String] = []) {
+        reading = StartsKept.reading
         self.places = places
         self.drafts = drafts
+        self.sends = sends
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        places = try container.decodeIfPresent([String: ReplyPlace].self, forKey: .places) ?? [:]
+        let read = try container.decodeIfPresent(Int.self, forKey: .reading) ?? 1
+        reading = StartsKept.reading
+        places = read == StartsKept.reading ? try container.decodeIfPresent([String: ReplyPlace].self, forKey: .places) ?? [:] : [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
+        sends = try container.decodeIfPresent([String].self, forKey: .sends) ?? []
     }
 
     init(_ state: StartsState) {
+        reading = StartsKept.reading
         places = state.places
         drafts = state.replies.compactMapValues { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.text }
+        sends = state.sends.sorted()
     }
 }
 

@@ -16,6 +16,20 @@ public struct Receipt: Equatable, Sendable, Identifiable {
         /// The call timed out, failed on the way or answered a server
         /// error: the message may have gone.
         case unknown
+
+        /// How much a state says, which is the one way a receipt moves:
+        /// from on its way, to in doubt, to known not to have gone, to
+        /// sent. A write that would say less than the record does is not
+        /// made, so `sent` is never changed again, and two devices that
+        /// disagree end where the one that knows more says.
+        var rank: Int {
+            switch self {
+            case .sending: 0
+            case .unknown: 1
+            case .refused: 2
+            case .sent: 3
+            }
+        }
     }
 
     public var id: String

@@ -66,7 +66,10 @@ extension TodayApp {
             // The owner's to say only once this device read the thread for this receipt, whole and late enough,
             // and it did not hold it. Where the thread cannot be read, nothing here can say it did not go.
             guard let draft = state.starts.replies[id], draft.checkFor == doubt.receipt.id, draft.notFoundAt != nil else { break }
-            wrote(StartWrites.minted(StartWrites.refused(doubt.receipt.id, "You said it did not go."), writes.writes.mint))
+            // And only of one in `unknown`: a receipt still `sending` may be another device's, going out now.
+            guard doubt.receipt.state == .unknown, let refused = Self.settle(doubt.receipt.id, StartWrites.refused("You said it did not go."), in: state)
+            else { break }
+            wrote(StartWrites.minted(refused, writes.writes.mint))
             out.append(.start(.notGone(task: id, receipt: doubt.receipt.id, text: doubt.receipt.text)))
         case let .open(id):
             guard let task = day.task(id) else { break }

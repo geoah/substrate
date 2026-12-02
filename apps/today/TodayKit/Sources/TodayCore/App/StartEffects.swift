@@ -33,8 +33,8 @@ import SubstrateScreens
 /// to the app never starts a post.
 extension TodayApp {
     /// How old a receipt still `sending` is before this device marks it
-    /// as in doubt, where it did not find it so at its own start: no send
-    /// takes that long, so whoever was sending it is gone.
+    /// as in doubt, whoever sent it: no send takes that long, so whoever
+    /// was sending it is gone. A device's own are marked when it opens.
     static let sendingAge: TimeInterval = 300
 
     func startEffects(of event: Event, on state: State, from previous: State) -> [Effect] {
@@ -57,6 +57,22 @@ extension TodayApp {
         if starts.keptRead, starts != previous.starts {
             let kept = StartsKept(starts)
             if kept != StartsKept(previous.starts) { out.append(.start(.saveKept(kept))) }
+        }
+
+        /// One write of a receipt's standing, on the version seen, with what follows it; nothing where the record
+        /// already says as much (`Self.settle`).
+        func settle(_ receipt: String, _ change: JSONObject, then more: [LocalWrite] = []) {
+            let writes = [Self.settle(receipt, change, in: state)].compactMap { $0 } + more
+            if !writes.isEmpty { out.append(.start(.write(writes))) }
+        }
+        // The app opened: the records and what the device kept are both read. A send this device left on its way
+        // was never heard of again, so its reply may have gone. Another device's send may be going out now, and
+        // is not this device's to mark.
+        if starts.doubted, !previous.starts.doubted {
+            let flying = starts.inFlight
+            for id in previous.starts.sends.union(starts.sends).sorted() where !flying.contains(id) && Self.receipt(id, state)?.state == .sending {
+                settle(id, StartWrites.unknown("The app closed before the send answered."))
+            }
         }
 
         // What each reply moved to. One that is gone from the state (cleared, signed out) moved to nothing.
@@ -86,7 +102,7 @@ extension TodayApp {
                     // the outbox yet is settled as it arrives (below); one the device or the server never took is
                     // no record to settle.
                     if let why = starts.withdrawn[sending.receipt], Self.receipt(sending.receipt, state) != nil {
-                        out.append(.start(.write([StartWrites.withdrawn(sending.receipt, why: why)])))
+                        settle(sending.receipt, StartWrites.withdrawn(why: why))
                     }
                 case .posting, .writing:
                     break
@@ -104,34 +120,44 @@ extension TodayApp {
         case let .start(.posted(task, receipt, outcome, at)):
             switch outcome {
             case let .sent(ts, url):
-                out.append(.start(.write([StartWrites.sent(receipt, ts: ts, url: url)] + Self.closing(previous, task: task, at: at ?? .distantPast).writes)))
+                settle(receipt, StartWrites.sent(ts: ts, url: url), then: Self.closing(previous, task: task, at: at ?? .distantPast).writes)
             case let .refused(words):
-                out.append(.start(.write([StartWrites.refused(receipt, words)])))
+                settle(receipt, StartWrites.refused(words))
             case let .unknown(words):
-                out.append(.start(.write([StartWrites.unknown(receipt, words)])))
+                settle(receipt, StartWrites.unknown(words))
             case let .withdrawn(why):
-                out.append(.start(.write([StartWrites.withdrawn(receipt, why: why)])))
+                settle(receipt, StartWrites.withdrawn(why: why))
             }
         case let .records(.wrote(write)):
             // The receipt of a send taken back between zero and its handing over: it belongs to no send.
             for entry in write.entries where entry.kind == TodayKinds.receipt && entry.method == .put {
                 if let why = starts.withdrawn[entry.recordID], !starts.replies.values.contains(where: { $0.phase.sending?.receipt == entry.recordID }) {
-                    out.append(.start(.write([StartWrites.withdrawn(entry.recordID, why: why)])))
+                    settle(entry.recordID, StartWrites.withdrawn(why: why))
                 }
             }
         case let .start(.threadRead(task, .settle(receipt), .read(messages, _), at, _)):
             // His own words are in the thread, after where it ended before the send: it went, and its task is finished.
             if let message = Self.found(receipt, in: messages, previous) {
-                out.append(
-                    .start(.write([StartWrites.sent(receipt, ts: message.ts, url: nil)] + Self.closing(previous, task: task, at: at ?? .distantPast).writes)))
+                settle(receipt, StartWrites.sent(ts: message.ts, url: nil), then: Self.closing(previous, task: task, at: at ?? .distantPast).writes)
             }
-        case .records(.loaded) where !previous.starts.doubted:
-            // A receipt still `sending` when the app opens was never heard of again: the message may have gone.
-            let lost = Self.sending(state, before: nil)
-            if !lost.isEmpty { out.append(.start(.write(lost.map { StartWrites.unknown($0, "The app closed before the send answered.") }))) }
+        case let .records(.enqueued(_, queue, _, _)), let .records(.queueReported(queue, _, _)):
+            // A write of a receipt the server refused because the record moved is never sent again as it is, and
+            // never left for the owner to force: it leaves the outbox, and its record is read again.
+            let known = Set(Self.conflicts(previous.linked.queue).map(\.id))
+            let fresh = Self.conflicts(queue).map(\.id).filter { !known.contains($0) }
+            if !fresh.isEmpty { out.append(.start(.resolve(fresh))) }
+        case let .records(.changed(key, _)):
+            // The record of a refused write, read again: the write is made again on the version now seen, where it
+            // still says more than the record does (`settle`).
+            if let reference = RecordReference(path: key), reference.kind == TodayKinds.receipt, let wanted = previous.starts.settling[reference.recordID] {
+                settle(reference.recordID, wanted)
+            }
         case let .looked(at, _, _), let .ticked(at):
-            let lost = Self.sending(state, before: at.addingTimeInterval(-Self.sendingAge))
-            if !lost.isEmpty { out.append(.start(.write(lost.map { StartWrites.unknown($0, "The send was never heard of again.") }))) }
+            // Whoever was sending it is gone: no send takes this long. This device's clock against another's time,
+            // so it is a mark that the reply may have gone, which nothing rests on but a look at the thread.
+            for id in Self.sending(state, before: at.addingTimeInterval(-Self.sendingAge)) {
+                settle(id, StartWrites.unknown("The send was never heard of again."))
+            }
         default: break
         }
         return out
@@ -171,7 +197,7 @@ extension TodayApp {
         case let .count(task, _, _), let .stopCounting(task): "starts.count:" + task
         // A post is never cancelled for another: nothing shares its key.
         case let .post(_, receipt, _, _, _): "starts.post:" + receipt
-        case .write: nil
+        case .write, .resolve: nil
         }
     }
 
@@ -234,6 +260,13 @@ extension TodayApp {
                 for write in writes where !write.entries.isEmpty {
                     continuation.yield(.records(.wrote(StartWrites.minted(write) { ids.next() })))
                 }
+            }
+        case let .resolve(entries):
+            guard let outbox = linked.outbox else { return .none }
+            return .once {
+                // "Use theirs", as the Status screen calls it: the write goes and the server's record stands.
+                for id in entries { try? await outbox.resolve(id, keepMine: false) }
+                return nil
             }
         }
     }

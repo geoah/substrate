@@ -73,6 +73,10 @@ public enum StartEffect: Equatable, Sendable {
     /// Writes for the outbox, in order. Their entries' ids are minted as
     /// they are handed over: an effect is a value and mints nothing.
     case write([LocalWrite])
+    /// Writes of a receipt that the server refused because the record had
+    /// moved are dropped from the outbox, by their ids: the record is
+    /// read again, and nothing is sent over what another writer wrote.
+    case resolve([UUID])
 }
 
 // The engine of it: what each event leaves in the state. Pure, as the
@@ -125,6 +129,7 @@ extension TodayApp {
         case let .kept(kept):
             next.starts.keptRead = true
             guard let kept else { break }
+            next.starts.sends.formUnion(kept.sends)
             // What was read or typed since the app opened stands over what the device kept.
             next.starts.places = kept.places.merging(next.starts.places) { _, read in read }
             for (task, text) in kept.drafts where next.starts.replies[task]?.text.isEmpty ?? true {
@@ -172,6 +177,8 @@ extension TodayApp {
                 // stands between that read and the post.
                 sending.zero = at
                 next.starts.replies[task]?.phase = .keeping(sending, entries: [])
+                // The device's own from here: kept, so the next launch knows which sends it left on their way.
+                next.starts.sends.insert(receipt)
             }
         case let .threadRead(task, purpose, read, at, asked):
             applyRead(task, purpose, read, at: at, asked: asked, to: &next)
@@ -400,13 +407,23 @@ extension TodayApp {
                 }
             case let .enqueued(_, queue, landed, _), let .queueReported(queue, landed, _):
                 kept(queue: queue, landed: landed, &next)
+                // A write of a receipt's standing the server refused because the record had moved: what it wanted
+                // is remembered, and weighed against the record once that is read again.
+                for entry in Self.conflicts(queue) {
+                    guard let wanted = entry.properties else { continue }
+                    let held = next.starts.settling[entry.recordID]
+                    if Self.rank(wanted) >= held.map(Self.rank) ?? -1 { next.starts.settling[entry.recordID] = wanted }
+                }
+            case let .changed(key, _):
+                // Read again. What follows is the effects': the write is made again on the version now seen, where
+                // it still says more than the record does.
+                if let reference = RecordReference(path: key), reference.kind == TodayKinds.receipt { next.starts.settling[reference.recordID] = nil }
             case let .notQueued(ids, _):
                 for (task, draft) in next.starts.replies {
                     guard case let .keeping(_, entries) = draft.phase, !ids.isDisjoint(with: entries) else { continue }
                     withdraw(task, "This device could not keep a record of the send.", in: &next)
                 }
             case .loaded:
-                next.starts.doubted = true
                 look(&next)
             case let .linked(link):
                 next.starts.placesFailed = []
@@ -437,6 +454,15 @@ extension TodayApp {
         if case .records = event, !next.starts.withdrawn.isEmpty {
             next.starts.withdrawn = next.starts.withdrawn.filter { id, _ in Self.receipt(id, next).map { $0.state == .sending } ?? true }
         }
+        // The device's own sends are its own until their records say how they ended. Once both the records and
+        // what the device kept are read, the ones it left on their way are marked (the effects' part).
+        if next.linked.loaded, next.starts.keptRead {
+            if case .records = event, !next.starts.sends.isEmpty {
+                let flying = Set(next.starts.replies.values.compactMap(\.phase.sending?.receipt))
+                next.starts.sends = next.starts.sends.filter { id in Self.receipt(id, next).map { $0.state == .sending } ?? flying.contains(id) }
+            }
+            next.starts.doubted = true
+        }
         // Where replies go, a few records at a time and one batch at once, as the pages of the same records are read.
         switch event {
         case .records, .start(.kept), .start(.placesRead):
@@ -445,6 +471,28 @@ extension TodayApp {
             }
         default: break
         }
+    }
+
+    /// The writes of a receipt's standing that the outbox holds as
+    /// refused because the record had moved since the version they were
+    /// made on.
+    static func conflicts(_ queue: [OutboxEntry]) -> [OutboxEntry] {
+        queue.filter { $0.kind == TodayKinds.receipt && $0.method == .patch && $0.parked && $0.conflict }
+    }
+
+    /// How much the state a change writes says (`Receipt.State.rank`).
+    static func rank(_ change: JSONObject) -> Int { change["state"]?.text.flatMap(Receipt.State.init(rawValue:))?.rank ?? -1 }
+
+    /// A change of a receipt's standing as a write, or nil where it would
+    /// say no more than the record already does: a receipt that is `sent`
+    /// is never changed again, and one a device knows not to have gone is
+    /// not put back in doubt by another. It is an edit on the version this
+    /// device holds of the record, so a record another writer moved since
+    /// refuses it, and it is weighed again once the record is read.
+    static func settle(_ receipt: String, _ change: JSONObject, in state: State) -> LocalWrite? {
+        let record = state.linked.records[RecordFold.key(TodayKinds.receipt, receipt)]
+        if let held = record.flatMap(Receipt.init), rank(change) <= held.state.rank { return nil }
+        return StartWrites.settle(receipt, change, seen: record?.version)
     }
 
     /// Whether the session a send was made under is over: signed out, or
@@ -590,31 +638,31 @@ enum StartWrites {
             ])
     }
 
-    /// How a receipt ended.
-    static func settle(_ receipt: String, _ change: JSONObject) -> LocalWrite {
-        writes.change(TodayKinds.receipt, receipt, properties: change, version: nil)
+    /// How a receipt stands from here, as an edit on the version seen: the
+    /// outbox sends it on that version (moved along this device's own
+    /// writes since), and a record anyone else moved refuses it.
+    static func settle(_ receipt: String, _ change: JSONObject, seen version: Int?) -> LocalWrite {
+        writes.edit(TodayKinds.receipt, receipt, properties: change, seen: version)
     }
 
-    static func sent(_ receipt: String, ts: String?, url: String?) -> LocalWrite {
+    static func sent(ts: String?, url: String?) -> JSONObject {
         var change: JSONObject = ["state": .string(Receipt.State.sent.rawValue), "error": .null]
         if let ts { change["result"] = .object(url.map { ["ts": .string(ts), "permalink": .string($0)] } ?? ["ts": .string(ts)]) }
         if let url { change["url"] = .string(url) }
-        return settle(receipt, change)
+        return change
     }
 
-    static func refused(_ receipt: String, _ words: String) -> LocalWrite {
-        settle(receipt, ["state": .string(Receipt.State.refused.rawValue), "error": .string(words)])
+    static func refused(_ words: String) -> JSONObject {
+        ["state": .string(Receipt.State.refused.rawValue), "error": .string(words)]
     }
 
-    static func unknown(_ receipt: String, _ words: String) -> LocalWrite {
-        settle(receipt, ["state": .string(Receipt.State.unknown.rawValue), "error": .string(words)])
+    static func unknown(_ words: String) -> JSONObject {
+        ["state": .string(Receipt.State.unknown.rawValue), "error": .string(words)]
     }
 
     /// The receipt of a send the app took back before anything went out:
     /// not sent, in words that say so and why.
-    static func withdrawn(_ receipt: String, why: String) -> LocalWrite {
-        refused(receipt, Receipt.withdrew + " " + why)
-    }
+    static func withdrawn(why: String) -> JSONObject { refused(Receipt.withdrew + " " + why) }
 
     /// A write with an id on each entry, as the outbox takes it.
     static func minted(_ write: LocalWrite, _ mint: () -> UUID) -> LocalWrite {
