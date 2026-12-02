@@ -565,6 +565,7 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"Do not call it again for what it dropped.",
 		"`waiting` is who waits on the owner and since when, and nothing else.",
 		"closed since and closed now", "One that was opened again is not it.",
+		"is quoted by its `title` or by its `text`, never by both joined",
 		"that approves or asks for changes, and only when the task is to review that pull request",
 		"A review that only comments is not it.", "marked `mine`, which the owner wrote, no review of theirs is listed and none counts",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
@@ -624,7 +625,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 		t.Fatalf("the tree declares no function %s", id)
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayLooksDoneCheck + todayNamesCheck + todayStampsCheck
+		todayLooksDoneCheck + todayTrackerQuoteCheck + todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -3621,6 +3622,73 @@ for state, says, settles in (("shipped", "completed", True), ("review", "started
     assert (out == {"written": "settled"}) == settles and (settles or "does not say it is closed now" in out["refused"]), (state, out)
 # A pull request that was merged says so of itself.
 assert packet_of("opr", gh)[0]["source"]["state"] == "merged"
+`
+
+const todayTrackerQuoteCheck = `
+# ==== a quote from a tracker item or a pull request: its title or its text ====
+# What is no thread is one record, quoted by what it is called or by what it
+# says. A replay had two honest verdicts refused: the checker quoted an
+# issue's title, and only its text was looked in.
+ISSUE = "ada.example.com/tracker/issue"
+items = copy.deepcopy(gh)
+items[ISSUE] = {
+    # Called something, and saying nothing more.
+    "i1": record(ISSUE, "i1", "2026-11-12T09:00:00Z", at="2026-11-12T09:00:00Z", issueTitle="Ada to audit the access list before the freeze", identifier="OPS-41", state="open"),
+    "i2": record(ISSUE, "i2", "2026-11-12T09:00:00Z", at="2026-11-12T09:00:00Z", issueTitle="Rotate the signing key", number=7, state="open",
+                 body="Ada, please rotate it before Friday 27 November."),
+    # Neither a name nor words.
+    "i3": record(ISSUE, "i3", "2026-11-12T09:00:00Z", at="2026-11-12T09:00:00Z", state="open"),
+}
+for id, origin in (("oi1", ref(ISSUE, "i1")), ("oi2", ref(ISSUE, "i2")), ("oi3", ref(ISSUE, "i3"))):
+    items[TASK][id] = task(id, "2026-11-12T22:00:00Z", "Task " + id, "open", origin=origin, originAt="2026-11-12T09:00:00Z")
+items[TASK]["si1"] = task("si1", "2026-11-12T22:00:00Z", "Audit the access list", "proposed", origin=ref(ISSUE, "i1"), originAt="2026-11-12T09:00:00Z")
+got, host = packet_of("oi1", items)
+# The packet gives what the item is called, its number before it, as it gives a pull request's.
+assert (got["source"]["title"], got["source"]["text"]) == ("OPS-41 Ada to audit the access list before the freeze", "") and "messages" not in got["source"], got["source"]
+assert packet_of("oi2", items)[0]["source"]["title"] == "#7 Rotate the signing key" and packet_of("opr", items)[0]["source"]["title"] == "#16 The origin itself"
+assert packet_of("oi3", items)[0]["source"]["title"] is None
+
+# THE TITLE IS QUOTED, with the record named ...
+TITLE = dict(verdict="show", reason="The issue puts it on you, opened on Thursday 12 November.", quote="Ada to audit the access list before the freeze")
+out, host = open_("oi1", items, quoteFrom=ISSUE + "/i1", **TITLE)
+assert out == {"written": "show"} and (written(host, "oi1")["quote"], written(host, "oi1")["quoteFrom"]) == (TITLE["quote"], ref(ISSUE, "i1")), out
+# ... AND WITH IT LEFT OUT: what is no thread is one record, so it can only be that one.
+out, host = open_("oi1", items, **TITLE)
+assert out == {"written": "show"} and written(host, "oi1")["quoteFrom"] == ref(ISSUE, "i1"), out
+out, host = open_("si1", items, verdict="drop", reason="The issue is about Ada.", quote="Ada to audit the access list")
+assert out == {"written": "drop"} and written(host, "si1")["quoteFrom"] == ref(ISSUE, "i1"), out
+# Its text is quoted as before, and a pull request by what it is called, with its number or without.
+for id, quote in (("oi2", "please rotate it before Friday 27 November"), ("oi2", "Rotate the signing key"), ("opr", "The origin itself"), ("opr", "#16 The origin itself"),
+                  ("opr", "Rename the tiers.")):
+    out, host = open_(id, items, verdict="show", reason="It is yours.", quote=quote)
+    assert out == {"written": "show"} and written(host, id)["quote"] == quote, (id, quote, out)
+# The title and the text are two parts: no quote stands across them.
+out, host = open_("oi2", items, verdict="show", reason="It is yours.", quote="Rotate the signing key Ada, please rotate it")
+assert list(out) == ["refused"] and host.effects.staged == [], out
+
+# A REFUSAL SAYS WHICH OF THE TWO DID NOT STAND: the record named, or the words quoted.
+def refusal(id, **args):
+    out, host = open_(id, items, verdict="show", reason="It is yours.", **args)
+    assert list(out) == ["refused"] and host.effects.staged == [], (args, out)
+    return out["refused"]
+
+
+said_ = refusal("oi2", quoteFrom=ISSUE + "/i2", quote="Ada must rotate the key")
+assert said_.startswith("\x60quote\x60 is what failed (\x60quoteFrom\x60 stands)") and "by its title or by its text, never by both joined" in said_, said_
+said_ = refusal("oi2", quoteFrom=TASK + "/oi2", quote="Rotate the signing key")
+assert said_.startswith("\x60quoteFrom\x60 is what failed") and "one record that is no thread, " + ISSUE + "/i2: pass that, or leave" in said_, said_
+# In a thread the message has to be named: a quote alone does not say which one.
+said_ = refusal("os1", quote="can you send the vendor list to finance?")
+assert said_.startswith("\x60quoteFrom\x60 is what failed") and "the one message of" in said_, said_
+said_ = refusal("os1", quoteFrom=SLACK + "/s1", quote="please send the vendor list today")
+assert said_.startswith("\x60quote\x60 is what failed (\x60quoteFrom\x60 stands)") and "from that one message" in said_, said_
+# Nothing to quote at all: neither a name nor words.
+assert "holds no words to quote" in refusal("oi3", quote="Rotate the signing key")
+# A fact quotes what the item is called too.
+out, host = open_("oi2", items, verdict="show", reason="It is yours.", quote="please rotate it", step="open",
+                  facts=[{"record": ISSUE + "/i2", "quote": "Rotate the signing key"}, {"record": ISSUE + "/i2", "quote": "before Friday 27 November"},
+                         {"record": ISSUE + "/i2", "quote": "signing key Ada, please"}])
+assert [f["quote"] for f in written(host, "oi2")["facts"]] == ["Rotate the signing key", "before Friday 27 November"] and [d["what"] for d in out["dropped"]] == ["facts[3]"], out
 `
 
 const todayNamesCheck = `

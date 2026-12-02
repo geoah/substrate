@@ -14,7 +14,10 @@ unless it is there, is a check, is less than a day old, and lists this task amon
 The verdict is kept only when what it rests on is in the packet `evidence` gives for the same task:
 
   show     quotes the sentence that makes it the owner's: one contiguous passage, word for word, of the
-           record `quoteFrom` names, which is a message of the source or the source itself
+           record `quoteFrom` names, which is a message of the source or the source itself. A source
+           that is no thread (a tracker item, a pull request) is quoted by its title or by its text,
+           and is what a `quoteFrom` left out means. A refusal says which did not stand, the record
+           named or the words quoted
   unsure   needs a reason and nothing else: whose it is, or whether it was done, cannot be told
   settled  names what shows it done, which is one of: a message of the thread strictly later than the
            one the task was made from, with the line of it that answers quoted; a calendar event made
@@ -227,18 +230,38 @@ def decide(args, packet, host):
         return None, "part of what the task rests on could not be read, so nothing shows it settled, the same as another, or not the owner's; say unsure"
     messages = source.get("messages") or []
     words = {m["path"]: m.get("text") or "" for m in messages}
-    if source.get("path") and source.get("text"):
-        words[source["path"]] = source["text"]
+    # What is no thread (a tracker item, a pull request, a meeting) is one record, quoted by its
+    # title or by its text: two parts, with the mark between them that no quote stands across.
+    alone = bool(source.get("path")) and not messages
+    if alone:
+        parts = [part for part in (source.get("title"), source.get("text")) if isinstance(part, str) and part.strip()]
+        if parts:
+            words[source["path"]] = ("\n%s\n" % BREAK).join(parts)
     said = _at(host, task.get("said"))
     similar = {t["path"]: t for t in packet.get("similar") or []}
     if verdict in ("show", "drop"):
         # The quote is in the very record it names: one found in another message is not moved there.
+        # A source that is no thread is one record, so a `quoteFrom` left out can only mean it.
+        # Each refusal says which of the two did not stand, the record named or the words quoted.
         where = args.get("quoteFrom")
+        if where is None and alone:
+            where = source["path"]
         if where not in words:
-            return None, "`quoteFrom` names the message of the source the quote is from, or the source itself, by its `path`"
+            if alone and source["path"] not in words:
+                return None, ("`quoteFrom` is what failed: it names the message of the source the quote is from, or the source itself, and what this "
+                              "task was made from holds no words to quote (it could not be read, or has neither a title nor a text); say unsure")
+            if alone:
+                return None, ("`quoteFrom` is what failed: it names the message of the source the quote is from, or the source itself, by its `path`. "
+                              "This task was made from one record that is no thread, %s: pass that, or leave `quoteFrom` out" % source["path"])
+            return None, ("`quoteFrom` is what failed: it names the message of the source the quote is from, or the source itself, by its `path`. "
+                          "Pass the `path` of the one message of `source.messages` that holds the quote")
         quote = _short(args.get("quote"), 300)
         if not stands(quote, words[where]):
-            return None, "the quote is not one contiguous passage of the record `quoteFrom` names; copy it exactly, with no ellipsis, or say unsure"
+            if alone:
+                return None, ("`quote` is what failed (`quoteFrom` stands): the quote is not one contiguous passage of the record `quoteFrom` names, "
+                              "which is quoted by its title or by its text, never by both joined; copy it exactly, with no ellipsis, or say unsure")
+            return None, ("`quote` is what failed (`quoteFrom` stands): the quote is not one contiguous passage of the record `quoteFrom` names; "
+                          "copy it exactly from that one message, with no ellipsis, or say unsure")
         props.update({"quote": quote, "quoteFrom": {"ref": where}})
         if verdict == "show" and args.get("waiting"):
             props["waiting"] = _short(args["waiting"], 120)
@@ -372,6 +395,8 @@ def quotable(packet):
             words[path] = (words[path] + "\n" + BREAK + "\n" + text) if words.get(path) else text
     for m in source.get("messages") or []:
         add(m.get("path"), m.get("text"))
+    if not source.get("messages"):
+        add(source.get("path"), source.get("title"))
     add(source.get("path"), source.get("text"))
     for t in packet.get("similar") or []:
         add(t.get("path"), t.get("name"))

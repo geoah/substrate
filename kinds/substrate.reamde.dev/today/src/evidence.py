@@ -616,6 +616,18 @@ def _state(host, props, cache):
     return state.strip().lower() if isinstance(state, str) and state.strip() else None
 
 
+def _title(props):
+    """What a tracker item or a pull request is called, with its number before it where it has
+    one: "#12 New pricing tiers". A mirror keeps the name under a word of its own, since `title` is
+    every record's derived heading."""
+    name = next((props.get(key).strip() for key in ("pullRequestTitle", "issueTitle", "title", "name", "summary", "subject")
+                 if isinstance(props.get(key), str) and props.get(key).strip()), "")
+    number = props.get("identifier") or ("#%s" % props["number"] if isinstance(props.get("number"), (int, float)) and not isinstance(props.get("number"), bool) else "")
+    if isinstance(number, str) and number.startswith("#") and number.endswith(".0"):
+        number = number[:-2]
+    return ("%s %s" % (number if isinstance(number, str) else "", name)).strip()
+
+
 def pulls(host, origin, texts, said, as_of):
     """The pull requests the origin is or that `texts` name by address, MAX_PULLS at most, the origin
     first: each with its state, when it was merged or closed, and the owner's own reviews of it
@@ -659,7 +671,7 @@ def pulls(host, origin, texts, said, as_of):
     for row, path in zip(rows, paths):
         p = row.get("properties") or {}
         merged = bool(p.get("merged") or p.get("mergedAt"))
-        entry = {"path": path, "title": ("#%s %s" % (p.get("number") or "", p.get("pullRequestTitle") or "")).strip(), "url": p.get("htmlUrl"),
+        entry = {"path": path, "title": _title(p), "url": p.get("htmlUrl"),
                  "state": "merged" if merged else p.get("state"), "mergedAt": p.get("mergedAt"), "closedAt": p.get("closedAt"),
                  "reviews": sorted(reviews.get(path) or [], key=lambda r: r["at"])}
         if row is origin:
@@ -739,7 +751,7 @@ def main(input, host):
             # A tracker item or a pull request: what it is called, what it says of its state now
             # (a time it was once closed at is not that: an item can be opened again), when it was
             # closed, and its words.
-            source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": oprops.get("title"), "state": _state(host, oprops, cache),
+            source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": _title(oprops) or None, "state": _state(host, oprops, cache),
                            "closedAt": oprops.get("closedAt") or oprops.get("mergedAt") or oprops.get("completedAt") or oprops.get("canceledAt"), "text": _clean(oprops.get("body") or oprops.get("description") or oprops.get("text"))})
             words = oprops.get("body") or oprops.get("description") or oprops.get("text") or ""
         if since is not None:
