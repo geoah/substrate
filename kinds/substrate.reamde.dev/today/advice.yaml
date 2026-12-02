@@ -26,12 +26,21 @@
 # `answer`: that property is a suggestion's.
 #
 # WHERE IT STARTS AND WHO HAS IT (today 8). `step`, `question`, `facts` and
-# `brief` say how the thing begins, and `holder` with its four properties
+# `brief` say how the thing begins, and `holder` with its five properties
 # says the owner is waiting on someone for it. The checker proposes each and
 # `advise` keeps it only where code can check it against the packet; what
-# fails is left out and the verdict still stands. `asker`, `askedAt` and
-# `holderSince` are never the model's: `advise` reads them off the message
-# itself. A reader that knows none of them draws the advice as before.
+# fails is left out and the verdict still stands. `asker`, `askedAt`,
+# `holderSince` and `holderWhy` are never the model's: `advise` reads them
+# off the message itself. A reader that knows none of them draws the advice
+# as before.
+#
+# A TASK IS WITH SOMEONE ELSE ONLY BY THE LAST THING SAID IN ITS THREAD, and
+# only an open task whose verdict is `show`. `holderWhy` says which of two
+# shapes that last message is: `asked`, the owner's own line asking a named
+# person for it, or `taken`, someone else's line saying they are doing it
+# or will come back with it (`holderName` is then that message's author).
+# Anything said there afterwards, by anyone, and the next check writes no
+# hold; so does "Give it to me" (correction.yaml).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -166,17 +175,28 @@ data:
         - value: owner
           label: You
         - value: person
-          label: Someone you asked
+          label: Someone you are waiting on
     holderName:
       type: string
-      description: the person you are waiting on, as the thread names them
+      description: the person you are waiting on, by the name your records
+        have for them
     holderSince:
       type: datetime
-      description: when you asked them
+      description: when you asked them, or when they said they have it
     holderQuote:
       type: string
-      description: the line in which you asked them, word for word
+      description: the line in which you asked them, or in which they said
+        they have it, word for word
     holderFrom:
       type: reference
       kind: any
-      description: the message of yours that line is from
+      description: the message that line is from, the last one said in its
+        thread when it was checked
+    holderWhy:
+      type: enum
+      description: why they have it, told by who wrote that message
+      values:
+        - value: asked
+          label: You asked them
+        - value: taken
+          label: They said they have it

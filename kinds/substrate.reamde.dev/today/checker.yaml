@@ -143,17 +143,24 @@ data:
          event's or a pull request's `title`), as a quote is. Never your own sentence and never a summary.
          Leave it out where nothing in the packet bears on the step.
 
-    4. For a task you show, say who has it, where the packet shows the owner handed it on. `holder` is
-       `person` only when all of these hold, and otherwise you leave it out:
-       - a message of the owner's own (`mine`), later than the message the task was made from, asks a
-         named person for something this task needs;
-       - that person is someone else, who wrote in the thread or is named in that message;
-       - that person has written nothing in the thread since.
-       The owner's own promise to do something ("I will ask Andrei", "let me check") moves nothing: the
-       owner still has it. Pass `holderFrom` (that message's `path`), `holderQuote` (the line of it that
-       asks, copied exactly) and `holderName` (the person, as the thread names them). Where the owner's
-       `ownCorrections` hold "Give it to me" (`reason` withme) later than that message, the owner took it
-       back: leave it out.
+    4. For an open task you show, say who has it, where the last message of its thread shows that
+       someone else does. Look at the newest message in `source.messages`, whoever wrote it, and at no
+       earlier one: once anybody has written after a message, nobody is held by it. `holder` is
+       `person` only in one of these two shapes, and otherwise you leave all of this step out:
+       - Asked. That newest message is the owner's own (`mine`), is later than the message the task was
+         made from, and in it the owner asks one named person for something this task needs. Pass
+         `holderFrom` (its `path`), `holderQuote` (the one line of it that asks them, copied exactly,
+         with their name in it) and `holderName` (that person, by the name the packet gives them). The
+         owner's own promise to ask moves nothing ("I will ask Andrei", "let me check with Andrei"):
+         the owner still has it. A question back to whoever asked for the task moves nothing either:
+         they are still waiting on the owner. A group is nobody ("everyone", "the team").
+       - Taken. That newest message is someone else's, is later than the message the task was made
+         from, and in it that person says they are doing it or will come back with it ("I am looking
+         into this, I will update you"). Pass `holderFrom` (its `path`) and `holderQuote` (the line in
+         which they say so, copied exactly). The person is that message's author, and advise names
+         them. A thanks, a question, a thumbs-up or a "sounds good" takes nothing.
+       Where the owner's `ownCorrections` hold "Give it to me" (`reason` withme) later than that
+       message, the owner took it back: leave it out. For a suggested task leave it out too.
 
     5. Call advise once for that task: {preparation, task, verdict, reason, quote, quoteFrom, evidence,
        mergeInto, waiting, step, question, brief, facts, holder, holderName, holderQuote, holderFrom}.

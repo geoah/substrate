@@ -52,7 +52,9 @@
 # and as the handle only where there is none of those: a real or shown name
 # that only repeats the handle is no name. A mail that gives no name for its
 # sender is named by the contact its address maps to, else by the address.
-# Who asked a task (`asker` on the advice) is read off these.
+# Who asked a task (`asker` on the advice) is read off these, and a message
+# lists who it tags by those names (`tagged`), so the person a line asks is
+# written under the name a later message of theirs would carry.
 #
 # EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record
 # `prepare` wrote and the checker was delivered. The body reads it first and
@@ -315,10 +317,11 @@ data:
     MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
-    def _mentions(host, text, cache, owner_users):
+    def _mentions(host, text, cache, owner_users, names=None):
         """A chat tag as a name: "@Ana Lima", and "@you" for the owner, so a reader can tell who was asked.
         The first MAX_TAGS people tagged in one text are looked up, and MAX_TAGS_IN_ALL in one packet; a tag
-        past either reads "@someone"."""
+        past either reads "@someone". The names of the people tagged, the owner apart, are added to
+        `names` where one is handed."""
         tagged = []
 
         def name(match):
@@ -338,7 +341,10 @@ data:
                 return "@someone"
             if SLACK_USER + "/" + row["id"] in owner_users:
                 return "@you"
-            return "@" + (_person(host, row, cache) or "someone")
+            who = _person(host, row, cache)
+            if who and names is not None and who not in names:
+                names.append(who)
+            return "@" + (who or "someone")
         return MENTION.sub(name, text or "")
 
 
@@ -381,11 +387,16 @@ data:
         mine = author in owner["users"]
         # The text is cut to its cap first, so the tags that are looked up are the ones that are shown.
         whole = _clean(props.get("text") or props.get("title"), 10 ** 9)
+        tagged = []
         out = {"at": props.get("at"), "by": "the owner" if mine else (_person(host, _get(host, author, cache), cache) or "someone"), "mine": mine,
-               "text": _mentions(host, _clean(whole), cache, owner["users"]), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
+               "text": _mentions(host, _clean(whole), cache, owner["users"], tagged), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
                "reactions": [r.get("name") for r in props.get("reactions") or [] if any(_ref(u) in owner["users"] for u in r.get("users") or [])]}
         if len(whole) > TEXT:
             out["cut"] = True
+        # Who the message tags, by the names the mirror has for them: a line that asks "@Ben Ortiz" asks
+        # the person a later check knows by that name.
+        if tagged:
+            out["tagged"] = tagged
         # A message that carries an app's id was posted by that app in the author's name: an agent of the
         # owner's, or their day planner sending what they wrote. It is still theirs, and the packet says so.
         if mine and props.get("appId"):

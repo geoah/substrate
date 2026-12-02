@@ -443,6 +443,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	for name, want := range map[string]string{
 		"step": "enum", "question": "string", "facts": "json", "brief": "text", "asker": "string", "askedAt": "datetime",
 		"holder": "enum", "holderName": "string", "holderSince": "datetime", "holderQuote": "string", "holderFrom": "reference",
+		"holderWhy": "enum",
 	} {
 		if p := property("advice", name); p["type"] != want || p["required"] == true || p["default"] != nil {
 			t.Errorf("advice.%s: type %v, required %v, default %v; want an optional %s with no default", name, p["type"], p["required"], p["default"], want)
@@ -453,6 +454,11 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	}
 	if got := values(property("advice", "holder")); !slices.Equal(got, []string{"owner", "person"}) {
 		t.Errorf("advice.holder takes %v", got)
+	}
+	// Which of the two shapes a hold is: the owner asked them, or they said
+	// they have it. Code writes it from who wrote the message.
+	if got := values(property("advice", "holderWhy")); !slices.Equal(got, []string{"asked", "taken"}) {
+		t.Errorf("advice.holderWhy takes %v", got)
 	}
 	if got := values(property("correction", "reason")); !slices.Contains(got, "withme") {
 		t.Errorf("correction.reason takes %v, want withme among them", got)
@@ -520,10 +526,11 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 // THE CHECKER'S NEW WORDS ARE DEFINED, NOT LEFT TO TASTE. Each of the four
 // steps is a test to apply in a fixed order, a question and a brief each
 // have a length and a rule for what they may not hold, a fact is a passage
-// and never the model's sentence, and a hand-over is three conditions with
-// the owner's own promise ruled out by name. An open task has a section of
-// its own. The prompt names every argument `advise` declares, so the two
-// cannot drift.
+// and never the model's sentence, and who has a task is told by the last
+// message of its thread alone, in one of two shapes, with the owner's own
+// promise, a question back to the asker and a group each ruled out by name.
+// An open task has a section of its own. The prompt names every argument
+// `advise` declares, so the two cannot drift.
 func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 	var prompt string
 	var arguments []string
@@ -547,8 +554,12 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"in at most 1,200 characters", "that nothing is to be changed", "its last sentence is \"Change nothing.\"",
 		"It holds no instruction to send, post, merge, apply or change anything",
 		"Never your own sentence and never a summary.",
-		"`holder` is `person` only when all of these hold",
-		"The owner's own promise to do something",
+		"Look at the newest message in `source.messages`, whoever wrote it, and at no earlier one",
+		"`holder` is `person` only in one of these two shapes",
+		"Asked. That newest message is the owner's own", "Taken. That newest message is someone else's",
+		"The owner's own promise to ask moves nothing", "A question back to whoever asked for the task moves nothing either",
+		"A group is nobody", "The person is that message's author, and advise names them.",
+		"For a suggested task leave it out too.",
 		"Open tasks. A task whose `status` is `open` is one the owner already took on.",
 		"on one of three grounds and no other", "Never merge or drop an open task",
 		"Do not call it again for what it dropped.",
@@ -3190,64 +3201,90 @@ assert [f["record"] for f in written(host, "orv")["facts"]] == [PULL + "/pr12", 
 assert written(open_("os1", facts=[], **SHOW)[1], "os1")["facts"] is None
 
 # ---- advise: who has it -----------------------------------------------------------------------
+# A task is with someone else only by the LAST thing said in its thread, in
+# one of two shapes, and code tells which by who wrote that message. Asked:
 # Cleo asks Ada; Ada asks Ben, by name, in a message of her own later than
-# the ask; Ben has written nothing there since. The owner is waiting on Ben.
+# the ask, and nothing was said after it. Taken: someone else says they are
+# on it, and nothing was said after it.
 for message in [
-    said("h1", "2026-11-18T14:00:00Z", "u-cleo", "Ada, can you confirm the cutover date with the vendor?", "c-launch", replyCount=3),
+    said("h1", "2026-11-18T14:00:00Z", "u-cleo", "Ada, can you confirm the cutover date with the vendor?", "c-launch", replyCount=1),
     said("h2", "2026-11-18T14:10:00Z", "u-ada", "<@UBEN> can you ask the vendor for the cutover date?", "c-launch", parent=ref(SLACK, "h1")),
-    said("h3", "2026-11-18T14:20:00Z", "u-cleo", "Thanks both.", "c-launch", parent=ref(SLACK, "h1")),
-    said("h0", "2026-11-18T13:55:00Z", "u-ada", "Dana, are you free?", "c-launch"),
     # In the conversation with Ben: Ada asks him back, a day after his ask.
-    said("d6", "2026-11-20T10:00:00Z", "u-ada", "Which draft do you mean, the pricing one or the tiers?", "d-ben", channelType="im"),
+    said("d6", "2026-11-20T10:00:00Z", "u-ada", "Ben, which draft do you mean, the pricing one or the tiers?", "d-ben", channelType="im"),
 ]:
     gh[SLACK][message["id"]] = message
 gh[TASK]["oh"] = task("oh", "2026-11-18T22:00:00Z", "Confirm the cutover date", "open", origin=ref(SLACK, "h1"), originAt="2026-11-18T14:00:00Z")
+# The same thread as a suggestion nobody has answered yet.
+gh[TASK]["sh"] = task("sh", "2026-11-18T22:00:00Z", "Confirm the cutover date with the vendor", "proposed", origin=ref(SLACK, "h1"), originAt="2026-11-18T14:00:00Z")
 gh[CORRECTION] = {k: v for k, v in gh[CORRECTION].items() if k != "own1"}
 ASKED8 = dict(verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/h1", quote="can you confirm the cutover date with the vendor?")
-BEN = dict(holder="person", holderName="Ben Ortiz", holderFrom=SLACK + "/h2", holderQuote="can you ask the vendor for the cutover date?")
+BEN = dict(holder="person", holderName="Ben Ortiz", holderFrom=SLACK + "/h2", holderQuote="@Ben Ortiz can you ask the vendor for the cutover date?")
+HELD = ("holder", "holderName", "holderSince", "holderQuote", "holderFrom", "holderWhy")
 out, host = open_("oh", **dict(ASKED8, **BEN))
 props = written(host, "oh")
 assert out == {"written": "show"}, out
-# Since when is the message's own time, never the model's.
-assert (props["holder"], props["holderName"], props["holderSince"], props["holderQuote"], props["holderFrom"]) == (
-    "person", "Ben Ortiz", "2026-11-18T14:10:00Z", "can you ask the vendor for the cutover date?", ref(SLACK, "h2")), props
+# Since when is the message's own time, and which shape it is its author's: neither is the model's.
+assert tuple(props[k] for k in HELD) == ("person", "Ben Ortiz", "2026-11-18T14:10:00Z", "@Ben Ortiz can you ask the vendor for the cutover date?",
+                                         ref(SLACK, "h2"), "asked"), props
+out, host = open_("oh", **dict(ASKED8, holderWhy="taken", holderSince="2026-01-01T00:00:00Z", **BEN))
+assert (written(host, "oh")["holderWhy"], written(host, "oh")["holderSince"]) == ("asked", "2026-11-18T14:10:00Z"), written(host, "oh")
 # It reads the task's own corrections by subject for that, and nothing else of them.
 assert [r for r in host.records.reads if r[0] == (CORRECTION,)][-1][1:] == ({"subject": {"eq": TASK + "/oh"}, "reason": {"eq": "withme"}}, 1, "createdAt:desc"), host.records.reads
+# The packet says who a message tags, by the name the mirror has for them: the
+# person a line asks is written under that name, whatever part of it was passed.
+tags = [m.get("tagged") for m in packet_of("oh", gh)[0]["source"]["messages"]]
+assert tags == [None, ["Ben Ortiz"]], tags
+assert written(open_("oh", **dict(ASKED8, **dict(BEN, holderName="Ben")))[1], "oh")["holderName"] == "Ben Ortiz"
 
 
 def kept_by_owner(why, store=None, id="oh", base=ASKED8, **args):
     out, host = open_(id, store, **dict(base, **args))
     props = written(host, id)
-    assert out["written"] == "show" and [d["what"] for d in out["dropped"]] == ["holder"] and why in out["dropped"][0]["why"], (args, out)
-    assert (props["holder"], props["holderName"], props["holderSince"], props["holderQuote"], props["holderFrom"]) == (None, None, None, None, None), props
+    assert out["written"] == base["verdict"] and [d["what"] for d in out["dropped"]] == ["holder"] and why in out["dropped"][0]["why"], (args, out)
+    assert tuple(props[k] for k in HELD) == (None,) * len(HELD), props
 
 
-# The message is not the owner's own, is not in the packet, or is none.
-kept_by_owner("a message of the owner's own", **dict(BEN, holderFrom=SLACK + "/h3", holderQuote="Thanks both."))
-kept_by_owner("a message of the owner's own", **dict(BEN, holderFrom=SLACK + "/h0", holderQuote="are you free?"))
-kept_by_owner("a message of the owner's own", **{k: v for k, v in BEN.items() if k != "holderFrom"})
+def then(*replies, store=None):
+    """The store with more said in Cleo's thread, each (id, minutes after her ask, who, text)."""
+    store = copy.deepcopy(gh if store is None else store)
+    for id, minutes, who, text in replies:
+        at = prepare._instant(instant("2026-11-18T14:00:00Z") + datetime.timedelta(minutes=minutes))
+        store[SLACK][id] = said(id, at, who, text, "c-launch", parent=ref(SLACK, "h1"))
+    return store
+
+
+# ONLY ON SHOW, AND ONLY FOR A TASK THE OWNER TOOK ON. A check that cannot
+# tell, one that finds it done, and a suggestion nobody answered hand nothing on.
+kept_by_owner("only on the verdict show", base=dict(verdict="unsure", reason="It cannot be told."), **BEN)
+kept_by_owner("only on the verdict show", base=dict(verdict="settled", reason="You asked Ben on Wednesday 18 November.", evidence=SLACK + "/h2",
+                                                    quote="can you ask the vendor for the cutover date?"), **BEN)
+kept_by_owner("only a task the owner took on", id="sh", **BEN)
+# The message is not in the packet, or is none.
+kept_by_owner("names a message of the thread in the packet", **dict(BEN, holderFrom=SLACK + "/d1"))
+kept_by_owner("names a message of the thread in the packet", **{k: v for k, v in BEN.items() if k != "holderFrom"})
 # Not later than the one the task was made from: the owner's own ask, made into a task, hands nothing on.
 gh[TASK]["oh2"] = task("oh2", "2026-11-18T22:00:00Z", "Get the cutover date from Ben", "open", origin=ref(SLACK, "h2"), originAt="2026-11-18T14:10:00Z")
 kept_by_owner("not later than the one the task was made from", id="oh2", base=dict(verdict="show", reason="You asked Ben.", quoteFrom=SLACK + "/h2", quote="can you ask the vendor"), **BEN)
-# The line is not in that message.
-kept_by_owner("not one contiguous passage", **dict(BEN, holderQuote="please ask the vendor today"))
+# The line is not in that message, or does not name the person: "can you ask
+# the vendor" asks, and says nothing of whom.
+kept_by_owner("not one contiguous passage", **dict(BEN, holderQuote="Ben, please ask the vendor today"))
 kept_by_owner("not one contiguous passage", **{k: v for k, v in BEN.items() if k != "holderQuote"})
-# The person is the owner, nobody, or someone the thread does not hold.
-for nobody in ("Ada Park", "Ada", "you", "the owner", "someone", "", None, ["Ben Ortiz"]):
-    kept_by_owner("someone else than the owner", **dict(BEN, holderName=nobody))
-kept_by_owner("nobody who wrote in the packet and is not named in that message", **dict(BEN, holderName="Dana Reyes"))
-# Named in the message, or someone who wrote there, by the name the thread uses.
-assert written(open_("oh", **dict(ASKED8, **dict(BEN, holderName="Ben")))[1], "oh")["holderName"] == "Ben"
-# THEY HAVE WRITTEN SINCE: the owner is not waiting on them.
-answered = copy.deepcopy(gh)
-answered[SLACK]["h4"] = said("h4", "2026-11-18T14:30:00Z", "u-ben", "On it.", "c-launch", parent=ref(SLACK, "h1"))
-kept_by_owner("wrote there after that message", answered, **BEN)
-kept_by_owner("wrote there after that message", answered, **dict(BEN, holderName="Ben"))
-# Someone who could not be named wrote after it: it may be them.
-unnamed = copy.deepcopy(gh)
-unnamed[SLACK]["h4"] = said("h4", "2026-11-18T14:30:00Z", "u-gone", "Done.", "c-launch", parent=ref(SLACK, "h1"))
-kept_by_owner("could not be named", unnamed, **BEN)
-# NOT EVERYTHING SAID AFTER IT IS SHOWN: nobody's silence is taken on trust.
+kept_by_owner("does not name", **dict(BEN, holderQuote="can you ask the vendor for the cutover date?"))
+kept_by_owner("does not name", **dict(BEN, holderName="Dana Reyes"))
+# The person is the owner, a word for nobody, or a group: never one person to wait on.
+for nobody in ("Ada Park", "Ada", "you", "the owner", "someone", "", None, ["Ben Ortiz"], "everyone", "the team", "@here", "@channel"):
+    kept_by_owner("never a group", **dict(BEN, holderName=nobody))
+# THE NEWEST MESSAGE, BY ANYONE. Someone else wrote after the ask; the person
+# answered, under whatever name; the owner took it back in a later message:
+# each time something was said after it, and nobody is held by it.
+kept_by_owner("Cleo Vance wrote there after that message", then(("h3", 20, "u-cleo", "Thanks both.")), **BEN)
+kept_by_owner("Ben Ortiz wrote there after that message", then(("h3", 20, "u-ben", "On it.")), **BEN)
+kept_by_owner("the owner wrote there after that message", then(("h3", 20, "u-ada", "Never mind, I will do it myself.")), **BEN)
+kept_by_owner("someone wrote there after that message", then(("h3", 20, "u-gone", "Done.")), **BEN)
+# And that later message of the owner's asks nobody.
+kept_by_owner("does not name", then(("h3", 20, "u-ada", "Never mind, I will do it myself.")),
+              **dict(BEN, holderFrom=SLACK + "/h3", holderQuote="Never mind, I will do it myself."))
+# NOT EVERYTHING SAID AFTER IT IS SHOWN: nothing is taken on trust to be the last thing said.
 hidden = copy.deepcopy(gh)
 hidden[SLACK]["h1"]["properties"]["replyCount"] = 70
 for i in range(64):
@@ -3255,45 +3292,19 @@ for i in range(64):
     hidden[SLACK]["hx%02d" % i] = said("hx%02d" % i, at, "u-cleo", "Reply %d." % i, "c-launch", parent=ref(SLACK, "h1"))
 got, host = packet_of("oh", hidden)
 assert SLACK + "/h2" not in [m["path"] for m in got["source"]["messages"]] and got["source"]["completeFrom"] == "2026-11-19T09:04:00Z", got["source"]["completeFrom"]
-kept_by_owner("a message of the owner's own", hidden, **BEN)
-PART = {"owner": {"name": "Ada Park"}, "source": {"path": "a/b/c/1", "completeFrom": "2026-11-18T12:00:00Z", "messages": [
-    {"path": "a/b/c/1", "at": "2026-11-18T10:00:00Z", "by": "Cleo Vance", "mine": False, "text": "Ada, the date?"},
-    {"path": "a/b/c/2", "at": "2026-11-18T11:00:00Z", "by": "the owner", "mine": True, "text": "Ben, can you ask the vendor?"},
-    {"path": "a/b/c/9", "at": "2026-11-18T13:00:00Z", "by": "Cleo Vance", "mine": False, "text": "Anything?"}]}}
-HAND = {"holderFrom": "a/b/c/2", "holderQuote": "can you ask the vendor?", "holderName": "Ben"}
-assert "not everything said after that message is shown" in advise.handed(HAND, PART, Host({CORRECTION: {}}), TASK + "/t")[1]
-whole = copy.deepcopy(PART)
-del whole["source"]["completeFrom"]
-assert advise.handed(HAND, whole, Host({CORRECTION: {}}), TASK + "/t") == ({"holder": "person", "holderName": "Ben", "holderSince": "2026-11-18T11:00:00Z",
-                                                                            "holderQuote": "can you ask the vendor?", "holderFrom": {"ref": "a/b/c/2"}}, None)
-# From a moment at or before the message on, everything is shown: it stands.
-whole["source"]["completeFrom"] = "2026-11-18T11:00:00Z"
-assert advise.handed(HAND, whole, Host({CORRECTION: {}}), TASK + "/t")[1] is None
-# A read that failed, a time that is missing, and a later message at no time that can be read.
-assert "part of the read failed" in advise.handed(HAND, dict(whole, readFailed=True), Host({CORRECTION: {}}), TASK + "/t")[1]
-untimed = copy.deepcopy(whole)
-untimed["source"]["messages"][1]["at"] = None
-assert "a time is missing" in advise.handed(HAND, untimed, Host({CORRECTION: {}}), TASK + "/t")[1]
-untimed = copy.deepcopy(whole)
-untimed["source"]["messages"].append({"path": "a/b/c/10", "at": None, "by": "Ben Ortiz", "mine": False, "text": "Asked them."})
-assert "wrote there after that message" in advise.handed(HAND, untimed, Host({CORRECTION: {}}), TASK + "/t")[1]
+kept_by_owner("names a message of the thread in the packet", hidden, **BEN)
 
-# "GIVE IT TO ME" HOLDS UNTIL THE OWNER ASKS SOMEONE AGAIN. In the
-# conversation with Ben, Ada asked him back on Friday at 10:00.
-BACK = dict(holder="person", holderName="Ben", holderFrom=SLACK + "/d6", holderQuote="Which draft do you mean")
-DRAFT = dict(verdict="show", reason="Ben asked you on Thursday 19 November.", quoteFrom=SLACK + "/d1", quote="Can we find a time on Friday")
-props = written(open_("os2", **dict(DRAFT, **BACK))[1], "os2")
-assert (props["holder"], props["holderName"], props["holderSince"]) == ("person", "Ben", "2026-11-20T10:00:00Z"), props
+# "GIVE IT TO ME" HOLDS UNTIL THE OWNER ASKS SOMEONE AGAIN.
 taken = copy.deepcopy(gh)
-taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-20T12:00:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
-kept_by_owner("the owner took it back after that message", taken, id="os2", base=DRAFT, **BACK)
-# Said before the owner asked again, it no longer holds; said of another task, or as another answer, it never did.
-taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-20T09:30:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
-taken[CORRECTION]["own3"] = record(CORRECTION, "own3", "2026-11-20T13:00:00Z", subject=ref(TASK, "oh"), reason="withme", text="Give it to me")
-taken[CORRECTION]["own4"] = record(CORRECTION, "own4", "2026-11-20T13:00:00Z", subject=ref(TASK, "os2"), reason="other", text="It is about the tiers")
-assert written(open_("os2", taken, **dict(DRAFT, **BACK))[1], "os2")["holder"] == "person"
-assert advise.taken_back(Host(taken), TASK + "/os2") == instant("2026-11-20T09:30:00Z") and advise.taken_back(Host(gh), TASK + "/os1") is None
-# Where the owner's word cannot be read, the hand-over is not written over it.
+taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-18T15:00:00Z", subject=ref(TASK, "oh"), reason="withme", text="Give it to me")
+kept_by_owner("the owner took it back after that message", taken, **BEN)
+# Said before the owner asked, it no longer holds; said of another task, or as another answer, it never did.
+taken[CORRECTION]["own1"] = record(CORRECTION, "own1", "2026-11-18T14:05:00Z", subject=ref(TASK, "oh"), reason="withme", text="Give it to me")
+taken[CORRECTION]["own3"] = record(CORRECTION, "own3", "2026-11-18T16:00:00Z", subject=ref(TASK, "os2"), reason="withme", text="Give it to me")
+taken[CORRECTION]["own4"] = record(CORRECTION, "own4", "2026-11-18T16:00:00Z", subject=ref(TASK, "oh"), reason="other", text="It is about the second cutover")
+assert written(open_("oh", taken, **dict(ASKED8, **BEN))[1], "oh")["holder"] == "person"
+assert advise.taken_back(Host(taken), TASK + "/oh") == instant("2026-11-18T14:05:00Z") and advise.taken_back(Host(gh), TASK + "/os1") is None
+# Where the owner's word cannot be read, nothing is written over it.
 class Deaf(Records):
     def list(self, kinds, where=None, first=None, after=None, order=None):
         if tuple(kinds) == (CORRECTION,) and "reason" in (where or {}):
@@ -3301,20 +3312,168 @@ class Deaf(Records):
         return Records.list(self, kinds, where, first, after, order)
 
 
-store, asked = to_check_(gh, TASK + "/os2")
+store, asked = to_check_(gh, TASK + "/oh")
 host = Host(store, BODIES)
 host.records = Deaf(store)
-out = advise.main(tool(preparation=asked, task=TASK + "/os2", **dict(DRAFT, **BACK)), host)["output"]
+out = advise.main(tool(preparation=asked, task=TASK + "/oh", **dict(ASKED8, **BEN)), host)["output"]
 assert out["written"] == "show" and "could not be read" in out["dropped"][0]["why"] and host.effects.staged[0][3]["holder"] is None, out
 # A repository whose corrections are not a kind: nobody could have said it.
-assert advise.taken_back(Host({}), TASK + "/os2") is None
+assert advise.taken_back(Host({}), TASK + "/oh") is None
 # A later check with nothing to say of it clears what an earlier one wrote.
-out, host = open_("os2", **DRAFT)
-assert out == {"written": "show"} and written(host, "os2")["holder"] is None and "holderFrom" in written(host, "os2"), out
-# Two names may be one person's when every word of the shorter is in the longer.
+out, host = open_("oh", **ASKED8)
+assert out == {"written": "show"} and tuple(written(host, "oh")[k] for k in HELD) == (None,) * len(HELD) and "holderWhy" in written(host, "oh"), out
+# IN A DIRECT MESSAGE WITH WHOEVER ASKED, THE OWNER CAN ONLY BE ASKING THEM
+# BACK, and they are still waiting: Ben asked on Thursday, Ada asked him which
+# draft on Friday, and the task is hers.
+DRAFT = dict(verdict="show", reason="Ben asked you on Thursday 19 November.", quoteFrom=SLACK + "/d1", quote="Can we find a time on Friday")
+kept_by_owner("in a direct message the owner can only ask back the person who asked for it", id="os2", base=DRAFT,
+              holder="person", holderName="Ben", holderFrom=SLACK + "/d6", holderQuote="Ben, which draft do you mean")
+
+
+# ---- who has it, rule by rule, on threads written out by hand -------------------------------
+def thread_(*lines, where="a channel", status="open", **more):
+    """A packet by hand. Each line is (who, text), said a minute after the one before; "me" is the
+    owner; the first is what the task was made from."""
+    messages = [{"path": "a/b/c/%d" % (n + 1), "at": "2026-11-18T10:%02d:00Z" % n, "by": "the owner" if who == "me" else who, "mine": who == "me", "text": text}
+                for n, (who, text) in enumerate(lines)]
+    source = {"path": "a/b/c/1", "where": where, "messages": messages}
+    source.update(more)
+    return {"owner": {"name": "Ada Park"}, "task": {"path": TASK + "/t", "status": status, "people": []}, "source": source}
+
+
+def hand(packet, name=None, quote=None, at=None, verdict="show", store=None):
+    """What advise makes of a hand-over that rests on a message of the packet, its last unless at names another."""
+    message = packet["source"]["messages"][-1 if at is None else at - 1]
+    args = {"holderFrom": message["path"], "holderQuote": message["text"] if quote is None else quote}
+    if name is not None:
+        args["holderName"] = name
+    return advise.handed(args, packet, Host({CORRECTION: {}} if store is None else store), TASK + "/t", verdict)
+
+
+CLEO = ("Cleo Vance", "Ada, can we get the deck for Thursday?")
+ASK = ("me", "Andrei, can you send the deck by Wednesday?")
+# ASKED. The owner's own line, the last thing said there, names one other person and asks them.
+got, why = hand(thread_(CLEO, ASK), "Andrei")
+assert why is None and got == {"holder": "person", "holderName": "Andrei", "holderSince": "2026-11-18T10:01:00Z", "holderQuote": ASK[1],
+                               "holderFrom": {"ref": "a/b/c/2"}, "holderWhy": "asked"}, (got, why)
+# A PROMISE ASKS NOBODY. "I'll ask Andrei" is the owner saying they will: they
+# still have the asking to do, so the task is still theirs.
+for line in ("I'll ask Andrei for the deck.", "I’ll ask Andrei for the deck.", "I will ask Andrei for the deck.", "Let me check with Andrei.",
+             "Will ask Andrei tomorrow.", "I'm going to ask Andrei.", "We'll get it from Andrei.", "Gonna ping Andrei.", "I need to ask Andrei first."):
+    got, why = hand(thread_(CLEO, ("me", line)), "Andrei")
+    assert got is None and "a promise to ask" in why, (line, got, why)
+# What counts is what stands before the name: a line that asks them, with a "will" after their name, still asks.
+assert hand(thread_(CLEO, ("me", "Andrei, will you send the deck? I'll need it by Wednesday.")), "Andrei")[1] is None
+# A QUESTION BACK TO WHOEVER ASKED LEAVES IT WITH THE OWNER: they are still
+# waiting. Under the short form of their name too, and under another form of
+# it: asked by Benjamin Ortiz, the owner writes to Ben.
+for asker, line, name in (("Cleo Vance", "Cleo, which deck do you mean?", "Cleo Vance"), ("Cleo Vance", "Cleo, which deck do you mean?", "Cleo"),
+                          ("Benjamin Ortiz", "Ben, which draft do you mean?", "Ben"), ("Ben", "Benjamin, which draft do you mean?", "Benjamin")):
+    got, why = hand(thread_((asker, "Ada, can we get the draft?"), ("me", line)), name)
+    assert got is None and "who asked for the task" in why, (asker, name, got, why)
+# In a direct message with whoever asked there is nobody else to ask, whatever name the line uses.
+got, why = hand(thread_(("Robert Lang", "Can you look at the draft?"), ("me", "Bob, which draft do you mean?"), where="a direct message"), "Bob")
+assert got is None and "in a direct message" in why, (got, why)
+# Where the owner said it themselves nobody asked, so nobody is waiting: the other person of a direct message can be asked.
+got, why = hand(thread_(("me", "I will send Ben the invite."), ("me", "Ben, can you send me your free slots first?"), where="a direct message"), "Ben")
+assert why is None and (got["holderName"], got["holderWhy"]) == ("Ben", "asked"), (got, why)
+# Whoever asked could not be named: it cannot be told that the person asked is someone else.
+got, why = hand(thread_(("someone", "Can you get the deck?"), ASK), "Andrei")
+assert got is None and "who asked for the task could not be named" in why, (got, why)
+# NEVER A GROUP, never a word for nobody, never the owner.
+CROWD = ("me", "Everyone here, anyone on the team, all you folks and guys in the channel, anybody: can somebody or someone send me the deck? Ada Park")
+for group in ("everyone", "Everyone here", "all", "the team", "team", "anyone", "anybody", "here", "channel", "folks", "guys", "you", "somebody", "someone",
+              "the owner", "Ada Park", "Ada", "", None, ["Andrei"]):
+    got, why = hand(thread_(CLEO, CROWD), group)
+    assert got is None and "never a group" in why, (group, got, why)
+# THE QUOTED LINE NAMES THE PERSON, by their whole name or its first word:
+# another line of the same message does not, and neither does a line that
+# names someone else, also where the two share a family name.
+both = thread_(CLEO, ("me", "Andrei, can you send the deck?\nIt is for Thursday."))
+assert "does not name" in hand(both, "Andrei", quote="It is for Thursday.")[1] and "does not name" in hand(both, "Dana Reyes")[1]
+assert hand(both, "Andrei Popa", quote="Andrei, can you send the deck?")[0]["holderName"] == "Andrei Popa"
+assert "does not name" in hand(thread_(CLEO, ("me", "Mara Ortiz, can you send the deck?")), "Ben Ortiz")[1]
+assert "not one contiguous passage" in hand(both, "Andrei", quote="Andrei, please send the deck today")[1]
+# THE NEWEST MESSAGE, BY ANYONE: someone else wrote after the ask; the person
+# asked as Andrei answered as Andrei Popa; the owner took it back; someone who
+# could not be named wrote. None of them needs telling apart: something was
+# said after it.
+for who, text, said_by in (("Cleo Vance", "Thanks both.", "Cleo Vance"), ("Andrei Popa", "On it.", "Andrei Popa"), ("me", "Never mind, I will do it myself.", "the owner"),
+                           ("someone", "Done.", "someone")):
+    got, why = hand(thread_(CLEO, ASK, (who, text)), "Andrei", at=2)
+    assert got is None and (said_by + " wrote there after that message") in why, (who, got, why)
+# A message said at the very same moment is not before it, and one at no time that can be read may be after it.
+level = thread_(CLEO, ASK, ("Cleo Vance", "Thanks."))
+level["source"]["messages"][2]["at"] = level["source"]["messages"][1]["at"]
+assert "wrote there after that message" in hand(level, "Andrei", at=2)[1]
+level["source"]["messages"][2]["at"] = None
+assert "no time that can be read" in hand(level, "Andrei", at=2)[1]
+# The ask itself, and a time missing on it or on what the task was made from.
+assert "not later than the one the task was made from" in hand(thread_(ASK), "Andrei")[1]
+for n in (0, 1):
+    untimed = thread_(CLEO, ASK)
+    untimed["source"]["messages"][n]["at"] = None
+    assert "a time is missing" in hand(untimed, "Andrei")[1]
+# NOT EVERYTHING SAID AFTER IT IS SHOWN, or a read failed: it cannot be told to be the last thing said.
+assert "not everything said after that message is shown" in hand(thread_(CLEO, ASK, completeFrom="2026-11-18T10:02:00Z"), "Andrei")[1]
+assert hand(thread_(CLEO, ASK, completeFrom="2026-11-18T10:01:00Z"), "Andrei")[1] is None
+assert "part of the read failed" in hand(dict(thread_(CLEO, ASK), readFailed=True), "Andrei")[1]
+# ONLY ON SHOW, AND ONLY FOR A TASK THE OWNER TOOK ON.
+for verdict in ("unsure", "settled", "merge", "drop"):
+    assert "only on the verdict show" in hand(thread_(CLEO, ASK), "Andrei", verdict=verdict)[1]
+assert "only a task the owner took on" in hand(thread_(CLEO, ASK, status="proposed"), "Andrei")[1]
+
+# TAKEN. Someone else's line, the last thing said there, in which they say
+# they are doing it or will come back with it. The person is that message's
+# author as the packet names them, whatever was passed.
+ON_IT = ("Dana Reyes", "I am looking into this for you. I will update you as soon as possible.")
+for passed in (None, "Cleo Vance", "everyone", "Ada Park", "Dana"):
+    got, why = hand(thread_(("Cleo Vance", "Ada, can you get the export fixed?"), ON_IT), passed)
+    assert why is None and got == {"holder": "person", "holderName": "Dana Reyes", "holderSince": "2026-11-18T10:01:00Z", "holderQuote": ON_IT[1],
+                                   "holderFrom": {"ref": "a/b/c/2"}, "holderWhy": "taken"}, (passed, got, why)
+# Their own word that they have it,
+for line in ("On it.", "I'll take a look this afternoon.", "Leave it with me.", "Will do, back to you on Monday.", "We're looking into it.",
+             "Let me check and get back to you.", "Checking now.", "I will report back.", "Taking this.", "Thanks. I’m on it"):
+    assert hand(thread_(CLEO, ("Dana Reyes", line)))[1] is None, line
+# and a thanks, a question, a nudge, a view or a refusal is none.
+for line in ("Thanks both.", "Any news?", "Sounds good.", "Will you send it today?", "Got it.", "Ada, can you do this today?", "I am not sure this is ours.",
+             "I commented on it.", "That will not work for us.", "I will not get to this."):
+    got, why = hand(thread_(CLEO, ("Dana Reyes", line)))
+    assert got is None and "does not say its author is doing it" in why, (line, got, why)
+# Whoever asked may take it back to themselves: they will come back, and the owner waits on them.
+got, why = hand(thread_(("Cleo Vance", "Ada, can you approve the budget?"), ("Cleo Vance", "Actually I will check with finance first and get back to you.")))
+assert why is None and (got["holderName"], got["holderWhy"]) == ("Cleo Vance", "taken"), (got, why)
+# Someone who could not be named takes nothing, nor does someone of the owner's own name, nor a line the message does not hold.
+assert "could not be named" in hand(thread_(CLEO, ("someone", "On it.")))[1]
+assert "the owner's own name" in hand(thread_(CLEO, ("Ada Park", "On it.")))[1]
+assert "not one contiguous passage" in hand(thread_(CLEO, ON_IT), quote="I will fix it today")[1]
+# After it the owner writes: it is no longer the last thing said, and their line asks nobody.
+after = thread_(CLEO, ON_IT, ("me", "Thanks, I have it from here."))
+assert "the owner wrote there after that message" in hand(after, at=2)[1] and "never a group" in hand(after)[1]
+# "Give it to me" said after they took it puts it back with the owner.
+back = {CORRECTION: {"w": record(CORRECTION, "w", "2026-11-18T10:05:00Z", subject=ref(TASK, "t"), reason="withme", text="Give it to me")}}
+assert "the owner took it back after that message" in hand(thread_(CLEO, ON_IT), store=back)[1]
+back[CORRECTION]["w"]["createdAt"] = "2026-11-18T10:00:30Z"
+assert hand(thread_(CLEO, ON_IT), store=back)[1] is None
+# End to end: the colleague's line in a thread of the mirror, and the task as it is written.
+shared = then(("h3", 20, "u-ben", "I am looking into this for you. I will update you as soon as possible."),
+              store={**gh, SLACK: {k: v for k, v in gh[SLACK].items() if k != "h2"}})
+out, host = open_("oh", shared, holder="person", holderName="Cleo Vance", holderFrom=SLACK + "/h3", holderQuote="I will update you as soon as possible", **ASKED8)
+props = written(host, "oh")
+assert out == {"written": "show"} and tuple(props[k] for k in HELD) == ("person", "Ben Ortiz", "2026-11-18T14:20:00Z", "I will update you as soon as possible",
+                                                                        ref(SLACK, "h3"), "taken"), (out, props)
+
+# Names. Two may be one person's when every word of the shorter is in the longer;
+# for who asked, also when one begins the other or they share a word.
 assert advise._same("Ben", "Ben Ortiz") and advise._same("@Ben Ortiz", "ben ortiz") and not advise._same("Ben", "Benjamin Ortiz") and not advise._same("", "Ben")
+assert advise._alike("Ben", "Benjamin Ortiz") and advise._alike("Mara Ortiz", "Ben Ortiz") and not advise._alike("Ben", "Cleo Vance") and not advise._alike("", "Ben")
 assert advise._named("Ben Ortiz", "@Ben Ortiz can you ask?") and advise._named("Ben", "Ben, can you ask?") and not advise._named("Ben", "Benjamin can you ask?")
-assert not advise._named("B", "B can you ask?") and not advise._named("Ben", None)
+assert not advise._named("B", "B can you ask?") and not advise._named("Ben", None) and advise._where("Ben", "Hi Ben, can you ask?") == 3
+# A name is written as the packet has it where the packet knows one person it can be, and as passed where it knows none or two.
+KNOWN = thread_(("Ben Ortiz", "Morning."), ("Ben Stone", "Morning."), ("Cleo Vance", "Morning."))
+KNOWN["task"]["people"] = [{"contact": "c", "name": "Dana Reyes"}]
+KNOWN["source"]["messages"][2]["tagged"] = ["Mara Lund"]
+assert [advise._as_mirror(n, KNOWN) for n in ("Cleo", "Dana", "Mara", "Ben", "Andrei", "Cleo Vance")] == ["Cleo Vance", "Dana Reyes", "Mara Lund", "Ben", "Andrei", "Cleo Vance"]
 `
 
 const todayNamesCheck = `
