@@ -933,6 +933,49 @@ struct HolderTests {
         #expect(done.personHold(task(done, "s-capacity")) == nil && done.notWithYou.waiting.isEmpty)
     }
 
+    /// A task is said once. One that looks done and is with someone else
+    /// now was listed under "3 look done" and again on "Not with you now"
+    /// or under its session's row: it is said where it is held, and is
+    /// offered as done once it is back with the owner.
+    @Test func whatLooksDoneWhileSomeoneElseHasItIsNotOfferedAsDoneAsWell() throws {
+        /// Three whose check found them finished: one the owner is waiting on Andrei for, one a session works on,
+        /// and one that is the owner's.
+        func day(_ edit: @escaping (inout TodayApp.State) -> Void = { _ in }) -> DayEngine {
+            TodayCoreTests.engine { state in
+                for id in ["s-capacity", "s-pilot"] { set(&state, TodayKinds.advice, id, ["verdict": "settled"]) }
+                Self.put(TodayFixtures.advice("s-upload", "done", "The pull request was merged.", check: ["verdict": "settled"], open: true), into: &state)
+                edit(&state)
+            }
+        }
+        let engine = day()
+        // The check's finding stands for each of them, and each is with whom it was with.
+        for id in ["s-capacity", "s-upload", "s-pilot"] { #expect(engine.looksDone(task(engine, id)), "\(id)") }
+        #expect(engine.away(task(engine, "s-capacity")) && engine.away(task(engine, "s-upload")) && !engine.away(task(engine, "s-pilot")))
+        // Only the owner's is offered as done, and the line counts that one.
+        #expect(engine.lookDone.map(\.id) == ["s-pilot"] && engine.looksDoneLine?.title == "1 looks done")
+        guard case let .looksDone(rows)? = engine.looksDoneLine?.opens else { return #expect(Bool(false), "it opens in place") }
+        #expect(rows.map(\.id) == ["s-pilot"])
+        // The other two are said where they are held, as before, and none of the three is work in Next.
+        let away = engine.notWithYou
+        #expect(away.waiting.map(\.id) == ["s-capacity"] && away.sessions.map(\.id) == ["studio-a1"])
+        #expect(!engine.nextEntries.contains { ["s-capacity", "s-upload", "s-pilot"].contains($0.task.id) })
+        // With nothing of the owner's that looks done, there is no line: it does not count what is away.
+        let none = day { set(&$0, TodayKinds.advice, "s-pilot", ["verdict": "show"]) }
+        #expect(none.lookDone.isEmpty && none.looksDoneLine == nil)
+
+        // "Give it to me": it is the owner's again, and is offered as done from then.
+        let taken = day { Self.put(Self.word("w-back", "s-capacity", waitingOn: nil, at: TodayFixtures.at("11:00")), into: &$0) }
+        #expect(taken.lookDone.map(\.id) == ["s-pilot", "s-capacity"] && taken.looksDoneLine?.title == "2 look done")
+        #expect(!taken.notWithYou.waiting.contains { $0.id == "s-capacity" })
+        // The session ended: it handed the task back.
+        let ended = day { set(&$0, TodayKinds.session, "studio-a1", ["state": "finished"]) }
+        #expect(ended.lookDone.map(\.id) == ["s-pilot", "s-upload"] && ended.notWithYou.sessions.isEmpty)
+        // Something was said in the thread since the owner's word: the task is back in the owner's hands, and so
+        // is offered as done.
+        let news = day { set(&$0, TodayKinds.advice, "s-capacity", ["quietSince": TodayFixtures.ts("09:00")]) }
+        #expect(!news.away(task(news, "s-capacity")) && news.lookDone.map(\.id) == ["s-pilot", "s-capacity"])
+    }
+
     @Test func aSuggestionNeverHidesATask() throws {
         // What the check reads of the thread leaves the task in Next, where its rule put it, with its reason.
         let engine = engine()

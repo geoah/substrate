@@ -334,9 +334,14 @@ extension DayEngine {
     /// What "Still open" writes as the correction's words.
     static let stillOpenWords = "Still open"
 
-    /// The open tasks that look done, the most recent first.
+    /// The open tasks that look done and are with the owner, the most
+    /// recent first. One that is with someone else now (a person the owner
+    /// said they are waiting on, a session that works on it) is listed
+    /// where that is said, on "Not with you now" or under its session's
+    /// row, and not here as well: Next keeps such a task out by the same
+    /// word (`heldElsewhere`). It is offered as done once it is back.
     var lookDone: [TaskItem] {
-        day.tasks.filter(looksDone).sorted { (heard($1), $1.id) < (heard($0), $0.id) }
+        day.tasks.filter { looksDone($0) && !heldElsewhere($0) }.sorted { (heard($1), $1.id) < (heard($0), $0.id) }
     }
 
     /// One of them as its row: what it is, why it looks done, the line

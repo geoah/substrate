@@ -442,7 +442,7 @@ made from, and sends nothing by itself:
 | `away(_:)`                                | Whether a task is not with the owner now, so not in Next: they wait on someone for it and nothing brought it back, or a session has it |
 | `sessionsBack`, `nextRow(_:)`             | Rule 4's sessions, the ones that asked something or ended unseen and were not put away; and one as a row of Next, whose `line` is the reason, "Asked you something Tue 12:29" |
 | `notWithYou`, `notWithYouLine`            | The page behind "Not with you now", and its one line under Next, "Not with you now, 6"; nil with nothing there |
-| `looksDone(_:)`                           | Whether an open task is offered as done: its check found it so, and the owner has not said since that it is still open |
+| `looksDone(_:)`, `lookDone`               | Whether an open task's check found it done, and the owner has not said since that it is still open; and the ones offered as done under Next, which are those of them that are with the owner now (`away` keeps the rest where they are held) |
 | `sentToday`                               | The close's `SentSection`; nil on a day with no receipt                                            |
 | `replyTarget(_:)`, `sendTarget(_:)`       | Where a reply goes, in code and in words; and the same only where it can be sent from here         |
 

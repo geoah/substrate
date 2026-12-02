@@ -254,7 +254,9 @@ whose check found them finished: each with why, the line the check quotes,
 what it rests on, and its two answers. The empty tick finishes it, after the
 countdown every tick has; "Still open" says it is not done, and it is then
 not offered as done again until a later check finds it so. Nothing is ticked
-for the owner. "All open tasks, 80" opens their page ([below](#the-pages)).
+for the owner. A task that is not with the owner now is not offered here as
+well: it is said once, where it is held, and is offered as done when it is
+back. "All open tasks, 80" opens their page ([below](#the-pages)).
 
 **The close** says what went out from here: "Sent from Today in your name,
 2", each with its words, where it went, "Your Send, 11:43", how it stands,

@@ -1209,7 +1209,9 @@ someone for once something is said in its thread after their word, and the reaso
   its `quote`, and its `evidence` as links to the record. Each has two answers. Its tick is empty:
   finishing it is the owner's, and writes what finishing any task writes. "Still open" writes that
   correction, and from then the task is not offered as done until a later check finds it so; it is
-  offered where the correction kind takes a `reason`.
+  offered where the correction kind takes a `reason`. One that is not with the owner now is not among
+  them: it is listed where it is held ("Not with you now", or under its session's row), and is offered as
+  done once it is back.
 - **The first step** of a task is [its own section](#the-first-step). A meeting's is Join, at its link,
   while it is on or starts within ten minutes. A session's is Open, at its `url`.
 - **A row says its project**: the name of the task's `list`, its own and not the path it is inside, with
