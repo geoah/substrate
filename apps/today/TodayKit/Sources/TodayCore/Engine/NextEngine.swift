@@ -327,12 +327,10 @@ extension DayEngine {
     // MARK: A row
 
     /// The project a row of Next says before its reason: the task's own,
-    /// by its own name. None where the reason names it already, so nothing
-    /// is said twice.
-    func rowProject(_ task: TaskItem, reason: String?) -> ProjectChip? {
-        guard let chip = chip(task.list), reason?.lowercased().contains(chip.name.lowercased()) != true else { return nil }
-        return chip
-    }
+    /// by its own name, always. A reason that happens to hold the
+    /// project's name does not stand for it: "the Lethe standup" in a
+    /// reason is a meeting, and not the project Lethe. Nil on no project.
+    func rowProject(_ task: TaskItem) -> ProjectChip? { chip(task.list) }
 
     /// A thing of Next as its row: its title, its project and the reason
     /// it is here, its first step as a button on that line, and what ends
@@ -379,7 +377,7 @@ extension DayEngine {
         }
         row.line = entry.reason
         row.lineInCard = said && entry.reason != nil
-        row.project = rowProject(task, reason: entry.reason)
+        row.project = rowProject(task)
         row.step = firstStep(task)
         return NextRow(rule: entry.rule, row: row)
     }

@@ -1233,7 +1233,8 @@ someone for once something is said in its thread after their word, and the reaso
 - **The first step** of a task is [its own section](#the-first-step). A meeting's is Join, at its link,
   while it is on or starts within ten minutes. A session's is Open, at its `url`.
 - **A row says its project**: the name of the task's `list`, its own and not the path it is inside, with
-  its tile. Not where the reason names the project already, and not on a task with no list.
+  its tile, on every row whose task has a list, also where the reason holds the project's name: such a
+  word in a check's sentence may be a meeting's name. Not on a task with no list.
 - **Every open task** is each `tasks/task` whose `status` is `open`, but a step of a task that is itself
   open. The page groups them by `list`: lists with a `priority` first, then the others by name, then tasks
   with no list, then lists whose `status` is not `active`. A row's line is when it comes back (`notBefore`
