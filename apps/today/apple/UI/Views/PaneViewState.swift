@@ -363,22 +363,27 @@ final class PaneViewState {
     /// is seen for a row, which is then opened; a row closed by hand after
     /// that stays closed. Where a tap selects the row, it is selected: its
     /// page, which says when they went, stands in the page column.
+    /// - Parameter moving: the mark arrived while the row was on the
+    ///   screen, so the row is seen to open. False where the day is first
+    ///   drawn with the mark: the row stands opened at once, with nothing
+    ///   to move from.
     @discardableResult
-    func cameBack(to row: String, mark: Date) -> Bool {
+    func cameBack(to row: String, mark: Date, moving: Bool = true) -> Bool {
         guard returnedTo[row] != mark else { return false }
         returnedTo[row] = mark
         // One place is the one opened last: the device keeps that one mark.
         if keeps { UserDefaults.standard.set([row: mark.timeIntervalSince1970], forKey: Self.returnedKey) }
+        let move: Animation? = moving ? motion : nil
         if selects.contains(row) {
             // A conversation that stands over the page column stays: nothing was tapped.
             if selected != row || !path.isEmpty {
-                withAnimation(motion) {
+                withAnimation(move) {
                     selected = row
                     path.removeAll()
                 }
             }
         } else if !opened.contains(row) {
-            withAnimation(motion) { _ = opened.insert(row) }
+            withAnimation(move) { _ = opened.insert(row) }
         }
         return true
     }

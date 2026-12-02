@@ -357,9 +357,10 @@ struct RowView: View {
         // A long press on a task's closed row, a suggested one's too: the system's menu, with what else can be
         // done with it. Opened, its card holds all of that.
         .rowMenu(isCard || waits ? [] : row.menu)
-        // Back from its place: the row stands opened, once for each time the owner went.
-        .onChange(of: returned, initial: true) { _, mark in
-            if let mark { state.cameBack(to: openID, mark: mark) }
+        // Back from its place: the row stands opened, once for each time the owner went. It is seen to open
+        // where the mark arrives while the row is on the screen; a day first drawn with the mark has it open.
+        .onChange(of: returned, initial: true) { before, mark in
+            if let mark { state.cameBack(to: openID, mark: mark, moving: before != mark) }
         }
     }
 
