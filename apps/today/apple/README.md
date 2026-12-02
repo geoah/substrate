@@ -2,7 +2,7 @@
 
 `SubstrateTodayUI` draws what `TodayCore` presents and sends its commands, and decides nothing: every word on
 a screen is already in the presentation ([the seam](../docs/seam.md)). The look is the design guide of
-proposal 098: one pane, the order of the day.
+proposal 098, one pane, and the order is proposal 111's: the day leads with Next.
 
 | Where            | What                                                                                                    |
 | ---------------- | ------------------------------------------------------------------------------------------------------- |
@@ -10,7 +10,7 @@ proposal 098: one pane, the order of the day.
 | `UI/TodayShell`  | the kit's `AppShell` over `TodayApp`, asking for `full`, and the two debug hooks                        |
 | `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
 | `UI/Components/` | the guide's seventeen components                                                                        |
-| `UI/Views/`      | the day (`DayScreen`, `PaneView`), what the views keep to themselves (`PaneViewState`), the root        |
+| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the page of every open task (`OpenTasksPageView`), what the views keep to themselves (`PaneViewState`), the root |
 | `UI/Pages/`      | the pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks |
 | `Widgets/`       | the widget extension (`SubstrateTodayWidgets`, iPhone and iPad): the three widgets and the timeline it reads |
 | `Widgets/Views/` | the widgets' views and their look, compiled into the extension and into the tests                       |
@@ -32,11 +32,12 @@ second app draws them.
 | Pill                | `PillView`                                                              |
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
-| Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`                  |
+| Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick |
+| A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done; `EarlierView` is such a line over what is done |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
-| The current item    | `RowView` where the row leads, with its body from `DayCards`            |
-| The strip           | `StripView`                                                             |
+| A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
+| The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedGroupView` (a project's suggestions; `SuggestedItemView` for one, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `SuggestedDroppedView` (what the assistant would drop, closed until opened), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
@@ -48,11 +49,26 @@ second app draws them.
 The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command.
-- Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target.
+- Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
+  priority's line is the one thing lower, 36 points, and wide as its surface: seven of them at 44 would put
+  Next half a screen down.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
   does: down for what opens or folds in place, turned up while open (a meeting, the night, "Earlier today", a
-  door, a project's or a task's fold, `FoldArrow`), and right for a line that opens a page. An open card's close
-  button is the same arrow up. A row that ends with a control of its own (a tick) draws none.
+  door, a project's or a task's fold, `FoldArrow`, what looks done), and right for a line that opens a page. An
+  open card's close button is the same arrow up. A row that ends with a control of its own (a tick, the button
+  of a first step) draws none.
+- A closed row is two lines: its title, cut at two lines of its own, and one line under it. What ends it stands
+  at the middle of the title's first line, and ends where every other row's does (`PaneSizes.DayRow`). The
+  line under the title has the row's whole width: the title's first line keeps the control's room
+  (`RowHead.end`), and the control is laid over it, beside the row's own button and not inside it. The button
+  of a first step is low for that (`TodayButtonStyle.Kind.step`, 28 points in a 44 point target), so what is
+  said under it is not touched.
+- Every line of the day stands on one grid: the bar's date, the name over Next, a priority's tile, a row's
+  glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
+  them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
+- The day is drawn by part (`PaneSection`: above Next, Next, the clock, below). `PaneSectionsView` draws the
+  parts it is given as one list of places, so one column draws all four and a wider window can draw two lists
+  side by side; no part draws a name over nothing.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
@@ -99,7 +115,13 @@ mise run apps:gallery       # the same pictures, written under build/gallery/app
 `Tests/GalleryTests.swift` draws, at an iPhone's size in light and in dark: each of the guide's components
 with its states (`guide-<id>`), each scene of `TodayFixtures.all` and each page it names (`scene-…`), the
 whole day drawn long (`long-…`), the wide layout at an iPad's and a Mac's size (`wide-…`), and the states one
-invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). What belongs
+invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). The day that
+leads with Next is drawn by the same suite from `Tests/NextGalleryTests.swift` (`next-…`): a full Next over
+eighty open tasks, an empty one, a morning, a meeting about to start, the evening and the page of every open
+task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
+same drawn long, with what looks done opened, a row opened, a chain of four meetings to choose between and a
+cold open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
+`Tests/NextScenes.swift`. What belongs
 on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
 links, a 1:1 with what is open between the two and what only names the other, one with only its
 invitation's links, two with no dossier, "Not related" while it counts and once the link is gone, and the
