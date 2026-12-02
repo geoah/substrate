@@ -7181,9 +7181,10 @@ data:
         replies, _ = _read_thread(call, channel, message, after)
         replies = {at: msg for at, msg in replies.items()
                    if after is None or at > after}
-        proved = None
+        proved, again = None, False
         if replies and (not tops or max(replies) > max(tops)):
             tops, cut, _ = _read_history(call, channel, after, limit)
+            again = True
             if tops and max(tops) > max(replies):
                 proved = max(replies)
         if cut and tops:
@@ -7192,8 +7193,12 @@ data:
             # in the list with top-level messages missing after it.
             floor = min(tops)
             replies = {at: msg for at, msg in replies.items() if at > floor}
-        found = dict(tops)
-        found.update(replies)
+        # Both reads hold the thread's first message. It is answered as the
+        # one that asked LAST gave it, so its count of replies is never
+        # older than the replies beside it.
+        older, newer = (replies, tops) if again else (tops, replies)
+        found = dict(older)
+        found.update(newer)
         return found, cut, proved
 
 

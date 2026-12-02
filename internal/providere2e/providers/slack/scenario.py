@@ -70,7 +70,9 @@ WHAT IT ASSERTS, and why each one is worth a run:
                   user wrote it, cut by `after` as a ts or as an instant and
                   by the limit, the requests it sent, no record written,
                   Slack's refusals surfaced and an apiBase off slack.com
-                  refused unsent
+                  refused unsent; a direct conversation's top level does not
+                  hold a reply in a thread, and naming the message it is
+                  under reads it in order among the rest
 
 Run against `raw/slack` (MODE=seed) two families of check relax, and only
 two; both are commented "SEED:" at the site and described in
@@ -2717,6 +2719,7 @@ def readmessages():
             pages.setdefault(m.group(1), {})[int(m.group(2))] = f.name
     conv = next((c for c, by in sorted(pages.items())
                  if 31 in by and len(by) > 1), None)
+    every = []
     if ok(conv, "the set holds no conversation recorded as readmessages asks "
                 "for one: a page of 31 and a shorter one"):
         every = sorted((load(pages[conv][31]) or {}).get("messages") or [],
@@ -2740,6 +2743,67 @@ def readmessages():
         ok(len(sent) == 1 and "oldest" not in sent[0][0],
            "after %s the conversation was read with %r"
            % (mark, [q_ for q_, _e in sent]))
+
+    # ---- a conversation's top level does not hold a reply in a thread; the
+    # message it is under, named, has its thread read with the top level
+    named = sorted(
+        f.name for f in RECORDINGS.glob(
+            "GET_api_conversations.replies__channel-%s_limit-200_ts-*.json" % conv)
+        if "include_all_metadata" not in f.name and "oldest-" not in f.name) if conv else []
+    if ok(named, "the set holds no thread of the conversation recorded as "
+                 "readmessages asks for one"):
+        root = re.search(r"_ts-(\d+\.\d+)\.json$", named[0]).group(1)
+        under = (load(named[0]) or {}).get("messages") or []
+        replies = [m for m in under if m["ts"] != root]
+        # Both recordings hold the thread's first message, each with prose
+        # of its own (fixtures/README.md). The thread was asked last, so its
+        # copy is the one answered.
+        head = [m for m in under if m["ts"] == root]
+        merged = [m for m in every if m["ts"] != root] + head + replies
+        ok(replies and not {m["ts"] for m in replies} & {m["ts"] for m in every},
+           "the thread under %s holds %d replies and the conversation's own "
+           "page holds some of them, so the case proves nothing"
+           % (root, len(replies)))
+        w.reset()
+        both = read({"channel": conv, "message": root})
+        ok(len(head) == 1, "the thread's recording holds its first message "
+                           "%d times" % len(head))
+        check("the conversation with the thread under %s" % root, both,
+              merged, False)
+        got = {g.get("ts"): g for g in (both or {}).get("messages") or []}
+        ok(all((got.get(m["ts"]) or {}).get("threadTs") == root for m in replies),
+           "a reply under %s does not say which thread it is in" % root)
+        first = got.get(root) or {}
+        ok(first.get("replyCount") == len(replies)
+           and first.get("latestReply") == max(m["ts"] for m in replies),
+           "the message with the thread says replyCount %r and latestReply "
+           "%r, want %d and %s" % (first.get("replyCount"),
+                                   first.get("latestReply"), len(replies),
+                                   max(m["ts"] for m in replies)))
+        ok(all("replyCount" not in g for ts, g in got.items()
+               if not next((m for m in every if m["ts"] == ts), {}).get("reply_count")),
+           "a message with no replies says it has some")
+        sent_h, sent_r = served(HISTORY_ROUTE), served(REPLIES_ROUTE)
+        ok(len(sent_h) == 1 and len(sent_r) == 1
+           and sent_r[0][0] == {"channel": conv, "ts": root, "limit": "200"}
+           and sent_r[0][1].get("match") == "exact",
+           "the top level and the thread were read with %r and %r"
+           % ([q_ for q_, _e in sent_h], [(q_, e.get("match")) for q_, e in sent_r]))
+        later = [m for m in every if m["ts"] > root]
+        ok(later and len(later) < len(every),
+           "%d of the conversation's %d messages are later than %s"
+           % (len(later), len(every), root))
+        check("after %s, the top level alone" % root,
+              read({"channel": conv, "after": root}), later, False)
+        w.reset()
+        check("after %s, with it named" % root,
+              read({"channel": conv, "after": root, "message": root}),
+              later + replies, False)
+        sent_r = served(REPLIES_ROUTE)
+        ok(len(sent_r) == 1 and sent_r[0][0].get("oldest") == root
+           and sent_r[0][1].get("match") == "exact",
+           "after %s the thread was read with %r"
+           % (root, [(q_, e.get("match")) for q_, e in sent_r]))
 
     # ---- Slack's refusals reach the caller, with Slack's own code
     args = {"channel": channel, "threadTs": parent}

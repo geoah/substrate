@@ -1763,7 +1763,8 @@ answers however many messages are later than `after`, and the extra message
 is what says there are more.
 
 With `message`, the top level is read first and the thread after it, and the
-two are merged by `ts`. They are not one moment: a top-level message said
+two are merged by `ts`; the thread's first message, which both hold, is
+answered as the request that asked last gave it. They are not one moment: a top-level message said
 after the first request and before the thread's newest reply would stand
 unseen in front of that reply, and a caller asking next for what is later
 than `through` would never be shown it. So where the thread holds something
