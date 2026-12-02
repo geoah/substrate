@@ -739,11 +739,12 @@ struct FirstStepTests {
 
     @Test func theBriefIsMadeByCodeFromRecordsAndItsAddressCarriesAllOfIt() throws {
         let engine = engine()
+        // Priya asked, by her name on the advice: the brief says that someone did.
         let opening =
-            "Someone asked me the thing quoted below. Before I answer, look into it and tell me what you find. Read only: do not change, send, post, merge or apply anything."
+            "Someone asked me the thing quoted below. Look into it and tell me what you find. Read only: do not change, send, post, merge or apply anything."
         let recipe = "Work in a new worktree. Open a pull request, and do not merge it."
         // A check judged that something must be looked up: the brief is the first step, and every word of it
-        // is a record's or the one fixed line. Who asked, when and where are the words the row says them in.
+        // is a record's or one of the fixed sentences. Who asked, when and where are the words the row says them in.
         let brief = try #require(engine.sessionBrief(task(engine, "s-export")))
         #expect(brief.first && engine.firstStep(task(engine, "s-export"))?.kind == .session)
         #expect(
@@ -800,7 +801,7 @@ struct FirstStepTests {
         // No record says who asked: the brief says where it is from and when, and that nobody asked is not said.
         let contract = try #require(engine.sessionBrief(task(engine, "s-contract")))
         #expect(contract.brief.contains("\n\nFrom Gmail, Sat 14 Nov 09:10.\nThe task as it was written down:\n> Agree the contract wording with Ines\n\n"))
-        #expect(contract.brief.hasPrefix(DayEngine.briefOpening) && !contract.brief.dropFirst(DayEngine.briefOpening.count).contains(" asked "))
+        #expect(contract.brief.hasPrefix(DayEngine.briefOpening(.task) + "\n\n") && !contract.brief.contains("asked"))
         // What a model wrote about the task is never in it: not the check's reason, its question or its facts.
         let advice = try #require(engine.day.advice["s-pilot"])
         #expect(advice.question != nil && !advice.facts.isEmpty && advice.reason?.isEmpty == false)
@@ -821,6 +822,102 @@ struct FirstStepTests {
         let long = Array(repeating: "word", count: 400).joined(separator: " ")
         let cut = try #require(DayEngine.briefWords(long))
         #expect(cut.count <= DayEngine.briefLimit + 1 && cut.hasSuffix("word\u{2026}") && DayEngine.briefWords("  ") == nil)
+    }
+
+    @Test func aBriefSaysWhoseWordsItQuotesAndThatSomeoneAskedOnlyWhereARecordNamesWho() throws {
+        let fixed = "Read only: do not change, send, post, merge or apply anything."
+        let asked = "Someone asked me the thing quoted below. Look into it and tell me what you find. " + fixed
+        let mine = "I said the thing quoted below. Look into it and tell me what you find. " + fixed
+        let neither = "Look into the task below and tell me what you find. " + fixed
+        #expect(DayEngine.briefOpening(.asked) == asked && DayEngine.briefOpening(.mine) == mine && DayEngine.briefOpening(.task) == neither)
+        let recipe = "Work in a new worktree. Open a pull request, and do not merge it."
+        let engine = TodayCoreTests.engine { TodayFixtures.ownWords(&$0) }
+        func brief(_ id: String, in engine: DayEngine = engine) throws -> SessionBrief { try #require(engine.sessionBrief(task(engine, id))) }
+
+        // 1. Someone else's message: the advice names who asked, and the line the check quoted is under their name.
+        let export = try brief("s-export")
+        #expect(export.brief.hasPrefix(asked + "\n\nPriya asked Wed 18 Nov 15:20, in Linear:\n> The nightly export took 41 minutes on Tuesday"))
+        #expect(export.prompt == export.brief + "\n\n" + recipe && export.prompt.hasPrefix(asked))
+
+        // 2. The owner's own words: the task's record says they said it, and the check quotes the same line. Nobody
+        // is said to have asked, in what is drawn or in what is copied.
+        let numbers = try brief("s-numbers")
+        let own = [
+            mine, "What I said, Wed 18 Nov 17:10, in Slack, #launch:\n> I will send the load test numbers once the run is in.",
+            "Slack: https://example.slack.com/archives/C0LAUNCH/p1795108200000100\n"
+                + "Record: https://substrate.example.com/data/providers.substrate.reamde.dev/slack/message/m-s-numbers",
+            "Task: Send Andrei the load test numbers",
+        ].joined(separator: "\n\n")
+        #expect(numbers.brief == own && numbers.prompt == own + "\n\n" + recipe)
+        #expect(!numbers.prompt.contains("asked") && !numbers.prompt.contains("You said"))
+        // With no line quoted by a check, the words its own sentence quotes are what the owner said.
+        let unchecked = TodayCoreTests.engine {
+            TodayFixtures.ownWords(&$0)
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-numbers")] = nil
+        }
+        #expect(try brief("s-numbers", in: unchecked).brief == own)
+        // The check read that very line as the owner's own in the thread: the same, whatever the description says.
+        let read = TodayCoreTests.engine {
+            TodayFixtures.ownWords(&$0)
+            set(&$0, TodayKinds.task, "s-numbers", ["description": "Andrei needs the load test numbers."])
+            set(
+                &$0, TodayKinds.advice, "s-numbers",
+                ["holder": "person", "holderName": "Andrei Popa", "holderWhy": "asked", "holderQuote": "I will send the load test numbers once the run is in."])
+        }
+        #expect(try brief("s-numbers", in: read).brief.hasPrefix(mine + "\n\nWhat I said, Wed 18 Nov 17:10, in Slack, #launch:\n> I will send"))
+        // Someone is named as asking in the same thread, and the line quoted is still the owner's: it is not put
+        // under their name, and no time is said, since the one kept is when they asked.
+        let both = TodayCoreTests.engine {
+            TodayFixtures.ownWords(&$0)
+            set(&$0, TodayKinds.advice, "s-numbers", ["asker": "Andrei Popa", "askedAt": .string(TodayFixtures.stamp(TodayFixtures.at("16:50", day: -1)))])
+        }
+        #expect(try brief("s-numbers", in: both).brief.hasPrefix(mine + "\n\nWhat I said, in Slack, #launch:\n> I will send"))
+
+        // 3. Neither. A task typed in, whose description names its place: its own words, said to be the task's.
+        let upload = try brief("s-upload")
+        #expect(upload.brief.hasPrefix(neither + "\n\nThe task as it was written down:\n> The fix is in https://github.com/example/app/pull/212"))
+        #expect(upload.prompt == upload.brief + "\n\n" + recipe)
+        // A mail nobody is named as having asked in.
+        #expect(try brief("s-contract").prompt.hasPrefix(neither + "\n\nFrom Gmail, Sat 14 Nov 09:10.\nThe task as it was written down:\n"))
+        // The owner said something, and the line the check quoted is somebody else's: it is neither the owner's
+        // words nor an ask anyone is named for, so the brief says where it is from and no more.
+        let other = TodayCoreTests.engine {
+            TodayFixtures.ownWords(&$0)
+            set(&$0, TodayKinds.task, "s-numbers", ["description": "You said to Andrei on Wednesday 18 November: \"yes. Yes.\""])
+            set(&$0, TodayKinds.advice, "s-numbers", ["quote": "[Someone in the room] Load test: send the numbers to Andrei."])
+        }
+        let notes = try brief("s-numbers", in: other)
+        #expect(
+            notes.brief.hasPrefix(neither + "\n\nFrom Slack, #launch, Wed 18 Nov 17:10:\n> [Someone in the room] Load test: send the numbers to Andrei.\n\n"))
+        // A line quoted with nothing known of who, where or when is said to have been said, never asked.
+        let bare = TodayCoreTests.engine {
+            TodayFixtures.ownWords(&$0)
+            set(&$0, TodayKinds.task, "s-numbers", ["description": "Numbers for Andrei.", "originAt": .null, "origin": .null])
+            set(&$0, TodayKinds.advice, "s-numbers", ["step": "check", "quote": "Send the numbers to Andrei."])
+        }
+        #expect(
+            try brief("s-numbers", in: bare).brief == neither + "\n\nWhat was said:\n> Send the numbers to Andrei.\n\nTask: Send Andrei the load test numbers")
+
+        // No brief of the day says "Before I answer", and one says that someone asked only where its advice names who.
+        for task in engine.day.tasks {
+            guard let brief = engine.sessionBrief(task) else { continue }
+            #expect(!brief.prompt.contains("Before I answer") && brief.prompt.hasSuffix(recipe))
+            #expect(brief.prompt.hasPrefix("Someone asked me") == (engine.asking(task) != nil && task.id != "s-numbers"), "\(task.id)")
+        }
+    }
+
+    @Test func theOwnersOwnWordsAreReadFromTheSentenceATaskWasMadeWith() {
+        #expect(DayEngine.ownWords(in: "You said on Tuesday: \u{201C}I will go over these tomorrow.\u{201D}") == "I will go over these tomorrow.")
+        #expect(DayEngine.ownWords(in: "You said to Amr on Wednesday 2 December: \"yes. Yes.\"") == "yes. Yes.")
+        #expect(DayEngine.ownWords(in: "You said at 09:30: \u{201C}Back at 11:00: start without me\u{201D}.") == "Back at 11:00: start without me")
+        // It says the owner said something and quotes nothing; someone else asked; it only describes the task.
+        #expect(DayEngine.ownWords(in: "You said you would find the relevant docs before this call.") == nil)
+        #expect(DayEngine.ownWords(in: "You said it on 24 September.") == nil && DayEngine.ownWords(in: "You said: \u{201C}\u{201D}") == nil)
+        #expect(DayEngine.ownWords(in: "Lena asked you on Tuesday: \u{201C}Which build goes to the pilot?\u{201D}") == nil)
+        #expect(DayEngine.ownWords(in: "The fix is in pull request 212.") == nil && DayEngine.ownWords(in: nil) == nil)
+        // Whether one text holds another's words, whatever their marks and case, and never part of a word.
+        #expect(DayEngine.holds("\u{201C}Yes. Fixing it.\u{201D}", "yes, fixing it") && !DayEngine.holds("I will ask, though", "ask the"))
+        #expect(!DayEngine.holds("Surely", "sure") && !DayEngine.holds("anything", ""))
     }
 
     @Test func openingAPlaceKeepsAReturnPointAndNeverWritesOverANote() async throws {

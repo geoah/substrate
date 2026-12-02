@@ -467,11 +467,14 @@ public struct SendLine: Codable, Equatable, Hashable, Sendable, Identifiable {
 
 /// The brief for an agent session on a task: what the session is started
 /// with, composed by the app from records and never written by a model.
-/// One fixed opening line that says to look and change nothing; who asked,
-/// when and where, with the ask as a quotation; the links to its source
-/// and its record; the task's name; then what the owner adds to every
-/// brief. A view shows all of it before anything is started. Nothing runs
-/// until the owner sends it at the host.
+/// Two opening sentences: what is below and what to do with it, which says
+/// that someone asked only where a record names who and that the words are
+/// the owner's only where a record says so, then one fixed sentence that
+/// says to change nothing. Then what the task was made from as a
+/// quotation, under whose words they are, when and where; the links to its
+/// source and its record; the task's name; then what the owner adds to
+/// every brief. A view shows all of it before anything is started. Nothing
+/// runs until the owner sends it at the host.
 public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The owner's own words added to every brief.
     public struct Recipe: Codable, Equatable, Hashable, Sendable {

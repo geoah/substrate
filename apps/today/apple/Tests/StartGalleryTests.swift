@@ -23,7 +23,8 @@ extension GalleryTests {
     private var gallery: GalleryTests { self }
 
     /// The tasks proposal 111's fixture adds to the invented day.
-    static let startTasks = Set(TodayFixtures.startRecords.filter { $0.kind == TodayKinds.task }.map(\.id))
+    /// And the one made from the owner's own words, where a scene lays it over the day (`TodayFixtures.ownWords`).
+    static let startTasks = Set(TodayFixtures.startRecords.filter { $0.kind == TodayKinds.task }.map(\.id)).union(["s-numbers"])
 
     /// The invented day at a moment with proposal 111's records, and of
     /// its open tasks only theirs: Next then holds each way a thing
@@ -297,6 +298,14 @@ extension GalleryTests {
         try await gallery.both("start-brief-door-closed", size: CGSize(width: 393, height: 1500)) { DayScreen(app: day, path: [.task("s-contract")]) }
         try await everySize("start-brief-door-open", height: 1900, wide: 800) {
             DayScreen(app: day, path: [.task("s-contract")], opened: ["door:page:s-contract:brief"])
+        }
+        // A task made from the owner's own words: its brief says they said it, and that nobody asked.
+        let own = Self.startDay {
+            TodayFixtures.starts(&$0)
+            TodayFixtures.ownWords(&$0)
+        }
+        try await gallery.both("start-brief-own-words", size: CGSize(width: 393, height: 1900)) {
+            DayScreen(app: own, path: [.task("s-numbers")], opened: ["door:page:s-numbers:brief"])
         }
         // The owner keeps no address for a new session, and no words of their own: the brief is copied.
         let bare = Self.startDay { state in
