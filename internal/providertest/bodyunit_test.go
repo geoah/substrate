@@ -78,6 +78,23 @@ func TestBodyHelpersBeeper(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_beeper_offline.py", dir)
 }
 
+// TestBodyHelpersSlack runs internal/providertest/py/test_slack_post.py over
+// the shipped slack postmessage body: the post goes out before the
+// workspace's row is read for the permalink, that read carries a bound of
+// its own, and a read that fails, is not answered in time or would start too
+// late costs the answer its link and never its channel and ts.
+func TestBodyHelpersSlack(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	written := writeBodies(t, providersDir+"/slack/bundle.yaml", dir, func(name string) bool {
+		return name == "postmessage"
+	})
+	if written != 1 {
+		t.Fatalf("wrote %d slack bodies, want postmessage alone", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_slack_post.py", dir)
+}
+
 // TestBodyHelpersNotion runs internal/providertest/py/test_notion_blocks.py
 // over the shipped notionsync body: a block payload declared as an object is
 // written in the shapes its declaration admits, a decimal as a string.
