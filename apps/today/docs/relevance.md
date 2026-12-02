@@ -164,26 +164,30 @@ Found by a review of the code before it was merged, and held by tests in `kinds/
 ## What version 8 adds
 
 - **Open tasks are checked too**, in batches of their own after the suggestions: four tasks a batch and
-  one batch a fire, of one of three sorts with a limit a day each (`why` on the preparation). What moved
-  since its check, twelve batches; what no check ever read, twenty; what was checked seven days ago,
-  four, two hours apart. For an open task the verdict is `show`, `unsure`, or `settled` on one of three
+  one batch at a fire where no suggestion still waits, of one of three sorts with a limit a day each
+  (`why` on the preparation). What moved since its check, twelve batches, half an hour apart; what no
+  check ever read, twenty; what was checked seven days ago, four, two hours apart. For an open task the verdict is `show`, `unsure`, or `settled` on one of three
   grounds, each strictly after the task was said: a later message of the owner's own with the line
   quoted, the origin itself closed and still closed, a review of the owner's own that approves or asks
   for changes on a pull request the task is about. `merge` and `drop` are refused, and no `answer` is
   written.
 - **An advice says how the thing starts**: `step` (`answer`, `check`, `open`, `none`), with a `question`
   for `answer`, a `brief` for `check`, and up to three quoted `facts`.
-- **And who has it**: `asker` and `askedAt`, read off the message the task was made from by code, and
-  `holder` with `holderName`, `holderSince`, `holderQuote`, `holderFrom` and `holderWhy` where the last
-  message of the thread shows that someone else does: the owner asked a named person for it (`asked`),
-  or someone said they are on it (`taken`).
+- **And who the owner seems to be waiting on, as a suggestion**: `asker` and `askedAt`, read off the
+  message the task was made from by code, and `holder` with `holderName`, `holderSince`, `holderQuote`,
+  `holderFrom` and `holderWhy` where the last message of the thread shows it: the owner asked a named
+  person for it (`asked`), or someone said they are on it (`taken`). It is never a state. A task is
+  with someone else only by the owner's own word, a `today/correction` of it
+  ([below](#what-its-second-review-changed)).
 - **What fails beside a verdict is left out, never refused.** `advise` checks each of those against the
   packet and writes the verdict whatever it keeps of them, so none costs a second call.
 - **A suggestion may be settled by the owner's own review** of a pull request the task is about.
-- The packet gains `pulls`, `ownCorrections`, `sentByApp` on the owner's messages an app posted,
-  `tagged` on a message that tags people, `source.completeFrom`, and for an origin that is no thread
-  its `title` and its `state` now.
-- `today/preparation` gains `checks` and `why`; `today/correction.reason` gains `withme`;
+- The packet gains `pulls`, `ownCorrections`, `ownerSays`, `sentByApp` on the owner's messages an app
+  posted, `bot` on the messages of others that a bot or an app posted, `tagged` on a message that
+  tags people, `quoted` and `subject` beside a message's own `text`, `source.completeFrom`, and for an
+  origin that is no thread its `title` and its `state` now.
+- `today/advice` also gains `checkedAs`, the task's status when it was checked.
+- `today/preparation` gains `checks` and `why`; `today/correction.reason` gains `waiting` and `withme`;
   `today/preference` gains `recipe` and `sessionStart`; two kinds are new, `today/session` and
   `today/receipt`.
 
@@ -197,7 +201,8 @@ tasks. What changed, each held by a test in `kinds/today_test.go`
   promise ("I'll ask Andrei"), a question back to the asker, a group, a person who answered under
   another form of their name, and a hold that outlived a later message; and it could not say that a
   colleague who wrote "I am looking into this" has it. Now a hold stands only on the newest message of
-  the thread, only for an open task that is shown, in one of two shapes (`holderWhy`).
+  the thread, only for an open task that is shown, in one of two shapes (`holderWhy`). (Its second
+  review made it a suggestion: [below](#what-its-second-review-changed).)
 - **`waiting` means one thing**: who waits on the owner. A line that names the person the owner is
   waiting on is left out.
 - **A person is named as the mirror has them**, and by a chat handle only where it has no name.
@@ -216,10 +221,53 @@ tasks. What changed, each held by a test in `kinds/today_test.go`
   and comes first at every fire, a check is refreshed after seven days and not after one, and a task
   whose check never writes waits a day after two tries.
 - **Advice from before is no check of an open task.** A task that still carries a suggestion's advice
-  (an `answer`, a verdict to merge or drop, or no `step` from before the upgrade) is checked as one
-  never read, and a reader ignores, on an open task, any advice that carries `answer`.
+  is checked as one never read. (How that is told changed with the second review, below.)
 - **A message an app posted in the owner's name still counts**, for looks done and for a hold: the
   owner's own agent reports in their name. The reason written to the owner then says an app sent it.
+
+### What its second review changed
+
+A second reviewer read what the first review had changed. One thing was decided anew, and the rest
+tightened ([records.md](records.md#what-to-work-on-and-where-each-thing-starts-version-8) has each rule
+in full, and `kinds/today_test.go` one case for each, `todaySecondReviewCheck`):
+
+- **Who has a task is the owner's word; what a check writes is a suggestion.** A `holder: person` took
+  a task off the owner's main list, and two reviews found that no check over what people wrote makes
+  that safe: the asker's own "any update?", the owner's "Dana is out this week, I'll handle it", and a
+  line quoted inside a mail each wrote a hold. So `holder` and its five properties keep their names
+  and say who the owner SEEMS to be waiting on, for the app to offer on the opened task. Nothing
+  leaves a list because of them.
+- **A task is with someone else by a `today/correction` of it**: `reason: waiting`, new, whose `text`
+  is the person's name as the owner chose it, until a `withme` ("Give it to me"). The newer of the
+  two stands. `evidence` hands it to the checker as `ownerSays`. While the owner waits on someone who
+  has not written since, nothing is suggested again and no `waiting` line is written; where that
+  person has written since, the reason says so ("Dana answered on Thursday 3 December."), which is
+  what tells the app the thing is the owner's again.
+- **A suggested hold is still checked, and more closely.** "Taken" is never by whoever asked for the
+  task (that is the checker's `unsure`), never by a bot or an app, and needs a first-person taking,
+  not a bare word; "asked" needs an ask addressed to the name, and is none where the same sentence
+  says the owner is doing it, or that something is done, sent or cannot be done. Words inside
+  quotation marks are never their author's own.
+- **A mail's quoted history is not that mail's own words.** A message's `text` is its own new words,
+  and what it quotes is apart: the owner's forward of someone else's "Done" no longer settles an open
+  task.
+- **Suggestions have first claim on the checker.** An open batch is written only where no suggestion
+  still waits after this fire's batch of them. A check nobody answered an hour after it was asked
+  does not count toward the day's limits; its tasks are not asked about again while it can still be
+  served; and the next batch of open tasks waits longer after each one that went unanswered.
+- **One busy place does not move every task.** A whole conversation is asked by itself, one row each,
+  forty a fire; a full page of the read the threads and the mail share no longer counts what it did
+  not show as moved; and two batches of what moved are half an hour apart.
+- **A question, a brief, a fact and a reason keep what is honest**: a web address the packet shows,
+  with a longer path under it too, a commit's hash named as one, a file's name, a word before the noun
+  it qualifies, a sign between a word and a number, a semicolon in prose. **And let fewer orders
+  through**: reply, comment, close, deploy, release, publish, drop, revert, write, edit, create,
+  update, and "run" of what changes something, in quotation marks or out of them.
+- **Advice says as what it checked the task** (`checkedAs`). An open task whose advice is an `unsure`
+  from when it was a suggestion counted as checked; now only advice that says `checkedAs: open` is a
+  check of an open task, and a reader ignores any other on one.
+- **A task whose check never writes takes two places in three days**, not two a day.
+- **`waiting` never names the person the owner seems to be waiting on**, by any part of their name.
 
 ## How a suggested task is checked
 
@@ -241,9 +289,10 @@ after the task was said that have its people in them); `similar` (tasks made fro
 named alike for the same person); `corrections` (the owner's last ten, each with the name of the task it
 was about); and `incomplete`, which lists in words what of the read is missing or cut ("thread: 40
 earlier replies not shown", "the origin could not be read"). Since version 8 also `pulls` (the pull
-requests the origin is or names, each with the owner's own reviews since the task was said) and
-`ownCorrections` (what the owner said about this very task). Whoever wrote a message is named as the
-mirror has the person, and by a chat handle only where it has no name.
+requests the origin is or names, each with the owner's own reviews since the task was said),
+`ownCorrections` (what the owner said about this very task) and `ownerSays` (their own word on who
+has it). Whoever wrote a message is named as the mirror has the person, and by a chat handle only
+where it has no name; a message's `text` is its own words, with what it quotes apart in `quoted`.
 
 What `advise` writes, by verdict:
 
@@ -306,7 +355,9 @@ Two rules the records cannot hold by themselves:
 
 Added in version 5, both optional: `reason` (enum `notrelated notmine done stillopen other`) and `link`
 (string: a dossier link's `id`). `text` stays required; where the owner typed nothing it is the option's
-own words.
+own words. Since version 8 `reason` also takes `waiting` and `withme`, the owner's two words on who
+has a task: `subject` is the task, and for `waiting` the `text` is the person's name as the owner
+chose it. The newer of the two on a task is the one that stands.
 
 ## `today/preparation`
 
@@ -314,7 +365,8 @@ own words.
 for a meeting. `morning` and `advice` are no longer written. The `ask` of a meeting and of a check ends
 with the record's own id, which the agent passes to every tool call. Since version 8 a check says which
 tasks it names in `checks` (`suggested` or `open`), a check of open tasks says why in `why` (`moved`,
-`unchecked` or `refresh`), and its `ask` says which rules apply.
+`unchecked` or `refresh`), and its `ask` says which rules apply. `fade` deletes a preparation after
+three days.
 
 ## The urgent checker
 
