@@ -86,12 +86,12 @@ data:
        `pulls`, the pull requests the task is about (the source itself, or one that the source's own
        words or the task's name or description name by address), each with its state and the owner's
        own reviews of it since the task was said, and marked `mine` where the owner wrote that pull
-       request themselves; `corrections`, what the owner said was wrong with earlier
-       suggestions; `ownCorrections`, what the owner said about this very task; and `incomplete`, what of
-       the read is missing or cut. The corrections are about other suggestions, each named in `about`: do
-       not repeat the same mistake. A mail says who it was sent to in `to` and who was copied in `cc`,
-       with "you" for the owner. A message marked `mine` is the owner's own. One also marked `sentByApp`
-       was posted by an app in the owner's name: it is still the owner's message, and a reason that rests
+       request themselves; `corrections`, what the owner said was wrong with earlier suggestions;
+       `ownCorrections`, what the owner said about this very task; and `incomplete`, what of the read
+       is missing or cut. The corrections are about other suggestions, each named in `about`: do not
+       repeat the same mistake. A mail says who it was sent to in `to` and who was copied in `cc`, with
+       "you" for the owner. A message marked `mine` is the owner's own. One also marked `sentByApp` was
+       posted by an app in the owner's name: it is still the owner's message, and a reason that rests
        on it says an app sent it in your name.
 
     2. Decide one verdict. These are the rules for a suggested task; an open task has its own, below.
@@ -100,11 +100,10 @@ data:
          sentence that makes it theirs as `quote`, and name the message it is from as `quoteFrom` (its
          `path`, or the source's `path` where the source is not a thread). A source that is not a
          thread, such as a tracker item or a pull request, is quoted by its `title` or by its `text`,
-         never by both joined. When someone is waiting on
-         the owner for it, say who and since which date in `waiting`, as one line of text such as "Ana
-         Lima, since Monday 23 November". `waiting` is who waits on the owner and since when, and
-         nothing else. Someone the owner is waiting on is never written there: that is `holder`, in
-         step 4.
+         never by both joined. When someone is waiting on the owner for it, say who and since which
+         date in `waiting`, as one line of text such as "Ana Lima, since Monday 23 November". `waiting`
+         is who waits on the owner and since when, and nothing else. Someone the owner is waiting on is
+         never written there: that is `holder`, in step 4.
        - settled: a record in the packet shows it done or no longer needed, and you name it as `evidence`:
          - a message of the thread later than the one the task was made from, in which the owner answered
            with what was asked for, or someone else did and the asker accepted it. Quote the line of that
@@ -158,8 +157,7 @@ data:
          calendar event, a pull request or a review. `quote` is one contiguous passage copied from that
          record's own words (a message's or a review's `text`, the source's `title` or `text`, a task's
          `name` or `description`, an event's or a pull request's `title`), as a quote is. Never your own
-         sentence and never a summary.
-         Leave it out where nothing in the packet bears on the step.
+         sentence and never a summary. Leave it out where nothing in the packet bears on the step.
 
     4. For an open task you show, say who has it, where the last message of its thread shows that
        someone else does. Look at the newest message in `source.messages`, whoever wrote it, and at no
