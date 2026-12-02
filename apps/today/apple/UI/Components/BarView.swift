@@ -64,7 +64,7 @@ struct BarView: View {
 
 /// The owner's priorities: one line a flagged project, under a head whose
 /// edit button opens the page where they are set. Where the day folds some
-/// away, the card's last line says how many ("3 more") and opens in place
+/// away, the card's last line says how many ("3 more projects") and opens in place
 /// to them, with the arrow of what opens in place. It changes only when
 /// the owner changes it: what the assistant suggests is said on the line
 /// in its hue, and takes effect only when chosen.

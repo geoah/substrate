@@ -197,7 +197,7 @@ struct SuggestedRowsTests {
         #expect(mixed.groups[1].items[1].options.selected == nil && mixed.groups[1].items[1].chosen == nil, "the answer picked again is taken back")
         // What is left to take is what has no answer: the one taken back.
         #expect(mixed.groups[1].take?.title == "Take Moss's answer for 1 of 22")
-        #expect(mixed.save.save.title == "Save 22 answers" && mixed.save.line == "20 become tasks, one is closed as done and one is dismissed.")
+        #expect(mixed.save.save.title == "Save 22 answers" && mixed.save.line == "20 become tasks, 1 is closed as done and 1 is dismissed.")
         #expect(entries(harness).isEmpty)
 
         await harness.send(try #require(mixed.save.save.command))

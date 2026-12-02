@@ -45,7 +45,7 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
    something of the owner stand first (a thing of Next is on the project, or
    the assistant suggests a flag for it), then the rest in flag order. Four
    are drawn at most where there are more than five, and the card's last
-   line, "3 more", opens in place to the rest. The edit button over them
+   line, "3 more projects", opens in place to the rest. The edit button over them
    opens the page where they are set.
 6. **A meeting that is on now or starts within ten minutes**, which ends with
    Join where it has a link.
@@ -54,7 +54,8 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
 9. **Next**: at most seven things to work on, each with why it is there and
    where it starts.
 10. One line for each thing that stands for more, only when it has something:
-    "3 look done", "Not with you now, 2", "All open tasks, 80".
+    "Tasks that look done, 3", "Not with you now, 2", "All open tasks, 80".
+    Each names what it stands for and then says how many, in digits.
 11. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line. While
     the day's meetings have not been read yet it says so first, in one quiet
@@ -269,7 +270,7 @@ ends unseen is a row of Next (rule 4) whose button opens it, and one the
 owner put away at its host is shown nowhere. The page of every open task
 says who has a task on its row.
 
-**Looks done.** Under Next, "3 look done" opens in place to the open tasks
+**Looks done.** Under Next, "Tasks that look done, 3" opens in place to the open tasks
 whose check found them finished: each with why, the line the check quotes,
 what it rests on, and its two answers. The empty tick finishes it, after the
 countdown every tick has; "Still open" says it is not done, and it is then
@@ -419,10 +420,11 @@ then the mark of what the line is, its words, and what ends it.
   drop: in that order, each with how many it holds, and none drawn that
   holds nothing. Nothing is selected until the owner chooses, and choosing
   the same answer again takes it back. A group's "Take Moss's answer for all
-  8" selects that answer on every row of the group that has none, and writes
-  nothing. One Save is fixed at the bottom of the page: it says what it will
-  do and how many answers it writes ("Save 3 answers"), and writes exactly
-  the chosen ones the page lists. A project's page opens the same page
+  8" ("for both" of two) selects that answer on every row of the group that
+  has none, and writes nothing. One Save is fixed at the bottom of the page:
+  it says what it will do and how many answers it writes, both in digits
+  ("2 become tasks and 1 is dismissed." over "Save 3 answers"), and writes
+  exactly the chosen ones the page lists. A project's page opens the same page
   narrowed to that project, for that visit: opened again, the page lists
   every project, as the day counts them.
 - **What the assistant would drop is the last group, closed.** A suggestion

@@ -1218,7 +1218,7 @@ someone for once something is said in its thread after their word, and the reaso
   for it and neither way back holds yet, or a session has it).
 - **A task looks done** when it is `open` and its `today/advice`, checked as an open task, has
   `verdict: settled` and a `checkedAt`, and no `today/correction` of the task with `reason: stillopen` is
-  newer than that `checkedAt`. Under Next, "3 look done" opens to them: each with the advice's `reason`,
+  newer than that `checkedAt`. Under Next, "Tasks that look done, 3" opens to them: each with the advice's `reason`,
   its `quote`, and its `evidence` as links to the record. Each has two answers. Its tick is empty:
   finishing it is the owner's, and writes what finishing any task writes. "Still open" writes that
   correction, and from then the task is not offered as done until a later check finds it so; it is

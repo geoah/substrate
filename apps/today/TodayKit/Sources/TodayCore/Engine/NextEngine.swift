@@ -426,13 +426,12 @@ extension DayEngine {
             still: keepsReasons ? ButtonPresentation(DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id))) : nil)
     }
 
-    /// "3 look done": one line under Next, which opens in place to them.
+    /// "Tasks that look done, 3": one line under Next, which opens in
+    /// place to them. It names its noun, as "All open tasks, 80" does.
     /// Nil where none does.
     var looksDoneLine: DayLine? {
         let tasks = lookDone
         guard !tasks.isEmpty else { return nil }
-        return DayLine(
-            id: "looksdone", glyph: .moss, title: "\(tasks.count) \(tasks.count == 1 ? "looks" : "look") done",
-            opens: .looksDone(tasks.map(looksDoneRow)))
+        return DayLine(id: "looksdone", glyph: .moss, title: Words.counted("Tasks that look done", tasks.count), opens: .looksDone(tasks.map(looksDoneRow)))
     }
 }

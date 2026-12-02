@@ -177,7 +177,7 @@ public extension DayEngine {
         guard !receipts.isEmpty else { return nil }
         let lines = receipts.map(receiptLine)
         let went = lines.filter { $0.state != .notSent }.count
-        return SentSection(title: went == 0 ? "Nothing was sent from Today in your name" : "Sent from Today in your name, \(went)", lines: lines)
+        return SentSection(title: went == 0 ? "Nothing was sent from Today in your name" : Words.counted("Sent from Today in your name", went), lines: lines)
     }
 
     func receiptLine(_ receipt: Receipt) -> ReceiptLine {

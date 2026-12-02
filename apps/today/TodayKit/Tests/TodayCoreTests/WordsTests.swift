@@ -324,3 +324,59 @@ struct FlagReasonTests {
         #expect(day.pane.next.rows.allSatisfy { $0.row.line != "High" } && open.groups.flatMap(\.rows).allSatisfy { $0.line != "High" })
     }
 }
+
+@Suite("A line that stands for items", .timeLimit(.minutes(10)))
+struct CountLineTests {
+    @Test func aLineThatStandsForItemsIsItsNounThenItsCountInDigits() throws {
+        #expect(Words.counted("All open tasks", 80) == "All open tasks, 80" && Words.counted("Suggested tasks", 1) == "Suggested tasks, 1")
+        // What looks done, what is not with the owner, every open task, and the suggested tasks: each line of the
+        // day that stands for items names them and then says how many, in digits.
+        let day = engine { state in
+            TodayFixtures.settled(&state)
+            TodayFixtures.starts(&state)
+        }
+        let pane = day.pane
+        var titles: [String: String] = [:]
+        for item in pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
+        #expect(titles["looksdone"] == "Tasks that look done, 3" && titles["notwithyou"] == "Not with you now, 2")
+        #expect(titles["opentasks"]?.firstMatch(of: /^All open tasks, \d+$/) != nil)
+        // In the morning, before the suggested tasks are answered, their line counts the ones to answer.
+        for item in engine("08:20").pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
+        #expect(titles["suggested"] == "Suggested tasks, 10")
+        // No line of the day starts with its number, and none says a number with no noun.
+        for (id, title) in titles { #expect(title.first?.isNumber == false, "\(id): \(title)") }
+    }
+
+    @Test func thePrioritiesFoldNamesItsNoun() throws {
+        // Seven flagged projects: four are drawn, and the line that stands for the rest says what they are.
+        let priorities = try #require(engine(edit: TodayFixtures.heavy).priorities(needing: []))
+        #expect(priorities.lines.count == 4 && priorities.rest.count == 3 && priorities.more == "3 more projects")
+    }
+
+    @Test func takingMossAnswerSaysBothForTwoAndAllFromThree() {
+        #expect(DayEngine.takeWords(taking: 1, of: 1) == "Take Moss's answer")
+        #expect(DayEngine.takeWords(taking: 2, of: 2) == "Take Moss's answer for both")
+        #expect(
+            DayEngine.takeWords(taking: 3, of: 3) == "Take Moss's answer for all 3"
+                && DayEngine.takeWords(taking: 22, of: 22) == "Take Moss's answer for all 22")
+        // Some have an answer already: how many it takes, of how many.
+        #expect(
+            DayEngine.takeWords(taking: 1, of: 2) == "Take Moss's answer for 1 of 2" && DayEngine.takeWords(taking: 3, of: 8) == "Take Moss's answer for 3 of 8"
+        )
+    }
+
+    @Test func theSuggestedTasksBarSaysItsNumbersInDigitsAsItsButtonDoes() throws {
+        let day = engine("08:30") { state in
+            state.drafts.suggested = ["p-kenji": .task, "p-tomas": .task, "p-marcus": .dismiss, "p-ticket": .done]
+        }
+        let page = day.suggestedPage
+        #expect(page.save.save.title == "Save 4 answers" && page.save.line == "2 become tasks, 1 is closed as done and 1 is dismissed.")
+        // One of each is said in digits too, and never a word beside a digit.
+        let two = engine("08:30") { $0.drafts.suggested = ["p-kenji": .task, "p-marcus": .dismiss] }.suggestedPage
+        #expect(two.save.save.title == "Save 2 answers" && two.save.line == "1 becomes a task and 1 is dismissed.")
+        let said = Set(((two.save.line ?? "") + " " + (page.save.line ?? "")).lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        #expect(said.isDisjoint(with: Words.numbers.map { $0.lowercased() }))
+        // Every group of the page that holds something to answer says how many.
+        #expect(!page.groups.isEmpty && page.groups.allSatisfy { $0.count.flatMap(Int.init) != nil })
+    }
+}

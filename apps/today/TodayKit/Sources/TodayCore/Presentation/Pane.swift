@@ -138,7 +138,7 @@ public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
 /// The ones that ask something of the owner stand first (a thing of Next
 /// is on the project, or the assistant suggests a flag for it), then the
 /// rest in flag order. Four are drawn at most where there are more than
-/// five, and the rest are behind the card's last line, "3 more", which
+/// five, and the rest are behind the card's last line, "3 more projects", which
 /// opens in place: seven lines took a third of a phone's first screen. It
 /// changes only when the owner changes it: what the assistant suggests is
 /// said on the line and takes effect only when chosen.
@@ -150,7 +150,7 @@ public struct PrioritiesPresentation: Codable, Equatable, Sendable {
     /// The lines behind `more`, in the same order. Empty where every line
     /// is drawn.
     public var rest: [PriorityLine]
-    /// "3 more": the card's last line, a fold that opens in place to
+    /// "3 more projects": the card's last line, a fold that opens in place to
     /// `rest`. Nil where every line is drawn.
     public var more: String?
     /// The edit icon button, which opens the priorities page.

@@ -151,9 +151,10 @@ public struct NextRow: Codable, Equatable, Sendable, Identifiable {
 
 /// One line of the day that stands for more than it shows: it opens a
 /// page, or opens in place to what it holds. Its mark stands where a row's
-/// does, and its words say what and how many, once: "3 look done", "All
-/// open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss would
-/// drop 3 suggestions" where only such wait).
+/// does, and its words say what and then how many, once, in digits
+/// (`Words.counted`): "Tasks that look done, 3", "Not with you now, 2",
+/// "All open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss
+/// would drop 3 suggestions" where only such wait).
 public struct DayLine: Codable, Equatable, Sendable, Identifiable {
     public enum Opens: Codable, Equatable, Sendable {
         /// A page: the line ends with an arrow right.
