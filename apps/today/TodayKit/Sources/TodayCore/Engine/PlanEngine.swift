@@ -237,9 +237,8 @@ extension DayEngine {
                             command: .carry(task: task.id, option: option.id))
                     }))
         }
-        // The suggested tasks are answered on their own page: here, only how many wait, and the door to it.
-        let waiting = proposed.count
-        let unanswered = suggestedCount { "\($0 == 1 ? "is" : "are") still not answered" }
+        // The suggested tasks are answered on their own page, and the day's own line, under what is done, says
+        // how many wait and opens it: the wrap does not say the count a second time on the same screen.
         let first = day.tasks.filter {
             $0.isOpen
                 && ($0.dueDay == day.today.adding(days: 1, in: calendar)
@@ -258,8 +257,7 @@ extension DayEngine {
             },
             others: others.isEmpty ? nil : "\(Words.things(others.count, "other")): \(Words.list(others.map { Words.low($0.name) })).",
             suggested: day.notes.suggestedSavedAt == nil ? nil : savedLine(day.notes.suggestedSaved),
-            carry: carry, unanswered: unanswered,
-            answer: waiting == 0 ? nil : ButtonPresentation("Open the suggested tasks", role: .secondary, opens: .suggested),
+            carry: carry,
             tomorrow: tomorrow.isEmpty ? nil : "First tomorrow: \(Words.list(tomorrow)).",
             save: SaveRow(
                 button: saved == nil || !day.drafts.carry.isEmpty
@@ -269,11 +267,11 @@ extension DayEngine {
                 saved: saved.map { "Day closed at \(clock($0))." }))
     }
 
+    /// How the day stands as it closes: what carries over. What is done
+    /// is counted once on the screen, by "Earlier today".
     var wrapLine: String {
-        let doneToday = day.tasks.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
         let carry = carrying.count
-        return (doneToday.isEmpty ? "Nothing done. " : "\(Words.things(doneToday.count, "thing")) done. ")
-            + (carry > 0 ? "\(Words.num(carry)) \(carry == 1 ? "thing carries" : "things carry") over." : "Nothing carries over.")
+        return carry > 0 ? "\(Words.num(carry)) \(carry == 1 ? "thing carries" : "things carry") over." : "Nothing carries over."
     }
 
     /// - Parameter closing: the day is closing, so the row says how it stands.

@@ -12,6 +12,7 @@ public enum PagePresentation: Codable, Equatable, Sendable {
     case task(TaskPage)
     case plan(PlanPage)
     case suggested(SuggestedPage)
+    case openTasks(OpenTasksPage)
     /// The thing the route names is not in the repository any more.
     case missing(MissingPage)
 }

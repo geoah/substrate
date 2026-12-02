@@ -2,45 +2,64 @@ import Foundation
 
 @testable import TodayCore
 
-/// A pane as indented text: what a reader checks a moment's order by.
+/// A pane as indented text: what a reader checks a moment's order by. Its
+/// four parts, each under its name.
 func outline(_ pane: PanePresentation) -> String {
-    var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")"]
-    out.append(
-        "strip: "
-            + pane.strip.entries.map { "\($0.name)[\($0.stripe.flag?.rawValue ?? "-")\($0.stripe.suggested ? "?" : "")] \($0.suggestion ?? $0.line ?? "")" }
-            .joined(separator: " | "))
-    for item in pane.items {
+    var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
+    func item(_ item: PaneItem) -> String {
         switch item {
         case let .night(night):
-            out.append(
+            return
                 "night\(night.leads ? "*" : ""): \(night.line) [\(night.groups.map { "\($0.label): \($0.items.map(\.name).joined(separator: ","))" }.joined(separator: "; "))]"
-            )
+        case let .priorities(priorities):
+            return "priorities: "
+                + (priorities.empty
+                    ?? priorities.lines.map {
+                        "\($0.name)[\($0.stripe.flag?.rawValue ?? "-")\($0.stripe.suggested ? "?" : "")] \($0.suggestion ?? $0.standing ?? "")"
+                    }.joined(separator: " | "))
         case let .earlier(earlier):
-            out.append(
-                "earlier: \(earlier.count) - "
-                    + earlier.entries.map { entry in
-                        switch entry {
-                        case let .row(row): "\(row.title) (\(row.line ?? row.opening ?? ""))"
-                        case let .meeting(meeting): "\(meeting.end) \(meeting.title)"
-                        case let .line(line): "\(line.time) \(line.text)"
-                        }
-                    }.joined(separator: " / "))
+            return "earlier: \(earlier.count) - "
+                + earlier.entries.map { entry in
+                    switch entry {
+                    case let .row(row): "\(row.title) (\(row.line ?? ""))"
+                    case let .meeting(meeting): "\(meeting.start) \(meeting.title)"
+                    case let .line(line): "\(line.time) \(line.text)"
+                    }
+                }.joined(separator: " / ")
         case let .happening(h):
-            out.append(
-                "happening: \(h.time ?? "") \(h.line) {\(h.groups.map { "\($0.name):\($0.items.count)" }.joined(separator: ","))}")
+            return "happening: \(h.time ?? "") \(h.line) {\(h.groups.map { "\($0.name):\($0.items.count)" }.joined(separator: ","))}"
         case let .row(row):
-            out.append(
-                "row[\(row.state.rawValue)] \(row.id): \(row.title) | \(row.line ?? row.opening ?? "") | \(row.stripe.flag?.rawValue ?? "-")\(row.stripe.suggested ? "?" : "") | pills=\(row.chips.pills.map(\.word))"
-            )
+            let ends =
+                switch row.trailing {
+                case .tick: "tick"
+                case let .step(step): "[\(step.title)]"
+                case .page: ">"
+                case .opens: "v"
+                case .waits: "-"
+                }
+            return
+                "row[\(row.state.rawValue)] \(row.id): \(row.title) | \(row.line ?? "") | \(row.stripe.flag?.rawValue ?? "-")\(row.stripe.suggested ? "?" : "") | pills=\(row.chips.pills.map(\.word)) | \(ends)"
         case let .meeting(m):
-            let tie = m.tie.map { " tied\($0.second ? "+" : "")\($0.toChoose ? "?" : "")" } ?? ""
-            out.append(
-                "meeting\(m.leads ? "*" : "")\(m.live ? "!" : "")\(m.off ? " off" : "")\(tie): \(m.start)-\(m.end) \(m.title) \(m.until ?? "") | \(m.line ?? "")"
-            )
-        case let .parked(p): out.append("parked: \(p.what) \(p.rest) [\(p.rows.map(\.id).joined(separator: ", "))]")
-        case let .unfinished(u): out.append("unfinished: \(u.line)")
-        case let .note(n): out.append("note: \(n.text)")
+            let tie = m.tie.map { " tied\($0.second ? "+" : "")\($0.last ? "." : "")\($0.toChoose ? "?" : "")" } ?? ""
+            return
+                "meeting\(m.live ? "!" : "")\(m.off ? " off" : "")\(tie): \(m.start)-\(m.end) \(m.title) \(m.until ?? "") | \(m.line ?? "")\(m.step.map { " [\($0.title)]" } ?? "")"
+        case let .unfinished(u): return "unfinished: \(u.line)"
+        case let .line(line):
+            switch line.opens {
+            case let .page(route): return "line: \(line.title) > \(route)"
+            case let .looksDone(rows): return "line: \(line.title) v [\(rows.map(\.title).joined(separator: " / "))]"
+            }
+        case let .note(n): return "note: \(n.text)"
         }
     }
+    out.append("above:")
+    out += pane.above.map { "  " + item($0) }
+    out.append("next: \(pane.next.empty ?? "")")
+    for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }
+    out += pane.next.lines.map { "  " + item(.line($0)) }
+    out.append("clock:")
+    out += pane.clock.map { "  " + item($0) }
+    out.append("below:")
+    out += pane.below.map { "  " + item($0) }
     return out.joined(separator: "\n")
 }

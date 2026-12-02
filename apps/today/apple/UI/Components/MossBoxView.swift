@@ -92,9 +92,13 @@ struct MossBoxView: View {
 /// arrives, with what it was answered from.
 struct AnswerCardView: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.words) private var words
     var answer: AnswerCard
     /// Inside the assistant's box: on its fill, with no surface of its own.
     var inBox = false
+    /// Opens the conversation the exchange is part of, where the card
+    /// stands over the field and the app has the chat's own screen.
+    var conversation: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -120,9 +124,13 @@ struct AnswerCardView: View {
                     ForEach(answer.sources, id: \.self) { PillView(Pill(.neutral, $0)) }
                 }
             }
-            if answer.button != nil || answer.keep != nil {
-                HStack(spacing: 8) {
+            if answer.button != nil || answer.keep != nil || conversation != nil {
+                // On two lines where the three do not fit on one, at a large text size or in a narrow column.
+                WrapLayout(spacing: 8) {
                     if let keep = answer.keep { PaneButton(keep, onTint: inBox, small: true) }
+                    if let conversation {
+                        Button(action: conversation) { ButtonWord(text: words.conversation) }.buttonStyle(.today(.small))
+                    }
                     if let button = answer.button { PaneButton(button, onTint: inBox, small: true) }
                 }
             }

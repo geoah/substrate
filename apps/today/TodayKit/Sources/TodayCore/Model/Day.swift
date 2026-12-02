@@ -19,6 +19,8 @@ public struct Drafts: Codable, Equatable, Sendable {
     public var held: [String: Flag] = [:]
     /// The tasks whose held flag was none.
     public var heldNone: Set<String> = []
+    /// What the page of open tasks is narrowed to; nil is all of them.
+    public var openTasks: String?
 
     public init() {}
 
@@ -31,6 +33,7 @@ public struct Drafts: Codable, Equatable, Sendable {
         carry = try values.decodeIfPresent([String: String].self, forKey: .carry) ?? [:]
         held = try values.decodeIfPresent([String: Flag].self, forKey: .held) ?? [:]
         heldNone = try values.decodeIfPresent(Set<String>.self, forKey: .heldNone) ?? []
+        openTasks = try values.decodeIfPresent(String.self, forKey: .openTasks)
     }
 }
 

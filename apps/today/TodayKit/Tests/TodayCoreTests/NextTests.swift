@@ -1,0 +1,772 @@
+import Foundation
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
+import SubstrateTesting
+import Testing
+
+@testable import TodayCore
+
+// Next (proposal 111): what is in it, why, in what order, how each row
+// ends, and the lines under it. Each rule is pinned on a day that holds
+// only the tasks the test lays down, and the whole on the invented day.
+
+private func engine(_ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) -> DayEngine {
+    DayEngine(TodayPresenter.day(TodayFixtures.state(at: clock, edit: edit), now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
+}
+
+private func pane(_ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) -> PanePresentation {
+    TodayFixtures.present(TodayFixtures.state(at: clock, edit: edit), at: clock).pane
+}
+
+/// The invented day with its own tasks, suggestions and advice taken out
+/// and `records` laid in their place: its projects, meetings, dossiers and
+/// plan stay, so a rule reads exactly what the test gives it.
+private func only(_ records: [Record], also: @escaping (inout TodayApp.State) -> Void = { _ in }) -> (inout TodayApp.State) -> Void {
+    { state in
+        for (key, record) in state.linked.records where record.kind == TodayKinds.task || record.kind == TodayKinds.advice {
+            state.linked.records[key] = nil
+        }
+        state.notes?.added = []
+        for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        also(&state)
+    }
+}
+
+private func task(
+    _ id: String, name: String = "A task", list: String? = nil, flag: String = "none", status: String = "open", day: Int = -5,
+    _ extra: [String: JSONValue] = [:]
+) -> Record {
+    TodayFixtures.task(id, name, list: list, flag: flag, status: status, created: TodayFixtures.at("09:00", day: day), extra: extra)
+}
+
+/// An advice that a check wrote: someone is waiting.
+private func waiting(_ task: String, _ who: String = "Ana Lima, since Monday 16 November") -> Record {
+    TodayFixtures.advice(task, "task", "It was asked for.", check: ["verdict": "show", "waiting": .string(who)])
+}
+
+/// What Next holds, as "id rule": the order a test pins.
+private func held(_ engine: DayEngine) -> [String] { engine.nextEntries.map { "\($0.task.id) \($0.rule)" } }
+
+private func reason(_ engine: DayEngine, _ id: String) -> String? { engine.nextEntries.first { $0.task.id == id }?.reason }
+
+@Suite("Next", .timeLimit(.minutes(10)))
+struct NextTests {
+    // MARK: The rules
+
+    @Test func ruleOneIsWhatIsDueTodayOrWasDueAndSaysItsRealDay() {
+        let day = engine(
+            "11:30",
+            edit: only([
+                task("today", ["dueDay": "2026-11-19"]), task("at-noon", ["dueAt": "2026-11-19T12:00:00Z"]),
+                task("this-morning", ["dueAt": "2026-11-19T09:00:00Z"]), task("wednesday", ["dueDay": "2026-11-18"]),
+                task("monday-at-five", ["dueAt": "2026-11-16T17:00:00Z"]), task("last-year", ["dueDay": "2025-12-30"]),
+                task("tomorrow", ["dueDay": "2026-11-20"]), task("tomorrow-at-nine", ["dueAt": "2026-11-20T09:00:00Z"]), task("no-day"),
+            ]))
+        #expect(reason(day, "today") == "Due today" && reason(day, "at-noon") == "Due today at 12:00")
+        #expect(reason(day, "this-morning") == "Was due today at 09:00")
+        // A day that is past is said as its date, never as a day named from today, and with its year where that is another.
+        #expect(reason(day, "wednesday") == "Was due Wed 18 Nov" && reason(day, "monday-at-five") == "Was due Mon 16 Nov")
+        #expect(reason(day, "last-year") == "Was due Tue 30 Dec 2025")
+        // What is due on another day, or on none, is not here by this rule.
+        #expect(Set(day.nextEntries.map(\.task.id)) == ["today", "at-noon", "this-morning", "wednesday", "monday-at-five", "last-year"])
+        #expect(day.nextEntries.allSatisfy { $0.rule == .due })
+    }
+
+    @Test func ruleTwoIsSomeoneWaitingByAnAdviceThatWasChecked() {
+        let day = engine(
+            "11:30",
+            edit: only([
+                task("asked"), waiting("asked"),
+                // An advice written before checks, which says only its answer: nobody is known to wait.
+                task("unchecked"), TodayFixtures.advice("unchecked", "task", "It was asked for."),
+                // A check that could not tell, and one that found it done, say nothing of who waits.
+                task("unsure"),
+                TodayFixtures.advice("unsure", "task", "Unclear.", check: ["verdict": "unsure", "waiting": "Ana Lima, since Monday 16 November"]),
+                task("shown"), TodayFixtures.advice("shown", "task", "It is yours.", check: ["verdict": "show"]),
+                task("other-words"), waiting("other-words", "two people in the launch channel"),
+            ]))
+        // The advice's own words, the day written as a row writes one.
+        #expect(reason(day, "asked") == "Ana Lima, since Mon 16 Nov")
+        #expect(reason(day, "other-words") == "two people in the launch channel", "words in another shape are said as they are")
+        #expect(Set(day.nextEntries.map(\.task.id)) == ["asked", "other-words"] && day.nextEntries.allSatisfy { $0.rule == .waiting })
+        #expect(DayEngine.waits("Ana Lima and Ben Ortiz, since Monday 23 November") == "Ana Lima and Ben Ortiz, since Mon 23 Nov")
+        #expect(Words.shortDates("since Thursday 19 November, by March Hare") == "since Thu 19 Nov, by Mar Hare")
+        #expect(DayEngine.waits("May Lee, since Saturday 5 December") == "May Lee, since Sat 5 Dec", "only the day is written short")
+    }
+
+    @Test func ruleThreeIsWhatIsOwedAtAMeetingTodayByItsDossier() {
+        // The day's dossiers tie one task to the 1:1 with Tomas at 14:20 and one to the 19:30 call.
+        let records = [task("p-tomas"), task("p-dataplatform"), task("nothing-owed")]
+        let day = engine("11:30", edit: only(records))
+        #expect(reason(day, "p-tomas") == "For your 14:20 with Tomas")
+        #expect(reason(day, "p-dataplatform") == "For your 19:30, EU AI Act, Sprout, checkpoints")
+        #expect(held(day) == ["p-tomas owed", "p-dataplatform owed"] || held(day) == ["p-dataplatform owed", "p-tomas owed"])
+        // Once the meeting is over nothing is owed at it.
+        let later = engine("16:35", edit: only(records))
+        #expect(held(later) == ["p-dataplatform owed"])
+        // Nor at a meeting the owner chose not to go to.
+        let away = engine("11:30") { state in
+            only(records)(&state)
+            let key = RecordFold.key(TodayKinds.plan, "d20261119")
+            let event = "\(TodayFixtures.eventKind)/euai"
+            state.linked.records[key]?.properties["overlaps"] = .array([
+                ["events": .array([.string(event), .string("\(TodayFixtures.eventKind)/groups")]), "chosen": .string("\(TodayFixtures.eventKind)/groups")]
+            ])
+            // The 20:00 sync starts at 19:45 here, so it shares time with the call, and the owner chose it.
+            state.windows.meetings = state.windows.meetings.map { record in
+                var record = record
+                if record.id == "groups" { record.properties["at"] = TodayFixtures.ts("19:45") }
+                return record
+            }
+        }
+        #expect(away.attends(away.day.meeting("euai")!) == false && away.nextFacts.owed["p-dataplatform"] == nil)
+        // The plan picked it all the same, so it is in Next by that rule and says so.
+        #expect(reason(away, "p-dataplatform") == "On today's plan")
+    }
+
+    @Test func ruleFiveIsWhatThePlanPickedOrTheOwnerPutOnToday() {
+        func records() -> [Record] {
+            [task("t-lin"), task("typed", day: 0), task("moved", ["notBefore": TodayFixtures.ts("10:00")]), task("left-alone")]
+        }
+        let typed: (inout TodayApp.State) -> Void = { $0.notes?.added = ["typed"] }
+        let day = engine("11:30", edit: only(records(), also: typed))
+        #expect(reason(day, "t-lin") == "On today's plan", "the saved plan picked it")
+        #expect(reason(day, "typed") == "You added it at 09:00" && reason(day, "moved") == "Moved to today")
+        #expect(Set(day.nextEntries.map(\.task.id)) == ["t-lin", "typed", "moved"] && day.nextEntries.allSatisfy { $0.rule == .planned })
+        // Before the plan is saved nothing is picked.
+        #expect(reason(engine("08:20", edit: only(records(), also: typed)), "t-lin") == nil)
+        // Moved to later today, it is not for now; from then on it is.
+        let later = only([task("afternoon", ["notBefore": TodayFixtures.ts("16:30")])])
+        #expect(engine("11:30", edit: later).nextEntries.isEmpty)
+        #expect(reason(engine("16:35", edit: later), "afternoon") == "Moved to today")
+    }
+
+    @Test func ruleSixIsHisOwnHighFlagAndRuleSevenWhatWasPutOffTwice() {
+        let day = engine(
+            "11:30",
+            edit: only([
+                task("his", flag: "high"), task("the-assistants", flag: "high", ["prioritySetBy": "assistant"]), task("medium", flag: "medium"),
+                task("once", ["deferrals": 1]), task("twice", ["deferrals": 2]), task("thrice", ["deferrals": 3]), task("often", ["deferrals": 12]),
+            ]))
+        #expect(reason(day, "his") == "High")
+        // A flag the assistant set is its reading, not his words: it puts nothing in Next.
+        #expect(reason(day, "the-assistants") == nil && reason(day, "medium") == nil && reason(day, "once") == nil)
+        #expect(reason(day, "twice") == "Put off twice" && reason(day, "thrice") == "Put off three times" && reason(day, "often") == "Put off twelve times")
+        #expect(held(day).first == "his flagged" && Set(held(day).dropFirst()) == ["twice putOff", "thrice putOff", "often putOff"])
+    }
+
+    @Test func rulesFourAndEightAreNamedAndSayNothingYet() {
+        // A session that asked something, and someone waited on who has gone quiet: what they read is another
+        // part of the build. Each is a case in its place in the order, and its branch of `says` is where it lands.
+        #expect(NextRule.allCases.map(\.rawValue) == [1, 2, 3, 4, 5, 6, 7, 8])
+        #expect(NextRule.allCases == [.due, .waiting, .owed, .session, .planned, .flagged, .putOff, .quiet] && NextRule.due < .waiting)
+        let day = engine("11:30")
+        for task in day.day.tasks {
+            #expect(day.says(.session, of: task, with: day.nextFacts) == nil && day.says(.quiet, of: task, with: day.nextFacts) == nil)
+            #expect(!day.heldElsewhere(task))
+        }
+    }
+
+    @Test func noReasonNamesADayFromToday() {
+        // "Was due Mon 30 Nov", never "yesterday": at every moment the invented day is drawn, heavy or not.
+        var said: [String] = []
+        for fixture in TodayFixtures.all {
+            said += fixture.app.pane.next.rows.compactMap(\.row.line)
+            if case let .openTasks(page) = fixture.app.page(.openTasks) { said += page.groups.flatMap(\.rows).compactMap(\.line) }
+        }
+        #expect(said.count > 200)
+        for line in said {
+            for word in ["yesterday", "tomorrow", "last week", "days ago"] { #expect(!line.lowercased().contains(word), "\(line)") }
+        }
+        #expect(said.contains("Was due Wed 18 Nov") && said.contains("Was due Mon 16 Nov") && said.contains("Comes back Mon 23 Nov"))
+    }
+
+    // MARK: The order
+
+    @Test func aThingIsListedOnceUnderItsFirstRule() {
+        // Due today, waited on, on the plan, flagged High and put off: it is one row, and says the first.
+        let day = engine("11:30", edit: only([task("t-lin", flag: "high", ["dueDay": "2026-11-19", "deferrals": 4]), waiting("t-lin")]))
+        #expect(held(day) == ["t-lin due"] && reason(day, "t-lin") == "Due today")
+        let pane = pane("11:30", edit: only([task("t-lin", flag: "high", ["dueDay": "2026-11-19", "deferrals": 4]), waiting("t-lin")]))
+        #expect(pane.items.filter { $0.id == "row:task:t-lin" }.count == 1)
+    }
+
+    @Test func theOrderIsHisHighFlagThenTheRuleThenTheTieBreaks() {
+        let day = engine(
+            "11:30",
+            edit: only([
+                // His High flag stands above every task he did not flag so, whatever its rule.
+                task("high-put-off", flag: "high", ["deferrals": 2]), task("high-due", flag: "high", ["dueDay": "2026-11-19"]),
+                task("high-only", flag: "high"),
+                // Then the rules in their order.
+                task("due", ["dueDay": "2026-11-19"]), task("waited"), waiting("waited"), task("p-tomas"), task("t-lin"),
+                task("put-off", ["deferrals": 2]),
+            ]))
+        #expect(
+            held(day) == [
+                "high-due due", "high-only flagged", "high-put-off flagged", "due due", "waited waiting", "p-tomas owed", "t-lin planned",
+            ], "seven: the one only put off is left out")
+        // Within one rule: a flagged project's task first, then Medium before Low before none, then the most recent.
+        let ties = engine(
+            "11:30",
+            edit: only([
+                task("none-old", ["dueDay": "2026-11-19"]), task("none-new", day: -1, ["dueDay": "2026-11-19"]),
+                task("low", flag: "low", ["dueDay": "2026-11-19"]), task("medium", flag: "medium", ["dueDay": "2026-11-19"]),
+                // Bastion has no flag; Hiring is flagged Medium.
+                task("on-bastion-medium", list: "bastion", flag: "medium", day: -2, ["dueDay": "2026-11-19"]),
+                task("on-hiring", list: "hiring", ["dueDay": "2026-11-19"]), task("on-hiring-low", list: "hiring", flag: "low", ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(ties.nextEntries.map(\.task.id) == ["on-hiring-low", "on-hiring", "on-bastion-medium", "medium", "low", "none-new", "none-old"])
+        // A High flag the assistant set is not his: the task stands by its rule, and first among the flags there.
+        let read = engine(
+            "11:30",
+            edit: only([
+                task("its-high", flag: "high", ["prioritySetBy": "assistant", "deferrals": 2]), task("medium", flag: "medium", ["deferrals": 2]),
+                task("due", ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(held(read) == ["due due", "its-high putOff", "medium putOff"])
+    }
+
+    @Test func nextHoldsAtMostSevenAndAtMostThreeSuggestionsAndThoseOnlyWhereSomeoneWaits() {
+        var records: [Record] = []
+        for index in 1 ... 5 {
+            records += [task("s\(index)", status: "proposed", day: -index), waiting("s\(index)")]
+        }
+        // A suggestion nobody waits on is not in Next whatever else is true of it.
+        records += [task("s-due", flag: "high", status: "proposed", ["dueDay": "2026-11-19", "deferrals": 3])]
+        let few = engine("11:30", edit: only(records + [task("open", ["deferrals": 2])]))
+        #expect(held(few) == ["s1 waiting", "s2 waiting", "s3 waiting", "open putOff"], "the three most recent, and room left for the rest")
+        // Ten open tasks with a reason: seven.
+        let many = engine("11:30", edit: only(records + (1 ... 10).map { task("t\($0)", day: -$0, ["dueDay": "2026-11-19"]) }))
+        #expect(many.nextEntries.count == DayEngine.nextLimit && many.nextCandidates(with: many.nextFacts).count == 15)
+        #expect(many.nextEntries.map(\.task.id) == ["t1", "t2", "t3", "t4", "t5", "t6", "t7"])
+        // A suggestion's flag is what the assistant suggests, so it never stands with his High.
+        let flagged = engine("11:30", edit: only([task("s", flag: "high", status: "proposed"), waiting("s"), task("due", ["dueDay": "2026-11-19"])]))
+        #expect(held(flagged) == ["due due", "s waiting"])
+        // One the assistant would drop, and one answered in words, are not offered.
+        let dropped = engine(
+            "11:30",
+            edit: only([
+                task("gone", status: "proposed"),
+                TodayFixtures.advice("gone", "dismiss", "Past acting on.", check: ["verdict": "drop", "waiting": "Ana Lima, since Monday 16 November"]),
+            ]))
+        #expect(dropped.nextEntries.isEmpty)
+    }
+
+    @Test func aStepStandsAsItselfOnlyWhenItIsDueOrPutOnToday() {
+        func step(_ id: String, _ extra: [String: JSONValue] = [:], flag: String = "none") -> Record {
+            var extra = extra
+            extra["parent"] = .string("\(TodayKinds.task)/whole")
+            return task(id, name: "Step \(id)", flag: flag, extra)
+        }
+        let day = engine(
+            "11:30",
+            edit: only([
+                task("whole", name: "The whole task"), step("due", ["dueDay": "2026-11-19"]), step("moved", ["notBefore": TodayFixtures.ts("10:00")]),
+                // Flagged, put off and waited on, a step is reached through its task.
+                step("flagged", flag: "high"), step("put-off", ["deferrals": 5]), step("waited"), waiting("waited"),
+            ]))
+        #expect(Set(held(day)) == ["due due", "moved planned"])
+        let row = day.nextRow(day.nextEntries[0])
+        #expect(row.row.context == "In The whole task")
+    }
+
+    @Test func whatIsNotTheOwnersToActOnNowIsNotInNext() {
+        let day = engine(
+            "11:30",
+            edit: only([
+                // What cannot wait interrupts above Next, and is listed once, there.
+                task("urgent", flag: "urgent", ["dueDay": "2026-11-19", "prioritySetBy": "owner"]),
+                // What looks done is offered as done under Next.
+                task("settled", ["dueDay": "2026-11-19"]), TodayFixtures.advice("settled", "done", "A later message shows it.", check: ["verdict": "settled"]),
+                // Hidden until another day.
+                task("next-week", flag: "high", ["notBefore": TodayFixtures.ts("09:00", day: 5)]),
+                task("done", status: "done", ["dueDay": "2026-11-19", "completedAt": TodayFixtures.ts("10:00")]),
+                task("dropped", flag: "high", status: "abandoned"),
+            ]))
+        #expect(day.nextEntries.isEmpty && day.interrupting.map(\.id) == ["urgent"] && day.lookDone.map(\.id) == ["settled"])
+        let pane = pane("11:30", edit: only([task("urgent", flag: "urgent", ["dueDay": "2026-11-19", "prioritySetBy": "owner"])]))
+        #expect(pane.above.first?.id == "row:urgent:urgent" && pane.next.rows.isEmpty && pane.lead == "row:urgent:urgent")
+    }
+
+    @Test func anEmptyNextSaysSoAndACountsNothing() {
+        let quiet = pane("11:30", edit: TodayFixtures.quiet)
+        #expect(quiet.next.rows.isEmpty && quiet.next.empty == "Nothing needs you now" && quiet.next.title == "Next")
+        // Three tasks are open that no rule names: they are one line away.
+        #expect(quiet.next.lines.map(\.title) == ["All open tasks, 3"])
+        #expect(quiet.lead == nil, "nothing leads a day with nothing to act on")
+        // With rows it says nothing in their place.
+        #expect(pane("11:30").next.empty == nil)
+        // Before the records are read it does not say that nothing needs him: it is not known.
+        var cold = TodayFixtures.state(at: "07:05")
+        cold.linked.phase = .reading
+        cold.linked.cursor = nil
+        cold.linked.records = cold.linked.records.filter { $0.value.kind != TodayKinds.task }
+        let reading = TodayFixtures.present(cold, at: "07:05").pane
+        #expect(reading.next.rows.isEmpty && reading.next.empty == "Reading\u{2026}")
+    }
+
+    // MARK: A row and its first step
+
+    @Test func aRowIsTwoLinesItsNameAndWhyItIsHere() throws {
+        for fixture in TodayFixtures.all {
+            for row in fixture.app.pane.next.rows {
+                #expect(row.row.line?.isEmpty == false, "\(fixture.name) \(row.id) says why it is here")
+                // Its project and its people are its card's: a third line of chips made a row ninety points tall.
+                #expect(row.row.chips.project == nil && row.row.chips.people.isEmpty && row.row.state == .next, "\(fixture.name) \(row.id)")
+                // A suggestion is led by the assistant's mark and its stripe is hollow; a task by a task's.
+                #expect(row.row.chips.pills.isEmpty && row.row.glyph == (row.id.hasPrefix("heard:") ? .moss : .task))
+                if row.id.hasPrefix("heard:") { #expect(row.row.stripe.flag == nil || row.row.stripe.suggested) }
+            }
+        }
+        // Opened, the row says why the task matters where its record does: the closed row said why it is in Next.
+        let first = try #require(pane("11:30").next.rows.first)
+        guard case let .task(card) = first.row.body else { return #expect(Bool(false)) }
+        #expect(first.row.line == "Due today" && card.why == "A day late, and the vendors saw last night's errors.")
+        #expect(card.chips.project?.name == "External API reliability")
+        // Its own page says that on its line, so its card there does not.
+        guard case let .task(page) = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30").page(.task("p-vendor")) else {
+            return #expect(Bool(false))
+        }
+        #expect(page.card.why == nil)
+    }
+
+    @Test func aRowEndsWithItsFirstStepElseItsTick() throws {
+        let pane = pane("11:30")
+        // A task made from a message whose page is read: Open, which leaves the app for that page.
+        let marcus = try #require(pane.next.rows.first { $0.id == "task:p-marcus" })
+        let open = try #require(marcus.step)
+        #expect(open.kind == .open && open.title == "Open" && open.label == "Open in Slack" && open.leaves && !open.opensRow)
+        #expect(open.url?.hasPrefix("https://example.slack.com/archives/") == true && open.command == nil)
+        // A task made from nothing has no first step: its closed line ends with its tick, and it opens to the task.
+        let vendor = try #require(pane.next.rows.first { $0.id == "task:p-vendor" })
+        guard case let .tick(tick) = vendor.row.trailing, case .task = vendor.row.body else { return #expect(Bool(false)) }
+        #expect(vendor.step == nil && tick.command == .done("p-vendor") && tick.role == .secondary)
+        // A suggestion with a page ends with Open as well; one made from a record with no page opens in place.
+        let morning = TodayCoreTests.pane("08:20")
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" })
+        #expect(wei.step?.kind == .open && wei.rule == .waiting)
+        guard case .heard = wei.row.body else { return #expect(Bool(false)) }
+        let unread = TodayCoreTests.pane("08:20") { $0.sources = [:] }
+        #expect(unread.next.rows.first { $0.id == "heard:t-wei" }?.row.trailing == .opens)
+        #expect(unread.next.rows.first { $0.id == "task:p-marcus" }?.step == nil)
+    }
+
+    @Test func theStepsToComeAreInTheTypeAndOpenTheRow() {
+        // Answer and Start a session are drawn as buttons that open the row: what they do there is another part.
+        #expect(FirstStep.answer.kind == .answer && FirstStep.answer.title == "Answer" && FirstStep.answer.opensRow && !FirstStep.answer.leaves)
+        #expect(FirstStep.session.kind == .session && FirstStep.session.title == "Start a session" && FirstStep.session.opensRow)
+        #expect(FirstStep.answer.url == nil && FirstStep.session.url == nil && FirstStep.answer.command == nil)
+        let join = FirstStep.join("https://meet.example.com/x", meeting: "Tomas")
+        #expect(join.kind == .join && join.title == "Join" && join.label == "Join Tomas" && !join.opensRow && !join.leaves)
+        let open = FirstStep.open(SourceLink(id: "source", title: "Gmail", label: "Open in Gmail", url: "https://mail.example.com/1"))
+        #expect(open == FirstStep(.open, title: "Open", label: "Open in Gmail", url: "https://mail.example.com/1"))
+        // A row that ends with one keeps it through its encoding, as every presentation does.
+        var row = Row(id: "task:x", glyph: .task, title: "X", state: .next, trailing: .step(.answer), body: .task(TaskCard(id: "x")))
+        #expect(NextRow(rule: .waiting, row: row).step == .answer)
+        row.trailing = .opens
+        #expect(NextRow(rule: .waiting, row: row).step == nil)
+    }
+
+    @Test func aMeetingThatIsOnOrAboutToStartEndsWithJoin() throws {
+        func rows(_ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) -> [MeetingRow] {
+            pane(clock, edit: edit).items.compactMap { if case let .meeting(row) = $0 { row } else { nil } }
+        }
+        // Eight minutes before: it stands above Next and ends with Join.
+        let before = pane("14:12")
+        #expect(before.above.contains { $0.id == "meeting:tomas" } && !before.clock.contains { $0.id == "meeting:tomas" })
+        let tomas = try #require(rows("14:12").first { $0.id == "tomas" })
+        #expect(tomas.step?.kind == .join && tomas.step?.title == "Join" && tomas.step?.label == "Join Tomas" && tomas.step?.url != nil)
+        // Eleven minutes before it is on the clock, with no button.
+        #expect(pane("14:09").clock.contains { $0.id == "meeting:tomas" } && rows("14:09").allSatisfy { $0.step == nil })
+        // While it is on it still ends with Join, and the next one comes to stand under it ten minutes before its start.
+        #expect(rows("14:25").filter { $0.step != nil }.map(\.id) == ["tomas"])
+        #expect(pane("14:31").above.compactMap { item -> String? in if case let .meeting(row) = item { row.id } else { nil } } == ["tomas", "viktor"])
+        // A meeting with no link has no button, and one that is over none either.
+        let unlinked = rows("14:12") { state in
+            state.windows.meetings = state.windows.meetings.map { record in
+                var record = record
+                if record.id == "tomas" { record.properties["hangoutLink"] = nil }
+                return record
+            }
+        }
+        #expect(unlinked.first { $0.id == "tomas" }?.step == nil)
+        #expect(rows("14:45").allSatisfy { $0.id != "tomas" }, "over, it is in what is done")
+    }
+
+    // MARK: The lines under Next
+
+    @Test func whatLooksDoneIsOneLineThatOpensToRowsWithTheirEvidenceAndAnEmptyTick() throws {
+        let pane = pane("11:30", edit: TodayFixtures.settled)
+        let line = try #require(pane.next.lines.first)
+        #expect(line.id == "looksdone" && line.title == "3 look done")
+        guard case let .looksDone(rows) = line.opens else { return #expect(Bool(false), "it opens in place") }
+        // The most recent first.
+        #expect(rows.map(\.id) == ["d-rota", "d-invite", "d-quota"])
+        let quota = rows[2]
+        #expect(quota.title == "Raise the build cache quota" && quota.stripe.flag == .medium && quota.opens == .task("d-quota"))
+        #expect(quota.reason == "Petra raised the quota on Tue 17 Nov and said so in the channel." && quota.quote == "Quota is up to 2 TB as of this morning.")
+        // Its evidence as the suggested page draws evidence: a label, and the buttons that open the record.
+        #expect(quota.evidence?.label == "What shows it is done" && quota.evidence?.links.map(\.title) == ["Slack", "Record"])
+        #expect(rows[1].evidence?.links.first?.label == "Open in Gmail" && rows[1].quote == nil)
+        #expect(rows[0].evidence == nil && rows[0].reason == "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov.")
+        // Nothing is ticked for him: each tick is empty and runs the countdown every tick does.
+        for row in rows {
+            #expect(row.tick.role == .secondary && row.tick.iconOnly && row.tick.command == .done(row.id) && row.tick.command?.finishing == "task:" + row.id)
+        }
+        // They are offered here and not as work: none is in Next.
+        #expect(!pane.next.rows.contains { ["task:d-rota", "task:d-invite", "task:d-quota"].contains($0.id) })
+        // One says "looks", and none draws no line.
+        let one = TodayCoreTests.pane("11:30") { state in
+            TodayFixtures.settled(&state)
+            for id in ["d-rota", "d-invite"] { state.linked.records[RecordFold.key(TodayKinds.advice, id)] = nil }
+        }
+        #expect(one.next.lines.first?.title == "1 looks done")
+        #expect(!TodayCoreTests.pane("11:30").next.lines.contains { $0.id == "looksdone" })
+    }
+
+    @Test func aCheckOlderThanTheTasksLastChangeDoesNotMakeItLookDone() {
+        // Checked at 06:40 as a suggestion, and made a task at 08:38: the owner answered it, so the check is spent.
+        let day = engine("11:30") { state in
+            TodayFixtures.settled(&state)
+            state.linked.records[RecordFold.key(TodayKinds.task, "d-rota")]?.updatedAt = TodayFixtures.stamp(TodayFixtures.at("08:38"))
+        }
+        #expect(day.lookDone.map(\.id) == ["d-invite", "d-quota"])
+        // An urgent task, a done one and a suggestion never look done here.
+        let none = engine(
+            "11:30",
+            edit: only([
+                task("s", status: "proposed"), TodayFixtures.advice("s", "done", "Shown done.", check: ["verdict": "settled"]),
+                task("d", status: "done"), TodayFixtures.advice("d", "done", "Shown done.", check: ["verdict": "settled"]),
+                task("o"), TodayFixtures.advice("o", "done", "Written before checks."),
+            ]))
+        #expect(none.lookDone.isEmpty && none.looksDoneLine == nil)
+    }
+
+    @Test func tickingOneThatLooksDoneFinishesItAndTheLineCountsWhatIsLeft() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30", edit: TodayFixtures.settled)
+        #expect(await harness.presentation.pane.next.lines.first?.title == "3 look done")
+        await harness.send(.done("d-rota"))
+        #expect(writes(harness).flatMap(\.entries).first { $0.recordID == "d-rota" }?.properties?["status"] == "done")
+        let pane = await harness.presentation.pane
+        #expect(pane.next.lines.first?.title == "2 look done")
+        guard case let .earlier(earlier)? = pane.below.first else { return #expect(Bool(false)) }
+        #expect(earlier.rows.contains { $0.id == "task:d-rota" && $0.state == .done })
+    }
+
+    @Test func theLinesStandForMoreAndEachSaysItsCountOnce() throws {
+        let pane = pane("11:30", edit: TodayFixtures.heavy)
+        // Under Next: what looks done, then every open task. A line another part adds stands between the two.
+        #expect(pane.next.lines.map(\.id) == ["looksdone", "opentasks"])
+        #expect(pane.next.lines.map(\.title) == ["3 look done", "All open tasks, 80"])
+        #expect(pane.next.lines[1].opens == .page(.openTasks))
+        // No count stands twice on one screen: every line of the day says its own, and no other thing says it.
+        var counts: [String] = pane.next.lines.map(\.title)
+        for item in pane.below {
+            if case let .line(line) = item { counts.append(line.title) }
+            if case let .earlier(earlier) = item { counts.append("\(earlier.title), \(earlier.count)") }
+        }
+        #expect(Set(counts).count == counts.count)
+        let numbers = counts.flatMap { $0.split(whereSeparator: { !$0.isNumber }).map(String.init) }
+        #expect(numbers == ["3", "80", "12"], "three look done, eighty open, twelve done; no suggestion waits at 11:30")
+        // The plan's row and the priorities say none of them again.
+        let said = pane.above.flatMap { item -> [String] in
+            switch item {
+            case let .row(row): [row.title, row.line ?? ""]
+            case let .priorities(priorities): priorities.lines.compactMap(\.standing)
+            default: []
+            }
+        }
+        #expect(!said.contains { $0.contains("80") || $0.contains("look done") })
+    }
+
+    @Test func theDaysLastLinesAreWhatIsDoneClosedAndTheSuggestedTasks() throws {
+        let pane = pane("08:20")
+        guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false)) }
+        #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 13" && suggested.opens == .page(.suggested))
+        guard case let .earlier(earlier)? = pane.below.first else { return #expect(Bool(false)) }
+        #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done") && pane.below.count == 2)
+        // With no suggestion waiting and nothing done, the day ends with the clock: no empty section, no heading.
+        let bare = TodayCoreTests.pane("07:05", edit: only([]))
+        #expect(bare.below.isEmpty && bare.next.lines.isEmpty && bare.next.rows.isEmpty)
+    }
+
+    // MARK: The priorities
+
+    @Test func thePrioritiesAreOneLineAFlaggedProject() throws {
+        let pane = pane("11:30", edit: TodayFixtures.heavy)
+        guard case let .priorities(priorities)? = pane.above.first else { return #expect(Bool(false)) }
+        #expect(priorities.title == "Priorities" && priorities.empty == nil && priorities.edit.opens == .priorities)
+        // In flag order, then by name.
+        #expect(
+            priorities.lines.map(\.name) == [
+                "EU AI Act", "External API reliability", "Lantern", "Security hardening", "Hiring", "GitHub orgs", "Kitchen renovation",
+            ])
+        #expect(priorities.lines.map(\.stripe.flag) == [.high, .high, .high, .high, .medium, .low, .low])
+        // A project a row of Next is on says so, in place of how many are open on it.
+        let needing = Set(pane.next.rows.compactMap { row -> String? in if case let .task(card) = row.row.body { card.chips.project?.name } else { nil } })
+        #expect(needing == ["EU AI Act", "External API reliability", "Lantern", "Security hardening"])
+        for line in priorities.lines {
+            #expect(line.needsYou == needing.contains(line.name) && line.opens == .project(line.id), "\(line.name)")
+            if line.needsYou { #expect(line.standing == "needs you") }
+        }
+        #expect(priorities.lines.filter { !$0.needsYou }.map(\.standing) == ["6 open", "2 open", "3 open"])
+        // A project inside another says where it is.
+        #expect(priorities.lines.last?.context == "In Home")
+        // With nothing open on it and nothing of Next's, a line is its name alone.
+        guard case let .priorities(quiet)? = TodayCoreTests.pane("11:30", edit: TodayFixtures.quiet).above.first else { return #expect(Bool(false)) }
+        #expect(quiet.lines.first { $0.name == "Lantern" }?.standing == nil && quiet.lines.first { $0.name == "Hiring" }?.standing == "1 open")
+        // What the assistant suggests is said on the line it is about, and a project it would add is a line of its own.
+        guard case let .priorities(morning)? = TodayCoreTests.pane("08:20").above.dropFirst().first else { return #expect(Bool(false)) }
+        #expect(morning.lines.first { $0.id == "ghorgs" }?.suggestion == "to Low" && morning.lines.first { $0.id == "ghorgs" }?.standing == nil)
+        let add = try #require(morning.lines.last)
+        #expect(add.id == "security" && add.suggestion == "add as High" && add.stripe.suggested && add.opens == .priorities)
+        // A repository with no project draws no priorities, and one with none flagged says so in one line.
+        let unflagged = TodayCoreTests.pane("11:30") { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.list { state.linked.records[key]?.properties["priority"] = nil }
+            for (key, record) in state.linked.records where record.kind == TodayKinds.patchRequest { state.linked.records[key] = nil }
+        }
+        guard case let .priorities(none)? = unflagged.above.first else { return #expect(Bool(false)) }
+        #expect(none.lines.isEmpty && none.empty == "No project is flagged. Flag the ones that matter.")
+    }
+}
+
+// MARK: Every open task
+
+@Suite("All open tasks", .timeLimit(.minutes(10)))
+struct OpenTasksTests {
+    private func page(_ clock: String = "11:30", edit: (inout TodayApp.State) -> Void = TodayFixtures.heavy) throws -> OpenTasksPage {
+        guard case let .openTasks(page) = TodayFixtures.present(TodayFixtures.state(at: clock, edit: edit), at: clock).page(.openTasks) else {
+            throw CancellationError()
+        }
+        return page
+    }
+
+    @Test func aHeavyDayIsEightyOpenTasksMostWithNoDate() throws {
+        let page = try page()
+        let rows = page.groups.flatMap(\.rows)
+        #expect(page.title == "All open tasks" && rows.count == 80 && Set(rows.map(\.id)).count == 80)
+        #expect(page.filter.label == "Showing" && page.filter.value == "All, 80" && page.empty == nil)
+        // Most say nothing: no date, no flag, nobody waiting.
+        #expect(rows.filter { $0.line == nil }.count == 51)
+        // Next still holds seven, and the day's line says how many are open.
+        let pane = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.heavy), at: "11:30").pane
+        #expect(pane.next.rows.count == 7 && pane.next.lines.last?.title == "All open tasks, 80")
+    }
+
+    @Test func itIsGroupedByProjectTheFlaggedFirst() throws {
+        let page = try page()
+        // The flagged in flag order, then the others by the name they are drawn under, then what is on no
+        // project, then a closed project that still holds open tasks.
+        #expect(
+            page.groups.map(\.name) == [
+                "EU AI Act", "External API reliability", "Lantern", "Security hardening", "Hiring", "GitHub orgs", "Home › Kitchen renovation", "Bastion",
+                "Home", "Home › Garden", "Home › Kitchen renovation › Appliances", "Northfield bring-up", "Paperwork",
+                "Security hardening › Cluster lockdown", "Tally", "On no project", "Office move",
+            ])
+        #expect(page.groups.prefix(7).map(\.stripe.flag) == [.high, .high, .high, .high, .medium, .low, .low])
+        #expect(page.groups.dropFirst(7).allSatisfy { $0.stripe.flag == nil })
+        let closed = try #require(page.groups.last)
+        #expect(closed.pill?.word == "Closed" && closed.rows.map(\.id) == ["h-officekeys", "h-expenses"] && closed.opens == .project("officemove"))
+        let loose = try #require(page.groups.first { $0.id == OpenTasksPage.noProject })
+        #expect(loose.tile == nil && loose.opens == nil && loose.rows.count == 14)
+        #expect(page.groups.filter { $0.id != OpenTasksPage.noProject }.allSatisfy { $0.tile != nil && $0.opens == .project($0.id) })
+    }
+
+    @Test func eachRowHasItsTickAndOneLineOfWhyOrWhen() throws {
+        let page = try page()
+        let rows = Dictionary(uniqueKeysWithValues: page.groups.flatMap(\.rows).map { ($0.id, $0) })
+        // Next's reason where a rule names it, in the same words.
+        #expect(rows["p-vendor"]?.line == "Due today" && rows["h-credits"]?.line == "Was due Mon 16 Nov")
+        #expect(rows["h-ingrid"]?.line == "Ingrid Solheim, since Mon 16 Nov" && rows["t-vigil"]?.line == "On today's plan")
+        #expect(rows["h-custody"]?.line == "High" && rows["h-badges"]?.line == "Put off four times")
+        // Else its real date: the day it is due, or the day it comes back.
+        #expect(rows["h-dryrun"]?.line == "Due Tue 24 Nov" && rows["h-insurance"]?.line == "Due Mon 30 Nov")
+        #expect(rows["h-compost"]?.line == "Comes back Mon 23 Nov" && rows["h-trial"]?.line == "From 16:30 today")
+        // Else nothing.
+        #expect(rows["h-photos"]?.line == nil && rows["h-photos"]?.stripe == Stripe.none)
+        for row in rows.values {
+            #expect(row.tick.command == .done(row.id) && row.tick.role == .secondary && row.tick.iconOnly && row.opens == .task(row.id))
+        }
+        // Within a project: what a rule names first, in Next's order, then the rest by flag and the most recent.
+        let extapi = try #require(page.groups.first { $0.id == "extapi" })
+        #expect(extapi.rows.map(\.id) == ["p-vendor", "t-incident", "h-credits", "h-ingrid", "h-canary", "d-quota", "h-runbook", "h-retries"])
+        // A step of an open task stands under that task on its page, not here; the task counts once.
+        #expect(rows["s-pr2"] == nil && rows["t-vigil"] != nil)
+    }
+
+    @Test func theFilterIsOneListAndAChoiceTakesEffectAtOnce() async throws {
+        let all = try page()
+        #expect(all.filter.options.mark == .round)
+        #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Flagged projects", "No project", "Closed projects"])
+        #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false])
+        #expect(all.filter.options.rows.map(\.command) == ["all", "waiting", "flagged", "none", "closed"].map { .showOpenTasks($0) })
+        #expect(all.filter.options.rows.allSatisfy { $0.line?.isEmpty == false })
+
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30", edit: TodayFixtures.heavy)
+        func shown(_ filter: String) async throws -> OpenTasksPage {
+            await harness.send(.showOpenTasks(filter))
+            guard case let .openTasks(page) = await harness.presentation.page(.openTasks) else { throw CancellationError() }
+            return page
+        }
+        let waiting = try await shown("waiting")
+        #expect(waiting.filter.value == "Someone is waiting, 4" && waiting.filter.options.selected?.id == "waiting")
+        #expect(waiting.groups.flatMap(\.rows).map(\.id) == ["h-ingrid", "p-marcus", "t-wei", "p-tomas"])
+        let flagged = try await shown("flagged")
+        #expect(flagged.filter.value == "Flagged projects, 40" && flagged.groups.map(\.name).last == "Home › Kitchen renovation")
+        let loose = try await shown("none")
+        #expect(loose.filter.value == "No project, 14" && loose.groups.map(\.id) == [OpenTasksPage.noProject])
+        let closed = try await shown("closed")
+        #expect(closed.filter.value == "Closed projects, 2" && closed.groups.map(\.name) == ["Office move"])
+        // It is what the device holds, written nowhere, and "all" clears it.
+        #expect(await harness.state.drafts.openTasks == "closed")
+        #expect(writes(harness).isEmpty)
+        let back = try await shown("all")
+        #expect(back.filter.value == "All, 80" && back.groups.count == 17)
+        #expect(await harness.state.drafts.openTasks == nil)
+        // A filter that leaves none says so in the groups' place.
+        let quiet = try page(edit: { state in
+            TodayFixtures.quiet(&state)
+            state.drafts.openTasks = "waiting"
+        })
+        #expect(quiet.groups.isEmpty && quiet.empty == "No open task has someone waiting." && quiet.filter.value == "Someone is waiting, 0")
+        let nothing = try page(edit: only([]))
+        #expect(nothing.groups.isEmpty && nothing.empty == "No task is open." && nothing.filter.value == "All, 0")
+    }
+
+    @Test func theSearchFieldNarrowsTheRowsAsItIsTypedIn() throws {
+        let page = try page()
+        #expect(page.search == "Search open tasks" && page.noMatch == "No open task matches.")
+        #expect(page.shown(matching: "") == page.groups && page.shown(matching: "   ") == page.groups)
+        // Every word typed, in any order and whatever its case.
+        #expect(page.shown(matching: "northfield rack").flatMap(\.rows).map(\.id) == ["h-rack"])
+        #expect(page.shown(matching: "RACK order").flatMap(\.rows).map(\.id) == ["h-rack"])
+        // A project's own name shows all of its rows, under its head.
+        let tally = page.shown(matching: "tally")
+        #expect(tally.map(\.name) == ["Tally"] && tally[0].rows.count == 4)
+        // A part of a word matches as it is typed, in every group that holds it, and a group left with no row is not drawn.
+        let part = page.shown(matching: "renat")
+        #expect(part.map(\.name) == ["Hiring"] && part[0].rows.map(\.id) == ["h-bands"])
+        #expect(page.shown(matching: "zebra crossing").isEmpty)
+        // Accents do not have to be typed.
+        let accented = try self.page(edit: only([task("j", name: "Read the article João sent")]))
+        #expect(accented.shown(matching: "joao").flatMap(\.rows).map(\.id) == ["j"] && accented.shown(matching: "JOÃO").count == 1)
+        // "On no project" is not a project's name to search by.
+        #expect(page.shown(matching: "no project").flatMap(\.rows).isEmpty)
+    }
+
+    @Test func itIsReachedByALinkOfTheAppsOwnScheme() throws {
+        #expect(TodayLinks.link(.openTasks) == "substrate-today://tasks")
+        #expect(TodayLinks.route("substrate-today://tasks") == .openTasks && TodayLinks.route("substrate-today://tasks/") == .openTasks)
+        #expect(TodayLinks.route(try #require(URL(string: "substrate-today://tasks"))) == .openTasks)
+        // A task's own link is not confused with it.
+        #expect(TodayLinks.route("substrate-today://task/p-vendor") == .task("p-vendor"))
+        // The day's line opens the same page.
+        let pane = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30").pane
+        #expect(pane.next.lines.last?.opens == .page(.openTasks) && pane.next.lines.last?.title == "All open tasks, 27")
+    }
+
+    @Test func tickingARowFinishesTheTaskAndItLeavesThePage() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30", edit: TodayFixtures.heavy)
+        await harness.send(.done("h-photos"))
+        guard case let .openTasks(page) = await harness.presentation.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(page.filter.value == "All, 79" && !page.groups.flatMap(\.rows).contains { $0.id == "h-photos" })
+        #expect(await harness.presentation.pane.next.lines.last?.title == "All open tasks, 79")
+    }
+}
+
+// MARK: Overlaps in a chain
+
+@Suite("Meetings that overlap in a chain", .timeLimit(.minutes(10)))
+struct OverlapChainTests {
+    @Test func fourThatOverlapInARowAreOneChoice() throws {
+        let day = engine("08:40")
+        // Standup 17:00 to 17:30, Callum 17:20 to 17:40, the weekly 17:30 to 18:15, Marcus 17:40 to 18:00: each
+        // overlaps the next, so they are one overlap and not two pairs.
+        #expect(day.overlaps.map(\.id) == ["ov-henrik+karim", "ov-standup+callum+weekly+marcus", "ov-audit+cloud"])
+        let chain = try #require(day.overlaps.first { $0.meetings.count == 4 })
+        #expect(day.name(chain) == "The 17:20 overlap" && chain.chosen == nil)
+        // Its options are the ways through it: every set of its meetings no two of which share time.
+        let options = day.card(chain).options
+        #expect(options.mark == .round && options.selected == nil)
+        #expect(options.rows.map(\.name) == ["Lantern standup, then Beacon and Lantern weekly", "Lantern standup, then Marcus", "Callum, then Marcus"])
+        #expect(options.rows[1].line == "You go to Lantern standup and Marcus. Callum and Beacon and Lantern weekly are left.")
+        let event = TodayFixtures.eventKind
+        #expect(options.rows[1].id == "\(event)/standup+\(event)/marcus")
+        // Two that only touch do not overlap, and two that start together have no "both".
+        #expect(DayEngine.shareTime(chain.meetings[0], chain.meetings[1]) && !DayEngine.shareTime(chain.meetings[0], chain.meetings[2]))
+        #expect(day.card(day.overlaps[0]).options.rows.map(\.name) == ["Henrik", "Karim"])
+        // Past ten meetings each alone is an option: the ways through are not worked out.
+        #expect(DayEngine.ways(through: Array(repeating: chain.meetings[0], count: 11)).count == 11)
+    }
+
+    @Test func theChoiceIsWrittenOnceAndStrikesTheOnesNotGoneTo() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30") { state in
+            // The plan was saved with the chain left open.
+            let key = RecordFold.key(TodayKinds.plan, "d20261119")
+            guard let overlaps = state.linked.records[key]?.properties["overlaps"]?.array else { return }
+            state.linked.records[key]?.properties["overlaps"] = .array(overlaps.filter { ($0["events"]?.array?.count ?? 0) != 4 })
+        }
+        func rows() async -> [MeetingRow] {
+            await harness.presentation.pane.items.compactMap { if case let .meeting(row) = $0 { row } else { nil } }.filter {
+                $0.tie?.id.contains("standup") == true
+            }
+        }
+        // To choose: the four lines are tied as one, and the last asks, once.
+        let open = await rows()
+        #expect(open.map(\.id) == ["standup", "callum", "weekly", "marcus"] && open.allSatisfy { $0.tie?.toChoose == true && !$0.off })
+        #expect(open.map { $0.tie?.second } == [false, true, true, true] && open.map { $0.tie?.last } == [false, false, false, true])
+        #expect(open.compactMap { $0.tie?.ask } == ["These four overlap. Choose which you go to."])
+        #expect(open[0].tie?.others == ["callum", "weekly", "marcus"])
+        let event = TodayFixtures.eventKind
+        await harness.send(.decideOverlap("ov-standup+callum+weekly+marcus", option: "\(event)/callum+\(event)/marcus"))
+        let entry = try #require(writes(harness).flatMap(\.entries).last)
+        #expect(entry.kind == TodayKinds.plan)
+        let kept = try #require(entry.properties?["overlaps"]?.array?.last)
+        #expect(kept["chosen"] == .string("\(event)/callum+\(event)/marcus"))
+        #expect(kept["events"]?.array?.count == 4)
+        let chosen = await rows()
+        #expect(chosen.filter(\.off).map(\.id) == ["standup", "weekly"] && chosen.allSatisfy { $0.tie?.toChoose == false && $0.tie?.ask == nil })
+    }
+
+    @Test func aPairStillAsksAsBeforeAndItsLinesStayTogetherOnTheClock() throws {
+        let pane = pane("11:30", edit: TodayFixtures.unchosen)
+        let rows = pane.clock.compactMap { item -> MeetingRow? in if case let .meeting(row) = item { row } else { nil } }
+        let pair = rows.filter { $0.tie?.id == "ov-henrik+karim" }
+        #expect(pair.map(\.id) == ["henrik", "karim"] && pair[1].tie?.ask == "These two overlap. Choose one." && pair[0].tie?.ask == nil)
+        let at = try #require(rows.firstIndex { $0.id == "henrik" })
+        #expect(rows[at + 1].id == "karim", "nothing stands between the lines of one overlap")
+    }
+}
+
+// MARK: Harness
+
+private func environment(_ clock: String) -> AppEnvironment {
+    var environment = AppEnvironment.testing(clock: TestClock(now: TodayFixtures.at(clock)))
+    environment.timeZone = TodayFixtures.zone
+    return environment
+}
+
+/// The root at a moment of the invented day, laid over through its own events.
+private func load(_ harness: ControllerHarness<TodayApp>, _ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) async {
+    let state = TodayFixtures.state(at: clock, edit: edit)
+    await harness.deliver(.discovered(TodayFixtures.discovery))
+    await harness.deliver(.records(.loaded(Array(state.linked.records.values), cursor: nil, queue: [])))
+    await harness.deliver(
+        .localRead(
+            notes: state.notes, windows: state.windows, sources: state.sources, moss: nil, at: TodayFixtures.at(clock),
+            today: CivilDay(year: 2026, month: 11, day: 19), zone: TodayFixtures.zone.identifier))
+    await harness.deliver(.windowsRead(state.windows, requests: state.requests, stale: []))
+    await harness.deliver(.contactsRead(Array(state.contacts.values), asked: []))
+    await harness.deliver(.permission(.on))
+    harness.clearTrace()
+}
+
+private func writes(_ harness: ControllerHarness<TodayApp>) -> [LocalWrite] {
+    harness.effects.compactMap { effect -> LocalWrite? in if case let .records(.enqueue(write)) = effect { write } else { nil } }
+}

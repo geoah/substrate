@@ -4,17 +4,18 @@ import TodayCore
 
 /// A meeting. As a line: its time, title and who, one line, its project;
 /// only the next fixed point says how long until it, in the hour before.
-/// Opened in place, or leading the day, it is a card with what to know
-/// before it. The line and the card are two faces on one surface
+/// One that is on or about to start ends with Join, its first step, where
+/// it has a link. Opened in place it is a card with what to know before
+/// it. The line and the card are two faces on one surface
 /// (`PanelSurface`): one fades as the other comes, and the surface grows
 /// from the list's to a card's.
 ///
-/// Two meetings that share time are two such lines, tied (`MeetingTie`):
-/// nothing is drawn between them. While no choice is made a band marks
-/// both and the second asks for one; a tap on either opens the options
-/// under them, and they close by themselves once one is chosen. The one
-/// the owner does not go to is then struck through, and a tap on it opens
-/// the options again.
+/// Meetings that share time, two or a chain of more, are such lines, tied
+/// (`MeetingTie`): nothing is drawn between them. While no choice is made
+/// one band marks them all and the last asks for one; a tap on any opens
+/// the options under them, and they close by themselves once one is
+/// chosen. The ones the owner does not go to are then struck through, and
+/// a tap on one of those opens the options again.
 struct MeetingRowView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
@@ -30,11 +31,12 @@ struct MeetingRowView: View {
 
     private var tie: MeetingTie? { meeting.tie }
     private var choiceID: String? { tie.map { "overlap:" + $0.id } }
-    /// The two are both lines: the choice between them opens under them.
-    /// One whose other is drawn in full has the options in that card.
+    /// The tied meetings are all lines: the choice between them opens
+    /// under them. Where one of them is drawn in full, that card has the
+    /// options.
     private var paired: Bool {
         guard let tie else { return false }
-        return !tie.otherLeads && !meeting.leads && !state.isOpen("meeting:" + tie.other) && !state.isOpen(openID)
+        return !tie.otherLeads && !meeting.leads && !tie.others.contains { state.isOpen("meeting:" + $0) } && !state.isOpen(openID)
     }
     /// A tap opens the choice, not the meeting: while none is made, and on
     /// the one the owner does not go to.
@@ -58,13 +60,23 @@ struct MeetingRowView: View {
         .rowLine(!isCard && joins.above && tie?.second != true)
         .panel(isCard ? .card() : .line(joins))
         .onChange(of: meeting.card.overlap?.options.selected?.id) { _, chosen in
-            // One was chosen: it is seen filled, then the two close.
-            guard tie?.second == true, chosen != nil, let choiceID, state.isOpen(choiceID) else { return }
+            // One was chosen: it is seen filled, then the options close.
+            guard tie?.last == true, chosen != nil, let choiceID, state.isOpen(choiceID) else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(550))
                 if state.isOpen(choiceID) { state.toggle(choiceID) }
             }
         }
+    }
+
+    /// The first step the line ends with: Join, on a meeting the owner
+    /// goes to that is on or about to start.
+    private var step: FirstStep? { meeting.off ? nil : meeting.step }
+
+    /// The button of the first step, at the middle of the line's first row
+    /// as a tick is on a row of the day.
+    private func stepControl(_ step: FirstStep) -> some View {
+        FirstLineControl(minHeight: sizes.leadBox) { StepButton(step: step) { state.toggle(openID, closing: choiceID) } }
     }
 
     private var line: some View {
@@ -79,12 +91,22 @@ struct MeetingRowView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint(
-                        opensChoice ? (choosing ? "Closes the choice between the two" : "Opens the choice between the two") : "Opens in place")
+                        opensChoice ? (choosing ? "Closes the choice between them" : "Opens the choice between them") : "Opens in place")
                 }
             }
             // A meeting that ended is a dimmed row of what is done; it still opens.
             .opacity(meeting.ended ? 0.6 : 1)
-            if choosing, tie?.second == true, let overlap = meeting.card.overlap {
+            // The first step is a button of its own, laid over the room the first row keeps for it and not
+            // inside the line's button, so what the line says under its first row has its whole width.
+            .overlay(alignment: .topTrailing) {
+                if let step {
+                    stepControl(step)
+                        .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
+                        .padding(.trailing, sizes.row.trailing)
+                        .transition(.face)
+                }
+            }
+            if choosing, tie?.last == true, let overlap = meeting.card.overlap {
                 VStack(alignment: .leading, spacing: 8) {
                     OptionListView(overlap.options)
                     if let chosen = overlap.chosen { SavedLine(chosen) }
@@ -98,18 +120,19 @@ struct MeetingRowView: View {
         .background { band }
     }
 
-    /// What marks two tied lines while no choice is made: one band behind
-    /// both, and behind the options once they are open.
+    /// What marks tied lines while no choice is made: one band behind all
+    /// of them, and behind the options once they are open. Its corners are
+    /// round on the first line and on the last.
     @ViewBuilder private var band: some View {
         if let tie {
-            let (top, bottom): (CGFloat, CGFloat) = tie.second ? (0, 16) : (16, 0)
+            let (top, bottom): (CGFloat, CGFloat) = (tie.second ? 0 : 16, tie.last ? 16 : 0)
             UnevenRoundedRectangle(
                 topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous
             )
             .fill(.cautionFill)
             .padding(.horizontal, 6)
             .padding(.top, tie.second ? 0 : 5)
-            .padding(.bottom, tie.second ? 5 : 0)
+            .padding(.bottom, tie.last ? 5 : 0)
             .opacity(tie.toChoose && paired ? 1 : 0)
         }
     }
@@ -186,7 +209,7 @@ struct MeetingRowView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, sizes.row.leading)
         .padding(.trailing, sizes.row.trailing)
-        // Two that are tied stand closer to each other than to the lines around them.
+        // Tied lines stand closer to each other than to the lines around them.
         .padding(.top, tie?.second == true ? sizes.row.tieGap : sizes.gap)
         // The line that asks stands clear of the band's lower edge.
         .padding(.bottom, bottomInset)
@@ -211,7 +234,7 @@ struct MeetingRowView: View {
     }
 
     private var bottomInset: CGFloat {
-        if let tie, !tie.second { return sizes.row.tieGap }
+        if let tie, !tie.last { return sizes.row.tieGap }
         return sizes.gap + (tie?.ask != nil && paired ? sizes.row.askClearance : 0)
     }
 
@@ -226,15 +249,21 @@ struct MeetingRowView: View {
             }
             .padding(.trailing, sizes.lead)
             content().frame(maxWidth: .infinity, alignment: .leading)
-            FirstLineMark(width: sizes.row.chevron, font: font) {
-                // Two that wait for a choice open as one thing, with one chevron: at the top right of
-                // their band, where every row's is.
-                if opensChoice ? (tie?.second != true || !(tie?.toChoose ?? false)) : !meeting.off {
-                    RowChevron(turn: choosing && opensChoice ? .open : .closed)
+            // A line that ends with its first step has no arrow: the button is what ends it, and the first
+            // row keeps its room, unseen.
+            if let step {
+                stepControl(step).hidden().accessibilityHidden(true).padding(.leading, sizes.row.controlGap)
+            } else {
+                FirstLineMark(width: sizes.row.chevron, font: font) {
+                    // The lines that wait for a choice open as one thing, with one chevron: at the top right of
+                    // their band, where every row's is.
+                    if opensChoice ? (tie?.second != true || !(tie?.toChoose ?? false)) : !meeting.off {
+                        RowChevron(turn: choosing && opensChoice ? .open : .closed)
+                    }
                 }
+                .padding(.leading, sizes.row.controlGap)
+                .padding(.trailing, sizes.row.chevronInset)
             }
-            .padding(.leading, sizes.row.controlGap)
-            .padding(.trailing, sizes.row.chevronInset)
         }
     }
 

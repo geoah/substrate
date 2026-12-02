@@ -28,10 +28,13 @@ final class PaneViewState {
 
     // MARK: What is done, shown or hidden
 
-    private static let showsDoneKey = "today.showsDone"
+    /// A key of its own: under the one before it ("today.showsDone") a
+    /// device kept "shown" as what the day started with, and the line now
+    /// starts closed on every device.
+    static let showsDoneKey = "today.earlierShown"
 
     /// Whether "Earlier today" shows what is done. The device keeps the
-    /// choice across launches, and it starts shown.
+    /// choice across launches, and it starts closed.
     private(set) var showsDone: Bool
     /// False for a drawing: its choice is its own and nothing is kept.
     private let keeps: Bool
@@ -41,7 +44,7 @@ final class PaneViewState {
     ///   - folded: a drawing's folds; nil reads the ones the device kept.
     init(showsDone: Bool? = nil, folded: Set<String>? = nil) {
         keeps = showsDone == nil
-        self.showsDone = showsDone ?? (UserDefaults.standard.object(forKey: Self.showsDoneKey) as? Bool ?? true)
+        self.showsDone = showsDone ?? (UserDefaults.standard.object(forKey: Self.showsDoneKey) as? Bool ?? false)
         keepsFolds = folded == nil
         self.folded = folded ?? Set(UserDefaults.standard.stringArray(forKey: Self.foldedKey) ?? [])
     }

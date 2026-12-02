@@ -236,23 +236,23 @@ struct GlanceRow: View {
     }
 }
 
-/// What marks two meetings that share time while no choice is made: one
-/// band behind both rows, a little wider than the rows themselves.
+/// What marks meetings that share time while no choice is made, two or a
+/// chain of more: one band behind their rows, a little wider than the rows
+/// themselves, rounded where it begins and where it ends.
 struct GlancePairBand: View {
     @Environment(\.glanceFlat) private var flat
-    var pair: GlanceMeeting.Pair?
-    /// The other of the two has no room: the band is whole around this one.
-    var alone = false
+    /// The band begins at this row, and ends at it: a row whose neighbour
+    /// of the band has no room is where it ends, whole.
+    var begins: Bool
+    var ends: Bool
 
     var body: some View {
-        if let pair {
-            let (top, bottom): (CGFloat, CGFloat) = alone ? (6, 6) : pair == .first ? (6, 0) : (0, 6)
-            UnevenRoundedRectangle(
-                topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous
-            )
-            .fill(GlanceLook.cautionFill.color.opacity(flat ? 0.25 : 1))
-            .padding(.horizontal, -6)
-        }
+        let (top, bottom): (CGFloat, CGFloat) = (begins ? 6 : 0, ends ? 6 : 0)
+        UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous
+        )
+        .fill(GlanceLook.cautionFill.color.opacity(flat ? 0.25 : 1))
+        .padding(.horizontal, -6)
     }
 }
 
@@ -282,7 +282,9 @@ struct GlanceList: View {
     }
 
     private enum Entry: Identifiable {
-        case row(GlanceRowContent, alone: Bool)
+        /// A row, and where it stands in the band of the meetings that
+        /// wait for one choice with it: nil for a row of no band.
+        case row(GlanceRowContent, band: Band?)
         case gap(String)
 
         var id: String {
@@ -291,6 +293,11 @@ struct GlanceList: View {
             case .gap: "gap"
             }
         }
+    }
+
+    private struct Band {
+        var begins: Bool
+        var ends: Bool
     }
 
     /// The tallest first, so the one drawn is the most that fits.
@@ -312,8 +319,11 @@ struct GlanceList: View {
             gap = (count - 2, words)
         }
         var out: [Entry] = shown.enumerated().map { index, row in
-            // A pair whose second has no room is still one whole band.
-            .row(row, alone: row.pair == .first && (index == shown.count - 1 || shown[index + 1].pair != .second))
+            guard let place = row.pair else { return .row(row, band: nil) }
+            // The band runs on while the row drawn next is the next of it: one whose next has no room ends it, whole.
+            let joinsAbove = place != .first && index > 0 && shown[index - 1].pair != nil && shown[index - 1].pair != .second
+            let joinsBelow = place != .second && index + 1 < shown.count && shown[index + 1].pair != nil && shown[index + 1].pair != .first
+            return .row(row, band: Band(begins: !joinsAbove, ends: !joinsBelow))
         }
         if let gap { out.insert(.gap(gap.words), at: gap.at) }
         return out
@@ -325,9 +335,11 @@ struct GlanceList: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(entries(attempt.count)) { entry in
                         switch entry {
-                        case let .row(row, alone):
+                        case let .row(row, band):
                             GlanceRow(row: row, from: from)
-                                .background { GlancePairBand(pair: row.pair, alone: alone) }
+                                .background {
+                                    if let band { GlancePairBand(begins: band.begins, ends: band.ends) }
+                                }
                                 .glanceLink(row.link, on: links)
                         case let .gap(words):
                             GlanceQuietLine(words: words).padding(.vertical, GlanceLook.rowPadding)

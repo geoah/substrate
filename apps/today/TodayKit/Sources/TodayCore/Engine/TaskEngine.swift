@@ -163,10 +163,10 @@ extension DayEngine {
         var rows = [
             OptionRow(
                 id: "takeNow", name: "Take it now",
-                line: "It becomes what cannot wait: it leads, and what you are doing waits where you left it.",
+                line: "It becomes what cannot wait, and stands above everything else of the day.",
                 command: .urgent(task: task.id, .takeNow)),
             OptionRow(
-                id: "leave", name: "Leave it here", line: "It stays in what is happening with the urgent pill. Nothing is parked.",
+                id: "leave", name: "Leave it here", line: "It stays in what is happening with the urgent pill.",
                 selected: chosen != nil, suggested: !unchecked && day.reachable, reason: unchecked || reasonSaid ? nil : task.heldReason,
                 command: .urgent(task: task.id, .leave)),
         ]
@@ -215,8 +215,8 @@ extension DayEngine {
     /// words of its description.
     func why(_ task: TaskItem) -> String? { reason(task) ?? opening(task) }
 
-    /// A closed row's line where the task has no reason to give: the
-    /// opening words of its description.
+    /// A task's line where it has no reason to give: the opening words of
+    /// its description.
     func opening(_ task: TaskItem) -> String? {
         reason(task) == nil ? task.details.map { Words.excerpt(Words.plain($0), limit: Words.lineExcerptLimit) } : nil
     }
@@ -226,16 +226,7 @@ extension DayEngine {
         task.details.map(Words.prose).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
-    /// What the current item shows of a long description until all of it
-    /// is asked for: that row is open without being asked. Nil for a
-    /// description short enough to stand there whole.
-    func brief(_ task: TaskItem) -> Brief? {
-        guard let details = details(task) else { return nil }
-        return Words.letters(details) > Words.leadWholeLimit ? Brief(text: Words.excerpt(details, limit: Words.leadExcerptLimit)) : nil
-    }
-
-    /// A task, open. It holds all of its description: the row that leads
-    /// the day is given its `brief` where it is made the lead.
+    /// A task, open. It holds all of its description.
     func taskCard(_ task: TaskItem) -> TaskCard {
         var doors: [Door] = []
         if task.isOpen {
@@ -257,11 +248,13 @@ extension DayEngine {
         return card
     }
 
+    /// A task as a row: two lines, its name and one line, and its tick.
+    /// Its project, its people and its state words are its card's (a row
+    /// of ninety points held a third line of chips).
     func taskRow(_ task: TaskItem, state: Row.State) -> Row {
         Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), opening: opening(task),
-            stripe: stripe(task), state: state, chips: taskChips(task),
-            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), stripe: stripe(task),
+            state: state, trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
             body: .task(taskCard(task)))
     }
 
@@ -277,14 +270,14 @@ extension DayEngine {
 
     // MARK: What cannot wait
 
-    func urgentCard(_ task: TaskItem, parked: String?) -> UrgentCard {
+    func urgentCard(_ task: TaskItem) -> UrgentCard {
         let unchecked = task.setBy != .assistant && task.setBy != .owner && task.checkedAt == nil && day.notes.urgentTaken[task.id] == nil
         var voices: [UrgentCard.Voice] = []
         if task.setBy != .assistant, task.checkedAt != nil { voices.append(.init(who: "Moss", says: "agrees it cannot wait.")) }
         if let taken = day.notes.urgentTaken[task.id] { voices.append(.init(who: "You", says: "took it at \(clock(taken)).")) }
         let rows = [
             OptionRow(
-                id: "leave", name: "Not now", line: "It waits in what is happening with the urgent pill, and your task leads again.",
+                id: "leave", name: "Not now", line: "It waits in what is happening with the urgent pill.",
                 command: .urgent(task: task.id, .leave)),
             OptionRow(
                 id: "notUrgent", name: "Not urgent",
@@ -295,7 +288,7 @@ extension DayEngine {
             id: task.id, setBy: "\(setter(task)) marked it urgent at \(clock(task.updatedAt)).",
             text: task.reason ?? task.details.map { Words.excerpt($0) }, voices: voices,
             unchecked: unchecked ? (day.reachable ? "Nobody has checked this yet." : "Moss cannot be reached, so nobody has checked this.") : nil,
-            took: parked.map { "It takes the place of \(Words.low($0)), which waits where you left it." } ?? "It takes the place of what you were doing.",
+            // It stands above the day and takes nothing's place: Next is where it was.
             options: OptionList(.round, rows), project: chip(task.list),
             done: ButtonPresentation("Done", role: .primary, command: .done(task.id)),
             moss: day.reachable
@@ -304,9 +297,9 @@ extension DayEngine {
         return card
     }
 
-    func urgentRow(_ task: TaskItem, parked: String?) -> Row {
+    func urgentRow(_ task: TaskItem) -> Row {
         Row(
             id: "urgent:" + task.id, glyph: .urgent, title: task.name, line: nil, stripe: Stripe(task.was), state: .now,
-            body: .urgent(urgentCard(task, parked: parked)))
+            body: .urgent(urgentCard(task)))
     }
 }

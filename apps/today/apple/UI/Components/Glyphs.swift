@@ -25,6 +25,8 @@ enum Symbol: String, Sendable {
     case chat = "bubble.left.and.text.bubble.right"
     /// Leaves the app: a page at its source, a record in a browser.
     case leaves = "arrow.up.right"
+    /// Before the words of a field that narrows a list as it is typed in.
+    case search = "magnifyingglass"
 
     var systemName: String { rawValue }
 }
@@ -163,6 +165,34 @@ struct FirstLineMark<Mark: View>: View {
             .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
             .overlay { mark() }
             .accessibilityHidden(true)
+    }
+}
+
+/// A control that ends a row and is as wide as its word: the button of a
+/// first step. It stands at the middle of the first line of the row's
+/// words, as a tick's box does. An unseen letter in the words' font gives
+/// that line's height, and the control is laid on its middle with no
+/// height of its own: a row with a button is as tall as one without, and
+/// the button's target reaches into the row's own room above and below.
+struct FirstLineControl<Control: View>: View {
+    @Environment(\.sizes) private var sizes
+    /// The least room it takes down the row, where the row's first line is
+    /// as tall as a glyph's box.
+    var minHeight: CGFloat = 0
+    /// The font of the words it stands beside; nil is a row's title's.
+    var font: Font?
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        ZStack {
+            Text(verbatim: "H").font(font ?? sizes.text.rowTitle).fixedSize().hidden().accessibilityHidden(true)
+            // The control's own words are never the stack's first baseline: the unseen letter's is.
+            control().fixedSize().frame(height: 0).alignmentGuide(.firstTextBaseline) { _ in .greatestFiniteMagnitude }
+        }
+        .frame(minHeight: minHeight)
+        .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
+        // Its edge is where a tick's box ends, so buttons, ticks and arrows end one column down the list.
+        .padding(.trailing, (sizes.target - sizes.tick) / 2)
     }
 }
 

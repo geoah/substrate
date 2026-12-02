@@ -132,6 +132,30 @@ struct DayFaultTests {
         #expect(soon.meetingCard(try #require(soon.todaysMeetings.first { $0.id == "euai" })).join?.title == "Join")
     }
 
+    // MARK: A button's glyph
+
+    /// Every button anywhere inside a value, by reflection.
+    private static func buttons(in value: Any, into out: inout [ButtonPresentation]) {
+        if let button = value as? ButtonPresentation { return out.append(button) }
+        for child in Mirror(reflecting: value).children { buttons(in: child.value, into: &out) }
+    }
+
+    @Test func noButtonWithAWordAsksForATickBeforeItIsPressed() {
+        // A tick before a word read as a thing already done, and VoiceOver read it as selected. Only a tick's own
+        // box, an icon button, carries the glyph: empty while its thing is open, filled once it is finished.
+        var seen = 0
+        for fixture in TodayFixtures.all {
+            var found: [ButtonPresentation] = []
+            Self.buttons(in: fixture.app.pane, into: &found)
+            for route in fixture.routes + [.openTasks, .plan, .suggested] { Self.buttons(in: fixture.app.page(route), into: &found) }
+            for button in found where !button.iconOnly { #expect(button.glyph != .done, "\(fixture.name): \(button.title)") }
+            // An icon button with the tick's glyph is a tick: empty (secondary) on what is open, filled on what is done.
+            for button in found where button.iconOnly && button.glyph == .done { #expect(button.role == .secondary || button.role == .primary) }
+            seen += found.count
+        }
+        #expect(seen > 2000)
+    }
+
     // MARK: The night's name
 
     @Test func theNightIsCalledOvernightOnlyUntilMidday() {

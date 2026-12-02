@@ -6,10 +6,11 @@ import TodayCore
 
 /// "Add or ask": the one field, fixed at the bottom of the day and of every
 /// page. What is typed goes to the assistant, which adds a task where the
-/// words are one and answers where they ask. Where the app has the chat's
-/// own screen, what is sent opens the day's conversation there, under
-/// everything said earlier in the day, and the button before the field
-/// opens it with nothing sent; a drawing answers in place over the field.
+/// words are one and answers where they ask, and it is answered in place,
+/// on a card over the field: the day stays where it is. The conversation's
+/// own screen opens when it is asked for, from that card or from the
+/// button before the field, never because something was sent. It holds
+/// what was said from the field under everything said earlier in the day.
 ///
 /// The microphone listens through the source chosen in Settings (the
 /// device, the substrate or the owner's own key), with the keyboard down: a tap
@@ -34,7 +35,7 @@ struct ComposerBar: View {
         VStack(alignment: .leading, spacing: 8) {
             if let answer {
                 ScrollView {
-                    AnswerCardView(answer: answer)
+                    AnswerCardView(answer: answer, conversation: conversation)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 260)
@@ -163,17 +164,23 @@ struct ComposerBar: View {
         text = Transcriber.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// Opens the day's conversation with nothing sent, where the app has
+    /// the chat's own screen: what the answer's card offers.
+    private var conversation: (() -> Void)? {
+        guard let chat = pane.chat, let door = composer.chat else { return nil }
+        return {
+            focused = false
+            chat(door, nil)
+        }
+    }
+
     private func submit() {
         guard !trimmed.isEmpty else {
             focused = true
             return
         }
-        // While the assistant cannot be reached the words are asked from the core, where they can be kept as a task.
-        if let chat = pane.chat, let door = composer.chat, door.sends {
-            chat(door, trimmed)
-        } else {
-            pane.send(.addOrAsk(trimmed))
-        }
+        // What is typed is asked from the core and answered in place: no screen opens over the day for it.
+        pane.send(.addOrAsk(trimmed))
         text = ""
         focused = false
     }
