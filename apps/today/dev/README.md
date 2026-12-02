@@ -205,10 +205,13 @@ What to know about it:
   member is linked to the seed's contact of the same address, and the server
   then assigns every new contact's id itself. The seed names its people by
   ids it derives, so it writes them before the provider is added (`server.sh`
-  keeps that order) and afterwards only writes over them. A person added to
-  `seed.py` therefore needs `server.sh reset` on a server that already holds
-  the provider: the server answers the write with "contact ids are
-  server-assigned".
+  keeps that order) and afterwards writes over them. Where the server
+  refuses one ("contact ids are server-assigned": a person added to
+  `seed.py` since, or a contact removed by hand), the seed finds the person
+  by their address among the contacts the repository holds and writes over
+  that one, or creates one under the id the server assigns where nobody has
+  the address, and the day names the person by that id. It says how many
+  people it placed that way, and a second run leaves the same day.
 - **On Linux, a function body here can reach every port on 127.0.0.1.** The
   provider's body runs confined, and reaches the stand-in only because
   `server.sh` sets `SUBSTRATE_SANDBOX_EGRESS_ALLOW=127.0.0.1`. That setting
