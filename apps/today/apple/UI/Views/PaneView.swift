@@ -11,12 +11,15 @@ import TodayCore
 ///
 /// A window that gives Next and the clock a column each draws the pane
 /// twice, each with the parts its column holds (`sections`), and each
-/// scrolls by itself: the first with the bar, the clock's without it.
+/// scrolls by itself: the first with the bar, the clock's without it. What
+/// is done today then heads the clock's column (`earlier`).
 struct PaneView<Header: View>: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     /// The parts of the day this column holds, in the order drawn.
     var sections: [PaneSection] = PaneSection.allCases
+    /// Where "Earlier today" stands among them.
+    var earlier = EarlierPlace.day
     /// Whether the bar stands on top, with what is said above it and what
     /// is said of a repository with nothing in it. False for the clock in
     /// a column of its own: the day has one bar, in its first column.
@@ -59,7 +62,7 @@ struct PaneView<Header: View>: View {
                             barRoom?($0)
                         }
                     }
-                    PaneSectionsView(pane: pane, sections: sections)
+                    PaneSectionsView(pane: pane, sections: sections, earlier: earlier)
                 }
                 .padding(.horizontal, sizes.side)
                 .padding(.top, sizes.columnTop + (bar ? 0 : lead))
@@ -80,8 +83,10 @@ struct PaneView<Header: View>: View {
 }
 
 extension PaneView where Header == EmptyView {
-    init(pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, bar: Bool = true, lead: CGFloat = 0) {
-        self.init(pane: pane, sections: sections, bar: bar, lead: lead) { EmptyView() }
+    init(
+        pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, bar: Bool = true, lead: CGFloat = 0
+    ) {
+        self.init(pane: pane, sections: sections, earlier: earlier, bar: bar, lead: lead) { EmptyView() }
     }
 }
 
@@ -90,16 +95,30 @@ extension PaneView where Header == EmptyView {
 /// draws `PaneSectionsView` twice, with the parts each column holds, and
 /// nothing is made again for it.
 enum PaneSection: String, CaseIterable, Sendable {
-    /// What stands above Next: the night, what cannot wait, the
-    /// priorities, a meeting about to start, what yesterday left, the
-    /// plan's row, what is happening.
+    /// What stands above Next: the night, what is done today ("Earlier
+    /// today"), what cannot wait, the priorities, a meeting about to
+    /// start, what yesterday left, the plan's row, what is happening.
     case above
     /// Next, under its name, and the lines under it.
     case next
     /// The clock: meetings, routines, the wrap.
     case clock
-    /// What is done, closed, and the suggested tasks.
+    /// The suggested tasks, as one line.
     case below
+}
+
+/// Where what is done today ("Earlier today") stands among the parts a
+/// column draws. It is the day's first line under the bar, after the
+/// night's, and the day has it there, in what stands above Next. Where the
+/// clock has a column of its own, what is done belongs with the clock: it
+/// heads that column, and the first column draws the day without it.
+enum EarlierPlace: Sendable {
+    /// Where the day has it: one column, and the day whole beside a page.
+    case day
+    /// At the head of this column, before its first part: the clock's.
+    case heads
+    /// In another column, which it heads: not drawn in this one.
+    case elsewhere
 }
 
 extension PanePresentation {
@@ -205,8 +224,17 @@ struct PanePlace: Identifiable {
 
     /// The places of the parts named, in their order. The lines of one run
     /// join within a part and never across two.
-    static func places(of pane: PanePresentation, in sections: [PaneSection], open: Set<String>, showsDone: Bool) -> [PanePlace] {
+    /// - Parameter earlier: where what is done today stands among them.
+    static func places(
+        of pane: PanePresentation, in sections: [PaneSection], earlier: EarlierPlace = .day, open: Set<String>, showsDone: Bool
+    ) -> [PanePlace] {
         var out: [PanePlace] = []
+        // At the head of a column it is a part of its own: it joins nothing under it.
+        if earlier == .heads {
+            for slot in PaneSlot.slots(of: pane.above.filter(\.isEarlier), open: open, showsDone: showsDone) {
+                out.append(PanePlace(id: slot.id, kind: .slot(slot)))
+            }
+        }
         for section in sections {
             if section == .next {
                 // No empty part draws a name: over rows the name, over none what it says in their place.
@@ -216,11 +244,20 @@ struct PanePlace: Identifiable {
                     out.append(PanePlace(id: "next:label", kind: .label(pane.next.title)))
                 }
             }
-            for slot in PaneSlot.slots(of: pane.items(in: section), open: open, showsDone: showsDone) {
+            // Only the day itself has what is done among what stands above Next.
+            let items = earlier == .day ? pane.items(in: section) : pane.items(in: section).filter { !$0.isEarlier }
+            for slot in PaneSlot.slots(of: items, open: open, showsDone: showsDone) {
                 out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
             }
         }
         return out
+    }
+}
+
+extension PaneItem {
+    /// What is done today: "Earlier today".
+    var isEarlier: Bool {
+        if case .earlier = self { true } else { false }
     }
 }
 
@@ -231,6 +268,8 @@ struct PaneSectionsView: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     var sections: [PaneSection] = PaneSection.allCases
+    /// Where "Earlier today" stands among them.
+    var earlier = EarlierPlace.day
 
     @Environment(PaneViewState.self) private var state
     /// The fill of the selected row is one thing down the column: it moves
@@ -238,7 +277,7 @@ struct PaneSectionsView: View {
     @Namespace private var selection
 
     var body: some View {
-        let places = PanePlace.places(of: pane, in: sections, open: state.inPlace, showsDone: state.showsDone)
+        let places = PanePlace.places(of: pane, in: sections, earlier: earlier, open: state.inPlace, showsDone: state.showsDone)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(places) { place in
                 PanePlaceView(place: place, selection: selection)

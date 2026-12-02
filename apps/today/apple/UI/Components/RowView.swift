@@ -390,7 +390,7 @@ struct RowView: View {
         .buttonStyle(.plain)
         .allowsHitTesting(!isCard && !waits)
         .accessibilityRemoveTraits(isCard || waits ? .isButton : [])
-        .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : "Opens in place"))
+        .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : selects ? "Shows its page beside the day" : "Opens in place"))
         .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? "Suggested" : "")
         .accessibilityAddTraits(selectedRow == openID ? .isSelected : [])
     }
@@ -421,10 +421,18 @@ struct RowView: View {
     /// The button of a row's first step, at the middle of the first line
     /// under the title and no taller than it: the row is as tall with it
     /// as without. Under a tick its target hangs below it, so a touch on
-    /// the tick's box is never the button's.
+    /// the tick's box is never the button's. A step that is taken in the
+    /// row opens it, or, beside the page column, selects it and has its
+    /// page show where the step is taken (`PaneViewState.take`).
     private func stepControl(_ step: FirstStep) -> some View {
-        FirstLineControl(font: sizes.text.second) { StepButton(step: step, below: ticks) { state.toggle(openID) } }
+        FirstLineControl(font: sizes.text.second) {
+            StepButton(step: step, below: ticks, beside: selects) { state.take(row.part(of: step), in: openID) }
+        }
     }
+
+    /// A tap selects the row and opens nothing in place: its page stands
+    /// in the page column beside the day.
+    private var selects: Bool { state.selects.contains(openID) }
 
     /// The row ends with a tick: a task's.
     private var ticks: Bool {

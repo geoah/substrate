@@ -17,6 +17,9 @@ struct StepButton: View {
     /// It stands under a tick: its target hangs below it and leaves the
     /// room over it to the tick.
     var below = false
+    /// The row's page stands beside the day: a step taken in the row is
+    /// taken on that page, and a screen reader is told so.
+    var beside = false
     /// Opens the row the button ends, for a step that is taken inside it.
     var open: () -> Void
 
@@ -33,7 +36,7 @@ struct StepButton: View {
         }
         .buttonStyle(TodayButtonStyle(kind: step.kind == .join ? .stepPrimary : .step, hangs: below))
         .accessibilityLabel(step.label)
-        .accessibilityHint(step.opensRow ? "Opens it in place" : "")
+        .accessibilityHint(step.opensRow ? (beside ? "Shows it on its page, beside the day" : "Opens it in place") : "")
     }
 
     private func act() {

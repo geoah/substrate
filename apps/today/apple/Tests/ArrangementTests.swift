@@ -400,13 +400,13 @@ import TodayCore
     }
 
     /// Lays the window out until `done` holds, for as long as five seconds.
-    private func settle(_ hosting: NSView, until done: () -> Bool) async throws {
+    private func settle(_ hosting: NSView, sourceLocation: SourceLocation = #_sourceLocation, until done: () -> Bool) async throws {
         for _ in 0 ..< 250 {
             hosting.layoutSubtreeIfNeeded()
             if done() { return }
             try await Task.sleep(for: .milliseconds(20))
         }
-        try #require(done(), "the screen never got there")
+        try #require(done(), "the screen never got there", sourceLocation: sourceLocation)
     }
 
     /// The screen as a whole: the first row's page stands beside the day
@@ -633,6 +633,276 @@ import TodayCore
         try await Task.sleep(for: .milliseconds(100))
         hosting.layoutSubtreeIfNeeded()
         #expect(seen.conversations == 3 && seen.closable == 3)
+    }
+
+    // MARK: Where each thing starts, beside the page column
+
+    /// The page of a task holds what its opened row holds: the reply with
+    /// its field and its Send, the brief, "Waiting on…", that the owner
+    /// went to its place, its steps, its lines and Done. What differs is
+    /// said in another place and never dropped: why it matters is the
+    /// page's own line under its title, and who asked is under the quoted
+    /// ask where the row's reason said it. A page alone adds a step.
+    @Test func theTasksPageHoldsEverythingItsOpenedRowHolds() throws {
+        var rows = 0
+        var scenes = TodayFixtures.replyStates.map { GalleryTests.startDay("11:30", $0.edit) }
+        scenes.append(GalleryTests.startDay())
+        for app in scenes {
+            for entry in app.pane.next.rows {
+                guard case let .task(onRow) = entry.row.body else { continue }
+                let route = try #require(entry.row.page)
+                #expect(route == .task(onRow.id))
+                guard case let .task(page) = app.page(route) else {
+                    Issue.record("\(entry.row.id) has no task's page")
+                    continue
+                }
+                var row = onRow
+                var card = page.card
+                // Said on the page by its line, and under the ask where the row's own reason said who asked.
+                if let why = row.why { #expect(page.line == why) }
+                row.why = nil
+                card.why = nil
+                if row.reply?.ask.line == nil { card.reply?.ask.line = nil }
+                card.addStep = nil
+                #expect(row == card, "\(entry.row.id)")
+                rows += 1
+            }
+        }
+        #expect(rows >= 30)
+        // Each state of a reply is the same card in the row and on the page: its field, where it goes, its Send
+        // or Stop, why a send was taken back, and what a reply that may have gone offers.
+        for scene in TodayFixtures.replyStates {
+            let app = GalleryTests.startDay("11:30", scene.edit)
+            let row = try #require(app.pane.next.rows.first { $0.row.id == "task:" + scene.task })
+            guard case let .task(onRow) = row.row.body, case let .task(page) = app.page(.task(scene.task)) else {
+                Issue.record("\(scene.name) is no task of Next")
+                continue
+            }
+            var inRow = try #require(onRow.reply)
+            var onPage = try #require(page.card.reply)
+            inRow.ask.line = nil
+            onPage.ask.line = nil
+            #expect(inRow == onPage, "\(scene.name)")
+        }
+    }
+
+    /// A session's row has no page: it is no row a tap selects, it opens
+    /// in place in its own column, and the page column holds the page of
+    /// the first row of Next that has one, whatever stands before it.
+    @Test func aSessionsRowHasNoPageAndOpensInPlace() throws {
+        let app = GalleryTests.startDay()
+        let entries = PageColumn.entries(of: app.pane.next)
+        let sessions = app.pane.next.rows.filter { if case .session = $0.row.body { true } else { false } }
+        let tasks = app.pane.next.rows.filter { if case .task = $0.row.body { true } else { false } }
+        #expect(sessions.count == 2 && !tasks.isEmpty && entries.count == app.pane.next.rows.count - sessions.count)
+        for session in sessions {
+            #expect(session.row.page == nil && !entries.contains { $0.id == "row:" + session.row.id })
+        }
+        // A session leads Next: the page column skips it for the first row with a page, which is drawn as selected.
+        let led = PageColumn.entries(of: NextPresentation(rows: sessions + tasks))
+        let column = PageColumn.of(path: [], selected: nil, entries: led)
+        #expect(column == PageColumn(route: .task(String(tasks[0].row.id.dropFirst("task:".count))), row: "row:" + tasks[0].row.id))
+        // What was selected names a session's row, which nothing selects: it counts as none.
+        #expect(PageColumn.of(path: [], selected: "row:" + sessions[0].row.id, entries: led) == column)
+        // Next holds sessions alone: the list of projects.
+        #expect(PageColumn.of(path: [], selected: nil, entries: PageColumn.entries(of: NextPresentation(rows: sessions))) == PageColumn())
+        // Beside the page column a tap on a session's row opens it in place, and selects nothing.
+        let state = PaneViewState(showsDone: false, folded: [])
+        state.selecting(entries.map(\.id))
+        let row = "row:" + sessions[0].row.id
+        state.toggle(row)
+        #expect(state.isOpen(row) && state.inPlace == [row] && state.selected == nil && state.picked == 0)
+        // Its own button opens its place and is taken in no row.
+        #expect(sessions.allSatisfy { $0.row.step?.kind == .open && $0.row.part(of: $0.row.step!) == nil })
+        state.toggle(row)
+        #expect(state.opened.isEmpty)
+    }
+
+    /// The first step's button of a row beside the page column: Answer and
+    /// Start a session select the row and ask its page for where the step
+    /// is taken; Open is taken outside the app and asks for nothing. In one
+    /// column the same button opens the row in place, as before.
+    @Test func aStepTakenInARowSelectsItAndAsksItsPageForWhereItIsTaken() throws {
+        let app = GalleryTests.startDay()
+        func row(_ task: String) throws -> Row { try #require(app.pane.next.rows.first { $0.row.id == "task:" + task }).row }
+        let (pilot, export, contract) = (try row("s-pilot"), try row("s-export"), try row("s-contract"))
+        let (answer, session, open) = (try #require(pilot.step), try #require(export.step), try #require(contract.step))
+        #expect(answer.kind == .answer && pilot.part(of: answer) == .reply("s-pilot"))
+        #expect(session.kind == .session && export.part(of: session) == .brief("s-export"))
+        #expect(open.kind == .open && contract.part(of: open) == nil)
+        #expect(StartPart.reply("a").anchor != StartPart.brief("a").anchor && StartPart.reply("a").anchor != StartPart.reply("b").anchor)
+
+        let rows = PageColumn.entries(of: app.pane.next).map(\.id)
+        let state = PaneViewState(showsDone: false, folded: [])
+        state.selecting(rows)
+        state.path = [.openTasks]
+        state.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        #expect(state.selected == "row:task:s-pilot" && state.sought == .reply("s-pilot") && state.opened.isEmpty)
+        #expect(state.path.isEmpty && state.picked == 1)
+        // Its page brings the field into view and the request is spent; pressed again, it is asked again.
+        state.sought = nil
+        state.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        #expect(state.sought == .reply("s-pilot") && state.picked == 2)
+        // A tap on another row's words selects it and asks for nothing of the row before.
+        state.toggle("row:task:s-export")
+        #expect(state.selected == "row:task:s-export" && state.sought == nil)
+        state.take(.brief("s-export"), in: "row:task:s-export")
+        #expect(state.sought == .brief("s-export"))
+        // In one column the button opens its row in place, and nothing is asked of a page.
+        state.selecting([])
+        state.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        #expect(state.isOpen("row:task:s-pilot") && state.selected == "row:task:s-export" && state.picked == 4)
+        let phone = PaneViewState(showsDone: false, folded: [])
+        phone.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        #expect(phone.opened == ["row:task:s-pilot"] && phone.sought == nil && phone.selected == nil)
+    }
+
+    /// The row the owner came back to stands opened: beside the page
+    /// column that is its page, so the row is selected, once for each time
+    /// they went, and what was opened over it gives way.
+    @Test func theRowTheOwnerCameBackToIsSelectedBesideThePageColumn() {
+        let state = PaneViewState(showsDone: false, folded: [])
+        state.selecting(Self.entries.map(\.id))
+        state.toggle("row:task:a")
+        state.path = [.openTasks]
+        let went = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(state.cameBack(to: "row:task:b", mark: went))
+        #expect(state.selected == "row:task:b" && state.path.isEmpty && state.opened.isEmpty)
+        // Nothing was tapped: a conversation over the page column stays as it is.
+        #expect(state.picked == 1)
+        // The day is drawn again with the same mark: another row selected since stays selected.
+        state.toggle("row:task:c")
+        #expect(!state.cameBack(to: "row:task:b", mark: went) && state.selected == "row:task:c")
+        // Gone to again, it is selected again.
+        #expect(state.cameBack(to: "row:task:b", mark: went.addingTimeInterval(600)) && state.selected == "row:task:b")
+        // A row the mark came for before the window said which rows a tap selects: open in place, it is the one
+        // selected when it does.
+        let early = PaneViewState(showsDone: false, folded: [])
+        #expect(early.cameBack(to: "row:task:c", mark: went) && early.opened == ["row:task:c"])
+        early.selecting(Self.entries.map(\.id))
+        #expect(early.selected == "row:task:c" && !early.isOpen("row:task:c"))
+    }
+
+    /// What is done today is the day's first line where the day has one
+    /// column, and beside a page. Where the clock has a column, it heads
+    /// that column, and the first column draws the day without it. The two
+    /// columns hold every place of the day once. "Reading the calendar…"
+    /// is the clock's first line wherever the clock stands.
+    @Test func whatIsDoneHeadsTheClocksColumnWhereTheClockHasOne() throws {
+        func ids(_ pane: PanePresentation, _ sections: [PaneSection], _ earlier: EarlierPlace = .day) -> [String] {
+            PanePlace.places(of: pane, in: sections, earlier: earlier, open: [], showsDone: false).map(\.id)
+        }
+        let pane = GalleryTests.startDay().pane
+        let day = ids(pane, PaneSection.allCases)
+        #expect(day.first == "earlier" && day.filter { $0 == "earlier" }.count == 1)
+        let first = ids(pane, [.above, .next], .elsewhere)
+        let clock = ids(pane, [.clock, .below], .heads)
+        #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
+        #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
+        // The rest of each column is in the day's own order.
+        #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })
+        // At its head it is a part of its own: nothing joins it, opened or closed.
+        for shown in [false, true] {
+            let places = PanePlace.places(of: pane, in: [.clock, .below], earlier: .heads, open: [], showsDone: shown)
+            #expect(places.first?.id == "earlier" && places.first?.joined == false && places.dropFirst().first?.joined == false)
+        }
+        // With the night's line: the night stays in the first column, and what is done heads the clock's.
+        let waking = GalleryTests.startDay("08:00").pane
+        #expect(Array(ids(waking, PaneSection.allCases).prefix(2)) == ["night", "earlier"])
+        #expect(ids(waking, [.above, .next], .elsewhere).first == "night" && ids(waking, [.clock, .below], .heads).first == "earlier")
+        // While the calendar is read the clock says so first: under what is done in its own column, and where the
+        // clock begins in one column.
+        let reading = GalleryTests.startDay { state in
+            TodayFixtures.starts(&state)
+            state.windows.meetings = []
+            state.windows.readAt = nil
+        }.pane
+        let note = "note:calendar"
+        #expect(reading.clock.first?.id == note)
+        #expect(Array(ids(reading, [.clock, .below], .heads).prefix(2)) == ["earlier", note])
+        let whole = ids(reading, PaneSection.allCases)
+        #expect(whole.first == "earlier" && whole.firstIndex(of: note) == whole.count - reading.clock.count - reading.below.count)
+        // A day with nothing done yet: the clock's column begins with the clock.
+        var none = reading
+        none.above.removeAll { $0.id == "earlier" }
+        #expect(ids(none, [.clock, .below], .heads).first == note && ids(none, [.above, .next], .elsewhere) == ids(none, [.above, .next]))
+    }
+
+    // MARK: The screen, with where each thing starts
+
+    /// The day's screen in a window, in the arrangement that leads with
+    /// Next. Nothing it is asked to open leaves the test.
+    private func startWindow(_ app: TodayPresentation, seen: Seen, size: CGSize) -> (NSWindow, NSView) {
+        let day = DayScreen(app: app, send: { seen.sent.append($0) }) { Probe(seen: seen) }
+            .environment(\.chatColumn, true)
+            .environment(\.arrangement, .next)
+            .environment(\.openURL, OpenURLAction { _ in .handled })
+        _ = NSApplication.shared
+        let hosting = NSHostingView(rootView: day)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        return (window, hosting)
+    }
+
+    /// Every scroll view under a view, each with where it stands in it.
+    private func scrollViews(in view: NSView, of root: NSView) -> [(frame: CGRect, view: NSScrollView)] {
+        var out: [(CGRect, NSScrollView)] = []
+        if let scroll = view as? NSScrollView { out.append((scroll.convert(scroll.bounds, to: root), scroll)) }
+        for child in view.subviews { out += scrollViews(in: child, of: root) }
+        return out
+    }
+
+    /// How far the scroll view of the column at `x` is scrolled.
+    private func scrolled(_ hosting: NSView, at x: CGFloat) -> CGFloat? {
+        scrollViews(in: hosting, of: hosting).first { $0.frame.minX <= x && x <= $0.frame.maxX }.map { $0.view.contentView.bounds.origin.y }
+    }
+
+    /// Answer, pressed in a row beside the page column, in a window too
+    /// low for the page: the row is selected and its page stands scrolled
+    /// to where the reply is written, with the request spent. A tap on the
+    /// row's words shows the same page from its top.
+    @Test func answerBringsTheRepliesFieldIntoViewOnItsPage() async throws {
+        let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        let app = GalleryTests.startDay("11:30", writing.edit)
+        let rows = PageColumn.entries(of: app.pane.next)
+        let size = CGSize(width: 1180, height: 560)
+        let sizes = PaneSizes()
+        let widths = NextColumns.fit(width: size.width, height: size.height, sizes: sizes).widths(in: size.width, sizes: sizes)
+        let page = widths.first + widths.page / 2
+
+        let seen = Seen()
+        let (window, hosting) = startWindow(app, seen: seen, size: size)
+        defer { window.contentView = nil }
+        try await settle(hosting) { seen.state?.selects == rows.map(\.id) }
+        let state = try #require(seen.state)
+        // The first row's page, from its top.
+        try await settle(hosting) { seen.selected.last == rows[0].id && scrolled(hosting, at: page) != nil }
+        let top = try #require(scrolled(hosting, at: page))
+
+        // A tap on the row's words: its page from the top, as every page arrives.
+        state.toggle("row:task:s-pilot")
+        try await settle(hosting) { seen.selected.last == "row:task:s-pilot" && seen.opened.last == .task("s-pilot") }
+        try await Task.sleep(for: .milliseconds(300))
+        hosting.layoutSubtreeIfNeeded()
+        #expect(scrolled(hosting, at: page) == top && state.sought == nil)
+
+        // Answer on the same row, its page standing there already: the page moves to the field.
+        // The move is a panel's in the app; a window nobody sees draws no move, so this one asks for less motion,
+        // where the page is at the field at once.
+        state.reduced = true
+        let day = try #require(scrolled(hosting, at: widths.first / 2))
+        state.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        try await settle(hosting) { state.sought == nil && (scrolled(hosting, at: page) ?? top) > top + 100 }
+
+        // Answer on a row whose page is not the one standing there: the page arrives at the field.
+        state.toggle(rows[0].id)
+        try await settle(hosting) { seen.selected.last == rows[0].id && scrolled(hosting, at: page) == top }
+        state.take(.reply("s-pilot"), in: "row:task:s-pilot")
+        try await settle(hosting) { seen.selected.last == "row:task:s-pilot" && state.sought == nil && (scrolled(hosting, at: page) ?? top) > top + 100 }
+        // The day's own column did not move for it.
+        #expect(scrolled(hosting, at: widths.first / 2) == day)
     }
 }
 #endif

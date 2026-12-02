@@ -60,6 +60,26 @@ extension Row {
     }
 }
 
+extension Row {
+    /// The part of the row's thing that a first step is taken in: the
+    /// reply for Answer, the brief for Start a session. Nil for a step
+    /// that leaves the app (Open, Join), and where the thing holds no
+    /// such part.
+    func part(of step: FirstStep) -> StartPart? {
+        let (reply, brief): (ReplyCard?, SessionBrief?) =
+            switch body {
+            case let .task(card): (card.reply, card.brief)
+            case let .heard(item): (item.reply, item.session)
+            default: (nil, nil)
+            }
+        switch step.kind {
+        case .answer: return reply.map { .reply($0.id) }
+        case .session: return brief.map { .brief($0.id) }
+        case .open, .join: return nil
+        }
+    }
+}
+
 extension EnvironmentValues {
     /// The row of Next whose page stands in the page column beside the day,
     /// as the day names it ("row:task:t-vendor"): it is drawn as selected,

@@ -1,4 +1,7 @@
 #if os(macOS)
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
 import SubstrateUI
 import SwiftUI
 import Testing
@@ -39,14 +42,115 @@ extension GalleryTests {
     }
 
     /// The day's screen in one arrangement, as the app's root hands it one.
+    /// - Parameters:
+    ///   - showsDone: whether "Earlier today" is drawn open.
+    ///   - seeking: the part of the selected row's page that its first
+    ///     step asked for: the page is drawn as the step brings it.
     func arranged(
         _ arrangement: Arrangement, _ app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], selected: String? = nil,
-        asking: ChatDoor? = nil
+        asking: ChatDoor? = nil, showsDone: Bool = false, seeking: StartPart? = nil
     ) -> some View {
-        DayScreen(app: app, path: path, opened: opened, showsDone: false, selected: selected, asking: asking)
+        DayScreen(app: app, path: path, opened: opened, showsDone: showsDone, selected: selected, asking: asking, seeking: seeking)
             .environment(\.chatScreen, arrangement == .next ? Self.conversationOverAColumn : Self.conversationStandIn)
             .environment(\.chatColumn, true)
             .environment(\.arrangement, arrangement)
+    }
+
+    /// Where each thing starts, beside the page column: the day whose rows
+    /// say their project, end with their tick and have their first step as
+    /// a button, at each size the arrangements are looked at, in light and
+    /// in dark. A task's row selected by its Answer, with the reply on its
+    /// page brought to where it is written; the same reply three seconds
+    /// into its ten; the day's conversation over the last column; "Earlier
+    /// today" opened, at the head of the clock's column where the clock
+    /// has one and as the day's first line where it has not; and the other
+    /// arrangement once, with the same row opened in place.
+    @Test func whereEachThingStartsDrawsBesideThePageColumn() async throws {
+        let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        let counting = try #require(TodayFixtures.replyStates.first { $0.name == "reply-counting" })
+        let app = Self.startDay("11:30", writing.edit)
+        let sending = Self.startDay("11:30", counting.edit)
+        let row = "row:task:s-pilot"
+        // Three seconds into the ten: the countdown stands where a drawing's instant puts it.
+        let instant = TodayFixtures.at("11:30").addingTimeInterval(3)
+        let door = try #require(app.pane.composer.chat)
+        for (name, size) in Self.arrangementSizes {
+            try await both("arrangement-start-\(name)-reply", size: size) { arranged(.next, app, selected: row, seeking: .reply("s-pilot")) }
+            try await both("arrangement-start-\(name)-counting", size: size) {
+                arranged(.next, sending, selected: row, seeking: .reply("s-pilot")).environment(\.drawnAt, instant)
+            }
+            try await both("arrangement-start-\(name)-conversation", size: size) { arranged(.next, app, selected: row, asking: door) }
+            try await both("arrangement-start-\(name)-earlier", size: size) { arranged(.next, app, selected: row, showsDone: true) }
+            try await both("arrangement-start-\(name)-day", size: size) { arranged(.day, app, opened: [row]) }
+        }
+    }
+
+    /// The same day in the states the five above do not reach. A row
+    /// selected by its tap, its page from the top; Start a session, with
+    /// the brief brought into view; a session's row, which has no page and
+    /// opens in place in its own column; the row the owner came back to,
+    /// selected, with when they went on its page; the pages a line of the
+    /// day opens, in the page column with the way back; a reply that may
+    /// have gone and a mail's, whose words are copied; and the clock while
+    /// the calendar is read.
+    @Test func whereEachThingStartsBesideThePageColumnInItsOtherStates() async throws {
+        let day = Self.startDay()
+        let side = CGSize(width: 1180, height: 820)
+        let duo = CGSize(width: 669, height: 951)
+        for (name, size) in [("ipad-side", side), ("duo", duo)] {
+            try await write("arrangement-start-\(name)-selected", arranged(.next, day, selected: "row:task:s-pilot"), size: size)
+            try await both("arrangement-start-\(name)-brief", size: size) {
+                arranged(.next, day, selected: "row:task:s-export", seeking: .brief("s-export"))
+            }
+            // Drawn taller, down to the session's row: it stands after the tasks someone waits for.
+            try await both("arrangement-start-\(name)-session-open", size: CGSize(width: size.width, height: size.height + 900)) {
+                arranged(.next, day, opened: ["row:session:studio-b2"])
+            }
+            try await write("arrangement-start-\(name)-not-with-you", arranged(.next, day, path: [.notWithYou]), size: size)
+            try await write("arrangement-start-\(name)-suggested", arranged(.next, day, path: [.suggested]), size: size)
+            try await write("arrangement-start-\(name)-open-tasks", arranged(.next, day, path: [.openTasks]), size: size)
+            try await write("arrangement-start-\(name)-project", arranged(.next, day, path: [.project("extapi")]), size: size)
+        }
+        // The owner went to a task's place and is back: its row is selected, and its page says when they went.
+        let back = Self.startDay("11:50") { state in
+            TodayFixtures.starts(&state)
+            let went = TodayFixtures.at("11:42")
+            state.linked.records[RecordFold.key(TodayKinds.returnpoint, "s-contract")] = Record(
+                id: "s-contract", kind: TodayKinds.returnpoint,
+                properties: ["record": .string("\(TodayKinds.task)/s-contract"), "mark": "viewed", "at": .string(TodayFixtures.stamp(went))], version: 1)
+            state.starts.opened = StartsState.Opened(task: "s-contract", at: went)
+        }
+        try await both("arrangement-start-ipad-side-came-back", size: side) { arranged(.next, back) }
+        try await write("arrangement-start-duo-came-back", arranged(.next, back), size: duo)
+        // A reply that may have gone, and a mail's reply, which is copied: each on its page as in its row.
+        for name in ["reply-doubt", "reply-your-word", "reply-withdrawn"] {
+            let scene = try #require(TodayFixtures.replyStates.first { $0.name == name })
+            try await write(
+                "arrangement-start-ipad-side-\(name)", arranged(.next, Self.startDay("11:30", scene.edit), selected: "row:task:s-pilot"), size: side)
+        }
+        try await write("arrangement-start-ipad-side-reply-copy", arranged(.next, day, selected: "row:task:s-auditor"), size: side)
+        // A window too low for the page: Answer brings the field, where the words go and Send into view, where a
+        // tap on the row's words shows the page from its top.
+        let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        let typed = Self.startDay("11:30", writing.edit)
+        let low = CGSize(width: 1180, height: 560)
+        try await both("arrangement-start-low-answer", size: low) { arranged(.next, typed, selected: "row:task:s-pilot", seeking: .reply("s-pilot")) }
+        try await write("arrangement-start-low-tapped", arranged(.next, typed, selected: "row:task:s-pilot"), size: low)
+        try await write(
+            "arrangement-start-low-brief", arranged(.next, day, selected: "row:task:s-export", seeking: .brief("s-export")), size: low)
+        // The calendar is still being read: the clock says so first, in its own column and in the day's.
+        let reading = Self.startDay { state in
+            TodayFixtures.starts(&state)
+            state.windows.meetings = []
+            state.windows.readAt = nil
+        }
+        try await both("arrangement-start-ipad-side-reading-calendar", size: side) { arranged(.next, reading) }
+        try await write("arrangement-start-duo-reading-calendar", arranged(.next, reading), size: CGSize(width: 669, height: 1500))
+        // Each column to its end, with what is done opened.
+        try await write(
+            "arrangement-start-long-three", arranged(.next, day, selected: "row:task:s-pilot", showsDone: true), size: CGSize(width: 1180, height: 2600))
+        try await write(
+            "arrangement-start-long-two", arranged(.next, day, selected: "row:task:s-pilot", showsDone: true), size: CGSize(width: 820, height: 3200))
     }
 
     /// Next, a page, the clock: a full Next over a heavy day. With nothing

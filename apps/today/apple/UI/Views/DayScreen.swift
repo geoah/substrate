@@ -223,6 +223,8 @@ struct DayScreen<Notices: View>: View {
             open: { route in
                 // The page that was asked for has the page column: a conversation that stood over it gives it back.
                 if chatOverPage { asking = nil }
+                // Another page is asked for: what a step asked to see of the one before is asked for no more.
+                state.sought = nil
                 guard state.path.last != route else { return }
                 withAnimation(state.motion) { state.path.append(route) }
             },
@@ -449,13 +451,17 @@ struct DayScreen<Notices: View>: View {
         return ZStack {
             ZStack {
                 HStack(alignment: .top, spacing: 0) {
-                    day(field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases, controls: false, shadowRoom: gutter)
-                        .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
-                        .opacity(covered ? 0 : 1)
-                        .allowsHitTesting(!covered)
-                        .accessibilityHidden(covered)
-                        // The row whose page stands in the page column is drawn as selected.
-                        .environment(\.selectedRow, columns == .one ? nil : column.row)
+                    day(
+                        field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases,
+                        // Where the clock has a column, what is done today heads it and is not said here.
+                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter
+                    )
+                    .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
+                    .opacity(covered ? 0 : 1)
+                    .allowsHitTesting(!covered)
+                    .accessibilityHidden(covered)
+                    // The row whose page stands in the page column is drawn as selected.
+                    .environment(\.selectedRow, columns == .one ? nil : column.row)
                     if columns != .one {
                         pageColumn(column, page: beside, lead: lead, shadowRoom: gutter, window: window.height)
                             .frame(width: widths.page)
@@ -542,13 +548,16 @@ struct DayScreen<Notices: View>: View {
     /// An icon button's circle, inside its target (`IconFace`).
     private static var backCircle: CGFloat { 36 }
 
-    /// The clock in a column of its own, the last of three: the rest of
-    /// today's meetings, the routines and the wrap, and under them what is
-    /// done and the suggested tasks. It has no bar and no field, which are
-    /// the first column's, and its first line stands where every column's
-    /// first card does.
+    /// The clock in a column of its own, the last of three. What is done
+    /// today heads it, since what is done belongs with the clock: "Earlier
+    /// today", the day's first line where the day has one column. Under it
+    /// the rest of today's meetings, the routines and the wrap, which say
+    /// first that the calendar is being read while it is, and then the
+    /// suggested tasks. It has no bar and no field, which are the first
+    /// column's, and its first line stands where every column's first card
+    /// does.
     private func clockColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
-        PaneView(pane: app.pane, sections: [.clock, .below], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
+        PaneView(pane: app.pane, sections: [.clock, .below], earlier: .heads, bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
     }
 
     // MARK: The day and its page
@@ -617,6 +626,8 @@ struct DayScreen<Notices: View>: View {
     /// - Parameters:
     ///   - sections: the parts of the day the column holds: all of them but
     ///     where Next and the clock have a column each.
+    ///   - earlier: where what is done today stands among them: with the
+    ///     day, but where the clock's column heads with it.
     ///   - controls: whether the day leaves the room the system's window
     ///     controls take; false where whoever holds it leaves that room for
     ///     every column.
@@ -624,11 +635,12 @@ struct DayScreen<Notices: View>: View {
     ///     shadows (`shadowRoom`); none where the day has no column beside it
     ///     that is a card's neighbour.
     private func day(
-        field shown: Bool, sections: [PaneSection] = PaneSection.allCases, controls: Bool = true, shadowRoom: CGFloat = 0
+        field shown: Bool, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, controls: Bool = true,
+        shadowRoom: CGFloat = 0
     ) -> some View {
         // Only where the arrangement leads with Next do the columns beside the day stand under the bar's room.
         let barRoom: ((CGFloat) -> Void)? = arrangement == .next ? { measured($0) } : nil
-        return PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: barRoom, header: notices)
+        return PaneView(pane: app.pane, sections: sections, earlier: earlier, openSettings: openSettings, barRoom: barRoom, header: notices)
             // Before the field: it keeps the column's own width.
             .shadowRoom(shadowRoom)
             .safeAreaInset(edge: .bottom, spacing: 0) {

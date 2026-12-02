@@ -85,13 +85,25 @@ final class PaneViewState {
     }
 
     /// A row of Next is selected: its page stands in the page column, in
-    /// the place of whatever was opened there.
+    /// the place of whatever was opened there. What a step asked for of
+    /// the row selected before is asked for no more.
     func select(_ id: String) {
+        sought = nil
         withAnimation(motion) {
             selected = id
             path.removeAll()
         }
         picked += 1
+    }
+
+    /// The button of a first step that is taken in its row was pressed:
+    /// Answer, Start a session. The row opens in place, as its own tap
+    /// opens it. Where a tap selects the row instead, the step selects it
+    /// too, and its page brings the part the step is taken in into view.
+    func take(_ part: StartPart?, in row: String) {
+        guard selects.contains(row) else { return toggle(row) }
+        select(row)
+        sought = part
     }
 
     /// What is drawn open in place. A row a tap selects is a closed line
@@ -334,14 +346,25 @@ final class PaneViewState {
     /// A row whose task's place the owner went to stands opened when they
     /// are back: once for each time they went. True the first time a mark
     /// is seen for a row, which is then opened; a row closed by hand after
-    /// that stays closed.
+    /// that stays closed. Where a tap selects the row, it is selected: its
+    /// page, which says when they went, stands in the page column.
     @discardableResult
     func cameBack(to row: String, mark: Date) -> Bool {
         guard returnedTo[row] != mark else { return false }
         returnedTo[row] = mark
         // One place is the one opened last: the device keeps that one mark.
         if keeps { UserDefaults.standard.set([row: mark.timeIntervalSince1970], forKey: Self.returnedKey) }
-        if !opened.contains(row) { withAnimation(motion) { _ = opened.insert(row) } }
+        if selects.contains(row) {
+            // A conversation that stands over the page column stays: nothing was tapped.
+            if selected != row || !path.isEmpty {
+                withAnimation(motion) {
+                    selected = row
+                    path.removeAll()
+                }
+            }
+        } else if !opened.contains(row) {
+            withAnimation(motion) { _ = opened.insert(row) }
+        }
         return true
     }
 
