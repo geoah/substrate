@@ -621,6 +621,57 @@ struct NextTests {
         #expect(writes(day).count == 1)
     }
 
+    /// A finish is written five seconds after its tap, and the task may
+    /// have closed by then: a suggestion fades on the server during the
+    /// wait, or the same tick is pressed twice. Only what is still open or
+    /// still suggested is finished. Written over a record that was
+    /// abandoned, "Done" would bring it back as done today.
+    @Test func aFinishThatFindsItsTaskClosedWritesNothing() async throws {
+        func earlier(_ harness: ControllerHarness<TodayApp>) async -> [String] {
+            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { return earlier.rows.map(\.id) } }
+            return []
+        }
+        // The suggestion faded while its tick counted: the tick's command arrives at a record that is abandoned.
+        let faded = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(faded, "08:20") { state in
+            Self.withStep(&state)
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?.properties["status"] = "abandoned"
+        }
+        let before = await faded.state
+        await faded.send(.done("t-wei"))
+        #expect(writes(faded).isEmpty, "nothing is written over a record that was abandoned")
+        let after = await faded.state
+        #expect(after.notes?.doneAt?["t-wei"] == nil && after.notes == before.notes && after.drafts == before.drafts)
+        #expect(await !earlier(faded).contains("task:t-wei"), "and it is no row of what is done today")
+        // Every choice of its menu finds the same: none of them reaches a task that is closed.
+        for answer in RowAnswer.allCases { await faded.send(.row(task: "t-wei", answer)) }
+        #expect(writes(faded).isEmpty && !faded.effects.contains { if case .ask = $0 { true } else { false } })
+
+        // A task ticked twice, a minute and a half apart: the second tick is the first, and writes nothing over
+        // the task that is done.
+        let clock = TestClock(now: TodayFixtures.at("11:30"))
+        let twice = ControllerHarness(TodayFixtures.app, clock: clock, environment: startEnvironment(clock), performsEffects: false)
+        await load(twice, "11:30")
+        await twice.send(.done("p-vendor"))
+        #expect(writes(twice).count == 1 && writes(twice).first?.entries.last?.properties == ["status": "done"])
+        let marked = try #require(await twice.state.notes?.doneAt?["p-vendor"])
+        #expect(marked == TodayFixtures.at("11:30"))
+        twice.clearTrace()
+        await twice.advance(by: 90)
+        await twice.send(.done("p-vendor"))
+        await twice.send(.row(task: "p-vendor", .wontDo))
+        #expect(writes(twice).isEmpty, "a task that is done is not written again")
+        #expect(await twice.state.notes?.doneAt?["p-vendor"] == marked, "and when it was done stands as it stood")
+        // One dropped, likewise: "Done" does not bring back what the owner said they will not do.
+        let dropped = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(dropped, "11:30")
+        await dropped.send(.row(task: "t-vigil", .wontDo))
+        dropped.clearTrace()
+        await dropped.send(.done("t-vigil"))
+        #expect(writes(dropped).isEmpty)
+        #expect(await !earlier(dropped).contains("task:t-vigil"))
+    }
+
     @Test func aRowOfNextSaysItsProjectBeforeItsReason() throws {
         let pane = pane("11:30")
         // The project's tile and its own name, as everywhere a project is named.

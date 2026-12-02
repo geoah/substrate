@@ -1157,6 +1157,10 @@ which the same control takes it back and two more drawn finished, and leaving th
   a `reason`.
 - **A pick is a pick no more.** An answer chosen for the same suggestion on the suggested tasks' page and
   not saved yet is forgotten once its row's tick or menu writes.
+- **Each is written only to a task that is still `open` or `proposed`.** The write comes five seconds after
+  the tap, and the task may have closed by then: `fade` abandoned the suggestion, or the task was finished
+  or dropped, here or on another device. Nothing is written over a closed task, so "Done" does not bring an
+  abandoned suggestion back as done today, and a tick pressed twice writes once.
 - **The page of every open task lists the suggested tasks that wait for an answer** with the open ones:
   each task in `proposed` that the owner has not answered in words and that its `today/advice` would not
   drop (a `verdict` of `show` or `unsure`, or no advice yet). It stands after its `list`'s open tasks, its

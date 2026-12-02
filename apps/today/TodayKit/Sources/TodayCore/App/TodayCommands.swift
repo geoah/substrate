@@ -348,7 +348,10 @@ public extension TodayApp {
             let steps = engine.reached(task).filter { $0.list != project }.map { writes.project($0, project) }
             wrote(writes.together(task, steps: steps, then: writes.project(task, project)))
         case let .done(id):
-            guard let task = day.task(id) else { break }
+            // Only what is still open, or still suggested, is finished. The command comes seconds after its tap
+            // (`Finishing`): a suggestion that faded on the server meanwhile is abandoned there, and a write over
+            // it would bring it back as done today; a second tick of a task that is done would write it again.
+            guard let task = day.task(id), task.isOpen || task.isProposed else { break }
             // A suggested task ticked in Next is answered "Already done" by this: the same write, the task done
             // with its open steps. It was finished from its row, so it is a row of what is done today, and an
             // answer picked for it on the suggested tasks' page is a pick no more.
@@ -356,7 +359,8 @@ public extension TodayApp {
             for done in [task] + steps { notes.doneAt = (notes.doneAt ?? [:]).merging([done.id: now]) { _, new in new } }
             if task.isProposed { drafts.suggested[id] = nil }
         case let .row(id, answer):
-            guard let task = day.task(id) else { break }
+            // As Done: a choice of the row's menu reaches only a task that is still open or still suggested.
+            guard let task = day.task(id), task.isOpen || task.isProposed else { break }
             // A suggested task is dismissed as its answer "Dismiss" dismisses it: abandoned, its open steps with it
             // in the same write. An answer picked for it on the suggested tasks' page is a pick no more.
             func dismiss() {
