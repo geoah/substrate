@@ -528,3 +528,132 @@ struct AnswerNameTests {
         #expect(day.savedLine([1, 0, 0, 0]) == "One kept as a task." && day.savedLine([0, 0, 0, 0]) == "Nothing was changed.")
     }
 }
+
+@Suite("The ask is said once on an opened task", .timeLimit(.minutes(10)))
+struct AskOnceTests {
+    /// The day with where each thing starts, and someone waiting for each of these, as their checks would say.
+    private func started(_ edit: @escaping (inout TodayApp.State) -> Void = { _ in }) -> DayEngine {
+        engine { state in
+            TodayFixtures.starts(&state)
+            for (task, who) in [("s-pilot", "Lena Fischer"), ("s-export", "Priya Nair"), ("s-latency", "Lena Fischer")] {
+                state.linked.records[RecordFold.key(TodayKinds.advice, task)]?.properties["waiting"] = .string("\(who), since Wednesday 18 November")
+            }
+            edit(&state)
+        }
+    }
+
+    private func row(_ day: DayEngine, _ id: String) throws -> Row {
+        let entry = try #require(day.nextCandidates(with: day.nextFacts).first { $0.task.id == id })
+        return day.nextRow(entry).row
+    }
+
+    @Test func aDescriptionThatSaysOnlyTheQuotedAskIsNotDrawnBesideItAndOneThatSaysMoreStays() throws {
+        let quote = "Which build should we give the pilot group on Monday?"
+        // The quotation's own words; the sentence the task was made with around them; and that sentence quoting a part.
+        #expect(DayEngine.saysOnlyTheAsk("which build should we give the pilot group on Monday", quote))
+        #expect(DayEngine.saysOnlyTheAsk("Lena asked you directly on Wednesday 18 November at 18:55: \u{201C}\(quote)\u{201D}", quote))
+        #expect(DayEngine.saysOnlyTheAsk("Leo asked you on Monday: \"the pilot group on Monday\".", quote))
+        // The words with no more than who and when beside them, quotation marks or none.
+        #expect(DayEngine.saysOnlyTheAsk("Lena, Wednesday evening: \(quote)", quote))
+        // It says more than the quotation does: it stays.
+        #expect(
+            !DayEngine.saysOnlyTheAsk(
+                "\(quote) Legal wants 4.2 for the pilot, and the nightly has not been through the soak test since the rollback last week.", quote))
+        // Other words than the quotation's, in the same frame or in a sentence of its own: it stays.
+        #expect(
+            !DayEngine.saysOnlyTheAsk(
+                "You said to Amr on Wednesday 2 December: \"yes. Yes.\"", "[Someone in the room] Summarize contracts: explain the agreements."))
+        #expect(!DayEngine.saysOnlyTheAsk("Lena asked which build the pilot group gets.", quote))
+
+        let day = started()
+        // The pilot task was made with the one sentence: opened, the ask is the quotation, with who said it and when
+        // on its own line, and the description is not drawn a second time. Moss's question is new, and stays.
+        let pilot = day.taskCard(day.day.task("s-pilot")!)
+        #expect(pilot.details == nil && pilot.reply?.ask.quote == quote && pilot.reply?.ask.line == "Lena, Wed 18 Nov 18:55")
+        #expect(pilot.reply?.question == "Which build goes to the pilot: 4.2, or the nightly?")
+        // The latency task's description says where the numbers were last time: it is drawn, under the quoted ask.
+        let latency = day.taskCard(day.day.task("s-latency")!)
+        #expect(latency.details?.contains("the dashboard that held them was retired since") == true && latency.reply?.ask.quote != nil)
+        #expect(latency.reply?.ask.line == "Lena, Wed 18 Nov 13:05")
+    }
+
+    @Test func withNoQuotationTheDescriptionStaysAndWhoAndWhenAreNotSaidUnderIt() throws {
+        // A check that quoted nothing. The task's description is the sentence it was made with, which names who asked
+        // and when: it stays, and no line under it says who and when again.
+        let described = started { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "s-checklist")]?.properties["description"] =
+                "Ines asked you in #launch on Wednesday 18 November at 16:40: \u{201C}Who owns the launch checklist now?\u{201D}"
+        }
+        let card = described.taskCard(described.day.task("s-checklist")!)
+        #expect(card.reply?.ask.quote == nil && card.reply?.ask.line == nil && card.details?.hasPrefix("Ines asked you in #launch") == true)
+        #expect(card.reply?.ask.links.map(\.title) == ["Slack", "Record"])
+        // With no description, or one that does not say who asked, the line is the one thing that says who and when.
+        let bare = started()
+        #expect(bare.taskCard(bare.day.task("s-checklist")!).reply?.ask.line == "Ines, Wed 18 Nov 16:40")
+        let silent = started { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "s-checklist")]?.properties["description"] = "The checklist has no owner since the reorg."
+        }
+        let quiet = silent.taskCard(silent.day.task("s-checklist")!)
+        #expect(quiet.reply?.ask.line == "Ines, Wed 18 Nov 16:40" && quiet.details == "The checklist has no owner since the reorg.")
+    }
+
+    @Test func anOpenedRowsHeadDoesNotRepeatTheReasonItsCardSays() throws {
+        let day = started()
+        // Who asked and when stand over the quoted ask in the card: opened, the head does not say them too.
+        let pilot = try row(day, "s-pilot")
+        guard case let .task(card) = pilot.body else { return #expect(Bool(false)) }
+        #expect(pilot.line == "Lena asked Wed 18 Nov 18:55" && pilot.lineInCard && card.reply?.ask.line == "Lena, Wed 18 Nov 18:55")
+        // The brief drawn in full says who asked and when.
+        let export = try row(day, "s-export")
+        guard case let .task(briefed) = export.body else { return #expect(Bool(false)) }
+        #expect(export.line == "Priya asked Wed 18 Nov 15:20" && export.lineInCard && briefed.brief?.first == true)
+        #expect(briefed.brief?.brief.contains("Priya asked Wed 18 Nov 15:20, in Linear:") == true)
+        // A reason the card does not say stays on the opened head: when it is due, that it was put off.
+        let due = engine { $0.linked.records[RecordFold.key(TodayKinds.task, "t-lin")]?.properties["dueDay"] = "2026-11-19" }
+        let lin = try row(due, "t-lin")
+        #expect(lin.line == "Due today" && !lin.lineInCard)
+        // With no quotation in its card, who asked is said by the head alone.
+        let unquoted = started { state in
+            state.linked.records[RecordFold.key(TodayKinds.advice, "s-pilot")]?.properties["quote"] = nil
+        }
+        let plain = try row(unquoted, "s-pilot")
+        guard case let .task(open) = plain.body else { return #expect(Bool(false)) }
+        #expect(plain.line == "Lena asked Wed 18 Nov 18:55" && !plain.lineInCard && open.reply?.ask.line == nil)
+    }
+
+    @Test func anOpenedSuggestedTaskSaysWhoWaitsOnce() throws {
+        // Wei tagged the owner this morning: the row of Next says he waits. Opened, the line over his quoted words
+        // names him and when, so the head, a line of who waits and his chip do not say it three more times.
+        let day = engine("08:20") { TodayFixtures.starts(&$0) }
+        let wei = try row(day, "t-wei")
+        guard case let .heard(item) = wei.body else { return #expect(Bool(false)) }
+        #expect(wei.line == "Wei is waiting since Thu 19 Nov" && wei.lineInCard)
+        #expect(item.reply?.ask.line == "Wei, today 05:09" && item.reply?.ask.quote != nil && item.waiting == nil)
+        #expect(!item.chips.people.contains { $0.label == "for Wei" })
+        // Where nothing is quoted, the card's own line says who waits, once, and the head does not.
+        let unquoted = engine("08:20") { state in
+            TodayFixtures.starts(&state)
+            state.linked.records[RecordFold.key(TodayKinds.advice, "t-wei")]?.properties["quote"] = nil
+        }
+        let plain = try row(unquoted, "t-wei")
+        guard case let .heard(bare) = plain.body else { return #expect(Bool(false)) }
+        #expect(plain.lineInCard && bare.waiting == "Wei is waiting since Thu 19 Nov" && bare.reply?.ask.quote == nil)
+        #expect(!bare.chips.people.contains { $0.label == "for Wei" })
+    }
+
+    @Test func mossFoundLeavesOutAPassageTheThreadAlreadyShows() throws {
+        let scene = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        // What the check found for the pilot question is a passage from another channel: it is drawn.
+        let found = engine(edit: scene.edit)
+        let fact = "4.2 passed the soak test on Tuesday. The nightly has not been through it."
+        #expect(found.reply(found.day.task("s-pilot")!)?.facts.map(\.quote) == [fact])
+        // Said in the thread itself since the ask, it is under "Since then" and not said again as something found.
+        let repeated = engine { state in
+            scene.edit(&state)
+            state.starts.replies["s-pilot"]?.shown.append(
+                ThreadMessage(ts: TodayFixtures.slackTS("10:15"), at: TodayFixtures.at("10:15"), name: "Dana Whitfield", text: "FYI: \(fact)"))
+        }
+        let card = try #require(repeated.reply(repeated.day.task("s-pilot")!))
+        #expect(card.facts.isEmpty && card.since?.lines.last?.text == "FYI: \(fact)" && card.question != nil)
+    }
+}

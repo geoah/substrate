@@ -264,6 +264,11 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// Why it matters now, or what it holds: one line. With its title a
     /// closed row is two lines, and no more.
     public var line: String?
+    /// The row's card says `line` again once it is opened: who asked and
+    /// when stand over the quoted ask, in the brief drawn in full, or in
+    /// the card's own line of who waits. A view then draws the opened
+    /// row's head without the line, so the reason is said once.
+    public var lineInCard: Bool
     public var stripe: Stripe
     public var state: State
     public var chips: Chips
@@ -289,7 +294,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
         chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil,
-        menu: [ButtonPresentation] = []
+        menu: [ButtonPresentation] = [], lineInCard: Bool = false
     ) {
         self.id = id
         self.glyph = glyph
@@ -304,6 +309,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.project = project
         self.step = step
         self.menu = menu
+        self.lineInCard = lineInCard
     }
 }
 

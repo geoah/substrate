@@ -232,7 +232,16 @@ provider as the row opens; the one question, and up to three passages the
 assistant found, word for word, each with its source; one field, with the
 app's own dictation; where the words go, said once ("To Lena, direct
 message"); and Send, which is never ready over an empty field. What the owner
-types is what goes. While the field has the keyboard, the field, a notice
+types is what goes. The ask is said once on an opened task: where it is
+drawn as a quotation with who said it and when, a description that says
+only that ask (the quotation's words, or the sentence the task was made
+with around them, "Lena asked you on Tuesday: “…”") is not drawn beside
+it, and one that says more stays; where no check quoted the ask, the
+description stays and who and when are not said under it again; an opened
+row's head does not say a reason its card says; who waits is said once on
+an opened suggested task; and a passage the thread already shows under
+"Since then" is not listed again as something the assistant found. The
+assistant's question is new, and stays. While the field has the keyboard, the field, a notice
 that a send was taken back, where the words go and Send stay in view above
 it, as the field grows by a line too: the page scrolls to keep them, there
 is one Send, and pressing it puts the keyboard away. Send becomes a ten

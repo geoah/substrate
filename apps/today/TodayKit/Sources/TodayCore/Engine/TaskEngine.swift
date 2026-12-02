@@ -275,11 +275,12 @@ extension DayEngine {
     func start(_ card: inout TaskCard, _ task: TaskItem) {
         card.reply = reply(task)
         // The quoted ask carries the way to where it was said: the card's one action does not say it again, on an
-        // open task or on one answered from here. Nor are the same words drawn twice, as the task's description
-        // and as the ask.
+        // open task or on one answered from here. Nor is the ask said twice: a description that says only what
+        // the quotation says, its words or the sentence the task was made with around them, is not drawn beside
+        // it. One that says more stays.
         if let reply = card.reply {
             card.links = []
-            if let quote = reply.ask.quote, let details = task.details, DayEngine.sameWords(details, quote) { card.details = nil }
+            if let quote = reply.ask.quote, let details = task.details, DayEngine.saysOnlyTheAsk(details, quote) { card.details = nil }
         }
         guard task.isOpen else { return }
         card.opened = opened(task)
