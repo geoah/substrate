@@ -1,7 +1,8 @@
 # ---- when a task's origin was said, stamped on the task -------------------------
 # Fired by `today-stamp-on-origin` (triggers.yaml) for a task that names an
-# `origin` and carries no `originAt` (tasks 5). Whoever writes `origin` is
-# meant to write `originAt` beside it; a model writing a suggestion does not
+# `origin` and carries no `originAt` (tasks 5), and since today 9 for a task
+# made from a meeting whatever it carries. Whoever writes `origin` is meant
+# to write `originAt` beside it; a model writing a suggestion does not
 # always, and an older writer never did. So the rule is held here, by a body
 # and not by a prompt: the time is read off the origin itself.
 #
@@ -13,12 +14,54 @@
 # it is when a mirror wrote the row down, which for a backfilled year of
 # mail is one afternoon.
 #
+# A MEETING'S NOTES ARE NOT WHEN IT WAS SAID (today 9). A transcript's own
+# `at` is when its document was made: on the owner's own day, from a few
+# minutes to more than an hour after the meeting began. Every suggestion
+# made from one said it was heard at the minute its notes were filed, when
+# the meeting was over. So for an origin that is a transcript (a kind named
+# `transcript`) the time is the START OF THE MEETING it names (`meeting`),
+# read off that event. Where it names none, where the event is gone or has
+# no start, and where the event starts later than the document was made (a
+# match to a meeting that had not begun), there is NO TIME, rather than the
+# document's.
+#
+# A line of a transcript may carry an offset of its own, and the start plus
+# that would be truer still. A task does not say which line it was made
+# from, and the offsets count from when the recording began, which the
+# record does not say either: so the time is the meeting's start, the same
+# for every task of one meeting.
+#
+# AND THE STAMP IS CORRECTED WHERE ITS MAKER WROTE THE DOCUMENT'S TIME. The
+# suggestions of that day carried `originAt` from the moment they were
+# written: their maker copied the transcript's `at`. So a task made from a
+# transcript is looked at again whatever it carries, and where its
+# `originAt` IS the transcript's own `at`, to the second, it is rewritten
+# with the meeting's start, or cleared where there is none. A stamp that
+# is anything else is its maker's own (a meeting's start it worked out, a
+# line's own time) and is left alone. The trigger's guard therefore passes
+# for every change to a task made from a transcript: the body reads three
+# records and writes nothing where the stamp is right.
+#
+# CALLED BY HAND, WITH NO DELIVERY, IT LOOKS AT EVERY LIVE TASK MADE FROM A
+# MEETING: `substratectl function call substrate.reamde.dev/today/stamporigin
+# --input '{}'`. A trigger delivers what changes, so the tasks stamped
+# before this version keep the document's time until they next change. The
+# call reads the tasks that are suggested or open and name an origin, at
+# most LIVE of them, the newest written first, and gives each one made from
+# a transcript the same treatment a delivery would. It answers what it
+# stamped, rewrote and cleared, each with the task and both times, and it
+# may be run again: a second run finds nothing to do. Closed tasks are left
+# as they are, and are corrected if they are ever opened again.
+#
 # A TASK IS WRITTEN AFTER ITS WORDS, NEVER BEFORE THEM. An origin whose time
 # is later than the task (a meeting next week that someone asked the owner
 # to prepare for) is not when the matter was said, and stamps nothing.
 #
 # The origin is any kind, so the read grant is every kind; the write is the
-# one stamp on the task, under the version this body read.
+# one stamp on the task, under the version this body read. A delivery reads
+# three records at most. The call by hand reads the live tasks and, once
+# each, the transcripts they were made from and the meetings those name:
+# its budget is for 600 tasks from 140 meetings.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: substrate.reamde.dev/today/stamporigin
@@ -28,34 +71,53 @@ data:
   description: >-
     Stamp a task that names what it was made from with when that was said
     or happened, read off that record, where the task's maker left it out.
-    It changes nothing else on the task.
+    For a task made from a meeting's transcript that is the start of the meeting,
+    never when the notes were made, and a stamp that is the notes' own time
+    is corrected. Called with no delivery it does so for every live task made
+    from a meeting. It changes nothing else on a task.
   runtime: python
-  timeout: PT10S
+  timeout: PT60S
   effect: write
   permissions:
     reads:
       kinds:
         - "*"
       budgets:
-        calls: 4
-        rows: 4
+        calls: 300
+        rows: 1200
     writes:
       - substrate.reamde.dev/tasks/*
   source: |
-    """A task's `originAt` is its origin's own time.
+    """A task's `originAt` is when what it was made from was said.
 
-    One delivery is one task that names an `origin` and carries no
-    `originAt`. The origin is read by its full reference and its `at` is
-    written on the task as `originAt`, under the version the task had when
-    this body read it. Nothing is written where the origin is gone, sits on
-    no timeline, or says a time later than the task itself.
+    One delivery is one task that names an `origin`. The origin is read by
+    its full reference and its time is written on the task as `originAt`,
+    under the version the task had when this body read it. Its time is its
+    own `at`; for a meeting's transcript it is the start of the meeting it
+    names, never the transcript's `at`, which is when its document was made.
+    Nothing is written where the origin is gone, has no time, or says a
+    time later than the task itself.
+
+    A task that already carries `originAt` is left alone, but for one made
+    from a transcript whose stamp IS the transcript's own `at`: its maker
+    copied the document's time. That one is rewritten with the meeting's
+    start, and cleared where there is none.
+
+    A call with no delivery looks at every live task made from a transcript
+    (suggested or open) and gives each the same treatment.
     """
 
     import datetime
 
+    TASK = "substrate.reamde.dev/tasks/task"
     # Two clocks: an origin may say a few minutes later than the task made
     # from it and still be what the task was made from.
     SLACK = datetime.timedelta(minutes=5)
+    # The live tasks a call by hand reads, the newest written first.
+    LIVE = 600
+    # A task whose status is one of these is live: a suggestion, or one the
+    # owner took on.
+    LIVE_STATUS = ("proposed", "open")
 
 
     def split(path):
@@ -74,19 +136,132 @@ data:
         return value if isinstance(value, str) else ""
 
 
+    def of_a_meeting(kind):
+        """Whether a kind is a meeting's transcript or notes: it is named
+        `transcript`, whichever package declares it."""
+        return isinstance(kind, str) and kind.endswith("/transcript")
+
+
+    def _get(host, path, cache):
+        """A record by its full reference, read once a run; None where it is
+        gone, or of a kind this repository does not hold."""
+        if path not in cache:
+            kind, id = split(path)
+            try:
+                cache[path] = host.records.get(kind, id) if kind else None
+            except Exception as error:  # noqa: BLE001
+                if "unknown type" not in str(error) and "not found" not in str(error):
+                    host.log("stamporigin: %s is not read: %s" % (path, error))
+                cache[path] = None
+        return cache[path]
+
+
+    def said_at(host, origin, cache):
+        """When what an origin holds was said, and for a transcript when its
+        document was made: (said, made). `said` is the origin's own `at`. For
+        a transcript it is the start of the meeting it names, and None where
+        it names none, where that event is gone or has no start, and where
+        the event starts later than the document was made: a meeting that had
+        not begun is not the one these words were said in."""
+        props = (origin or {}).get("properties") or {}
+        own = host.observed.parse_instant(props.get("at") or "")
+        if not of_a_meeting((origin or {}).get("kind")):
+            return own, None
+        held = _get(host, path_of(props.get("meeting")), cache) if path_of(props.get("meeting")) else None
+        began = host.observed.parse_instant(((held or {}).get("properties") or {}).get("at") or "")
+        if began is None or (own is not None and began > own + SLACK):
+            return None, own
+        return began, own
+
+
+    def stamp(host, task, cache):
+        """What one task's stamp becomes, as this run's answer for it. The
+        task is read as it is now; nothing is staged where nothing changes."""
+        props = task.get("properties") or {}
+        kind, id = task.get("kind") or TASK, task.get("id")
+        origin_path = path_of(props.get("origin"))
+        origin = _get(host, origin_path, cache)
+        meeting = of_a_meeting(split(origin_path)[0])
+        have = host.observed.parse_instant(props.get("originAt") or "") if props.get("originAt") else None
+        if props.get("originAt") and not meeting:
+            return {"skipped": "nothing to stamp"}
+        if origin is None:
+            return {"skipped": "not read"}
+        at, made = said_at(host, origin, cache)
+        written = host.observed.parse_instant(task.get("createdAt") or "")
+        if at is not None and at > (written or datetime.datetime.now(datetime.timezone.utc)) + SLACK:
+            if not meeting:
+                return {"skipped": "the origin is later than the task"}
+            at = None   # a meeting later than the task is not the one it was made from
+        if props.get("originAt"):
+            # The maker's own stamp stands, unless it is the time the document was made.
+            if have is None or made is None or have != made:
+                return {"skipped": "nothing to stamp"}
+            if at is None:
+                host.effects.patch(kind, id, properties={"originAt": None}, if_version=host.version(task), on_conflict="yield")
+                return {"cleared": host.observed.instant(have), "why": "it was when the notes were made, and the meeting they are of is not known"}
+            if at == have:
+                return {"skipped": "nothing to stamp"}
+            host.effects.patch(kind, id, properties={"originAt": host.observed.instant(at)}, if_version=host.version(task), on_conflict="yield")
+            return {"restamped": host.observed.instant(at), "was": host.observed.instant(have)}
+        if at is None:
+            return {"skipped": "the meeting it was said in is not known" if meeting else "the origin has no time"}
+        host.effects.patch(kind, id, properties={"originAt": host.observed.instant(at)}, if_version=host.version(task), on_conflict="yield")
+        return {"stamped": host.observed.instant(at)}
+
+
+    def every(host):
+        """The call by hand: every live task made from a transcript, the
+        newest written first, each stamped as a delivery of it would be."""
+        cache, tasks, after = {}, [], None
+        while len(tasks) < LIVE:
+            try:
+                page = host.records.list([TASK], where={"status": {"in": list(LIVE_STATUS)}, "origin": {"exists": True}},
+                                         first=min(200, LIVE - len(tasks)), after=after, order="createdAt:desc,id")
+            except Exception as error:  # noqa: BLE001
+                if "unknown type" not in str(error):
+                    host.log("stamporigin: the tasks are not read: %s" % error)
+                page = None
+            rows = (page or {}).get("records") or []
+            tasks.extend(rows)
+            cursor = (page or {}).get("cursor")
+            if not rows or not cursor or cursor == after:
+                break
+            after = cursor
+        out = {"looked": 0, "stamped": [], "restamped": [], "cleared": [], "left": 0}
+        if len(tasks) >= LIVE:
+            out["unread"] = "more than %d live tasks name an origin: the oldest were not looked at" % LIVE
+        for task in tasks:
+            props = task.get("properties") or {}
+            if props.get("status") not in LIVE_STATUS or not of_a_meeting(split(path_of(props.get("origin")))[0]):
+                continue
+            out["looked"] += 1
+            got = stamp(host, task, cache)
+            entry = {"task": "%s/%s" % (task.get("kind") or TASK, task.get("id"))}
+            for word in ("stamped", "restamped", "cleared"):
+                if word in got:
+                    out[word].append(dict(entry, **{"at" if word != "cleared" else "was": got[word]}, **({"was": got["was"]} if word == "restamped" else {})))
+                    break
+            else:
+                out["left"] += 1
+        return out
+
+
     def main(input, host):
         envelope = input.get("envelope") or {}
         task = envelope.get("record") or {}
         change = envelope.get("change") or {}
+        if not task and not change:
+            # No delivery: a call by hand, which looks at every live task made from a meeting.
+            return {"output": every(host)}
         kind, id = task.get("kind") or change.get("kind"), task.get("id") or change.get("id")
         props = task.get("properties") or {}
-        if not kind or not id or props.get("originAt"):
-            return {"output": {"skipped": "nothing to stamp"}}
         origin_kind, origin_id = split(path_of(props.get("origin")))
+        if not kind or not id or (props.get("originAt") and not of_a_meeting(origin_kind)):
+            return {"output": {"skipped": "nothing to stamp"}}
         if not origin_kind:
             return {"output": {"skipped": "no origin"}}
         try:
-            origin = host.records.get(origin_kind, origin_id)
             # The delivery carries the task as it was when it changed: the
             # stamp is written under the version it has now, and not at all
             # where someone has stamped it since.
@@ -95,16 +270,11 @@ data:
             if "unknown type" not in str(error):
                 host.log("stamporigin: %s/%s is not read: %s" % (kind, id, error))
             return {"output": {"skipped": "not read"}}
-        if current is None or (current.get("properties") or {}).get("originAt"):
+        if current is None:
             return {"output": {"skipped": "nothing to stamp"}}
-        if path_of((current.get("properties") or {}).get("origin")) != path_of(props.get("origin")):
+        now = current.get("properties") or {}
+        if path_of(now.get("origin")) != path_of(props.get("origin")):
             return {"output": {"skipped": "the origin changed"}}
-        at = host.observed.parse_instant(((origin or {}).get("properties") or {}).get("at") or "")
-        if at is None:
-            return {"output": {"skipped": "the origin has no time"}}
-        written = host.observed.parse_instant(current.get("createdAt") or "")
-        if at > (written or datetime.datetime.now(datetime.timezone.utc)) + SLACK:
-            return {"output": {"skipped": "the origin is later than the task"}}
-        host.effects.patch(kind, id, properties={"originAt": host.observed.instant(at)},
-                           if_version=host.version(current), on_conflict="yield")
-        return {"output": {"stamped": host.observed.instant(at)}}
+        if now.get("originAt") != props.get("originAt"):
+            return {"output": {"skipped": "nothing to stamp"}}
+        return {"output": stamp(host, dict(current, kind=kind, id=id), {})}

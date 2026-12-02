@@ -45,6 +45,13 @@ record names, also the ones its notes only give a step to ("Someone in Lantern (
 the words the task itself quotes stand in the record. The record cannot say who in a room spoke, so
 `advise` keeps no claim that rests on a room's words. How a room is told from a person is `a_room`.
 
+A THING SAID IN A MEETING WAS SAID WHEN THE MEETING BEGAN (today 9). A transcript's own `at` is when
+its document was made, some minutes after the meeting or an hour. So `source.at` is the start of the
+meeting the transcript names (`held_at`), and is left out where it names none, or one that starts
+later than the document was made. A task whose maker stamped it with the document's own time is read
+as said when the meeting began, or else when the task was written (`task.said`, and what `quietSince`
+and every "since the task was said" count from), as `stamporigin` will stamp it.
+
 WHAT THE OWNER SAID OF WHO HAS IT IS ONE FIELD, `ownerSays`: the newer of the owner's two words on this
 task, "Waiting on <name>" (a correction with the reason `waiting`, whose text is the name as the owner
 chose it) and "Give it to me" (`withme`), as {reason, name, at}; None where they said neither. A task
@@ -1213,6 +1220,8 @@ def main(input, host):
     origin_path = _ref(props.get("origin"))
     origin = _get(host, origin_path, cache)
     said = _at(host, props.get("originAt")) or _at(host, task.get("createdAt"))
+    # When the task was said, as the packet tells it: its stamp, else when it was written.
+    heard = props.get("originAt") or task.get("createdAt")
     source = {"path": origin_path, "kind": (origin_path or "").split("/")[-2] if origin_path else None}
     thread_paths = {origin_path} if origin_path else set()
     # A task the owner took on is read up to now: what settles it, or who has it, may be said any day.
@@ -1249,17 +1258,25 @@ def main(input, host):
         elif origin["kind"].endswith("/transcript"):
             text, found = passage(oprops.get("text"), props.get("description"), names=[(owner["name"] or "").split(" ")[0]],
                                   words=re.split(r"[^A-Za-z0-9]+", props.get("name") or ""))
-            source.update({"where": "a meeting: " + (oprops.get("title") or ""), "at": oprops.get("at"), "text": text})
+            source.update({"where": "a meeting: " + (oprops.get("title") or ""), "text": text})
             words = oprops.get("text") or ""
             if not found:
                 incomplete.append("meeting: the part the task came from was not found in the transcript, and its opening is shown")
-            # WHO SPEAKS THERE, AND WHICH LABELS ARE ROOMS (today 9): read off the whole record and
-            # the meeting it is of, so a room's words are never taken for a person's.
+            # WHEN IT WAS SAID IS WHEN THE MEETING BEGAN (today 9), never the record's own `at`,
+            # which is when its notes were made; and no time at all where no meeting is known.
             held = _get(host, _ref(oprops.get("meeting")), cache)
             began = held_at(host, oprops, held)
             if began is not None:
                 local = began.astimezone(_zone(host, cache))
-                source["day"] = "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1])
+                source.update({"at": _iso(began), "day": "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1])})
+            # A task its maker stamped with the notes' own time was not said then: it is read as
+            # said when the meeting began, or else when it was written, as `stamporigin` will stamp it.
+            noted = _at(host, oprops.get("at"))
+            if noted is not None and _at(host, props.get("originAt")) == noted:
+                said = began or _at(host, task.get("createdAt"))
+                heard = _iso(said) if said is not None else None
+            # WHO SPEAKS THERE, AND WHICH LABELS ARE ROOMS: read off the whole record and the
+            # meeting it is of, so a room's words are never taken for a person's.
             source["speakers"], source["rooms"] = speakers(words, owner["name"], held)
             quoted = where_said(props.get("description"), words, source["rooms"], owner["name"])
         else:
@@ -1283,7 +1300,7 @@ def main(input, host):
         "owner": {"name": owner["name"] or "the owner"},
         "now": _iso(as_of),
         "task": {"path": path, "name": props.get("name"), "description": _clean(props.get("description"), 900), "status": props.get("status"),
-                 "said": props.get("originAt") or task.get("createdAt"), "dueDay": props.get("dueDay"),
+                 "said": heard, "dueDay": props.get("dueDay"),
                  "people": [{"contact": c, "name": _name(_get(host, c, cache))} for c in people]},
         "source": source,
         "calendar": calendar_since(host, people, said, as_of, cache),

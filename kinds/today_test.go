@@ -1,6 +1,7 @@
 package kinds_test
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/geoah/substrate/internal/vocabulary"
 	"github.com/geoah/substrate/kinds"
@@ -164,6 +167,83 @@ func TestAPreparationRunsOneTodayAgentByItsReason(t *testing.T) {
 	}
 	for id := range wants {
 		t.Errorf("triggers.yaml holds no trigger %s", id)
+	}
+}
+
+// A TASK MADE FROM A MEETING IS LOOKED AT WHATEVER STAMP IT CARRIES (today
+// 9). `stamporigin` was asked only for a task with no `originAt`, and the
+// suggestions made from a meeting's transcript arrive with one: their maker
+// copies the transcript's own time, which is when its notes were made. A
+// guard is a filter over the task alone and cannot read the origin, so the
+// shipped one passes every change to a task whose origin is a transcript and
+// leaves the judging to the body. This compiles the guard as the engine does
+// and runs it over the shapes a task comes in: a guard that raised on one of
+// them would park its delivery instead of skipping it.
+func TestTheOriginStampIsAskedForATaskMadeFromAMeeting(t *testing.T) {
+	raw, err := fs.ReadFile(kinds.All(), todayRef+"/triggers.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var when string
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	for {
+		var doc struct {
+			Metadata struct {
+				ID string `yaml:"id"`
+			} `yaml:"metadata"`
+			Data struct {
+				Properties struct {
+					Source struct {
+						Record struct {
+							When string `yaml:"when"`
+						} `yaml:"record"`
+					} `yaml:"source"`
+				} `yaml:"properties"`
+			} `yaml:"data"`
+		}
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+		if doc.Metadata.ID == "today-stamp-on-origin" {
+			when = doc.Data.Properties.Source.Record.When
+		}
+	}
+	if when == "" {
+		t.Fatal("triggers.yaml holds no guard for today-stamp-on-origin")
+	}
+	guard, err := vocabulary.CompileWhen(when)
+	if err != nil {
+		t.Fatalf("the guard does not compile: %v", err)
+	}
+	const (
+		message    = "providers.substrate.reamde.dev/slack/message/m1"
+		transcript = "ada.example.com/meetings/transcript/r1"
+		stamped    = "2026-11-18T14:41:00Z"
+	)
+	for name, c := range map[string]struct {
+		record any
+		passes bool
+	}{
+		"a task that names its origin and no time":         {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": message}}}, true},
+		"one made from a message that has its time":        {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": message}, "originAt": stamped}}, false},
+		"one made from a meeting, whatever time it has":    {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": transcript}, "originAt": stamped}}, true},
+		"one made from a meeting with no time":             {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": transcript}}}, true},
+		"a task typed in, from nothing":                    {map[string]any{"properties": map[string]any{"name": "Typed"}}, false},
+		"a typed task that carries a time all the same":    {map[string]any{"properties": map[string]any{"originAt": stamped}}, false},
+		"an origin written as a bare path, with its time":  {map[string]any{"properties": map[string]any{"origin": transcript, "originAt": stamped}}, false},
+		"an origin written as a bare path, with no time":   {map[string]any{"properties": map[string]any{"origin": transcript}}, true},
+		"an origin that holds no reference, with its time": {map[string]any{"properties": map[string]any{"origin": map[string]any{}, "originAt": stamped}}, false},
+		"a reference that is no text, with its time":       {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": 7}, "originAt": stamped}}, false},
+		"a task that was deleted":                          {nil, false},
+	} {
+		out, _, err := guard.Eval(map[string]any{"record": c.record, "change": map[string]any{"op": "update"}, "repository": map[string]any{}})
+		if err != nil {
+			t.Errorf("%s: the guard raises, which would park the delivery: %v", name, err)
+			continue
+		}
+		if passes, _ := out.Value().(bool); passes != c.passes {
+			t.Errorf("%s: the guard answers %v, want %v", name, out.Value(), c.passes)
+		}
 	}
 }
 
@@ -5977,6 +6057,174 @@ def _():
                               ("B", "Ben Ortiz", False), ("Ben O", "Ben Ortiz", False), ("", "Ben Ortiz", False)):
         assert advise._goes_by(name, person) is one, (name, person)
     assert "Name there only a person the packet shows asking: whoever wrote a message of the thread, or speaks under their own name in the meeting." in PROMPT
+
+
+# ---- 2: a thing said in a meeting carries the meeting's time, not the time its notes were made ----
+# A transcript's own \x60at\x60 is when its document was made. The suggestions of
+# the owner's day said they were heard at the minute the notes were filed, when
+# the meeting was over, and their maker had written that time on them itself,
+# so nothing stamped them at all. The standup here began at 14:00 and its notes
+# were made at 14:41.
+NOTES_MADE, BEGAN = "2026-11-18T14:41:00Z", "2026-11-18T14:00:00Z"
+STAMP = {"if_version": 3, "on_conflict": "yield"}
+
+
+def changed_(id, store=None, **properties):
+    """The store with one task's properties changed; None takes a property away."""
+    store = copy.deepcopy(meet if store is None else store)
+    for name, value in properties.items():
+        if value is None:
+            store[TASK][id]["properties"].pop(name, None)
+        else:
+            store[TASK][id]["properties"][name] = value
+    return store
+
+
+def delivered_(id, store=None):
+    """One delivery of a task as the store holds it: what the stamp function answers, and its host."""
+    host = Host(meet if store is None else store)
+    return stamporigin.main(delivery(host.records.store[TASK][id]), host)["output"], host
+
+
+def unmatched_(**how):
+    """The meeting's store with its transcript's meeting changed: none named, one that is gone, one that starts at another time."""
+    store = copy.deepcopy(meet)
+    if "starts" in how:
+        store[EVENT]["standup18"]["properties"]["at"] = how["starts"]
+    elif how.get("gone"):
+        del store[EVENT]["standup18"]
+    elif how.get("unheld"):
+        del store[EVENT]
+    else:
+        del store[TRANSCRIPT]["r1"]["properties"]["meeting"]
+    return store
+
+
+@case("2 a task made from a meeting is stamped with when the meeting began, never with when its notes were made")
+def _():
+    out, host = delivered_("rt1", changed_("rt1", originAt=None))
+    assert out == {"stamped": BEGAN} and host.effects.staged == [("patch", TASK, "rt1", {"originAt": BEGAN}, STAMP)], (out, host.effects.staged)
+    # Three records are read: the task as it is now, the transcript, and the meeting it names.
+    assert sorted(host.records.gets) == sorted([(TASK, "rt1"), (TRANSCRIPT, "r1"), (EVENT, "standup18")]) and host.records.reads == [], host.records.gets
+    # A meeting that began a few minutes after its notes say they were made is still theirs: two clocks.
+    out, host = delivered_("rt1", changed_("rt1", unmatched_(starts="2026-11-18T14:44:00Z"), originAt=None))
+    assert out == {"stamped": "2026-11-18T14:44:00Z"}, out
+    # A CHAT MESSAGE, A MAIL AND A NOTE ARE STAMPED AS BEFORE: by their own time, and only where the task has none.
+    said_ = copy.deepcopy(meet)
+    said_[TASK]["pm"] = task("pm", "2026-11-18T22:00:00Z", "Send the vendor list", "proposed", origin=ref(SLACK, "s1"))
+    out, host = delivered_("pm", said_)
+    assert out == {"stamped": "2026-11-18T10:00:00Z"} and sorted(host.records.gets) == sorted([(TASK, "pm"), (SLACK, "s1")]), (out, host.records.gets)
+    out, host = delivered_("pm", changed_("pm", said_, originAt="2026-11-18T09:00:00Z"))
+    assert out == {"skipped": "nothing to stamp"} and host.effects.staged == [] and host.records.gets == [], (out, host.records.gets)
+
+
+@case("2 a stamp that is the time the notes were made is rewritten with when the meeting began")
+def _():
+    # As the suggestions of the owner's day arrived: stamped by their maker with the transcript's own time.
+    out, host = delivered_("rt1")
+    assert out == {"restamped": BEGAN, "was": NOTES_MADE} and host.effects.staged == [("patch", TASK, "rt1", {"originAt": BEGAN}, STAMP)], (out, host.effects.staged)
+    # The same instant written in another zone is the same time.
+    out, host = delivered_("rt1", changed_("rt1", originAt="2026-11-18T15:41:00+01:00"))
+    assert out == {"restamped": BEGAN, "was": NOTES_MADE}, out
+    # THE WRITE THAT CORRECTS IT IS DELIVERED TOO, and finds nothing to do: so does a stamp its maker worked out
+    # itself (a line's own time, the start it read off the calendar), which is not this body's to judge.
+    for stamp in (BEGAN, "2026-11-18T14:07:42Z", "2026-11-18T14:40:59Z", "2026-11-18T15:00:00Z"):
+        out, host = delivered_("rt1", changed_("rt1", originAt=stamp))
+        assert out == {"skipped": "nothing to stamp"} and host.effects.staged == [], (stamp, out, host.effects.staged)
+    # A task the owner took on is corrected the same way, and one stamped since the delivery was made is left to that delivery.
+    assert delivered_("ro1")[0] == {"restamped": BEGAN, "was": NOTES_MADE}
+    late = Host(changed_("rt1", originAt=BEGAN))
+    assert stamporigin.main(delivery(meet[TASK]["rt1"]), late)["output"] == {"skipped": "nothing to stamp"} and late.effects.staged == []
+
+
+@case("2 where no meeting is matched there is no time, rather than the document's")
+def _():
+    # No meeting named; the meeting gone; a repository that holds no calendar; a meeting that starts after the notes
+    # were made, which had not begun when these words were said; a meeting with no start that can be read.
+    for store in (unmatched_(), unmatched_(gone=True), unmatched_(unheld=True), unmatched_(starts="2026-11-18T15:30:00Z"), unmatched_(starts="2026-11-18")):
+        # Nothing is stamped where the task has no time,
+        out, host = delivered_("rt1", changed_("rt1", store, originAt=None))
+        assert out == {"skipped": "the meeting it was said in is not known"} and host.effects.staged == [] and host.lines == [], (out, host.effects.staged, host.lines)
+        # and the notes' own time is taken off where its maker wrote it.
+        out, host = delivered_("rt1", store)
+        assert out["cleared"] == NOTES_MADE and host.effects.staged == [("patch", TASK, "rt1", {"originAt": None}, STAMP)], (out, host.effects.staged)
+        # A stamp of the maker's own stands there too.
+        assert delivered_("rt1", changed_("rt1", store, originAt="2026-11-18T14:07:42Z"))[0] == {"skipped": "nothing to stamp"}
+    # A transcript that is gone, or that says no time of its own, tells nothing: the stamp is left as it is.
+    lost = copy.deepcopy(meet)
+    del lost[TRANSCRIPT]["r1"]
+    assert delivered_("rt1", lost)[0] == {"skipped": "not read"} and delivered_("rt1", changed_("rt1", lost, originAt=None))[0] == {"skipped": "not read"}
+    timeless = copy.deepcopy(meet)
+    del timeless[TRANSCRIPT]["r1"]["properties"]["at"]
+    assert delivered_("rt1", timeless)[0] == {"skipped": "nothing to stamp"} and delivered_("rt1", changed_("rt1", timeless, originAt=None))[0] == {"stamped": BEGAN}
+    # A meeting later than the task itself is not the one the task was made from.
+    assert delivered_("rt1", changed_("rt1", unmatched_(starts="2026-11-18T16:00:00Z"), originAt=None))[0] == {"skipped": "the meeting it was said in is not known"}
+
+
+@case("2 called by hand with no delivery, it looks at every live task made from a meeting, and a second run finds nothing to do")
+def _():
+    store = copy.deepcopy(meet)
+    # A second meeting whose transcript names none; a stamp of its maker's own; no stamp at all; and two closed tasks.
+    store[TRANSCRIPT]["r2"] = record(TRANSCRIPT, "r2", "2026-11-19T10:40:00Z", at="2026-11-19T10:31:00Z", title="Vendor call", text="**Cleo Vance:** Fine.")
+    for t in [
+        task("ru1", "2026-11-19T11:00:00Z", "Send the vendor the form", "proposed", origin=ref(TRANSCRIPT, "r2"), originAt="2026-11-19T10:31:00Z"),
+        task("ru2", "2026-11-19T11:00:00Z", "Ask the vendor for dates", "open", origin=ref(TRANSCRIPT, "r2")),
+        task("rk1", "2026-11-18T15:00:00Z", "Check the runbook", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:07:42Z"),
+        task("rn1", "2026-11-18T15:00:00Z", "Tell finance", "open", origin=ref(TRANSCRIPT, "r1")),
+        task("rd1", "2026-11-18T15:00:00Z", "Done already", "done", origin=ref(TRANSCRIPT, "r1"), originAt=NOTES_MADE),
+        task("rd2", "2026-11-18T15:00:00Z", "Let go", "abandoned", origin=ref(TRANSCRIPT, "r1"), originAt=NOTES_MADE),
+    ]:
+        store[TASK][t["id"]] = t
+    host = Host(store)
+    out = stamporigin.main(tool(), host)["output"]
+    path = lambda id: TASK + "/" + id
+    assert sorted(e["task"] for e in out["restamped"]) == [path(i) for i in ("ro1", "rt1", "rt2", "rt3", "rt4", "rt5", "rt6")], out["restamped"]
+    assert all(e == {"task": e["task"], "at": BEGAN, "was": NOTES_MADE} for e in out["restamped"]), out["restamped"]
+    assert out["stamped"] == [{"task": path("rn1"), "at": BEGAN}] and out["cleared"] == [{"task": path("ru1"), "was": "2026-11-19T10:31:00Z"}], out
+    # Thirteen live tasks made from a meeting were looked at, two of them older ones whose transcript names no meeting. Left as
+    # they are: those two, the one with its maker's own stamp, and the one with no meeting and no stamp.
+    assert (out["looked"], out["left"]) == (13, 4) and "unread" not in out, out
+    staged = {(id, tuple(sorted(props.items()))) for op, kind, id, props, how in host.effects.staged if (op, kind, how) == ("patch", TASK, STAMP)}
+    assert len(host.effects.staged) == len(staged) == 9 and ("rd1", (("originAt", BEGAN),)) not in staged and not {"rd1", "rd2", "rk1", "ru2"} & {id for id, _ in staged}, host.effects.staged
+    # One read of the live tasks that name an origin, and each transcript and each meeting read once, however many tasks came of it.
+    assert host.records.reads == [((TASK,), {"status": {"in": ["proposed", "open"]}, "origin": {"exists": True}}, 200, "createdAt:desc,id")], host.records.reads
+    assert sorted(host.records.gets) == sorted([(TRANSCRIPT, "r1"), (EVENT, "standup18"), (TRANSCRIPT, "r2"), (TRANSCRIPT, "x1")]), host.records.gets
+    # THE SECOND RUN FINDS NOTHING TO DO: with what the first wrote, every stamp is right.
+    for op, kind, id, props, how in host.effects.staged:
+        for name, value in props.items():
+            if value is None:
+                store[kind][id]["properties"].pop(name)
+            else:
+                store[kind][id]["properties"][name] = value
+    again = Host(store)
+    out = stamporigin.main(tool(), again)["output"]
+    assert again.effects.staged == [] and (out["looked"], out["left"], out["stamped"], out["restamped"], out["cleared"]) == (13, 13, [], [], []), out
+    # A fire with no record is the same call, and a repository without the tasks package answers nothing and fails nothing.
+    assert stamporigin.main(fire(NOW), Host(store))["output"]["looked"] == 13
+    bare = Host({})
+    assert stamporigin.main(tool(), bare)["output"] == {"looked": 0, "stamped": [], "restamped": [], "cleared": [], "left": 0} and bare.lines == []
+
+
+@case("2 the packet says when the meeting began, and reads a task stamped with its notes' time as said then")
+def _():
+    got = packet_of("rt1", meet)[0]
+    assert (got["source"]["at"], got["task"]["said"], got["quietSince"]) == (BEGAN, BEGAN, BEGAN), (got["source"].get("at"), got["task"]["said"], got["quietSince"])
+    # As the stamp function leaves the task, it reads the same; and a stamp of its maker's own is the task's time, as before.
+    assert packet_of("rt1", changed_("rt1", originAt=BEGAN))[0]["task"]["said"] == BEGAN
+    own = packet_of("rt1", changed_("rt1", originAt="2026-11-18T14:07:42Z"))[0]
+    assert (own["source"]["at"], own["task"]["said"]) == (BEGAN, "2026-11-18T14:07:42Z"), own["task"]
+    # No meeting known (none named, one that is gone, one that starts after the notes were made): the source says no
+    # time and no day, and the task counts from when it was written, as a reader of it does.
+    for store in (unmatched_(), unmatched_(gone=True), unmatched_(starts="2026-11-18T15:30:00Z")):
+        got = packet_of("rt1", store)[0]
+        assert "at" not in got["source"] and "day" not in got["source"], got["source"]
+        assert got["task"]["said"] == "2026-11-18T15:00:00Z" == got["quietSince"] and "readFailed" not in got, (got["task"]["said"], got["quietSince"])
+    # WHAT WAS MADE SINCE COUNTS FROM THE MEETING, not from its notes: an event made while the standup still ran.
+    during = copy.deepcopy(meet)
+    during[EVENT]["pricing"]["properties"]["created"] = "2026-11-18T14:20:00Z"
+    assert EVENT + "/pricing" in [e["path"] for e in packet_of("rt1", during)[0]["calendar"]], packet_of("rt1", during)[0]["calendar"]
+    # A task made from a thread is said when its message was, as before.
+    assert packet_of("p1")[0]["task"]["said"] == "2026-11-18T10:00:00Z" and "at" not in packet_of("p1")[0]["source"]
 
 
 assert not FOUND, "\n".join(["%d of the cases of version 9 failed:" % len(FOUND)] + FOUND)
