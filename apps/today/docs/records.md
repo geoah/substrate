@@ -28,7 +28,7 @@ absent value reads as the first one named.
 
 | Property           | Type                                    | What                                                                                               |
 | ------------------ | --------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `notBefore`        | datetime                                | Hidden until then. "When" writes it.                                                               |
+| `notBefore`        | datetime                                | Hidden until then. "When" writes it: a moment ahead, or the start of today for "Today", which puts a task that is on no day on today. |
 | `deferrals`        | int                                     | How many times `notBefore` or `dueDay` was moved later. Whoever moves it adds one in the same write. |
 | `prioritySetBy`    | enum `owner assistant automation api`   | Who set the `priority` it has now. Absent reads as `owner`.                                        |
 | `priorityReason`   | string                                  | The setter's one sentence, shown beside an urgent pill.                                            |
@@ -56,6 +56,11 @@ Rules:
     says nobody has checked it.
 - A task with `notBefore` in the future is not in the order of the day. From `deferrals >= 3` its row says
   how many times it was put off.
+- A list's `description` is read as Markdown and is the first thing on the project's page: its emphasis,
+  its links and the records it names are drawn as such, and its headings, lists and tick boxes as lines of
+  a paragraph. One longer than four lines or 280 letters is its opening words until all of it is asked
+  for. A list whose `status` is not `active` is listed only while it still holds an open task or a
+  suggestion, under "Closed with open work".
 - What the assistant suggests on a task or list that already exists is an open
   `substrate.reamde.dev/core/recordpatchrequest` whose `target` is that record and whose `diff` sets
   `priority` or `list`. The pane draws it as the suggested flag or project; choosing it accepts the request,
@@ -471,9 +476,10 @@ What the app draws of an advice:
 - A suggestion whose `verdict` is `unsure` stays in the list as a plain suggestion, with the reason and
   no endorsement: no option is marked as the assistant's.
 - A suggestion whose `verdict` is `merge`, `settled` or `drop` (or whose advice has no `verdict` and
-  answers `done` or `dismiss`) moves to one closed group at the end of the page, "Moss would drop <n>",
-  which opens in place. Each keeps its reason, its quote, its evidence link and every option. Nothing is
-  hidden and nothing is answered for the owner: it is never preselected for a bulk Save
+  answers `done` or `dismiss`) is in the page's last group, "Moss would drop", which is closed and opens
+  in place. Each keeps its reason, its quote, its evidence link and every option. Nothing is hidden and
+  nothing is answered for the owner: it is never preselected, and the button that takes the assistant's
+  answer for a whole group is not offered on this one until the owner has opened it
   ([what the app must do](relevance.md#what-the-app-must-do)).
 - A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
@@ -677,14 +683,25 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   row says its first 80 letters or so where the task has no other line; the current item, which is open
   without being asked, shows the first 160 or so of a description longer than 240, with a button for the
   rest. So what an assistant writes into `description` is read where the task is.
-- **`today/advice`** for the same task id: its `answer` starts selected and marks the option, and orders
-  the suggestion in its project's group (`task` first, none next). One whose `verdict` is `unsure` is
-  drawn as one with no advice, with the reason. One the assistant would drop (`verdict`
-  `merge`, `settled` or `drop`; or, with no verdict, `answer` `done` or `dismiss`) is in no project's
-  group: it is in the one closed group at the end of the page, and the day's row, the plan and the wrap
+- **`today/advice`** for the same task id: its `answer` marks the option and is said on the suggestion's
+  row ("Moss: make it a task", "Moss: already done", "Moss: dismiss"). Above the Save of one suggestion it
+  starts selected; on the suggested tasks' page, whose one Save answers many, nothing is selected until
+  the owner chooses or takes the assistant's answer for a group. It decides the suggestion's group: one
+  with `waiting` and a verdict to keep it is under "Someone is waiting", another to keep under "Moss would
+  make a task", one whose `verdict` is `unsure` under "Moss is not sure" with the reason and no option
+  marked, one with no advice under "Not checked yet". One the assistant would drop (`verdict`
+  `merge`, `settled` or `drop`; or, with no verdict, `answer` `done` or `dismiss`) is in the last group,
+  closed, and the day's row, the plan and the wrap
   count the others and say how many it would drop ([what belongs](relevance.md)). Its `quote` is drawn as a
   quotation where the description does not hold those words already, `waiting` as one line, `mergeInto` as
   the task it repeats, and `evidence` as links to the record that settles it.
+- **`asker`** (string) and **`askedAt`** (datetime) of that advice, where it has them (today 8; either may
+  be absent, and an advice written before them is read as before): who asked, by name, and when. A
+  suggestion's row then says "Lena, Tue 17 Nov 18:55": the person as a sentence names them, which is the
+  contact's own short name where the task names that contact, and else the first word of the name as it
+  was written. Without `asker` the row says who waits where the advice's `waiting` does, and else when
+  it was heard or suggested and with whom, from the task itself. A project's row counts the people who
+  wait from the same properties, and names one the same way ("Marcus is waiting: …").
 
 A fourth answer, **Not mine**, is offered where a correction can say why
 ([above](#the-owners-corrections-todaycorrection)).

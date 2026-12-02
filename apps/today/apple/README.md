@@ -32,17 +32,19 @@ second app draws them.
 | Pill                | `PillView`                                                              |
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
-| Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`                  |
+| Rows                | `RowView`, `MeetingRowView`, `RowList`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | The current item    | `RowView` where the row leads, with its body from `DayCards`            |
 | The strip           | `StripView`                                                             |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
-| The save card       | `SuggestedGroupView` (a project's suggestions; `SuggestedItemView` for one, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `SuggestedDroppedView` (what the assistant would drop, closed until opened), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
+| The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
+| The suggested tasks | `SuggestedPageView`: `SuggestedGroupView` (a group's head, the button that takes the assistant's answer, its rows; closed until opened where the group is), `SuggestedRowView` (one suggestion as a row that opens in place to its `SuggestedItemView`), and `SaveBarView`, the page's one Save |
 | Add or ask          | `ComposerBar`                                                           |
-| Moss's box          | `MossBoxView`, `AnswerCardView`                                         |
-| A page              | `PageScaffold`, `PageTitle`, `PageView`; a project's timeline is `ProjectTimelineView` over `TimelineLineView` |
+| Moss's line         | `MossBoxView`, one line that opens the conversation; `AnswerCardView`   |
+| A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor` |
+| Projects            | `ProjectsPageView` (`SearchFieldView`, the filter's `DoorView`, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `HappenedView` over `TimelineLineView`) |
 | Ground colours      | `GroundView`                                                            |
 
 The rules the guide gives hold in the views, not in each screen:
@@ -104,6 +106,17 @@ of on its own page. What the
 day's lines were written from is drawn from the core's own day (`sources-…`): a project's timeline by day
 and by source, what is happening and the night opened, each line with its links, and the same before any
 page is read (`sources-unread-…`), where a line has its record alone and a source says no channel.
+
+`Tests/PagesGallery.swift` draws the pages under the loads they must hold, from `TodayFixtures.pages`
+(`pages-…`): the suggested tasks with seventy to answer and with four, rows opened, the last group opened,
+the filter opened, answers chosen; thirty projects under each filter, a branch folded, and the search
+narrowing the list; a project with a description of 1,500 words and thirty tasks, the description and each
+line under the tasks opened, its flag's options, what is done, a project that holds projects, an empty one
+and a closed one; and a task's page with "When" closed and opened. The first screen
+at an iPhone's size, an iPad's and a Mac's in light and in dark, the whole page drawn long (`pages-long-…`,
+`pages-wide-long-…`), and the heaviest at 320 points wide and at a large text size.
+`Tests/SettingsGallery.swift` draws Settings' form in its order, with an instruction opened in place
+(`settings-form-…`).
 
 A picture is drawn offscreen on the Mac, so glass is a translucent fill there, and a text size above the
 default changes only the layout that depends on it: a Mac has no text size to grow.

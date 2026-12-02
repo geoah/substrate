@@ -13,11 +13,16 @@ own against the kit.
   takes its place. The view says which page is on the screen (`opened(route)`), and nothing else of its
   path.
 - **What is open.** Which row, door, flag list, group or folded block is open is view state: the group of
-  what the assistant would drop (`SuggestedPage.Dropped.id`) and a meeting's line of what only names someone
-  in it (`held:<scope>`) among them, both closed until they are opened. The row whose
+  what the assistant would drop (the `SuggestedPage.Group` that is `closed`, by its `id`) and a meeting's
+  line of what only names someone in it (`held:<scope>`) among them, both closed until they are opened. So
+  are a suggestion's row (`suggested:row:<id>`), a page's filter (`door:suggested:project`,
+  `door:projects:show`, `door:project:<id>:tasks`), and on a project's page its flag's options
+  (`project:<id>`), its whole description (`summary:<id>`) and each line under its tasks
+  (`project:more:<id>`, `project:inside:<id>`, `project:happened:<id>`). The row whose
   `state` is `.now` (and the meeting whose `leads` is true, and the night when `leads`) is drawn open with
   no close button.
-- **What is typed.** The text of "Add or ask" and of an assistant box's field, until it is sent; and what
+- **What is typed.** The text of "Add or ask", until it is sent; what is typed in the projects' search
+  field, which is never sent (`ProjectsPage.shown(typed:)` answers with the lines it leaves); and what
   is typed under "Other" on a suggested task (`SuggestedItem.other`), until its Save. A view sends that Save
   as `saveSuggested(ids, words:)` with the words of those ids, whatever `words` the button's own command carries.
 - **Ticks under "To raise"** on a meeting.
@@ -56,6 +61,15 @@ own against the kit.
 A task's flag is changed in its opened row (the card's Flag door); a closed row has no flag control. When
 that list is closed, or the card is, the view sends `settleFlags`, so the order follows the flags only then.
 
+**What a page lists is the core's.** Which project the suggested tasks are narrowed to, which projects
+are listed and which of a project's tasks are shown are not view state: a filter's row sends
+`filter(_:)`, the core keeps the choice with the drafts (`Drafts.filters`, for as long as the app runs),
+and makes the page again, so every count a page says and everything its Save writes is of what it lists.
+The suggested tasks' narrowing lasts one visit of their page: each time the view says the page is on the
+screen (`opened(.suggested)`) it lists every project again, as the day counts them, unless a project's
+page asked for the narrowing in opening it (`filter(.suggestedFrom(project:))`), which that one arrival
+keeps.
+
 ## Presentation types, and what each draws
 
 | Type                                                         | Draws                                                                                                   |
@@ -68,36 +82,37 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it"                                             |
 | `EarlierPresentation`                                        | "Earlier today": a header with a count, and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
-| `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from |
+| `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from. On a project's page the first line of each day also says the day (`day`, "Thu 19 Nov") |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
 | `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
-| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
+| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. As a row of the suggested tasks' page it says three lines under its title: `asked` (who asked and when, "Lena, Tue 17 Nov 18:55"), `advised` (what the assistant would do, "Moss: make it a task", nil where it was not checked) and `chosen` ("Your answer: dismiss", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
 | `PageRowCard`                                                | What a row that opens a page holds where it leads: one line and one button ("Open the plan", "Open the suggested tasks") |
 | `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of two meetings that share time ([below](#two-meetings-that-share-time)) |
 | `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
 | `MeetingCard.Related`, `MeetingCard.Held`                    | One record that bears on a meeting, with its pill, `inferred`, title, date, quote, why, the way to it and "Not related"; and the closed line of what only names someone in it, with the task lines it opens to |
-| `TaskCard`, `Door`, `TaskLine`                               | A task open (chips, `details`, doors for Flag, Project and When, Done, the assistant's box); a task as a list line. `details` is all of the description, in the day as on the task's page; `brief`, set only on the current item with a long one, is its opening words and the two words of the button that shows all of it in place and puts it back |
+| `TaskCard`, `Door`, `TaskLine`                               | A task open (chips, `details`, doors for Flag, Project and When, Done, the assistant's line); a task as a list line, which ends with its `tick` on a list of things to do (a project's page, a person's) and has none where it only names a task; one that is done there is `done`, crossed out beside its filled tick, and its glyph stays a task's. A `Door` is one line, its `label` and the `value` chosen, that opens in place to its `options`; "When" names each day as its date ("Tomorrow, Fri 20 Nov") and selects "Today" only for a task that is on today. `details` is all of the description, in the day as on the task's page; `brief`, set only on the current item with a long one, is its opening words and the two words of the button that shows all of it in place and puts it back |
 | `UrgentCard`                                                 | What cannot wait, in its three states (open, chosen, unchecked)                                         |
 | `UnfinishedCard`                                             | The assistant asks where something flagged High goes                                                    |
 | `WrapCard`                                                   | The end of the day save card. It lists no suggested task: `unanswered` is one line that says how many wait, and `answer` opens their page |
-| `MossBox`, `AnswerCard`                                      | The assistant's box about one thing, and one exchange with it as it arrives. Its exchanges are the thing's conversation, the ones kept from earlier days included ([Asking the assistant](#asking-the-assistant)) |
+| `MossBox`, `AnswerCard`                                      | The assistant about one thing, and one exchange with it as it arrives. On a page a view draws a `MossBox` as one line, its `title` ("Ask Moss about this task", a person's by name), which opens the thing's conversation (`chat`) with nothing sent; what was asked and answered is drawn there ([Asking the assistant](#asking-the-assistant)) |
 | `ComposerPresentation`, `ChatDoor`                           | "Add or ask", and the day's conversation as the chat's own screen opens it ([below](#the-days-conversation-and-a-things)) |
 | `PagePresentation`                                           | One of: `PrioritiesPage`, `ProjectsPage`, `ProjectPage`, `PersonPage`, `MeetingPage`, `TaskPage`, `PlanPage`, `SuggestedPage`, `MissingPage` |
 | `Nesting`, `Disclosure`                                      | Where a line of a tree stands: the folds it is drawn under (`under`), its depth and its `indent`, and the fold of what it holds, with its count ("2 of 5 steps") and its names ("Show steps", "Hide steps") |
 | `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn (a closed row's, its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
-| `ProjectPage.TimelineGroup`, `TimelineGroup.Section`         | A project's timeline: one group a day, whose `label` says the day once, and in it one section for each place its lines came from, with that place as its `source` ([below](#a-projects-timeline)) |
-| `SuggestedPage`, `SuggestedPage.Group`                       | The suggested tasks as a page: one save card for each project, six of a group drawn until `more` is pressed |
-| `SuggestedPage.Dropped`                                      | What the assistant would drop, after every group: its title ("Moss would drop 18 suggestions"), the items with their project said, six until `more`, and its own Save. No option of an item starts selected: the assistant's is marked Suggested, and the Save counts and writes only what the owner chose. A view draws it closed until it is opened |
+| `ProjectsPage`, `ProjectLine`, `SearchField`                 | The list of projects: its `filter` (a `Door`), its `search` field, the `lines` the filter lists and `everything`, which the search looks through ([below](#the-list-of-projects)). A line says how many tasks are open and how many people wait (`line`, "9 open, 1 waiting") and its most pressing open thing (`pressing`) |
+| `ProjectPage`                                                | A project's page, in the order drawn: `within` (its path), its name, `summary` and `brief`, the tasks' `filter`, `tasks` and `rest`, then one line each for `more`, `suggested`, `inside`, `happened` and `moss` ([below](#a-projects-page)) |
+| `SuggestedPage`, `SuggestedPage.Group`, `SaveBar`            | The suggested tasks as a page: its `filter` by project, its `groups` in the order they are answered, each a title, a `count`, the button that takes the assistant's answer (`take`) and its rows, and the page's one `save` ([below](#the-suggested-tasks-page)). The last group, what the assistant would drop, is `closed` |
+| `Filters`, `PageFilter`, `ProjectsFilter`, `TasksFilter`     | What a page lists, which the core keeps: `filter(_:)` carries a `PageFilter` (the suggested tasks' project, chosen on their page or asked for by a project's page in opening it; the projects' filter; a project's tasks) |
 | `PlanPage.Left`                                              | A task yesterday left, the first section of the plan page: its own list, nothing selected until chosen  |
-| `OptionList`, `OptionRow`                                    | The one control for a choice. `mark` round or square; a row's tap sends `command`                       |
+| `OptionList`, `OptionRow`                                    | The one control for a choice. `mark` round or square; a row's tap sends `command`. A filter's row says how many it would list at its trailing edge (`count`) |
 | `ButtonPresentation`, `SaveRow`, `ReadyMessage`              | A button (`command`, `opens` or `url`); the end of a save card; a message ready with its own Send. An icon button with the `done` glyph is a tick, and its `part` is how much of what it finishes is logged already |
 | `FlagControl`                                                | A flag where it can change: the stripe, the word, the three options, and `open` when drawn open         |
 | `Flag`, `Stripe`, `Glyph`, `Tile`, `Badge`, `Icon`, `Pill`   | The marks: flag stripe (hollow when suggested), kind glyph, project tile, person badge, pill            |
 | `Chips`, `ProjectChip`, `PersonChip`, `StaleNote`, `Ground`  | Chips under a title, the stale pill with its sentence, the six grounds                                  |
 | `WrapLabels`, `MeetingLabels`, `PageLabels`, `ControlWords`  | The fixed words: the label over each part of a card or page, and each icon button's name                |
-| `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction with a switch and its text to edit              |
+| `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction as one line, which opens in place to all of its words, its switch (`on`) and its text to edit; one that is off says `off` on its closed line |
 
 `Pill.Kind` gives a pill's tone and glyph: `suggested` (sparkles), `urgent` (flame), `stale` (clock),
 `caution`, `neutral`. An `OptionRow` with `suggested` carries the Suggested pill, and `reason` is the
@@ -155,8 +170,8 @@ beside "Done"; on a suggestion under the line that says when it was heard.
 - `source`: the record's page where it came from, titled by the place ("Slack", "Gmail", "Linear",
   "GitHub", "Google Docs", else the host). Present once the root has read that page
   ([records](records.md#where-a-task-came-from-its-links)). Where the place is said in words right above
-  the buttons (a timeline section's "Slack, #api-reliability", a line's "Gmail."), the title is "Open" and
-  the place is not said a second time; the `label` is "Open in Slack" either way.
+  the buttons (a line's "Gmail."), the title is "Open" and the place is not said a second time; the `label`
+  is "Open in Slack" either way.
 - `record`: the record itself in the server's console, which a browser opens. Present whenever the thing
   names what it was made from and the server is known.
 
@@ -166,12 +181,14 @@ link holds, else its page at the source where that is read, else the record. `Su
 are the two links of the record an advice rests on.
 
 A line written from a digest's item has the same two: `HappeningItem.links` in what is happening, and
-`TimelineLine.links` on the night's lines and on a project's timeline. They are the links of the first
+`TimelineLine.links` on the night's lines. They are the links of the first
 record the item names in `sources`, its thread's opener. The record link is there at once and the source
 link once that record's page is read, so a line may gain its first button a moment after it is drawn. A view
 draws them as one row under the line's words, in the words' column and not under the time, lower and
 quieter than a card's (`SourceLinksView(quiet:)`): there is a pair under every line. A line written from no
-record (a meeting ahead, a task the owner finished, an item that names no source) has none.
+record (a meeting ahead, a task the owner finished, an item that names no source) has none. A line of what
+happened on a project has one link and not two (`DayEngine.link(to:)`): its page at the source, titled with
+where that is ("Slack, #api-reliability"), and the record alone until that page is read.
 
 **Where a line came from, in words** (`SourcePages.label`, `Day.source(of:)`): the place, then what the
 source is inside it. The place is known from the record's kind before anything is read (Slack, Gmail,
@@ -184,32 +201,101 @@ marked urgent says there stays as it was.
 
 ## A project's timeline
 
-`ProjectPage.timeline` is drawn as headings and lines, in this order:
+`ProjectPage.timeline` is what happened on the project, behind the page's line `happened` ("What happened,
+Thu 19 Nov", which says its newest day). A view draws it in place when that line is opened (`HappenedView`):
 
-- **One group a day, and its day said once.** "Coming up" (the meetings still ahead whose dossier ties a
-  task of the project to them), "Today" (since waking), "Overnight" (the night before it), "Yesterday", and a date for anything
-  older, "Tuesday 17 November". No line says a day: `TimelineLine.time` is a clock time alone, and it is
-  read under its group's label.
-- **Overnight is one night.** It starts at the last look of the day before where that was in its evening
-  (`DayEngine.timelineNightFrom`). A last look after midnight leaves it starting at midnight, and one longer
-  ago than 16:00 of the day before leaves it starting there, so what an owner who was away finds under
-  "Overnight" is one night's lines, and each day before it has its own group.
-- **Inside a day, one section for each place its lines came from.** `Section.source` is the label above
-  ("Slack, #api-reliability", "Gmail"), said once over the section's lines. All of one source's lines in a
-  day are one section, the newest line first. A day with one source still says it.
-- **What was written from no record has no label and stands first in its day**, directly under the day's
-  name: a task the owner finished, an item that names no source. After a labelled section it would read as
-  more of that one. The labelled sections follow in order of each one's newest line.
+- **One order by time, the newest first.** What the digests say of the project and the tasks the owner
+  finished are one list. Nothing is grouped by where it came from, and nothing is ahead of now.
+- **The first line of each day says the day** (`TimelineLine.day`), as a date: "Thu 19 Nov", with its year
+  where that is not this one. Every line has its clock time (`time`), which is read under its day. The
+  newest day is the one `happened` ends with, and that line stands directly over its lines, so a view
+  draws a day's label over every day but the first.
+- **One link a line**, under its words: where it came from, by name, and the record until that is read. A
+  line written from no record (a task the owner finished) has none.
 
-A view draws the group's label as a heading, each section's `source` as a quiet line, and each line with its
-time in the time column and its links under its words (`ProjectTimelineView`). It is one list of headings
-and lines whose ids hold: a line is named by when it happened, so one that arrives moves the others, and a
-line whose source was just read moves under its new label.
+A line is named by when it happened, so one that arrives moves the others and none changes its id.
 
 When a page comes onto the screen the view sends `opened(route)` once. For a project's page the root then
 reads what its timeline was written from, a few records at a time, the newest lines first
 ([records](records.md#where-a-task-came-from-its-links)); until a line's record is read it has the record
-link alone and its section says the place with no channel.
+link alone.
+
+## The suggested tasks' page
+
+`SuggestedPage` is one row a suggestion, in groups, under one Save. A view draws, in this order:
+
+1. A card that says what the page is: its title, its `rule`, and its `filter`, a `Door` whose rows are "All
+   projects", then each project that has suggestions (the flagged first), then "On no project", each with
+   how many it holds (`OptionRow.count`). A row sends `filter(.suggested(project:))`. With nothing to list
+   the card says `empty`.
+2. Each of `groups`, on the ground as the day's rows are: its head (`title`, and `count`, how many it
+   holds, drawn only where neither a `take` under the head nor a single row says the number), then
+   `take`, then its rows. The
+   groups are "Someone is waiting", "Moss would make a task", "Moss is not sure", "Not checked yet" and
+   "Moss would drop", in that order, and one that holds nothing is not in the page. A group that is
+   `closed` draws its head alone, with the arrow of what opens in place, until it is opened. Its `take`
+   and its rows are drawn only under an open head, so the assistant's answer for what it would drop is
+   taken only by an owner who has opened the group.
+3. A row (`SuggestedRowView`) is the suggestion's title, `asked`, and `chosen` or else `advised`. It opens
+   in place to what the item holds (the links, what was said, `proof`, its chips, `evidence`, `doubt`, the
+   five `options`, the field under "Other"), under the same head, which then says `asked` alone: the
+   options say what was chosen and what the assistant advises. A closed row is a line of its list and an
+   opened one stands out of it as a card.
+4. `save` (`SaveBar`), fixed at the bottom of the page in place of the field: `line` says what the Save
+   will do ("Two become tasks and one is closed as done."), and its button how many answers it writes
+   ("Save 3 answers"); with none chosen it is "Save" alone and cannot be pressed.
+
+`take` sends `suggestAdvised(ids)`: the core selects the assistant's answer on each of those that has none
+chosen, and writes nothing. A row's option sends `suggest(_:_:)`, and the option already chosen takes the
+choice back. `save` sends `saveSuggested(ids, words:)` with the ids the page lists that have an answer, so
+a row the filter leaves out is not written. Nothing is selected for the owner on this page: `advised` says
+the assistant's answer and its option carries the Suggested pill.
+
+## The list of projects
+
+`ProjectsPage` is a search field, a filter and a tree:
+
+- **The filter** (`filter`, a `Door`): "Needs you", "With open tasks", "Flagged", "All" and "Closed with
+  open work", each with how many it lists. It starts at "Needs you": a project where someone waits (for a
+  task or for a suggestion), or a task is urgent, overdue or due today. "Closed with open work" is the only way to a closed
+  project, and lists the ones that still hold an open task or a suggestion. A project inside another is
+  listed where it passes the filter, under the nearest project above it that does.
+- **The search** (`search`): `shown(typed:)` answers with `lines` while nothing is typed, and else with
+  every line of `everything` (all projects, the closed with open work included) whose name holds each
+  word typed, whatever its case and accents, as a flat list of whole rows. A view hides the filter while
+  something is typed, and says `search.none` where nothing matches.
+- **A line** (`ProjectLine`): its tile, its name (its path where it stands at the top of the list and is
+  inside another), `line` ("9 open, 1 waiting"; "2 suggested" where nothing is open), and `pressing`, one
+  line: what is urgent, else what was due, else what is due today, else who waits, with the task's name. A
+  flag is the stripe alone and presses on nobody. A project inside another is one `compact` line: a small
+  tile, its name and `line`, on one line where they fit and the counts under the name where they do not.
+- **Tiles.** No two projects show the same two letters (`Words.letters`): a name's initials, else its
+  first two letters, else its first letter with a later one, a digit at the last.
+- **One grid.** Where any row of the list has a flag, every row keeps the stripe's room, so the tiles
+  stand on one line; where a project inside another folds, every such row keeps the arrow's room, so
+  their counts end on one line. A list of tasks keeps the stripe's room the same way (`TaskLines`), and
+  an option list the room of an icon (`OptionListView`).
+
+## A project's page
+
+`ProjectPage`, in the order a view draws it, each part only where it has something:
+
+1. `within`, its path above its name ("Reflection ›"), which opens the project it is inside, then its tile
+   and name with the flag's stripe. The flag is changed from the page's bar: the button there opens the
+   three options (`flag`) at the top of the page.
+2. `summary`, its description, drawn as Markdown: emphasis, links that open, a record it names as that
+   record's pill. Headings, lists and tick boxes are said with what a paragraph holds (`Words.blocks`). A
+   description of more than four lines or 280 letters has a `brief`: its opening words, cut to four lines,
+   and "Show all, 1,526 words", which opens all of it in place.
+3. `filter` (Open, Done, All, with counts), where the project has a task that is done, then `tasks`:
+   the first ten, each followed by its steps and ending with its `tick`. Open tasks are in the order of
+   what is urgent, the owner's flags, then their dates; done ones the newest first. `empty` says so where
+   there is none.
+4. One line each, a hairline between them: `more` ("20 more open", opening `rest` in place), `suggested`
+   ("1 suggested, Lena is waiting", a button that sends `filter(.suggestedFrom(project:))` and opens the
+   suggested tasks' page, narrowed to the project for that visit), `inside` ("2 projects inside", opening `projects` in place), and `happened`
+   ("What happened, Thu 19 Nov", opening `timeline` in place).
+5. `moss`, one line that opens the project's conversation.
 
 ## Asking the assistant
 
@@ -406,26 +492,28 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   device keeps each fold by its key (`PaneViewState.folded`).
 - **No arrow says "opens".** Every row can be tapped, so a line that opens a page (a project, a task, a step, a
   meeting, a group's head) ends with nothing, or with its fold's arrow.
-- **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
-  projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
-  is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
-  its tally, "0/1" (`Tally`, said "0 of 1 done"), with no line under it. Only a project at the top has a hairline
-  above it.
-- **A project's page** (`ProjectPage.projects`, labelled "Projects inside"): the projects under it, compact lines
-  each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step is one
-  low line: a 20-point glyph, its title in the body's size, a line only where it is dated or flagged, and no hairline
-  between steps.
+- **The list of projects** (`ProjectsPage`): one tree under its filter, the branch with the highest flag first,
+  each project followed by what is inside it ([above](#the-list-of-projects)). A project at the top keeps its row. A
+  project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and its counts,
+  "3 open", with no line under it. Only a project at the top has a hairline above it.
+- **A project's page** (`ProjectPage.projects`, behind the line "2 projects inside"): the projects under it, compact
+  lines each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step
+  is one low line under its task's words: its title in the body's size, a line only where it is dated or flagged, its
+  own tick in the tasks' column, and no hairline between steps.
 - **A closed row of the day** with steps says how many are done under its chips, with the fold's arrow at the end
   of that line, under the row's tick, and the steps under it unless folded (`Row.steps`, which is its card's), as a
-  checklist: each step's 20-point tick under the task's words in a column a whole target wide and tall, its title
-  after it, every line at least a whole target tall, no hairline between them. No two targets meet. A tick counts down and is taken back as every tick is;
+  checklist: each step's title under the task's words, and its 20-point tick at the end of its line, in the column
+  of the row's own tick, a whole target wide and tall. Every line is at least a whole target tall, with no hairline
+  between them. No two targets meet. A tick counts down and is taken back as every tick is;
   a step's words open its page. A done step is crossed out and says nothing more. The open card holds the same under
   the label "Steps".
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
   (`TaskPage.within`), in the second ink, which opens it.
 - **A task's page** lists its steps and has "Add a step" (`TaskCard.addStep`): what is typed is the view's until
-  Add or Return sends `addStep(task:name:)`, and the field is empty again.
+  Add or Return sends `addStep(task:name:)`, and the field is empty again. Under its title an open task says why it
+  matters, else when it is due as a date ("Due Wed 25 Nov."), and "When" does not say that day again: it says where
+  the task was put ("Today", "Tomorrow, Fri 20 Nov"), and "No day yet" for one that is on no day.
 - **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the
   task's, so one way back covers all of it.
 
@@ -506,7 +594,8 @@ engine gains without a turn fails there.
 | `log(row:done:)`, `logOccurrence(_:done:)`, `unlog(_:)`, `unlogRow(_:)`, `later(row:)`      | A routine row: Taken or Done, Skip, one item, an item taken back, the whole row taken back, the notification's Later |
 | `answerYesterday(item:option:)`                                                             | An option of a routine not logged yesterday; it answers what is still open, at once    |
 | `readNight`, `gotIt(project:)`, `answerNight(project:option:)`                              | The night and what is happening                                                        |
-| `suggest(_:_:)`, `saveSuggested(_:words:)`, `showSuggested(group:)`                         | A draft pick on a suggested task; Save for the ids a group or one item draws, with what was typed under "Other"; the rest of a group |
+| `suggest(_:_:)`, `suggestAdvised(_:)`, `saveSuggested(_:words:)`                            | A draft pick on a suggested task, which the same pick again takes back; the assistant's answer as the draft pick of each id that has none; Save for the ids the page or one item draws that have a pick, with what was typed under "Other" |
+| `filter(_:)`                                                                                | What a page lists: the suggested tasks' project (for one visit of their page), the projects' filter, a project's tasks. It writes nothing |
 | `planPick`, `planFlag`, `planOverlap`, `planSend`, `planLeft`, `planReset`, `planSave`      | The plan page: a draft until `planSave`                                                |
 | `decideOverlap(_:option:)`                                                                  | An overlap outside the plan; takes effect at once                                      |
 | `notRelated(meeting:link:)`                                                                 | "Not related" on a link of a meeting's dossier: the owner's correction, after the view's wait |
@@ -520,7 +609,7 @@ engine gains without a turn fails there.
 | `chatThread(scope:thread:)`                                                                 | The chat's screen says the thread a conversation is in: kept under its scope           |
 | `send(_:)`                                                                                  | Send, under a message that is ready                                                    |
 | `instruction(_:on:)`, `rewriteInstruction(_:text:)`, `settings(_:)`                         | Settings: an instruction on or off, its text, a row of the app's own                   |
-| `opened(_:)`                                                                                | A page came onto the screen, by its route: sent once each time one appears. It writes nothing; a project's page has what its timeline was written from read for its links |
+| `opened(_:)`                                                                                | A page came onto the screen, by its route: sent once each time one appears. It writes nothing; a project's page has what its timeline was written from read for its links, and the suggested tasks' page lists every project again unless a project's page narrowed it in opening it |
 | `looked`, `refresh`, `foreground`, `clearSaved`, `offered(_:)`, `dismissProblem`, `notificationsAsked` | The app's own                                                                |
 
 Every button and option row in a presentation already carries the command it sends, so a view rarely names
@@ -572,6 +661,12 @@ channels with a name, a direct message and a group one, mails with their thread 
 requests, invitations, a document, and a chat that has no page), over two days before the day itself, and
 their pages are read already (`writtenPages`, made by `SourcePages` from those records). A state with
 `sources` emptied is the day before any page is read.
+
+`TodayFixtures.pages` is the pages under the loads they must hold, in a file of its own
+(`TodayFixturesPages.swift`): the suggested tasks with seventy to answer across the five groups, the same with
+answers chosen and narrowed to one project, and with four; thirty projects, some inside others, two closed with
+work still open, under each filter; and a project with a description of 1,500 words of Markdown, thirty open
+tasks, six done, steps, three suggestions and two days of what happened, beside one with nothing in it.
 
 `TodayFixtures.glances` is the widgets' day at the moments their gallery draws: waking, the morning, the
 afternoon in a meeting with two that share time still to choose between, a repository with nothing to draw a
