@@ -788,6 +788,7 @@ PULLS = [
     ("pr-4127", 4127, "Trim the feature flags the image registry no longer reads", (2, "09:40"), None),
     ("pr-212", 212, "Bastion: read the session timeout from config", (3, "14:00"), (0, "08:15")),
     ("pr-4201", 4201, "Lockdown policy: deny egress by default in staging", (1, "17:20"), None),
+    ("pr-377", 377, "Retry budget: cap the retries of one request", (4, "11:00"), None),
 ]
 # The owner's own review: (key, pull request, state, submitted, words).
 REVIEWS = [("rv-4127", "pr-4127", "approved", (1, "16:12"), "Looks right. Ship it once the registry test is green.")]
@@ -797,10 +798,11 @@ def pull_url(number: int) -> str:
     return f"https://github.com/example/core/pull/{number}"
 
 
-# Four tasks of this section's own, each open and made from a pull request,
+# Five tasks of this section's own, each open and made from a pull request,
 # but the last, which was answered from the app and is done.
 # (key, name, project, priority, people, why, origin, said)
 NEXT_TASKS = [
+    ("t-pr377", "Review the retry budget change, PR 377", "extapi", "none", ["rahul"], "Rahul asked {when} for a review of the retry budget change.", "pr-377", (4, "11:05")),
     ("t-pr4127", "Review Tomas's flag cleanup, PR 4127", "lantern", "none", ["tomas"], "Tomas sent the pull request with no words {when}.", "pr-4127", (2, "09:45")),
     ("t-pr212", "Get the Bastion timeout fix merged, PR 212", "bastion", "none", ["henrik"], "Henrik asked {when} for it to land before the proposal review.", "pr-212", (3, "14:10")),
     ("t-pr4201", "Check the staging egress policy, PR 4201", "lockdown", "medium", ["patrick"], "Patrick asked {when} whether denying egress breaks the image pulls.", "pr-4201", (1, "17:25")),
@@ -825,6 +827,10 @@ Change nothing."""
 # repository holds), who asked and when, and who has it. `{since}` and
 # `{day}` become dates. A fact's record is ("task", key) or ("meeting", key).
 # No chat is connected, so `quoteFrom` and `holderFrom` name no message.
+# `holderWhy` says which of the two shapes a hold is: the owner asked a named
+# person (`asked`), or someone said they are on it (`taken`). Code writes it
+# from who wrote the last message of the thread, and the quoted line is then
+# the owner's own or theirs.
 NEXT_ADVICE = {
     "t-vigil": {"verdict": "show", "reason": "Patrick asked you {day} to review the four lockdown pull requests.",
                 "quote": "Can you look at the four lockdown PRs this week? They block the staging rollout.",
@@ -849,25 +855,41 @@ NEXT_ADVICE = {
                  "quote": "Does denying egress by default break the image pulls in staging?", "waiting": "Patrick Doyle, since {since}",
                  "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check", "brief": BRIEF_EGRESS,
                  "facts": [(("pull", "pr-4201"), "Lockdown policy: deny egress by default in staging")]},
-    # Waiting on someone: you asked a named person, who has not written since.
-    # Ned since yesterday; Imran for five days, which is more than three.
+    # Waiting on someone, by the last thing said in the thread. ASKED: you
+    # asked Ned by name yesterday, in a line of your own, and nothing was
+    # said since. TAKEN: Imran said five days ago that he is on it and would
+    # come back, which is more than three days; Patrick, who asked, is still
+    # the one waiting on you, so `waiting` names him and never Imran.
     "t-proxy": {"verdict": "show", "reason": "You asked Ned {day} to approve the proxy update.", "quote": "A bot approved; it needs a person.",
-                "asked": (2, "09:10"), "step": "none", "holder": "person", "holderName": "Ned Carver", "holderSince": (1, "15:20"),
+                "asked": (2, "09:10"), "step": "none", "holder": "person", "holderName": "Ned Carver", "holderSince": (1, "15:20"), "holderWhy": "asked",
                 "holderQuote": "Ned, can you approve the proxy update today? A bot approved it and it needs a person."},
-    "t-rollout": {"verdict": "show", "reason": "Patrick asked {day} when the policy reaches staging, and you asked Imran for the window.",
+    "t-rollout": {"verdict": "show", "reason": "Patrick asked {day} when the policy reaches staging, and Imran said he is checking the window.",
                   "quote": "When does the lockdown policy reach staging?", "waiting": "Patrick Doyle, since {since}",
                   "asker": "Patrick Doyle", "asked": (6, "09:30"), "step": "none", "holder": "person", "holderName": "Imran Sheikh",
-                  "holderSince": (5, "11:00"), "holderQuote": "Imran, can you confirm the staging window for the lockdown policy?"},
-    # Handed on two days ago, and taken back since: "Give it to me" (TAKEN_BACK).
+                  "holderSince": (5, "11:00"), "holderWhy": "taken",
+                  "holderQuote": "I am checking the staging window with the platform team and will come back to you."},
+    # Asked two days ago, and taken back since: "Give it to me" (TAKEN_BACK).
     "t-tally": {"verdict": "show", "reason": "App review flagged the build {day}, and you asked Milan to resubmit it.",
                 "quote": "The submission was flagged for the missing privacy label.", "asked": (3, "12:00"), "step": "none",
-                "holder": "person", "holderName": "Milan Petrov", "holderSince": (2, "10:00"),
+                "holder": "person", "holderName": "Milan Petrov", "holderSince": (2, "10:00"), "holderWhy": "asked",
                 "holderQuote": "Milan, can you resubmit once the privacy label is in?"},
     # Looks done: a review of yours, and the pull request itself merged.
     "t-pr4127": {"verdict": "settled", "reason": "You approved pull request 4127 {day}.", "asker": "Tomas Varga", "asked": (2, "09:45"),
                  "evidence": ("review", "rv-4127"), "at": (1, "16:12")},
     "t-pr212": {"verdict": "settled", "reason": "Pull request 212 was merged {day}.", "asker": "Henrik Aalto", "asked": (3, "14:10"),
                 "evidence": ("pull", "pr-212"), "at": (0, "08:15")},
+}
+# ADVICE FROM BEFORE, WHICH A READER IGNORES. An open task that still carries
+# the advice it got as a suggestion, under version 7 of the package: settled
+# by someone else's word, which settles a suggestion and never a task the
+# owner took on, with the `answer` a suggestion's advice carries and no first
+# step. It is no check of the open task. On an open task a reader ignores any
+# advice that carries `answer`, and `prepare` asks for a check of it as a
+# task no check ever read (`why: unchecked`), which writes over this.
+# `at` is when the other person wrote, and `checked` when version 7 read it.
+BEFORE_ADVICE = {
+    "t-pr377": {"verdict": "settled", "answer": "done", "reason": "Rahul wrote {day} that Hao had already looked at it.", "at": (3, "16:30"),
+                "checked": (2, "06:40")},
 }
 # What the check adds to the advice of a suggestion that stands: how it
 # starts, and who asked where it was not the owner who said it.
@@ -971,14 +993,24 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
             out["facts"] = [{"record": record_of(where), "quote": quote} for where, quote in extra["facts"]]
         return out
 
-    checked = day.instant("06:40")
+    # WHEN THESE CHECKS READ. On a day written live that is this moment: after
+    # the records they read were written, and after this version came to the
+    # server. A check dated this morning would be older than both, and
+    # `prepare` would ask for all of it again (a pull request written since
+    # its check has moved, and a check with no first step from before this
+    # version is advice from before). So what `prepare` asks for here is the
+    # one task that carries advice from before. A named day is written whole,
+    # as at its last minute, and keeps the morning.
+    # A stamp holds whole seconds, so the next one: no record written a moment ago is later than it.
+    this_moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
+    checked = stamp(this_moment) if (this_moment - day.now).total_seconds() < 3600 else day.instant("06:40")
     for key, advice in NEXT_ADVICE.items():
         asked = day.said(*advice["asked"])
         at = day.said(*advice["at"]) if "at" in advice else asked
         properties = {"task": path(TASK, "task/" + key), "verdict": advice["verdict"], "reason": advice["reason"].format(day=day.date_words(at)),
                       "checkedAt": checked, "checkedThrough": checked, "quietSince": stamp(asked)}
         properties.update(starts(advice))
-        for name in ("quote", "holder", "holderName", "holderQuote"):
+        for name in ("quote", "holder", "holderName", "holderQuote", "holderWhy"):
             if name in advice:
                 properties[name] = advice[name]
         if "waiting" in advice:
@@ -990,6 +1022,13 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
         if "evidence" in advice:
             properties["evidence"] = record_of(advice["evidence"])
         server.put(ADVICE, uid("task/" + key), properties)
+
+    for key, advice in BEFORE_ADVICE.items():
+        seen = stamp(day.said(*advice["checked"]))
+        at = day.said(*advice["at"])
+        server.put(ADVICE, uid("task/" + key), {
+            "task": path(TASK, "task/" + key), "verdict": advice["verdict"], "answer": advice["answer"],
+            "reason": advice["reason"].format(day=day.date_words(at)), "checkedAt": seen, "checkedThrough": seen, "quietSince": stamp(at)})
 
     said = {key: said for key, *_, said in SUGGESTED}
     for key, extra in NEXT_SUGGESTED.items():
@@ -1030,9 +1069,10 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
     # preparer's would: its trigger is off unless asked for. `prepare` still
     # writes its preparation records, which is how to read what it would ask.
     server.patch(TRIGGER, "today-checker-on-preparation", {"enabled": assistant})
-    held = sum(1 for advice in NEXT_ADVICE.values() if advice.get("holder") == "person")
+    held = [advice["holderWhy"] for advice in NEXT_ADVICE.values() if advice.get("holder") == "person"]
     done = sum(1 for advice in NEXT_ADVICE.values() if advice["verdict"] == "settled")
-    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({held} with someone, {done} that look done), "
+    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({len(held)} with someone, {held.count('asked')} asked "
+          f"and {held.count('taken')} taken, {done} that look done), {len(BEFORE_ADVICE)} with advice from before, "
           f"{len(NEXT_SUGGESTED)} suggestions with a first step, {len(SESSIONS)} sessions, {len(RECEIPTS)} receipts")
 
 

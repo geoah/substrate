@@ -75,28 +75,29 @@ named day whole.
 | An advice on an open task         | Twelve. Seven that stand, each with a first step and, where someone else asked, who and when: two to answer (with the one question), two to check (with a brief), two to open, one with nothing to do now |
 | A first step on a suggestion      | Six: two to answer, one to check, two to open, one with nothing to do now                                                                          |
 | Quoted facts                      | On six of them, each quoting a task, a meeting or a pull request this repository holds                                                             |
-| Waiting on someone                | Two open tasks: the proxy update (Ned Carver, since yesterday) and the staging rollout (Imran Sheikh, for five days, which is more than three)      |
-| Taken back                        | A third, the Tally resubmission, was handed to Milan Petrov two days ago and has a "Give it to me" correction (`reason: withme`) written since: it is the owner's again |
+| Waiting on someone                | Two open tasks, one of each shape (`holderWhy`). Asked: the proxy update, where the owner asked Ned Carver by name yesterday. Taken: the staging rollout, where Imran Sheikh said five days ago, which is more than three, that he is checking and will come back; Patrick Doyle, who asked, is still the one in `waiting` |
+| Taken back                        | A third, the Tally resubmission, where the owner asked Milan Petrov two days ago, has a "Give it to me" correction (`reason: withme`) written since: it is the owner's again |
+| Advice from before                | One open task, the review of pull request 377, still carries the advice it got as a suggestion under version 7: `settled` with `answer: done`, on someone else's word, and no first step. A reader ignores it, as it does any advice on an open task that carries `answer`, and `prepare` asks for a check of it as a task no check ever read |
 | Looks done                        | Two open tasks made from a pull request: one the owner approved yesterday (its evidence is their review), one that was merged this morning (its evidence is the pull request) |
 | Agent sessions                    | Three on the host `studio`: one running, which names pull request 4201 in its `links` and so holds the task made from it; one waiting with a question, never looked at; one finished after the owner last looked |
 | Sent in the owner's name          | Two receipts of today: one `sent`, whose task is done, and one `unknown` (the answer never came), whose task is still open                           |
 | The preference                    | A `recipe` and a `sessionStart` (`https://agents.example.com/new?prompt={prompt}`)                                                                  |
 
-Four tasks are this section's own: three open ones made from a pull request,
-and one that was answered from the app and is done. That makes twenty-four
+Five tasks are this section's own: four open ones made from a pull request,
+and one that was answered from the app and is done. That makes twenty-five
 tasks with the twenty above.
 
 **The pull requests are a stand-in.** No provider is connected, and a task
 that looks done needs a record that shows it. `seed.py` declares
 `~/code/pullrequest` and `~/code/review` in the repository's own namespace,
 as `calendar.yaml` stands in for a calendar, with the GitHub provider's
-property names (`pullRequestTitle`, `htmlUrl`, `mergedAt`), and writes three
+property names (`pullRequestTitle`, `htmlUrl`, `mergedAt`), and writes four
 pull requests and one review of the owner's.
 
 **No chat is written here.** `quoteFrom` and `holderFrom` name a message, and
 this seed holds none, so both are left out: an advice here says who has a
-task and since when, with the quoted line, and names no record for it. The
-chat stand-in (`chat.py`) writes conversations of its own.
+task, why (`holderWhy`) and since when, with the quoted line, and names no
+record for it. The chat stand-in (`chat.py`) writes conversations of its own.
 
 A session's time of last activity is `at`: the kind binds `temporal(point)`
 and a binding cannot move the point to another name
@@ -146,7 +147,13 @@ SUBSTRATECTL_CONFIG="$TODAY_DEV_CTL" bin/substratectl get substrate.reamde.dev/t
 A check of suggested tasks has an id that starts `c` and `checks: suggested`;
 one of open tasks starts `o`, says `checks: open` and why in `why` (`moved`,
 `unchecked` or `refresh`), names at most four, and each of the three sorts
-has its own limit a day (twelve, twenty and four).
+has its own limit a day (twelve, twenty and four). Right after `seed.py` the
+one it asks for names one task, the review of pull request 377, with `why:
+unchecked`: the task that still carries a suggestion's advice. The seed
+dates its other checks of open tasks at the moment it writes them, so that
+none reads as older than the pull request it was made from or than version 8
+on this server; a named day (`--day`) keeps the morning's 06:40, and
+`prepare` then asks for more.
 
 ## Asking the assistant
 
