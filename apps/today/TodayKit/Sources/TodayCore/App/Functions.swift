@@ -212,14 +212,26 @@ extension Functions {
     /// under its key that the server says is still running.
     static let runningWait: TimeInterval = 2
     static let runningTries = 15
+    /// How long past the instant its call could last be made a post still
+    /// asks after an earlier attempt. The server releases the key of an
+    /// attempt that failed, so asking again can run the function afresh:
+    /// it is a post, and is held to the post's own time.
+    static let runningMargin: TimeInterval = 10
 
     /// Posts one message as the owner, under the receipt's id as the
     /// idempotency key. Only the server's answer that an earlier attempt
     /// under that key is still running is tried again, under the same key;
     /// every other failure is what it is, since a function that failed is
     /// run afresh by a second call and would post twice.
+    /// - Parameters:
+    ///   - deadline: the instant past which nothing is asked again. The
+    ///     wait before asking again is where an app may be suspended, and
+    ///     the next attempt would otherwise go out whenever it ran again:
+    ///     past the deadline the post ends in doubt instead.
+    ///   - now: the clock the deadline is read by.
     static func post(
-        _ client: SubstrateClient, _ target: ReplyTarget, text: String, key: String, app: String, wait: @Sendable (TimeInterval) async -> Bool
+        _ client: SubstrateClient, _ target: ReplyTarget, text: String, key: String, app: String, until deadline: Date = .distantFuture,
+        now: @Sendable () -> Date = { Date() }, wait: @Sendable (TimeInterval) async -> Bool
     ) async -> PostOutcome {
         var input: JSONObject = ["channel": .string(target.channel), "text": .string(text)]
         if let thread = target.thread { input["threadTs"] = .string(thread) }
@@ -230,7 +242,9 @@ extension Functions {
                 return .sent(ts: called.output["ts"]?.text, url: called.output["permalink"]?.text.flatMap(AgentSession.address))
             case let .failure(.running(words)):
                 tries += 1
-                guard tries < runningTries, await wait(runningWait) else { return .unknown(said(words)) }
+                // The clock is read on both sides of the wait: before it, so nothing waits that would not ask;
+                // after it, since the wait may have lasted as long as the app was away.
+                guard tries < runningTries, now() <= deadline, await wait(runningWait), now() <= deadline else { return .unknown(said(words)) }
             case let .failure(failure):
                 return outcome(failure)
             }

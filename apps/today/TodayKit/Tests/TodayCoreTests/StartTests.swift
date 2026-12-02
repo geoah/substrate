@@ -547,6 +547,27 @@ struct FunctionCallTests {
         #expect(ended == .unknown("the first request is still running") && stub.requests.count == Functions.runningTries)
         (ended, stub) = try await outcome([(409, running)], waits: false)
         #expect(ended == .unknown("the first request is still running") && stub.requests.count == 1)
+        // The asking has an end by the clock as well as by the count: past the instant it is given, nothing is
+        // asked again, whatever the wait was. The wait is where the app may have been away.
+        let clock = Ticker(TodayFixtures.at("11:30"))
+        func asked(wait seconds: TimeInterval, until deadline: TimeInterval) async throws -> Int {
+            let stub = StubTransport()
+            stub.on("POST", Self.path, status: 409, json: running)
+            clock.set(TodayFixtures.at("11:30"))
+            _ = await Functions.post(
+                try client(stub), Self.target, text: "hello", key: "r-1", app: "Today", until: TodayFixtures.at("11:30").addingTimeInterval(deadline),
+                now: { clock.now }
+            ) { _ in
+                clock.advance(seconds)
+                return true
+            }
+            return stub.requests.count
+        }
+        #expect(try await asked(wait: 2, until: 5) == 3, "at 0, 2 and 4 seconds, and not at 6")
+        #expect(try await asked(wait: 2, until: 4) == 3, "at the instant itself it still asks")
+        #expect(try await asked(wait: 2, until: 3.999) == 2)
+        #expect(try await asked(wait: 3600, until: 5) == 1, "an hour in the wait: nothing more")
+        #expect(try await asked(wait: 2, until: -1) == 1, "already past it: the one call it was asked for, and no other")
         // One that ran to its end and kept no answer went, as far as the server says: the thread settles it.
         guard case .unknown = try await outcome([(409, refusal("conflict", "the first request succeeded", reason: "first_attempt_landed"))]).0 else {
             return #expect(Bool(false))
@@ -959,6 +980,20 @@ struct ReceiptLineTests {
         let none = TodayFixtures.state(at: "22:15")
         #expect(DayEngine(TodayPresenter.day(none, now: TodayFixtures.at("22:15"), calendar: TodayFixtures.calendar)).sentToday == nil)
     }
+}
+
+/// An instant a test moves by hand, for work that is handed how to read the clock.
+final class Ticker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant: Date
+
+    init(_ instant: Date) { self.instant = instant }
+
+    var now: Date { lock.withLock { instant } }
+
+    func set(_ instant: Date) { lock.withLock { self.instant = instant } }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { instant = instant.addingTimeInterval(seconds) } }
 }
 
 // MARK: Harness

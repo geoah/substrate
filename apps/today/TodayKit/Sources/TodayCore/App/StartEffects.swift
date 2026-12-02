@@ -276,7 +276,12 @@ extension TodayApp {
                     return .start(.posted(task: task, receipt: receipt, .withdrawn("You are signed out."), at: clock.now))
                 }
                 guard clock.now <= by else { return .start(.posted(task: task, receipt: receipt, .withdrawn(Self.tookTooLong), at: clock.now)) }
-                let outcome = await Functions.post(client, target, text: text, key: receipt, app: Self.appName) { seconds in
+                // An earlier attempt still running is asked after only until a little past the instant this call
+                // could last be made: asking again can post, and the app may have been away in the wait.
+                let outcome = await Functions.post(
+                    client, target, text: text, key: receipt, app: Self.appName, until: by.addingTimeInterval(Functions.runningMargin),
+                    now: { clock.now }
+                ) { seconds in
                     (try? await clock.sleep(until: clock.now.addingTimeInterval(seconds))) != nil
                 }
                 return .start(.posted(task: task, receipt: receipt, outcome, at: clock.now))

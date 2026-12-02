@@ -638,6 +638,50 @@ struct SendWorkTests {
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
     }
 
+    /// The re-check's eighth finding. The server may answer that an earlier attempt under the post's key is
+    /// still running, and the post then waits and asks again. That wait had no end by the clock: with the app
+    /// suspended in it, the next attempt went out when the app ran again, however much later. An attempt under
+    /// a key the server has released runs the function afresh, so that is a message posted on the way back.
+    @Test func aPostDoesNotAskAgainPastItsOwnDeadline() async throws {
+        let target = ReplyTarget(provider: slack, channel: "D0LENA", words: "To Lena, direct message")
+        /// One post whose first attempt is answered "still running": the wait before it asks again ends this
+        /// long after the instant the call could last be made. Answers how it ended and what was asked.
+        func post(wakes after: TimeInterval) async throws -> (ended: TodayApp.Event?, asked: Int, said: Int) {
+            let chat = FakeChat()
+            chat.next(.running)
+            let rig = try Rig(chat: chat)
+            let clock = rig.clock
+            let by = clock.now.addingTimeInterval(3)
+            let effect = TodayApp.Effect.start(.post(task: pilot, receipt: "r-running", target: target, text: words, by: by))
+            guard case let .once(body) = rig.app.perform(effect, in: rig.environment) else { return (nil, 0, 0) }
+            let work = Task { await body() }
+            // Asked once, and waiting to ask again.
+            while clock.sleeping == 0 { try await Task.sleep(for: .milliseconds(1)) }
+            #expect(chat.posts.count == 1)
+            clock.advance(to: by.addingTimeInterval(after))
+            let ended = await work.value
+            return (ended, chat.posts.count, chat.messages.count)
+        }
+        func outcome(_ event: TodayApp.Event?) -> PostOutcome? {
+            if case let .start(.posted(_, _, outcome, _))? = event { outcome } else { nil }
+        }
+        // Suspended in the wait, and running again an hour later: nothing is asked again. Nobody knows whether
+        // the earlier attempt went, so it ends in doubt, for the thread to settle.
+        var run = try await post(wakes: 3600)
+        #expect(run.asked == 1 && run.said == 0, "no attempt goes out on the way back")
+        #expect(outcome(run.ended) == .unknown("the first request is still running"))
+        // Inside its time it asks again as before, and hears the answer.
+        run = try await post(wakes: 0)
+        #expect(run.asked == 2 && run.said == 1)
+        guard case .sent? = outcome(run.ended) else { return #expect(Bool(false), "asked again in time") }
+        // To the instant: the margin past the last moment the call could be made is ten seconds.
+        #expect(Functions.runningMargin == 10)
+        run = try await post(wakes: 10)
+        #expect(run.asked == 2, "just inside")
+        run = try await post(wakes: 10.001)
+        #expect(run.asked == 1 && outcome(run.ended) == .unknown("the first request is still running"), "just past")
+    }
+
     @Test func aPostThatTimesOutIsSettledByTheThread() async throws {
         let rig = try Rig()
         await rig.load()
