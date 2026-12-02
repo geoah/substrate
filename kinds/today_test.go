@@ -3913,10 +3913,10 @@ refused8("os5", "does not say it is closed now (its state is open)", stale, verd
 refused_("p5", "does not say it is closed now (its state is open)", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")
 del stale[NOTE]["n1"]["properties"]["state"]
 refused8("os5", "its state is not given", stale, verdict="settled", reason="The renewal was closed.", evidence=NOTE + "/n1")
-for word in ("closed", "Done", "merged", "completed", "cancelled", "Canceled"):
+for word in ("closed", "Done", "merged", "completed", CALLED_OFF, "Canceled"):
     stale[NOTE]["n1"]["properties"]["state"] = word
     assert open_("os5", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")[0] == {"written": "settled"}, word
-assert advise.CLOSED == ("closed", "merged", "done", "completed", "cancelled", "canceled")
+assert advise.CLOSED == ("closed", "merged", "done", "completed", CALLED_OFF, "canceled")
 # A tracker that keeps its states as records of their own is read through:
 # that state's type, else its name. One that is gone says nothing.
 STATE = "ada.example.com/tracker/state"
