@@ -418,6 +418,28 @@ then the mark of what the line is, its words, and what ends it.
   and a meeting, "Ask Moss about this task" is one line that opens the
   thing's conversation; a page holds no box to type in.
 
+### A wide window
+
+A window with the room draws more beside the day, and Settings chooses what,
+under "Columns". The choice is the device's own, and it applies where the
+window is wide enough for two columns: from 660 points, with three from 1,100.
+A narrower window draws the day alone whichever is chosen, and a row opens in
+place there.
+
+| Arrangement                                                         | Two columns                   | Three columns                                                                    |
+| ------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
+| **Next, a page, the clock**, which a device that never chose draws  | The day, and the page column  | Next with what stands above it, the page column, the clock with what is below it |
+| **The day, a page, the conversation**                               | The day, and the conversation | The day, a page or the projects, the conversation                                |
+
+Where the day leads with Next, a tap on a row of Next selects it: its page
+stands in the page column and the row is drawn as selected, with nothing opened
+in place. With nothing selected the page column holds the page of Next's first
+row, and the list of projects where Next is empty. A page that is opened stands
+there with the way back. The conversation is no column: it opens as a card over
+the last column when it is asked for, and Done gives the column back. "Add or
+ask" stays under the first column, and every column's first card stands at one
+height ([the seam](docs/seam.md#next-a-page-the-clock)).
+
 ## Widgets
 
 Three home-screen widgets, on iPhone and iPad, each in the two sizes that take a

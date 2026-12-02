@@ -3,12 +3,13 @@ import SwiftUI
 import TodayCore
 
 /// What the views keep to themselves: which lines are opened in place,
-/// which of a meeting's points to raise are ticked, which link of a
-/// meeting was said to be not related a moment ago, what is typed under
-/// "Other" on a suggested task until its Save, what was finished a moment
-/// ago and can still be taken back, whether what is done is shown, and
-/// which projects and tasks have what they hold folded away. None of it is
-/// a record; only the last two are kept across launches.
+/// which pages are opened and which row of Next is selected, which of a
+/// meeting's points to raise are ticked, which link of a meeting was said
+/// to be not related a moment ago, what is typed under "Other" on a
+/// suggested task until its Save, what was finished a moment ago and can
+/// still be taken back, whether what is done is shown, and which projects
+/// and tasks have what they hold folded away. None of it is a record; only
+/// the last two are kept across launches.
 @MainActor
 @Observable
 final class PaneViewState {
@@ -36,6 +37,56 @@ final class PaneViewState {
 
     /// How a panel moves when something here opens, closes or is finished.
     var motion: Animation { Motion.panel(still: reduced) }
+
+    // MARK: The pages opened, and the row of Next that is selected
+
+    /// The pages opened, the last on top: navigation is the views' own.
+    var path: [TodayRoute] = []
+
+    /// The rows a tap selects and does not open in place, as the day names
+    /// them ("row:task:t-vendor"), in Next's order: Next's rows that have a
+    /// page, while the window draws that page in a column beside the day
+    /// (`Arrangement.next`, with two columns or three). None where a row
+    /// opens in place, as on a phone. The screen says which they are
+    /// (`selecting`).
+    private(set) var selects: [String] = []
+
+    /// The row of Next that was selected, as the day names it. It is kept
+    /// while the window changes its columns and its arrangement, and while
+    /// Next does not hold its row: a window that has the page column again
+    /// shows the same row's page.
+    var selected: String?
+
+    /// How many times a row was selected: the screen then gives the page
+    /// column back from a conversation that stands over it.
+    private(set) var picked = 0
+
+    /// The screen says which rows a tap selects, each time they change.
+    func selecting(_ rows: [String]) {
+        guard rows != selects else { return }
+        let began = selects.isEmpty
+        selects = rows
+        // A row that stood open in place is what was being read: where the window gains the page column (a
+        // fold opened), its page is the one that stands there.
+        let reading = selected.map { opened.contains($0) } ?? false
+        guard began, !reading, let open = rows.first(where: { opened.contains($0) }) else { return }
+        selected = open
+    }
+
+    /// A row of Next is selected: its page stands in the page column, in
+    /// the place of whatever was opened there.
+    func select(_ id: String) {
+        withAnimation(motion) {
+            selected = id
+            path.removeAll()
+        }
+        picked += 1
+    }
+
+    /// What is drawn open in place. A row a tap selects is a closed line
+    /// while it is one, whatever was opened where rows open in place: that
+    /// is kept, and is open again where they do.
+    var inPlace: Set<String> { selects.isEmpty ? opened : opened.subtracting(selects) }
 
     // MARK: What is done, shown or hidden
 
@@ -283,11 +334,14 @@ final class PaneViewState {
         return true
     }
 
-    func isOpen(_ id: String) -> Bool { opened.contains(id) }
+    func isOpen(_ id: String) -> Bool { opened.contains(id) && !selects.contains(id) }
 
     /// Opens what is closed and closes what is open, in place, and it is
-    /// seen to move: every panel of the day opens through here.
+    /// seen to move: every panel of the day opens through here. A row of
+    /// Next whose page the window draws beside the day is selected instead
+    /// (`selects`): its tap comes through here as every row's does.
     func toggle(_ id: String) {
+        guard !selects.contains(id) else { return select(id) }
         withAnimation(motion) {
             if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
         }
@@ -295,6 +349,7 @@ final class PaneViewState {
 
     /// The same, and what gives way to it closes in the same move.
     func toggle(_ id: String, closing other: String?) {
+        guard !selects.contains(id) else { return select(id) }
         withAnimation(motion) {
             if let other { opened.remove(other) }
             if opened.contains(id) { opened.remove(id) } else { opened.insert(id) }
@@ -303,8 +358,13 @@ final class PaneViewState {
 
     func open(_ id: String) -> Binding<Bool> {
         Binding(
-            get: { self.opened.contains(id) },
+            get: { self.isOpen(id) },
             set: { open in
+                // A row a tap selects is selected by whatever opens it, and is not closed: another is selected.
+                guard !self.selects.contains(id) else {
+                    if open { self.select(id) }
+                    return
+                }
                 withAnimation(self.motion) {
                     if open { self.opened.insert(id) } else { self.opened.remove(id) }
                 }

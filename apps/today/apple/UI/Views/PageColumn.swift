@@ -1,0 +1,68 @@
+import SwiftUI
+import TodayCore
+
+/// What stands in the page column of the arrangement that leads with Next
+/// (`Arrangement.next`), from what was opened, what was selected and what
+/// Next holds. In order: the page that was opened, whatever it is; else the
+/// page of the row of Next that was selected; else the page of Next's first
+/// row; else, where Next holds nothing with a page, the list of projects.
+struct PageColumn: Equatable, Sendable {
+    /// A row of Next that has a page: what a tap on it puts in the column.
+    struct Entry: Equatable, Sendable {
+        /// The row as the day names it: "row:task:t-vendor".
+        var id: String
+        var route: TodayRoute
+    }
+
+    /// The page. Nil is the list of projects.
+    var route: TodayRoute?
+    /// It was opened from somewhere (a line, a chip, a link) over what stood
+    /// here, and has the way back to it.
+    var back = false
+    /// The row of Next whose page it is, as the day names it: that row is
+    /// drawn as selected. Nil where the page is no row's.
+    var row: String?
+
+    /// Next's rows that have a page, in its order. A row whose records are
+    /// not read yet has none: it opens nothing.
+    static func entries(of next: NextPresentation) -> [Entry] {
+        next.rows.compactMap { row in
+            guard row.row.trailing != .waits, let route = row.row.page else { return nil }
+            return Entry(id: PaneItem.row(row.row).id, route: route)
+        }
+    }
+
+    /// - Parameters:
+    ///   - path: the pages opened, the last on top.
+    ///   - selected: the row that was selected, as the day names it. One
+    ///     that Next no longer holds counts as none.
+    static func of(path: [TodayRoute], selected: String?, entries: [Entry]) -> PageColumn {
+        if let opened = path.last {
+            return PageColumn(route: opened, back: true, row: entries.first { $0.route == opened }?.id)
+        }
+        let entry = entries.first { $0.id == selected } ?? entries.first
+        return PageColumn(route: entry?.route, row: entry?.id)
+    }
+}
+
+extension Row {
+    /// The page of the thing a row of the day is: a task's, a suggested
+    /// task's, or the page its line opens. Nil for a row that is no thing
+    /// with a page: a routine, what yesterday left, the wrap.
+    var page: TodayRoute? {
+        if case let .page(route) = trailing { return route }
+        switch body {
+        case let .task(card): return .task(card.id)
+        case let .heard(item): return .task(item.id)
+        case let .urgent(card): return .task(card.id)
+        default: return nil
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The row of Next whose page stands in the page column beside the day,
+    /// as the day names it ("row:task:t-vendor"): it is drawn as selected,
+    /// and says so. Nil where a row opens in place.
+    @Entry var selectedRow: String?
+}

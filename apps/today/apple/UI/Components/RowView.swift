@@ -275,6 +275,7 @@ struct RowView: View {
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
+    @Environment(\.selectedRow) private var selectedRow
 
     private var openID: String { "row:" + row.id }
 
@@ -391,6 +392,7 @@ struct RowView: View {
         .accessibilityRemoveTraits(isCard || waits ? .isButton : [])
         .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : "Opens in place"))
         .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? "Suggested" : "")
+        .accessibilityAddTraits(selectedRow == openID ? .isSelected : [])
     }
 
     /// What ends a closed row: its first step as a button, or its tick. It

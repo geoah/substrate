@@ -96,8 +96,8 @@ The rules the guide gives hold in the views, not in each screen:
   glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
   target wide at the card's other edge. A panel inside a card is one more box to read.
 - The day is drawn by part (`PaneSection`: above Next, Next, the clock, below). `PaneSectionsView` draws the
-  parts it is given as one list of places, so one column draws all four and a wider window can draw two lists
-  side by side; no part draws a name over nothing.
+  parts it is given as one list of places, so one column draws all four, and a window that gives Next and the
+  clock a column each draws two lists side by side (`PaneView(sections:)`); no part draws a name over nothing.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
@@ -112,8 +112,14 @@ The rules the guide gives hold in the views, not in each screen:
   widths the columns change at with them. A new size draws each view again where it stands, so the page
   that is open and the conversation, with what is typed in it, stay.
 
-On a screen 900 points wide or more the day keeps its column and the page a route names opens beside it; with
-no page open the list of projects stands there.
+A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
+from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
+two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
+what is selected in Next, and three are Next, that page and the clock; a conversation opens as a card over the
+last of them. In the other arrangement (`DayColumns`), two are the day and the conversation, and three are
+the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
+no chat's screen) has the day and a page or the projects from 900 points
+([the seam](../docs/seam.md#next-a-page-the-clock)).
 
 ## Driving a debug build
 

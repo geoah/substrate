@@ -11,15 +11,19 @@ struct OptionListView: View {
     var list: OptionList
     /// On the urgent card, whose fill the bed sits on.
     var onTint = false
+    /// False where the list stands on a surface that is its bed already (a
+    /// section of a Mac's form): the rows alone, and no bed inside a bed.
+    var bedded = true
 
     @Environment(\.pane) private var pane
     @Environment(\.colorScheme) private var scheme
     /// The chosen row's fill is one thing that moves to the row chosen next.
     @Namespace private var choice
 
-    init(_ list: OptionList, onTint: Bool = false) {
+    init(_ list: OptionList, onTint: Bool = false, bedded: Bool = true) {
         self.list = list
         self.onTint = onTint
+        self.bedded = bedded
     }
 
     var body: some View {
@@ -36,9 +40,9 @@ struct OptionListView: View {
                 .accessibilityAddTraits(row.selected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(bedded ? 4 : 0)
         .background(
-            onTint ? TodayLook.urgent.color.opacity(scheme == .dark ? 0.16 : 0.10) : TodayLook.bed(scheme),
+            bedded ? (onTint ? TodayLook.urgent.color.opacity(scheme == .dark ? 0.16 : 0.10) : TodayLook.bed(scheme)) : Color.clear,
             in: RoundedRectangle(cornerRadius: sizes.bedRadius, style: .continuous))
     }
 }

@@ -12,6 +12,10 @@ own against the kit.
   `PagePresentation` each time the view draws; it is cheap and pure. One level: a page opened from a page
   takes its place. The view says which page is on the screen (`opened(route)`), and nothing else of its
   path.
+- **Which row of Next is selected.** Where a window draws the page of a thing of Next beside the day
+  ([below](#next-a-page-the-clock)), a tap on a row of Next selects it and opens nothing in place:
+  `PaneViewState.selected`, by the row's place in the day (`row:task:<id>`). It is kept while the window
+  changes its columns and its arrangement, and where a row opens in place it is neither drawn nor forgotten.
 - **What is open.** Which row, door, flag list, group or folded block is open is view state: the group of
   what the assistant would drop (the `SuggestedPage.Group` that is `closed`, by its `id`) and a meeting's
   line of what only names someone in it (`held:<scope>`) among them, both closed until they are opened. So
@@ -50,8 +54,9 @@ own against the kit.
   ([below](#projects-inside-projects-and-a-tasks-steps)).
 - **Which part goes where.** The day is four named parts (`PanePresentation.above`, `next`, `clock`,
   `below`). One column draws them in that order as one list of places, so a thing that moves from one part to
-  another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A view that
-  gives Next and the clock a column each draws the same parts side by side, and nothing is made again for it.
+  another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A window that
+  gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above` and
+  `next` in its first column and `clock` and `below` in its last, and nothing is made again for it.
   No part draws a name over nothing: "Next" is said over its rows, and over none `NextPresentation.empty` is
   said in their place.
 
@@ -612,6 +617,9 @@ The owner, 26 November: "update the iPhone duo and ipad versions so that duo has
 is the today screen, right is the chat. Ipad ideally changes based on size between one and three columns.
 Today, today + chat, today + projects + chat."
 
+This is the arrangement Settings names "The day, a page, the conversation" (`Arrangement.day`), and one of
+two since proposal 111: the device chooses, and the other is [below](#next-a-page-the-clock).
+
 - **The rule** is `DayColumns.fit(width:height:chat:)`, from the room the window has and nothing else: one
   column under 660 points; the day and the conversation from 660 (an iPhone Duo opened, flat at 951 points
   or turned upright at 669; an iPad held upright); the day, the projects and the conversation from 1,100
@@ -661,14 +669,92 @@ Today, today + chat, today + projects + chat."
   beside the day and the conversation. The day's first card had stood 10 points under a page's card, by the
   gap an empty stack of notices took above it; the day's screen now puts notices there only when there is
   one.
-- **A Mac keeps the sheet.** `EnvironmentValues.chatColumn` is false there (`DayColumns.chatHasColumn`):
-  its columns are the day and a page, and a conversation stands over the day, as before. A drawing sets it
-  to draw the columns (`GalleryTests.theDayDrawsInColumnsWithTheConversationBesideIt`, with a stand-in for
-  the chat's screen).
+- **A Mac has the same columns.** `DayColumns.chatHasColumn` is true on every platform, so a Mac's window
+  has the conversation's column at the same widths, each scaled by its text size, and the sheet only where
+  it is too narrow for two. `EnvironmentValues.chatColumn` starts at it, and a drawing sets it
+  (`GalleryTests.theDayDrawsInColumnsWithTheConversationBesideIt`, with a stand-in for the chat's screen).
 
 Not done: a draft typed into a conversation that has no thread yet is not carried from a sheet to a column,
-or back, since each is a view of its own in the chat's list of windows; the Mac's window has no column for
-the conversation.
+or back, since each is a view of its own in the chat's list of windows.
+
+### Next, a page, the clock
+
+Proposal 111, "Width": a wide window has two arrangements, and the device chooses between them.
+`Arrangement.next` is "Next, a page, the clock". `Arrangement.day` is "The day, a page, the conversation",
+the columns [above](#the-conversation-in-a-column-of-its-own), and nothing about them changes when it is
+chosen.
+
+- **The choice** is the device's own, kept in its defaults under `TodayArrangement` and in no record. A
+  device that never chose draws `Arrangement.standard`, which is `next`. Settings draws it as one option
+  list under the heading "Columns" (`ArrangementSection`, its words in `ArrangementWords`), on an iPhone,
+  an iPad and a Mac, with one line that says it applies where the window is wide enough for two columns. A
+  tap sends the row's command, as in every option list (`settings(.choose(row:option:))` on the row
+  `TodayArrangement`), and the section keeps it on the device: it is not sent to the root. The app's root
+  hands the choice to the day's screen in its environment (`followingArrangement`). A drawing that names
+  none gets `day`, so every picture made before there was a choice draws what it did.
+- **The rule** is `NextColumns.fit(width:height:sizes:)`, and the widths at which columns appear are the
+  other arrangement's: one column under 660 points, two from 660, three from 1,100, each scaled by a Mac's
+  text size. A window under 500 points high has two from 900 points and never three. The rule asks
+  `DayColumns.fit` as where there is a conversation to show, so the two cannot drift apart.
+- **Two columns** are the day and the page column. The day is one view, as one column has it, so it keeps
+  how far it is scrolled and what is open in it when a fold is opened and closed.
+- **Three columns** are Next, the page column and the clock. The first is the pane with `above` and `next`
+  (`PaneView(sections:)`), under the day's one bar and over the field. The last is the pane with `clock`
+  and `below`, and no bar. Each scrolls by itself. Going between two columns and three keeps what is
+  selected and what is open, and may lose how far the day was scrolled.
+- **The widths** are `NextColumns.widths(in:sizes:)`. Beside the day the page has what the conversation has
+  in the other arrangement. Of three the clock has a little over a quarter, between 320 and 460 points,
+  and Next and the page share the rest evenly, up to 640 each. In a window wider than the three at their
+  widest they stand in its middle.
+- **The page column** holds what `PageColumn.of(path:selected:entries:)` says, in this order: the page
+  that was opened, whatever it is; the page of the row of Next that was selected; the page of Next's first
+  row; and where Next holds nothing with a page, the list of projects. A row's page is its task's
+  (`Row.page`). A page that was opened has the way back to what stood there, in the bar's row above its
+  card, and a row's page has nowhere to go back to. A page covers the day only in one column, as on a
+  phone. The core is told which page is on the screen as ever (`opened(route)`), the first row's included.
+- **A row of Next is selected, not opened in place.** Its tap comes through `PaneViewState.toggle` as every
+  row's does. Where the screen says the row is one a tap selects (`selecting`, the rows of
+  `PageColumn.entries`), the state selects it (`select`) and empties the path, so its page stands in the
+  page column. A step that is taken in its row (Answer, Start a session) selects it the same way; Open and
+  Join leave the app as they do. The row whose page stands in the column is drawn as selected
+  (`SelectedLine`): a fill in ink alone inside its line, which moves to the row selected next, and the
+  row's own button says selected to VoiceOver (`EnvironmentValues.selectedRow`, which `RowView` reads).
+  That is Next's first row while nothing was selected, and no row while the page is not a row's.
+  Everything else opens in place where it stands: a meeting on the clock, what looks done, the night.
+- **What was open in place.** A row that stood open in one column is what was being read: when the window
+  gains the page column its page stands there, and the row is a closed line of its list
+  (`PaneViewState.inPlace`). In one column again it is open where it was.
+- **The conversation is no column.** What asks for one (the button before the field, "Open the
+  conversation" on an answer's card, a thing's box) opens it as a card over the last column, the clock of
+  three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card is one view
+  for as long as the window has more than one column, so its navigation stack is never made while a
+  keyboard is leaving, and a window that goes between two columns and three keeps the conversation as it
+  is. The field stays under the first column. Over the page column, a row that is selected and a page
+  that is opened close the conversation: what was asked for has the column. In one column it is the
+  sheet.
+- **Every column's first card stands at one height.** The day's first card stands under its bar, so the
+  page's card, the clock's first line and a conversation's card stand under as much room: the bar's
+  height as it was laid out (`PaneView.barRoom`), with whatever is said above it. The three share one top
+  line, a page's card stays where it is when a way back appears over it, and the margins are the other
+  arrangement's (`PaneSizes.side` from the window's edges and from the column beside). The room the
+  system's window controls take on an iPad is left above every column, not above the first alone.
+- **Nothing parts the columns.** A column is a scroll view, which cuts what it holds at its bounds, so a
+  card's shadow stopped half way across the gutter as a straight line down the window. Each column's
+  scroll view reaches as far as the cards of the column beside it and keeps what it holds where it was
+  (`shadowRoom`). The room above a row's page is the page's own and scrolls away with it, as the bar does
+  with the day. Under a way back the page scrolls under the window's own ground (`GroundCover`): a fill
+  of the ground's top colour, which a page's bar has on a phone, shows in a column as a band with sides.
+- **A Mac follows the same widths and rules**, at its text size.
+
+`ArrangementTests` holds the choice, the rule, the widths, the page column and the selection as pure
+functions, and the screen in a window that goes from three columns to two, to one and back, and from one
+arrangement to the other and back, with what was selected kept. It also holds, in the pictures themselves,
+that one column is the same picture in either arrangement, point for point, and that every column's first
+card starts at one height, with a way back and without. The gallery draws both arrangements
+(`arrangement-…`, [the screens](../apple/README.md#the-gallery)).
+
+Not done: what is typed and not sent in a conversation over the page column is lost when a row is selected
+there, as it is when a sheet is swiped away.
 
 ### The grid a closed line stands on
 
