@@ -2674,9 +2674,11 @@ def readmessages():
            "the thread read asked Slack for %r" % sent[0][0])
         ok(str(sent[0][1].get("auth") or "").startswith("Bearer xoxp-"),
            "the token rode the Authorization header (%r)" % sent[0][1].get("auth"))
-    ok(not w.requests("GET", "/api/auth.test"),
-       "the read asked auth.test whose token it is, and the account's user "
-       "already says")
+    asked = w.requests("GET", "/api/auth.test")
+    ok(len(asked) == 1,
+       "the read asked auth.test %d times, want once: whose token it is, is "
+       "asked of Slack on every read and never read off the account"
+       % len(asked))
     check("the newest two of the thread",
           read({"channel": channel, "threadTs": parent, "limit": 2}),
           sorted(thread, key=lambda m: m["ts"])[-2:], True)
