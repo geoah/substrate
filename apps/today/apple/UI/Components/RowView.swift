@@ -261,6 +261,7 @@ struct RowView: View {
 
 /// What an open row holds under its head, by what the row is.
 struct RowBodyView: View {
+    @Environment(\.sizes) private var sizes
     var row: Row
 
     var body: some View {
@@ -270,7 +271,10 @@ struct RowBodyView: View {
         case let .heard(item): SuggestedItemView(item: item, first: true, headed: false)
         case let .plan(card): PageRowCardView(card: card)
         case let .urgent(card): UrgentCardView(card: card, line: row.line)
-        case let .task(card): TaskCardView(card: card, chips: row.chips, scope: row.id)
+        case let .task(card):
+            // A card is inset further than a closed row: its steps' ticks stand out by the difference, in the
+            // column the row's own tick has while it is closed.
+            TaskCardView(card: card, chips: row.chips, scope: row.id).environment(\.tickOutset, sizes.inset - sizes.row.trailing)
         case let .wrap(card): WrapCardView(card: card)
         }
     }

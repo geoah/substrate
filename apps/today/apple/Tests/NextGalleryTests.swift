@@ -49,6 +49,10 @@ extension GalleryTests {
         try await gallery.both("next-long-full", size: long) { DayScreen(app: full) }
         try await gallery.both("next-long-full-looks-done", size: CGSize(width: 393, height: 3500)) { DayScreen(app: full, opened: ["line:looksdone"]) }
         try await gallery.write("next-long-full-row-open", DayScreen(app: full, opened: ["row:task:p-marcus"]), size: CGSize(width: 393, height: 3800))
+        // A row with steps, opened: each step ends with its tick, in the column the ticks of the rows around it stand in.
+        try await gallery.both("next-long-full-steps-open", size: CGSize(width: 393, height: 3800)) {
+            DayScreen(app: full, opened: ["row:task:t-vigil"], folded: [])
+        }
         try await gallery.write("next-long-full-earlier", DayScreen(app: full, showsDone: true), size: CGSize(width: 393, height: 4400))
         let empty = try Self.fixture("today-next-empty")
         try await gallery.both("next-long-empty", size: long) { DayScreen(app: empty) }

@@ -535,13 +535,15 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   lines each, opening their own pages. Its tasks are its own, each followed by its steps (`TaskLine.nesting`). A step
   is one low line under its task's words: its title in the body's size, a line only where it is dated or flagged, its
   own tick in the tasks' column, and no hairline between steps.
-- **A closed row of the day** with steps says how many are done under its chips, with the fold's arrow at the end
-  of that line, under the row's tick, and the steps under it unless folded (`Row.steps`, which is its card's), as a
-  checklist: each step's title under the task's words, and its 20-point tick at the end of its line, in the column
-  of the row's own tick, a whole target wide and tall. Every line is at least a whole target tall, with no hairline
-  between them. No two targets meet. A tick counts down and is taken back as every tick is;
-  a step's words open its page. A done step is crossed out and says nothing more. The open card holds the same under
-  the label "Steps".
+- **An opened row of the day** holds its task's steps in its card, under the label "Steps": how many are done,
+  with the fold's arrow at the end of that line, and the steps under it unless folded (`Row.steps`, which is its
+  card's), as a checklist: each step's title, and its 20-point tick at the end of its line. The ticks and the
+  fold's arrow stand in the column the row's own tick has while it is closed, which is the column of the ticks of
+  the rows around the card: a card is inset further than a closed row, so its steps draw their column out by the
+  difference (`tickOutset`). On a project's page a step's tick is under its task's the same way. Every line is at
+  least a whole target tall, with no hairline between them. No two targets meet. A tick counts down and is taken
+  back as every tick is; a step's words open its page. A done step is crossed out and says nothing more. A closed
+  row draws no steps: it is two lines.
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
   (`TaskPage.within`), in the second ink, which opens it.

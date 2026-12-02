@@ -18,6 +18,15 @@ extension Nesting {
     func inset(_ sizes: PaneSizes) -> CGFloat { CGFloat(indent) * sizes.nestStep }
 }
 
+extension EnvironmentValues {
+    /// How far past the trailing edge they are given a task's steps draw
+    /// their column of ticks. In the card of an opened row of the day it is
+    /// what a card is inset by more than a closed row is, so a step's tick
+    /// stands in the column of its task's tick, which is the column of the
+    /// ticks of the rows around the card. None anywhere else.
+    @Entry var tickOutset: CGFloat = 0
+}
+
 /// Folding what a record holds, by the keyboard on a Mac: the right arrow
 /// shows it and the left arrow folds it, as a system list's disclosure does.
 private struct FoldKeys: ViewModifier {
@@ -88,6 +97,7 @@ struct StepsView: View {
     var inset: CGFloat = 0
 
     @Environment(PaneViewState.self) private var state
+    @Environment(\.tickOutset) private var outset
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -95,7 +105,8 @@ struct StepsView: View {
                 if let label { SectionLabel(label) }
                 StepsCount(disclosure: steps.disclosure)
                 Spacer(minLength: 0)
-                FoldArrow(disclosure: steps.disclosure)
+                // Over the steps' ticks, in their column.
+                FoldArrow(disclosure: steps.disclosure).offset(x: outset)
             }
             .padding(.leading, inset)
             ForEach(steps.items.shown(folded: state.folded)) { step in
@@ -108,8 +119,8 @@ struct StepsView: View {
 /// One step: its words, under the words of the task above and one step in
 /// for each level, which open its page; a line only where it is dated or
 /// flagged; how many of its own steps are done, with their fold's arrow;
-/// and at the end of the line its tick, where a task's row has its own, so
-/// the ticks stand in one column down a list. The tick stands in a column
+/// and at the end of the line its tick, in the column a task's row has its
+/// own in (`tickOutset`), so the ticks stand in one column down a list. The tick stands in a column
 /// a whole target wide and tall, and the words' button takes the rest of
 /// the line, so no two targets meet. A tick counts down and can be taken
 /// back, as every tick does. No line parts it from the next step.
@@ -120,6 +131,7 @@ struct StepLineView: View {
     @Environment(PaneViewState.self) private var state
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.tickOutset) private var outset
 
     /// Crossed out: done, or finished a moment ago and not yet written.
     private var struck: Bool { step.done || state.phase("task:" + step.id) == .settled }
@@ -159,7 +171,9 @@ struct StepLineView: View {
     }
 
     /// A column a whole target wide, as tall as the words' first line and
-    /// the room above and below it, with a control in its middle.
+    /// the room above and below it, with a control in its middle. It is
+    /// drawn `outset` past its place and takes no more room for it, so the
+    /// step's words keep their width.
     private func column(@ViewBuilder _ control: () -> some View) -> some View {
         Text(verbatim: "H")
             .font(sizes.text.bodyStrong)
@@ -167,6 +181,7 @@ struct StepLineView: View {
             .frame(width: sizes.target)
             .padding(.vertical, sizes.stepPad)
             .overlay { control() }
+            .offset(x: outset)
     }
 }
 
