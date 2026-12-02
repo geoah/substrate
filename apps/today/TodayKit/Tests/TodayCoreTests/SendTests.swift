@@ -2115,6 +2115,50 @@ struct SendTests {
         #expect(none.replyAnswers(unkept).isEmpty && none.reply(unkept)?.answers == nil)
     }
 
+    /// The reply at each state a view meets, as the fixtures name them: what a gallery draws is the engine's
+    /// own card, so each name holds the parts its state is made of.
+    @Test func theReplyFixturesHoldEachStateAViewDraws() throws {
+        #expect(
+            TodayFixtures.replyStates.map(\.name) == [
+                "reply-writing", "reply-counting", "reply-sending", "reply-withdrawn", "reply-gone", "reply-refused", "reply-doubt", "reply-still-checking",
+                "reply-not-found", "reply-cannot-tell", "reply-your-word", "reply-copy",
+            ])
+        for scene in TodayFixtures.replyStates { #expect(TodayFixtures.reply(scene.name) != nil, "\(scene.name)") }
+        let writing = try #require(TodayFixtures.reply("reply-writing"))
+        #expect(writing.state == .writing && writing.goes == "To Lena, direct message" && writing.send != nil && writing.since?.lines.count == 2)
+        #expect(TodayFixtures.reply("reply-counting")?.countdown != nil && TodayFixtures.reply("reply-sending")?.sending == "Sending…")
+        #expect(TodayFixtures.reply("reply-withdrawn")?.notice == "Lena Fischer wrote since. Not sent.")
+        let gone = try #require(TodayFixtures.reply("reply-gone"))
+        #expect(gone.state == .writing && gone.since?.note == "The message this answers is no longer there.")
+        #expect(gone.notice == "The message this answers is no longer there. Not sent." && gone.field?.text.isEmpty == false)
+        #expect(TodayFixtures.reply("reply-refused")?.notice?.hasPrefix("Not sent. Slack cannot find") == true)
+        // A reply that may have gone always has its way to the thread as a button that tells the core.
+        let doubt = try #require(TodayFixtures.reply("reply-doubt")?.doubt)
+        #expect(doubt.check != nil && doubt.notGone == nil && doubt.went == nil && doubt.unmatched.isEmpty)
+        #expect(doubt.open?.title == "Open the thread" && doubt.open?.role == .quiet && doubt.open?.url == doubt.link?.url)
+        #expect(doubt.open?.command == .start(.open(task: "s-pilot")))
+        #expect(TodayFixtures.reply("reply-still-checking")?.doubt?.checking == true && TodayFixtures.reply("reply-still-checking")?.doubt?.check == nil)
+        let missed = try #require(TodayFixtures.reply("reply-not-found")?.doubt)
+        #expect(missed.note == "Looked at 11:33: your reply is not in the thread." && missed.notGone != nil && missed.went == nil && missed.ask == nil)
+        // A look that cannot tell: the owner's own message there is shown, the thread is the way forward, and
+        // neither answer is offered yet.
+        let untold = try #require(TodayFixtures.reply("reply-cannot-tell")?.doubt)
+        #expect(untold.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
+        #expect(
+            untold.unmatched == [
+                ReplyCard.Line(id: TodayFixtures.slackTS("11:32"), who: "You", time: "Thu 11:32", text: "4.2, as agreed with Tomas.", mine: true)
+            ])
+        #expect(untold.open?.role == .secondary && untold.check != nil && untold.went == nil && untold.notGone == nil && untold.ask == nil)
+        // The thread was opened from the row: both answers, as the owner's own word.
+        let word = try #require(TodayFixtures.reply("reply-your-word")?.doubt)
+        #expect(word.note == "The thread holds more than could be read from here. Open it to look.")
+        #expect(word.ask == "You opened the thread at 11:35. Did your reply go?" && word.open?.role == .quiet)
+        #expect(word.went?.title == "It went" && word.went?.command == .start(.went(task: "s-pilot")))
+        #expect(word.notGone?.title == "It did not go" && word.notGone?.command == .start(.didNotGo(task: "s-pilot")))
+        let copy = try #require(TodayFixtures.reply("reply-copy"))
+        #expect(copy.copy?.button.title == "Copy and open" && copy.send == nil)
+    }
+
     @Test func whatWasTypedIsThereAfterARelaunchAndASendThatWasCountingIsNot() async throws {
         // What the device kept: where replies go and one draft. The countdown it was in is not kept: it never went.
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)

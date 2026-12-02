@@ -109,7 +109,7 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction with a switch and its text to edit              |
 | `FirstStep`, `TaskPlace`                                     | A task's first real step (`answer`, `session`, `open`, `none`), and its place outside the app ([below](#where-each-thing-starts)) |
 | `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation, `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes`, and how its send stands (`state`) |
-| `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop; the words for the clipboard and the place to open; a reply that may have gone, with "Check the thread" and "It did not go" |
+| `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop; the words for the clipboard and the place to open; a reply that may have gone, with "Check the thread", "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
 | `SessionBrief`                                               | The brief for an agent session: the checker's words, the owner's `recipe` under "Added to every brief", "Start a session" and "Copy the brief" |
 | `OpenedMark`                                                 | "You opened this at 11:42", and whether it is the place opened last from this device                    |
@@ -256,35 +256,51 @@ call these, each a pure function of the day (`DayEngine`):
   message") and `send`; where it cannot, `copy`: a view copies `copy.text` (or its own field), then acts on
   `copy.button`, which opens the place (`url`) and sends the command that remembers the owner went.
   `notice` says why the last send did not go: "Lena Fischer wrote since. Not sent.", "Could not read the
-  thread just now. Not sent.", "It took too long. Not sent.", "This task was closed. Not sent.", "You are
-  offline. Not sent, and nothing is queued.", or the provider's own words after "Not sent.". Under the
-  field, `answers` (the other answers, below).
+  thread just now. Not sent.", "The message this answers is no longer there. Not sent.", "It took too
+  long. Not sent.", "The app was away when the ten seconds ended. Not sent." (the app left the front
+  before the reply was with its provider), "This task was closed. Not sent.", "You are offline. Not sent,
+  and nothing is queued.", or the provider's own words after "Not sent.". Under the field, `answers` (the
+  other answers, below).
 - `counting`: the field `locked` with the words as they go, `goes`, and `countdown`: its line, the instants
   it runs between, and `stop`, which is the same button as Send was.
 - `sending`: the field locked and `sending` ("Sending…"). There is nothing to press. It lasts at most
   thirty seconds before the post, and ends as `sent`, `doubt`, or `writing` with a `notice`.
-- `doubt`: no field and no Send. `doubt.line` ("This may have gone."), the words, `note`, the `link` to
-  the thread, and what the owner may do:
+- `doubt`: no field and no Send. `doubt.line` ("This may have gone."), the words, `note`, the way to the
+  thread, and what the owner may do. The way to the thread is `open` ("Open the thread"): a view opens its
+  `url` and sends its command, as it acts on `copy.button`, so the core knows the owner went. `link` is
+  the same address, kept for a view that draws a plain link; one that draws it in place of `open` never
+  tells the core, and the two answers below then never appear.
   - at first `note` is why nobody knows, and `check` reads the thread;
   - while it is read, `checking` is true and `note` is "Looking for it in the thread…";
   - where the look came too soon after the post, `checking` stays true, `note` is "Still being checked: a
     reply can take a minute to arrive. The thread is read again then.", and there is no `check` and no
     `notGone`: the core reads again by itself;
-  - where the look could not tell, `note` says why ("The thread holds more than could be read from here.
-    Open it to look.", "Could not read the thread just now.") and `check` is there;
+  - where the read failed, `note` is "Could not read the thread just now." and `check` is there;
   - once the thread was read whole and late enough and does not hold it, `note` is "Looked at 11:45: your
     reply is not in the thread." and `notGone` is there, for a receipt in `unknown` alone;
-  - where the thread cannot be read from here, `note` says so and there is neither button: the `link` is
-    the way to look.
+  - where no look can settle it, `note` says why and `open` is the way forward (role `secondary`): "The
+    thread holds more than could be read from here. Open it to look." (`check` is there too); "You wrote
+    there since, and this reply cannot be told from that by its words. Open the thread to look.", with
+    those messages of the owner's in `unmatched`, drawn under the note as `since` draws its lines (`check`
+    is there too); "The message this answers is no longer there. Open the thread to look." (no `check`:
+    no read by that message answers again); "The thread cannot be read from here. Open it to look." (no
+    `check`);
+  - once the owner opened the thread from the row there, `ask` is "You opened the thread at 11:46. Did
+    your reply go?" and both answers are there as their own word: `went` ("It went") and `notGone` ("It
+    did not go"). Never before, and only for a receipt in `unknown`;
+  - where they opened it before the reply could have arrived, `note` is "A reply can take a minute to
+    arrive. Open the thread again to look." and neither answer is there.
 - `sent`: `sent` ("Sent at 11:43.") and `sentLink`. A task answered from here is finished, so a view
   meets this on a finished row.
 
 `since` is nil where the thread cannot be read from its provider; otherwise its `lines` are what was said
 since the ask, the oldest first, and `note` says "Reading the thread…", "Read at 11:42.", "Read at 11:42.
-Only the latest are here: the thread holds more.", "Nothing was said since. Read at 11:42." or "Could not
-read the thread just now.". A view sends `.start(.reply(task:))` each time the row opens: the thread is
-read again from the provider at that moment. A message that read shows after Send was pressed takes the
-send back, whenever it answers.
+Only the latest are here: the thread holds more.", "Nothing was said since. Read at 11:42.", "Could not
+read the thread just now." or "The message this answers is no longer there.". Where the reply goes into
+the conversation, the lines hold what was said in a thread under the asked message too, in the order it
+was said, and each message once. A view sends `.start(.reply(task:))` each time the row opens: the thread
+is read again from the provider at that moment. A message that read shows after Send was pressed takes
+the send back, whenever it answers.
 
 **The other answers** (`ReplyCard.answers`), under the field while the state is `writing`; nil where the
 repository can keep none of them. `options` is one round `OptionList`, nothing
@@ -621,11 +637,11 @@ engine gains without a turn fails there.
 | `opened(_:)`                                                                                | A page came onto the screen, by its route: sent once each time one appears. It writes nothing; a project's page has what its timeline was written from read for its links |
 | `start(.reply(task:))`, `start(.typed(task:text:))`                                         | A reply was opened: its thread is read live. What is typed, where a view tells the core as it goes |
 | `start(.send(task:text:))`, `start(.stop(task:))`                                           | Send, which starts ten seconds and sends nothing before they end; the same button while it counts |
-| `start(.check(task:))`, `start(.didNotGo(task:))`                                           | A reply that may have gone: looked for in its thread again; settled as not sent, by the owner's word |
-| `start(.open(task:))`                                                                       | The task's place was opened: a return point says so, never over a note                |
+| `start(.check(task:))`, `start(.didNotGo(task:))`, `start(.went(task:))`                    | A reply that may have gone: looked for in its thread again; settled as not sent, or as sent, by the owner's word |
+| `start(.open(task:))`                                                                       | The task's place was opened: a return point says so, never over a note. While a reply to the task may have gone, it is the owner's own look for it |
 | `start(.giveToMe(task:))`                                                                   | "Give it to me": a task someone has is the owner's again, at once                     |
 | `start(.answer(task:_:))`, `start(.saveAnswer(task:words:))`                                | The other answers under a reply's field: a pick, which writes nothing, and their Save |
-| `looked`, `refresh`, `foreground`, `clearSaved`, `offered(_:)`, `dismissProblem`, `notificationsAsked` | The app's own                                                                |
+| `looked`, `refresh`, `foreground`, `leftFront`, `clearSaved`, `offered(_:)`, `dismissProblem`, `notificationsAsked` | The app's own. `leftFront`: the app is no longer in front, and every send not yet with the provider is taken back |
 
 Every button and option row in a presentation already carries the command it sends, so a view rarely names
 one: it sends `button.command` or `row.command`.
@@ -644,6 +660,13 @@ one: it sends `button.command` or `row.command`.
   `TodayLinks.route(_:)` on its path: that page in place of whatever was open, or the day for nil.
 - **Coming forward**: the shell's `refresh` is `.foreground`, which reads again and counts as a look. A view
   that shows the pane without the app coming forward sends `.looked`.
+- **Leaving the front**: the app's scene sends `.leftFront` (`Today.leftFront()`), and what "in front" is
+  differs by system. On an iPhone and an iPad it is the app's phase leaving `.active`, for `.inactive` or
+  for the background: `.inactive` comes first and at once, and the system may run the app for seconds
+  after. On a Mac, which never suspends an app that lost the front, it is AppKit's word and no scene's
+  phase: the app gave up being the active one, or no part of any of its windows can be seen. A window
+  that loses focus to another window of the app is not leaving. A shell that never sends it lets a reply
+  go out with nobody there.
 - **Notifications**: `respond: TodayReminders.command(for:)`. The root registers the category (Taken, Skip,
   Later), plans the reminders (`TodayPresentation.reminders`) and reconciles them itself; it asks for
   permission the first time a routine is logged, or on `.notificationsAsked`.
@@ -683,9 +706,10 @@ on Andrei for and one whose person has been quiet since Sunday, one with a brief
 by its pull request, one made from a mail, and one answered from here at 11:43 with its receipt; four
 sessions (running, waiting, ended unseen, ended and seen); and the owner's recipe and session address.
 `TodayFixtures.replyStates` names the pilot reply at each state a view draws (`reply-writing`,
-`reply-counting`, `reply-sending`, `reply-withdrawn`, `reply-refused`, `reply-doubt`,
-`reply-still-checking`, `reply-not-found`) and a mail's reply whose words are copied (`reply-copy`), each
-as the state the root would hold, and `TodayFixtures.reply(_:)` is that reply's `ReplyCard`.
+`reply-counting`, `reply-sending`, `reply-withdrawn`, `reply-gone`, `reply-refused`, `reply-doubt`,
+`reply-still-checking`, `reply-not-found`, `reply-cannot-tell`, `reply-your-word`) and a mail's reply
+whose words are copied (`reply-copy`), each as the state the root would hold, and
+`TodayFixtures.reply(_:)` is that reply's `ReplyCard`.
 
 `TodayFixtures.glances` is the widgets' day at the moments their gallery draws: waking, the morning, the
 afternoon in a meeting with two that share time still to choose between, a repository with nothing to draw a

@@ -188,10 +188,13 @@ public extension TodayFixtures {
 
     /// The pilot reply at each state a view draws, by name: the field with
     /// what was said since, the ten seconds, past zero, a send withdrawn by
-    /// a new message, one the provider refused, one that may have gone,
-    /// one looked for too soon after its post and one the thread does not
-    /// hold; and a mail's reply, whose words are copied. Each is the state the root would hold, so a gallery draws
-    /// the engine's own card.
+    /// a new message, one taken back because the asked message is gone,
+    /// one the provider refused, one that may have gone, one looked for
+    /// too soon after its post, one the thread does not hold, one a look
+    /// cannot tell from what the owner wrote there since, and one the
+    /// owner may settle by their own word, having opened the thread; and
+    /// a mail's reply, whose words are copied. Each is the state the root
+    /// would hold, so a gallery draws the engine's own card.
     static var replyStates: [(name: String, task: String, edit: @Sendable (inout TodayApp.State) -> Void)] {
         let words = "4.2. It passed the soak test, and the nightly has not."
         let target = ReplyTarget(places[said("m-s-pilot")]!, person: "Lena")
@@ -238,6 +241,13 @@ public extension TodayFixtures {
                 }
             ),
             (
+                "reply-gone", "s-pilot",
+                pilot {
+                    $0.readProblem = TodayApp.askGone
+                    $0.notice = TodayApp.askGone + ReplyDraft.notSent
+                }
+            ),
+            (
                 "reply-refused", "s-pilot",
                 kept(receipt("refused", error: "Slack cannot find this conversation, or the token's user cannot see it.")) {
                     $0.notice = "Not sent. Slack cannot find this conversation, or the token's user cannot see it."
@@ -257,6 +267,26 @@ public extension TodayFixtures {
                 kept(receipt("unknown", error: "Slack did not answer in time.")) {
                     $0.checkFor = sending.receipt
                     $0.notFoundAt = at("11:33")
+                }
+            ),
+            (
+                "reply-cannot-tell", "s-pilot",
+                kept(receipt("unknown", error: "Slack did not answer in time.")) {
+                    $0.checkFor = sending.receipt
+                    $0.settlesFrom = at("11:31")
+                    $0.undecided = .cannotTell
+                    $0.checkProblem = TodayApp.cannotTell
+                    $0.unmatched = [ThreadMessage(ts: slackTS("11:32"), at: at("11:32"), name: "You", mine: true, text: "4.2, as agreed with Tomas.")]
+                }
+            ),
+            (
+                "reply-your-word", "s-pilot",
+                kept(receipt("unknown", error: "Slack did not answer in time.")) {
+                    $0.checkFor = sending.receipt
+                    $0.settlesFrom = at("11:31")
+                    $0.undecided = .partly
+                    $0.checkProblem = TodayApp.partlyRead
+                    $0.openedAt = at("11:35")
                 }
             ),
             ("reply-copy", "s-auditor", { state in starts(&state) }),
