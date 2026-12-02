@@ -96,6 +96,9 @@ private final class Rig: @unchecked Sendable {
     private var counting: [Task<TodayApp.Event?, Never>] = []
     /// Run before an effect of this part is performed: where a test leaves the app for a while.
     var before: (@Sendable (StartEffect) -> Void)?
+    /// Whether the app leaves the front as this effect's work begins: its work still runs to its end, as the
+    /// system lets an app that left a moment ago.
+    var leaves: (@Sendable (StartEffect) -> Bool)?
 
     /// - Parameter chat: the provider's two functions as the finished ones answer, in place of a scripted answer.
     init(_ at: String = "11:30", chat: FakeChat? = nil) throws {
@@ -153,6 +156,10 @@ private final class Rig: @unchecked Sendable {
                 counting = []
             case .start, .records(.enqueue):
                 if case let .start(own) = effect { before?(own) }
+                if case let .start(own) = effect, leaves?(own) == true {
+                    leaves = nil
+                    await harness.send(.leftFront)
+                }
                 switch app.perform(effect, in: environment) {
                 case let .once(body):
                     if let event = await body() { await harness.deliver(event) }
@@ -173,8 +180,9 @@ private final class Rig: @unchecked Sendable {
     }
 
     /// The clock passes the ten seconds, and what follows runs to its end.
-    func tenSeconds() async {
-        clock.advance(by: 10)
+    /// - Parameter more: how far the clock moves; 0 where a test moved it itself.
+    func tenSeconds(more: TimeInterval = 10) async {
+        clock.advance(by: more)
         let waiting = counting
         counting = []
         for task in waiting {
@@ -297,6 +305,48 @@ struct SendWorkTests {
         #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words)
         #expect(card.since?.lines.last?.text == "Never mind, Tomas told me.")
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "open")
+    }
+
+    /// The re-check's second finding, with the real work. Send, and the app leaves the front at eight seconds.
+    /// The system keeps it running, so the ten seconds end on time by every clock: nothing is late, and only
+    /// being told that the app left keeps the reply from going out with nobody looking.
+    @Test func aSendLeftAtEightSecondsDoesNotGoThoughTheAppKeepsRunning() async throws {
+        let chat = FakeChat()
+        chat.say(.init(ts: TodayFixtures.slackTS("18:55", day: -1), name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        // Eight seconds in, the app is no longer in front. It goes on running.
+        rig.clock.advance(by: 8)
+        await rig.harness.send(.leftFront)
+        await rig.pump()
+        // The ten seconds end, on time.
+        rig.clock.advance(by: 2)
+        await rig.tenSeconds(more: 0)
+        #expect(chat.posts.isEmpty && chat.reads.count == 1, "nothing is read for sending, and nothing is posted")
+        #expect(rig.server.writes.isEmpty && chat.messages.count == 1, "no receipt was kept: the send never reached zero")
+        let card = try #require(await rig.card())
+        #expect(card.state == .writing && card.notice == "The app was away when the ten seconds ended. Not sent." && card.field?.text == words)
+        // Left a moment after zero instead, with the receipt kept and the thread about to be read: taken back
+        // there too, and the receipt says so.
+        let late = try Rig(chat: chat)
+        await late.load()
+        await late.harness.send(.start(.reply(task: pilot)))
+        await late.pump()
+        await late.harness.send(.start(.send(task: pilot, text: words)))
+        await late.pump()
+        let harness = late.harness
+        late.leaves = { effect in if case .readThread(_, .send, _, _) = effect { true } else { false } }
+        await late.tenSeconds()
+        #expect(chat.posts.isEmpty)
+        #expect(late.server.writes.map(\.method) == ["PUT", "PATCH"])
+        #expect(
+            late.server.writes.last?.properties
+                == ["state": "refused", "error": "Withdrawn before anything was sent. The app was away when the ten seconds ended."])
+        #expect(await harness.state.starts.replies[pilot]?.phase == .writing)
     }
 
     /// The reviewer's first blocker, with the real work: the app is left between the read and the post, and

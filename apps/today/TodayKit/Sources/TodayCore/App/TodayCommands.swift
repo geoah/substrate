@@ -457,6 +457,9 @@ public extension TodayApp {
             {
                 wrote(writes.preference(["lastActiveAt": TodayWrites.stamp(now), "timezone": .string(zone)]))
             }
+        case .leftFront:
+            // Said only where a send can still be taken back: leaving with nothing on its way changes nothing.
+            if state.starts.replies.values.contains(where: { $0.phase.withdrawable != nil }) { out.append(.start(.leftFront)) }
         case let .opened(route):
             out.append(.pageOpened(route))
         case .refresh:

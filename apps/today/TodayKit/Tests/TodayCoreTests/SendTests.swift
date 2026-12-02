@@ -629,6 +629,97 @@ struct SendTests {
         guard case .reading? = await online.draft()?.phase else { return #expect(Bool(false)) }
     }
 
+    /// The re-check's second finding. The core was never told that the app left the front: Send pressed, the app
+    /// left at eight seconds, the system kept it running a few seconds more, the ten seconds ended on time and
+    /// the reply went with nobody looking. On a Mac, an app that is not in front is never suspended at all.
+    /// "The app is no longer in front" takes back every send not yet with the provider.
+    @Test func leavingTheFrontTakesBackEverySendNotYetWithTheProvider() async throws {
+        let away = "The app was away when the ten seconds ended."
+        let refused: JSONObject = ["state": "refused", "error": .string("Withdrawn before anything was sent. " + away)]
+        // Counting: the ten seconds stop, the words stay, and their end, on time, sends nothing.
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        guard case let .count(_, counted, until)? = sender.asked.last else { return #expect(Bool(false)) }
+        sender.harness.clearTrace()
+        await sender.harness.send(.leftFront)
+        #expect(sender.asked == [.stopCounting(task: pilot)])
+        var card = try #require(await sender.card())
+        #expect(card.state == .writing && card.notice == away + " Not sent." && card.field?.text == words && card.send != nil)
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.start(.due(task: pilot, receipt: counted, at: until)))
+        #expect(sender.asked.isEmpty && startWrites(sender.harness).isEmpty)
+        #expect((await sender.receipts()).isEmpty)
+        // Past zero, in every phase before the post: taken back, and the receipt says nothing went.
+        for phase in ["handing", "keeping", "reading"] {
+            var leaving = await Sender.make()
+            await leaving.open()
+            var receipt = ""
+            var create: [LocalWrite] = []
+            switch phase {
+            case "handing":
+                receipt = try await leaving.sendAndCount()
+                create = leaving.writes
+            case "keeping":
+                receipt = try await leaving.sendAndCount()
+                _ = await leaving.hand(leaving.writes)
+            default:
+                receipt = try await leaving.upToTheRead()
+            }
+            leaving.harness.clearTrace()
+            await leaving.harness.send(.leftFront)
+            #expect(await leaving.draft()?.phase == .writing, "\(phase)")
+            #expect((await leaving.card())?.notice == away + " Not sent.", "\(phase)")
+            #expect((await leaving.card())?.field?.text == words, "\(phase)")
+            // The receipt handed over a moment later belongs to no send: it is settled as it arrives.
+            if phase == "handing" {
+                #expect(leaving.asked.isEmpty)
+                _ = await leaving.hand(create)
+            }
+            #expect(leaving.writes.count == 1 && leaving.writes.first?.entries.first?.recordID == receipt, "\(phase)")
+            #expect(leaving.writes.first?.entries.first?.properties == refused, "\(phase)")
+            #expect(!leaving.posts)
+            // Whatever answers afterwards, in time and clean, posts nothing: the send is over.
+            leaving.harness.clearTrace()
+            await leaving.keep([LocalWrite(entries: leaving.queue)])
+            await leaving.harness.deliver(
+                .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: leaving.zero.addingTimeInterval(1))))
+            #expect(!leaving.posts && !leaving.asked.contains { if case .readThread = $0 { true } else { false } }, "\(phase)")
+        }
+        // With the provider: past taking back. It stands until its own answer.
+        var posting = await Sender.make()
+        await posting.open()
+        let receipt = try await posting.upToThePost()
+        posting.harness.clearTrace()
+        await posting.harness.send(.leftFront)
+        guard case .posting? = await posting.draft()?.phase else { return #expect(Bool(false), "a post is not taken back") }
+        #expect(posting.asked.isEmpty && posting.writes.isEmpty)
+        let after = await posting.end(receipt, .sent(ts: "1795174211.000300", url: nil))
+        #expect(after.first?.entries.first?.properties?["state"] == "sent")
+        // Every send, on whatever task; and with nothing on its way, leaving changes nothing and says nothing.
+        var two = await Sender.make()
+        await two.open()
+        await two.open("s-checklist", since: [])
+        await two.harness.send(.start(.send(task: pilot, text: words)))
+        await two.harness.send(.start(.send(task: "s-checklist", text: "Ines owns it.")))
+        two.harness.clearTrace()
+        await two.harness.send(.leftFront)
+        #expect(two.asked.count == 2 && two.asked.contains(.stopCounting(task: pilot)) && two.asked.contains(.stopCounting(task: "s-checklist")))
+        #expect(await two.draft()?.phase == .writing)
+        #expect((await two.draft("s-checklist"))?.notice == away + " Not sent.")
+        two.harness.clearTrace()
+        let before = await two.harness.state
+        await two.harness.send(.leftFront)
+        #expect(two.asked.isEmpty)
+        #expect(await two.harness.state == before)
+        // Back in front nothing goes by itself: Send is the owner's to press again, and it then counts as before.
+        await two.harness.send(.foreground)
+        #expect(await two.draft()?.phase == .writing)
+        await two.harness.send(.start(.send(task: pilot)))
+        card = try #require(await two.card())
+        #expect(card.state == .counting && card.notice == nil)
+    }
+
     @Test func aReadThatFailsWithdrawsTheSend() async throws {
         var sender = await Sender.make()
         await sender.open()

@@ -57,6 +57,9 @@ public enum StartEvent: Codable, Equatable, Sendable {
     /// One of the other answers under a reply's field was picked, or none
     /// is any more.
     case answerPicked(task: String, ReplyAnswer?)
+    /// The app is no longer in front: every send not yet with the provider
+    /// is taken back.
+    case leftFront
 }
 
 /// What an applied event asks the device or the server for
@@ -254,6 +257,12 @@ extension TodayApp {
         case let .answerPicked(task, answer):
             // A pick alone is not worth a row in the state: one taken back from nothing leaves none.
             if answer != nil || next.starts.replies[task] != nil { next.starts.replies[task, default: ReplyDraft()].answer = answer }
+        case .leftFront:
+            // Nobody is there to read a message that arrives, or to press Stop. The system may go on running the
+            // app for seconds, and a Mac never stops it, so no late instant would say that the owner left: the
+            // send is taken back here, in the words for having been away. One already with the provider is past
+            // taking back, and its own answer ends it.
+            for (task, draft) in next.starts.replies where draft.phase.withdrawable != nil { withdraw(task, Self.wasAway, in: &next) }
         }
     }
 

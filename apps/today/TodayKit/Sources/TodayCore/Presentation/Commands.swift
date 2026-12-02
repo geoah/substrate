@@ -274,6 +274,13 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The app came to the front: what the system may have changed is read
     /// again.
     case foreground
+    /// The app is no longer in front: every send not yet with the provider
+    /// is taken back, its words kept. The owner pressed Send and went
+    /// away, and a system that goes on running the app would let the ten
+    /// seconds end and the reply go with nobody there to stop it. Sent by
+    /// the shell where it reads that the app left the front; coming back
+    /// (`foreground`) sends nothing again by itself.
+    case leftFront
     case clearSaved
     /// The updater found a newer build, or none.
     case offered(String?)
