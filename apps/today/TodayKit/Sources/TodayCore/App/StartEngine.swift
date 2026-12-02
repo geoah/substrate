@@ -88,6 +88,7 @@ extension TodayApp {
     static let wasAway = "The app was away when the ten seconds ended."
     static let taskClosed = "This task was closed."
     static let signInChanged = "The sign-in changed."
+    static let wasCleared = "What this device kept was cleared."
 
     /// How long the whole run from zero to the post starting may take: the
     /// receipt kept, the thread read. Past it the send is taken back.
@@ -221,16 +222,43 @@ extension TodayApp {
     /// receipt was asked to be kept, so the run remembers that it took
     /// this one back and why, and the effects settle the record as not
     /// sent (`StartEffects`).
-    private func withdraw(_ task: String, _ why: String, in next: inout State) {
+    /// - Parameter kept: the receipt is with the outbox or the server, so
+    ///   there is a record to settle. False where the device or the server
+    ///   never took it.
+    private func withdraw(_ task: String, _ why: String, kept: Bool = true, in next: inout State) {
         guard var draft = next.starts.replies[task] else { return }
-        Self.withdraw(&draft, why, in: &next)
+        Self.withdraw(&draft, why, kept: kept, in: &next)
         next.starts.replies[task] = draft
     }
 
-    private static func withdraw(_ draft: inout ReplyDraft, _ why: String, in next: inout State) {
-        if let sending = draft.phase.withdrawable, sending.zero != nil { next.starts.withdrawn[sending.receipt] = why }
+    private static func withdraw(_ draft: inout ReplyDraft, _ why: String, kept: Bool = true, in next: inout State) {
+        if kept, let sending = draft.phase.withdrawable, sending.zero != nil { next.starts.withdrawn[sending.receipt] = why }
         draft.phase = .writing
         draft.notice = why + ReplyDraft.notSent
+    }
+
+    /// What this device keeps of where things start is forgotten: what
+    /// was typed and not sent, where replies go, the place opened last and
+    /// the sends it called its own. A send not yet with the provider was
+    /// taken back first. One that is with the provider is past that: it
+    /// stands until its answer, with none of its words kept beside it.
+    private func forget(_ next: inout State) {
+        next.starts.replies = next.starts.replies.compactMapValues { draft in
+            guard case .posting = draft.phase else { return nil }
+            var bare = ReplyDraft()
+            bare.phase = draft.phase
+            bare.target = draft.target
+            bare.after = draft.after
+            bare.checkFor = draft.checkFor
+            bare.settlesFrom = draft.settlesFrom
+            return bare
+        }
+        next.starts.places = [:]
+        next.starts.placesNone = []
+        next.starts.placesFailed = []
+        next.starts.placesAsking = []
+        next.starts.sends = []
+        next.starts.opened = nil
     }
 
     /// A look for a reply that may have gone begins: for this receipt, and
@@ -421,7 +449,7 @@ extension TodayApp {
             case let .notQueued(ids, _):
                 for (task, draft) in next.starts.replies {
                     guard case let .keeping(_, entries) = draft.phase, !ids.isDisjoint(with: entries) else { continue }
-                    withdraw(task, "This device could not keep a record of the send.", in: &next)
+                    withdraw(task, "This device could not keep a record of the send.", kept: false, in: &next)
                 }
             case .loaded:
                 look(&next)
@@ -432,14 +460,15 @@ extension TodayApp {
                 if Self.sessionEnded(from: previous.linked.link, to: link) {
                     for (task, draft) in next.starts.replies where draft.phase.withdrawable != nil { withdraw(task, Self.signInChanged, in: &next) }
                 }
+                // Signed out: nothing typed here, and nothing of where replies go, stays on the device.
+                if previous.linked.link?.signedIn == true, !link.signedIn { forget(&next) }
                 if link.online == true, previous.linked.link?.online != true { look(&next) }
             case .foregrounded:
                 next.starts.placesFailed = []
             case .cleared:
-                next.starts.places = [:]
-                next.starts.placesNone = []
-                next.starts.placesFailed = []
-                next.starts.placesAsking = []
+                // The owner cleared what the device kept: the words typed and not sent go with the rest.
+                for (task, draft) in next.starts.replies where draft.phase.withdrawable != nil { withdraw(task, Self.wasCleared, in: &next) }
+                forget(&next)
             default: break
             }
         case let .looked(at, _, _):
@@ -514,7 +543,7 @@ extension TodayApp {
             if landed.isSuperset(of: entries) {
                 next.starts.replies[task]?.phase = .reading(sending)
             } else if queue.contains(where: { entries.contains($0.id) && $0.parked }) {
-                withdraw(task, "The server refused to keep a record of the send.", in: &next)
+                withdraw(task, "The server refused to keep a record of the send.", kept: false, in: &next)
             }
         }
     }

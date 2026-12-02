@@ -574,7 +574,8 @@ struct SendTests {
             let receipt = try await reading.upToTheRead()
             reading.harness.clearTrace()
             await reading.harness.deliver(.records(.linked(link)))
-            #expect(await reading.draft()?.phase == .writing)
+            // (Signed out, the row is gone from the device with its words; under another token it is the field again.)
+            #expect((await reading.draft())?.phase.sending == nil)
             #expect(
                 reading.writes.first?.entries.first?.properties
                     == ["state": "refused", "error": "Withdrawn before anything was sent. The sign-in changed."])
@@ -1268,6 +1269,73 @@ struct SendTests {
         #expect(Set(keys).count == 5 && !keys.contains(nil))
         #expect(app.ownKey(of: .start(.stopCounting(task: pilot))) == app.ownKey(of: .start(.count(task: pilot, receipt: "r-2", until: .distantPast))))
         #expect(app.ownKey(of: .start(.write([]))) == nil)
+    }
+
+    /// The reviewer's ninth finding: what the owner typed and did not send stayed on the device after clearing
+    /// and after signing out, and the kept file was written again with the words in it.
+    @Test func clearingAndSigningOutLeaveNothingTypedOnTheDevice() async throws {
+        func saved(_ sender: Sender) -> StartsKept? {
+            sender.starts.compactMap { effect -> StartsKept? in if case let .saveKept(kept) = effect { kept } else { nil } }.last
+        }
+        let out = LinkSnapshot(phase: .signedOut, server: TodayFixtures.server, online: true)
+        for forgets in [TodayApp.Event.records(.cleared), .records(.linked(out))] {
+            // A reply is typed, and kept on the device with where replies go.
+            var sender = await Sender.make()
+            await sender.open()
+            await sender.harness.send(.start(.typed(task: pilot, text: "4.2, I think.")))
+            await sender.harness.send(.start(.open(task: "s-contract")))
+            #expect(saved(sender)?.drafts == [pilot: "4.2, I think."] && saved(sender)?.places.isEmpty == false)
+            sender.harness.clearTrace()
+            await sender.harness.deliver(forgets)
+            // Gone from the state, and the file is written with nothing in it.
+            #expect(saved(sender) == StartsKept(), "\(forgets)")
+            #expect(await sender.harness.state.starts.replies.isEmpty)
+            #expect(await sender.harness.state.starts.places.isEmpty)
+            #expect(await sender.harness.state.starts.opened == nil)
+            // Whatever is saved afterwards holds none of the words.
+            sender.harness.clearTrace()
+            await sender.harness.deliver(
+                .start(.placesRead([TodayFixtures.said("m-s-pilot"): TodayFixtures.places[TodayFixtures.said("m-s-pilot")]!], none: [], failed: [])))
+            #expect(saved(sender)?.drafts.isEmpty == true)
+        }
+        // The file is emptied even where it had not been read yet: nothing typed before is read back later.
+        let unread = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
+        await unread.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
+        await unread.deliver(.records(.cleared))
+        #expect(unread.effects.contains(.start(.saveKept(StartsKept()))))
+        // A send on its way when the device is cleared is taken back, and its receipt says so. Its read answering
+        // afterwards posts nothing.
+        var sending = await Sender.make()
+        await sending.open()
+        var receipt = try await sending.upToTheRead()
+        sending.harness.clearTrace()
+        await sending.harness.deliver(.records(.cleared))
+        #expect(
+            sending.writes.first?.entries.first?.properties
+                == ["state": "refused", "error": "Withdrawn before anything was sent. What this device kept was cleared."])
+        #expect(sending.writes.first?.entries.first?.recordID == receipt && saved(sending) == StartsKept())
+        sending.harness.clearTrace()
+        await sending.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: sending.zero.addingTimeInterval(1))))
+        #expect(sending.asked.isEmpty)
+        // Ten seconds that were running stop.
+        var counting = await Sender.make()
+        await counting.open()
+        await counting.harness.send(.start(.send(task: pilot, text: words)))
+        counting.harness.clearTrace()
+        await counting.harness.deliver(.records(.cleared))
+        #expect(counting.asked.contains(.stopCounting(task: pilot)) && saved(counting) == StartsKept())
+        // A message already with the provider is past taking back: it stands until its answer, and none of its
+        // words are kept beside it.
+        var posting = await Sender.make()
+        await posting.open()
+        receipt = try await posting.upToThePost()
+        posting.harness.clearTrace()
+        await posting.harness.deliver(.records(.cleared))
+        guard case .posting? = await posting.draft()?.phase else { return #expect(Bool(false), "a post is not taken back") }
+        #expect(saved(posting) == StartsKept() && posting.writes.isEmpty)
+        let after = await posting.end(receipt, .sent(ts: "1795174211.000300", url: nil))
+        #expect(after.first?.entries.first?.properties?["state"] == "sent")
     }
 
     @Test func whatWasTypedIsThereAfterARelaunchAndASendThatWasCountingIsNot() async throws {

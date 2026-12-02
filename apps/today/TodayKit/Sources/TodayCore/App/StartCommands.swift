@@ -38,10 +38,10 @@ extension TodayApp {
                     "There is nothing to send yet."
                 } else if engine.doubt(task) != nil {
                     "An earlier reply may have gone. Check the thread before you send another."
-                } else if target == nil {
-                    "This cannot be sent from here. Copy it and open the place."
                 } else if !signedIn {
                     "You are signed out. Not sent."
+                } else if target == nil {
+                    "This cannot be sent from here. Copy it and open the place."
                 } else if !online {
                     // Nothing is queued for later: a reply goes now, to the thread as it stands now, or not at all.
                     "You are offline. Not sent, and nothing is queued."

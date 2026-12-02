@@ -58,12 +58,24 @@ extension TodayApp {
             let kept = StartsKept(starts)
             if kept != StartsKept(previous.starts) { out.append(.start(.saveKept(kept))) }
         }
+        // Clearing what the device kept, and signing out: the file is written as the state now stands, which is
+        // with nothing typed and no place in it, whether or not it had been read. Nothing the owner typed and did
+        // not send outlives either.
+        var forgot = false
+        if case .records(.cleared) = event { forgot = true }
+        if case let .records(.linked(link)) = event, previous.linked.link?.signedIn == true, !link.signedIn { forgot = true }
+        if forgot, !out.contains(.start(.saveKept(StartsKept(starts)))) { out.append(.start(.saveKept(StartsKept(starts)))) }
 
         /// One write of a receipt's standing, on the version seen, with what follows it; nothing where the record
         /// already says as much (`Self.settle`).
         func settle(_ receipt: String, _ change: JSONObject, then more: [LocalWrite] = []) {
             let writes = [Self.settle(receipt, change, in: state)].compactMap { $0 } + more
             if !writes.isEmpty { out.append(.start(.write(writes))) }
+        }
+        /// A send taken back with its receipt kept: the receipt says nothing went, and why. One the device or the
+        /// server never took is no record to settle, and was not remembered as taken back.
+        func withdrawn(_ receipt: String) {
+            if let why = starts.withdrawn[receipt] { settle(receipt, StartWrites.withdrawn(why: why)) }
         }
         // The app opened: the records and what the device kept are both read. A send this device left on its way
         // was never heard of again, so its reply may have gone. Another device's send may be going out now, and
@@ -97,13 +109,12 @@ extension TodayApp {
                 switch before.phase {
                 case .counting:
                     out.append(.start(.stopCounting(task: task)))
-                case let .keeping(sending, _), let .reading(sending):
-                    // Taken back with its receipt kept: the receipt says nothing went, and why. One not handed to
-                    // the outbox yet is settled as it arrives (below); one the device or the server never took is
-                    // no record to settle.
-                    if let why = starts.withdrawn[sending.receipt], Self.receipt(sending.receipt, state) != nil {
-                        settle(sending.receipt, StartWrites.withdrawn(why: why))
-                    }
+                case let .keeping(sending, entries):
+                    // One not handed to the outbox yet is settled as its receipt arrives there (below): a write
+                    // made now could reach the outbox before the record it changes.
+                    if !entries.isEmpty { withdrawn(sending.receipt) }
+                case let .reading(sending):
+                    withdrawn(sending.receipt)
                 case .posting, .writing:
                     break
                 }
