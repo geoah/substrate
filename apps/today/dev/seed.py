@@ -8,6 +8,11 @@ what happened overnight, and a change the assistant suggests. This writes
 one, dated today on this machine's clock. Every person, project, message and
 health detail in it is made up.
 
+Since version 8 of the today package it also writes what says where each
+thing starts (write_next): how an open task or a suggestion begins and who
+asked, two tasks the owner waits on someone for, two that look done, three
+agent sessions and two receipts of what was sent in the owner's name.
+
     apps/today/dev/server.sh up          # the dev server and its packages
     apps/today/dev/seed.py               # wipe the day's kinds, then write the day
     apps/today/dev/seed.py --keep        # write over what is there, wiping nothing
@@ -55,6 +60,14 @@ EVENT, SERIES, CALENDAR = "~/calendar/event", "~/calendar/series", "~/calendar/c
 # writes into. Contacts and patch requests are purged by the ids below only,
 # because a repository holds others (the owner's own contact).
 WIPED = [ADVICE, CORRECTION, DOSSIER, DIGEST, REVIEWMARK, RETURNPOINT, PLAN, PREFERENCE, PREPARATION, RULE, LOG, TASK, LIST, SCHEDULE, MEDICATION, ROUTINE, EVENT, SERIES, CALENDAR]
+
+# What version 8 of the today package adds (write_next, at the foot of this
+# file): agent sessions, what was sent in the owner's name, and a stand-in
+# for a code host's pull requests and reviews, declared by this script in the
+# repository's own namespace as calendar.yaml stands in for a calendar.
+SESSION, RECEIPT = f"{S}/today/session", f"{S}/today/receipt"
+PULL, REVIEW = "~/code/pullrequest", "~/code/review"
+WIPED += [SESSION, RECEIPT, REVIEW, PULL]
 
 NAMESPACE = uuid.UUID("5f6b7a00-0000-4000-8000-746f64617921")
 
@@ -730,6 +743,299 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
           f"{len(SCHEDULES) + 1} doses, {len(ROUTINES)} routines, {len(MEETINGS)} meetings")
 
 
+# ---------------------------------------------------------------- today 8
+#
+# What to work on, and where each thing starts (proposal 111). Everything
+# below is written by write_next, after write_day, and touches nothing of
+# write_day's but by adding to it: an advice on an open task, more properties
+# on a suggestion's advice, four tasks of its own, and the preference's two
+# new properties.
+
+# A code host's two kinds, as this dev server needs them: a task that looks
+# done needs a record that shows it, and no provider is connected here. The
+# properties carry the GitHub provider's names (`pullRequestTitle`, `htmlUrl`,
+# `mergedAt`), so what reads a mirrored pull request reads these.
+CODE_KINDS = [
+    {"kind": f"{S}/core/package", "metadata": {"id": "~/code"}, "data": {"authority": "~", "package": "code", "version": 1}},
+    {"kind": f"{S}/core/kind", "metadata": {"id": PULL}, "data": {
+        "authority": "~", "package": "code", "purpose": "supporting",
+        "description": "A pull request, standing in on the dev server for one a code host would mirror.",
+        "names": {"singular": "pullrequest"}, "label": {"singular": "Pull request", "plural": "Pull requests"},
+        "traits": [f"{S}/core/temporal(point)"], "displayTemplate": "#{number} {pullRequestTitle}",
+        "properties": {
+            "number": {"type": "int", "description": "its number in its repository"},
+            "pullRequestTitle": {"type": "string", "description": "what it is called"},
+            "state": {"type": "enum", "values": ["open", "closed"], "description": "whether it is open or closed"},
+            "merged": {"type": "bool", "description": "whether it was merged"},
+            "mergedAt": {"type": "datetime", "description": "when it was merged"},
+            "closedAt": {"type": "datetime", "description": "when it was closed"},
+            "htmlUrl": {"type": "url", "description": "its page"}}}},
+    {"kind": f"{S}/core/kind", "metadata": {"id": REVIEW}, "data": {
+        "authority": "~", "package": "code", "purpose": "supporting",
+        "description": "A review someone left on a pull request, standing in on the dev server for a mirrored one.",
+        "names": {"singular": "review"}, "label": {"singular": "Review", "plural": "Reviews"},
+        "traits": [f"{S}/core/temporal(point)"], "displayTemplate": "{state}",
+        "properties": {
+            "pullRequest": {"type": "reference", "kind": PULL, "required": True, "mustExist": True, "onDelete": "cascade",
+                            "description": "the pull request reviewed"},
+            "state": {"type": "enum", "values": ["approved", "changesrequested", "commented"], "description": "what the review said"},
+            "body": {"type": "markdown", "description": "its words"},
+            "htmlUrl": {"type": "url", "description": "its place on the pull request's page"}}}},
+]
+
+# (key, number, title, opened, merged) with times as (days ago, time of day).
+PULLS = [
+    ("pr-4127", 4127, "Trim the feature flags the image registry no longer reads", (2, "09:40"), None),
+    ("pr-212", 212, "Bastion: read the session timeout from config", (3, "14:00"), (0, "08:15")),
+    ("pr-4201", 4201, "Lockdown policy: deny egress by default in staging", (1, "17:20"), None),
+]
+# The owner's own review: (key, pull request, state, submitted, words).
+REVIEWS = [("rv-4127", "pr-4127", "approved", (1, "16:12"), "Looks right. Ship it once the registry test is green.")]
+
+
+def pull_url(number: int) -> str:
+    return f"https://github.com/example/core/pull/{number}"
+
+
+# Four tasks of this section's own, each open and made from a pull request,
+# but the last, which was answered from the app and is done.
+# (key, name, project, priority, people, why, origin, said)
+NEXT_TASKS = [
+    ("t-pr4127", "Review Tomas's flag cleanup, PR 4127", "lantern", "none", ["tomas"], "Tomas sent the pull request with no words {when}.", "pr-4127", (2, "09:45")),
+    ("t-pr212", "Get the Bastion timeout fix merged, PR 212", "bastion", "none", ["henrik"], "Henrik asked {when} for it to land before the proposal review.", "pr-212", (3, "14:10")),
+    ("t-pr4201", "Check the staging egress policy, PR 4201", "lockdown", "medium", ["patrick"], "Patrick asked {when} whether denying egress breaks the image pulls.", "pr-4201", (1, "17:25")),
+    ("t-karim-room", "Tell Karim the offsite room is booked", None, "none", ["karim"], "Karim asked {when} whether the room is booked.", None, 200),
+]
+
+BRIEF_VENDOR = """Read the vendor's three endpoint claims in the External API reliability write-up, and the vendor's public status page.
+Run one health check against each of the three endpoints from the staging network, three times each.
+Bring back, for each claim, whether it held, with the response times you measured and the exact command you ran.
+Change nothing."""
+BRIEF_EGRESS = """Read pull request 4201, "Lockdown policy: deny egress by default in staging", and the image pull configuration it touches.
+Find every registry the staging nodes pull from and whether the new policy allows each.
+Bring back the list of registries, which ones the policy would block, and the lines of the policy that decide it.
+Change nothing."""
+BRIEF_DOCS = """Search the shared drive and the #eu-ai-act channel for documents about custody records and the checkpoint service.
+Bring back the title and address of each, newest first, with one line on what it covers.
+Change nothing."""
+
+# The advice on an open task, as the check of version 8 writes it: the verdict
+# with the line it rests on, how it starts (`step`, with a `question` for
+# answer and a `brief` for check, and `facts` quoted from records this
+# repository holds), who asked and when, and who has it. `{since}` and
+# `{day}` become dates. A fact's record is ("task", key) or ("meeting", key).
+# No chat is connected, so `quoteFrom` and `holderFrom` name no message.
+NEXT_ADVICE = {
+    "t-vigil": {"verdict": "show", "reason": "Patrick asked you {day} to review the four lockdown pull requests.",
+                "quote": "Can you look at the four lockdown PRs this week? They block the staging rollout.",
+                "waiting": "Patrick Doyle, since {since}", "asker": "Patrick Doyle", "asked": (2, "10:15"), "step": "open",
+                "facts": [(("task", "t-rollout"), "Roll out the lockdown policy to staging")]},
+    "p-vendor": {"verdict": "show", "reason": "You said {day} that you would go over the vendor's claims.", "quote": "I will go over these tomorrow.",
+                 "asked": (2, "18:40"), "step": "check", "brief": BRIEF_VENDOR, "facts": [(("task", "t-incident"), "Read the incident write-up")]},
+    "p-feedback": {"verdict": "show", "reason": "Peter asked you {day} for your notes on both interviews.",
+                   "quote": "Can you send me your notes on both interviews?", "waiting": "Peter Lindqvist, since {since}",
+                   "asker": "Peter Lindqvist", "asked": (3, "11:20"), "step": "answer",
+                   "question": "Can you send Peter your notes on both interviews before Friday's debrief?",
+                   "facts": [(("meeting", "debrief"), "Standing hiring debrief"), (("task", "t-lin"), "Enter your score for Lin")]},
+    "t-contrib": {"verdict": "show", "reason": "Milan asked you {day} what goes into the next build.",
+                  "quote": "What makes it into the next build? I would like to know before I rebase.", "waiting": "Milan Petrov, since {since}",
+                  "asker": "Milan Petrov", "asked": (1, "13:30"), "step": "answer", "question": "What goes into the next Tally build?"},
+    "t-henrik": {"verdict": "show", "reason": "Henrik asked {day} for comments on the proposal.", "quote": "Comments welcome before Thursday.",
+                 "waiting": "Henrik Aalto, since {since}", "asker": "Henrik Aalto", "asked": (4, "16:00"), "step": "open",
+                 "facts": [(("meeting", "henrik"), "Henrik / George")]},
+    "t-followup": {"verdict": "show", "reason": "Dana asked you {day} to book it, and no day was named.", "quote": "Please book the follow-up when you can.",
+                   "asker": "Dana Whitlock", "asked": (6, "08:20"), "step": "none"},
+    "t-pr4201": {"verdict": "show", "reason": "Patrick asked you {day} whether denying egress breaks the image pulls.",
+                 "quote": "Does denying egress by default break the image pulls in staging?", "waiting": "Patrick Doyle, since {since}",
+                 "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check", "brief": BRIEF_EGRESS,
+                 "facts": [(("pull", "pr-4201"), "Lockdown policy: deny egress by default in staging")]},
+    # Waiting on someone: you asked a named person, who has not written since.
+    # Ned since yesterday; Imran for five days, which is more than three.
+    "t-proxy": {"verdict": "show", "reason": "You asked Ned {day} to approve the proxy update.", "quote": "A bot approved; it needs a person.",
+                "asked": (2, "09:10"), "step": "none", "holder": "person", "holderName": "Ned Carver", "holderSince": (1, "15:20"),
+                "holderQuote": "Ned, can you approve the proxy update today? A bot approved it and it needs a person."},
+    "t-rollout": {"verdict": "show", "reason": "Patrick asked {day} when the policy reaches staging, and you asked Imran for the window.",
+                  "quote": "When does the lockdown policy reach staging?", "waiting": "Patrick Doyle, since {since}",
+                  "asker": "Patrick Doyle", "asked": (6, "09:30"), "step": "none", "holder": "person", "holderName": "Imran Sheikh",
+                  "holderSince": (5, "11:00"), "holderQuote": "Imran, can you confirm the staging window for the lockdown policy?"},
+    # Handed on two days ago, and taken back since: "Give it to me" (TAKEN_BACK).
+    "t-tally": {"verdict": "show", "reason": "App review flagged the build {day}, and you asked Milan to resubmit it.",
+                "quote": "The submission was flagged for the missing privacy label.", "asked": (3, "12:00"), "step": "none",
+                "holder": "person", "holderName": "Milan Petrov", "holderSince": (2, "10:00"),
+                "holderQuote": "Milan, can you resubmit once the privacy label is in?"},
+    # Looks done: a review of yours, and the pull request itself merged.
+    "t-pr4127": {"verdict": "settled", "reason": "You approved pull request 4127 {day}.", "asker": "Tomas Varga", "asked": (2, "09:45"),
+                 "evidence": ("review", "rv-4127"), "at": (1, "16:12")},
+    "t-pr212": {"verdict": "settled", "reason": "Pull request 212 was merged {day}.", "asker": "Henrik Aalto", "asked": (3, "14:10"),
+                "evidence": ("pull", "pr-212"), "at": (0, "08:15")},
+}
+# What the check adds to the advice of a suggestion that stands: how it
+# starts, and who asked where it was not the owner who said it.
+NEXT_SUGGESTED = {
+    "t-stefan": {"asker": "Stefan Kovac", "step": "answer", "question": "Can you reply on the inventory before Halden and Brightwell on Friday?"},
+    "t-wei": {"asker": "Wei Zhao", "step": "open"},
+    "p-casey": {"step": "answer", "question": "What are the options for renaming the shared account without making a new one?"},
+    "p-dataplatform": {"step": "check", "brief": BRIEF_DOCS, "facts": [(("meeting", "euai"), "EU AI Act, Sprout, checkpoint service")]},
+    "p-ticket": {"step": "open"},
+    "p-kenji": {"step": "none"},
+}
+# "Give it to me", said of a task that was handed on. When a correction was
+# said is when the server wrote it, so this one is said now: later than the
+# hand-over, which is what takes the task back.
+TAKEN_BACK = ["t-tally"]
+
+# The owner's agent sessions, as a reader on their machine writes them. One
+# runs and names the place of an open task in its `links`; one waits with a
+# question and was never looked at; one finished after the owner last looked.
+# A session's times are minutes before now, so they are today's and in order
+# whatever the hour (`when`, below).
+# (key, name, tool, project, state, started, active, visited, settled, last line, question, links)
+SESSIONS = [
+    ("s-egress", "Staging egress policy check", "claude", "cluster-lockdown", "running", 190, 4, 185, None,
+     "Reading the image pull configuration for the six staging pools.", None, [4201]),
+    ("s-vendor", "Vendor endpoint claims", "codex", "external-api", "waiting", 95, 22, None, None,
+     "Two of the three endpoints answer. The third wants a token I do not have.",
+     "The third endpoint needs a token. Shall I ask the vendor for one, or leave that claim unchecked?", []),
+    ("s-notes", "Interview notes for Peter", "claude", "hiring", "finished", 240, 110, 215, 110,
+     "Both sets of notes are in the hiring folder, with one open question on the second candidate.", None, []),
+]
+HOST = "studio"
+
+# What was sent from the app in the owner's name today: one that went, and
+# one whose answer never came, which may have gone.
+# (key, task, to, text, channel, state, minutes ago, error)
+RECEIPTS = [
+    ("r-karim", "t-karim-room", "To Karim Saleh, direct message", "Booked: Room 2 on Friday at 10:00. The invite is out.", "D0KARIM", "sent", 45, None),
+    ("r-peter", "p-feedback", "To Peter Lindqvist, direct message", "Notes on both are in the hiring doc. Short version: yes to Lin, not yet on the second.",
+     "D0PETER", "unknown", 12, "The request timed out after 30 seconds."),
+]
+RECIPE = "Work in a fresh worktree. Read before you run anything. Give the file and line for every claim. Stop and ask before anything that writes."
+SESSION_START = "https://agents.example.com/new?prompt={prompt}"
+
+
+def when(day: Day, at) -> datetime.datetime:
+    """A moment of the story: (days ago, time of day) as the suggestions
+    spell one, or a number of minutes before now, which is never before the
+    day began: what happened today stays today's at any hour."""
+    if isinstance(at, tuple):
+        return day.said(*at)
+    return max(day.at("00:00"), day.now - datetime.timedelta(minutes=at))
+
+
+def write_next(server: Server, day: Day, assistant: bool) -> None:
+    """What version 8 of the today package adds to the day: where each thing
+    starts, who has it, what looks done, the owner's agent sessions, and what
+    was sent in their name."""
+    status, body = server.call("POST", "/api/v1/vocabulary/apply", {"documents": CODE_KINDS})
+    if status != 200:
+        raise SystemExit(f"seed: declare the stand-in code host: {status} {json.dumps(body)[:600]}")
+
+    for key, number, title, opened, merged in PULLS:
+        properties = {"number": number, "pullRequestTitle": title, "state": "closed" if merged else "open", "merged": bool(merged),
+                      "htmlUrl": pull_url(number), "at": stamp(day.said(*opened))}
+        if merged:
+            properties["mergedAt"] = properties["closedAt"] = stamp(day.said(*merged))
+        server.put(PULL, uid("pull/" + key), properties)
+    for key, on, state, at, words in REVIEWS:
+        number = next(n for k, n, *_ in PULLS if k == on)
+        server.put(REVIEW, uid("review/" + key), {"pullRequest": path(PULL, "pull/" + on), "state": state, "body": words,
+                                                   "htmlUrl": pull_url(number) + "#pullrequestreview-1", "at": stamp(day.said(*at))})
+
+    for key, name, project, priority, people, why, origin, said in NEXT_TASKS:
+        at = when(day, said)
+        properties = {"name": name, "description": why.format(when=day.when_words(at)), "priority": priority, "status": "open",
+                      "people": [path(CONTACT, "person/" + person) for person in people], "originAt": stamp(at)}
+        if priority != "none":
+            properties["prioritySetBy"] = "owner"
+        if project:
+            properties["list"] = uid("list/" + project)
+        if origin:
+            properties["origin"] = path(PULL, "pull/" + origin)
+        server.put(TASK, uid("task/" + key), properties)
+    # Answered from the app this morning: closed by the Send that went.
+    server.patch(TASK, uid("task/t-karim-room"), {"status": "done"})
+
+    meetings = {m[0] for m in MEETINGS}
+
+    def record_of(where) -> str:
+        what, key = where
+        if what == "meeting":
+            assert key in meetings and key not in REPEATING, key
+            return f"{EVENT}/{uid('event/' + key)}"
+        return path({"task": TASK, "pull": PULL, "review": REVIEW}[what], what + "/" + key)
+
+    def starts(extra: dict) -> dict:
+        """The properties that say how a thing starts, of the ones given."""
+        out = {name: extra[name] for name in ("step", "question", "brief") if name in extra}
+        if "facts" in extra:
+            out["facts"] = [{"record": record_of(where), "quote": quote} for where, quote in extra["facts"]]
+        return out
+
+    checked = day.instant("06:40")
+    for key, advice in NEXT_ADVICE.items():
+        asked = day.said(*advice["asked"])
+        at = day.said(*advice["at"]) if "at" in advice else asked
+        properties = {"task": path(TASK, "task/" + key), "verdict": advice["verdict"], "reason": advice["reason"].format(day=day.date_words(at)),
+                      "checkedAt": checked, "checkedThrough": checked, "quietSince": stamp(asked)}
+        properties.update(starts(advice))
+        for name in ("quote", "holder", "holderName", "holderQuote"):
+            if name in advice:
+                properties[name] = advice[name]
+        if "waiting" in advice:
+            properties["waiting"] = advice["waiting"].format(since=day.date_words(asked)[3:])
+        if "asker" in advice:
+            properties.update({"asker": advice["asker"], "askedAt": stamp(asked)})
+        if "holderSince" in advice:
+            properties["holderSince"] = stamp(day.said(*advice["holderSince"]))
+        if "evidence" in advice:
+            properties["evidence"] = record_of(advice["evidence"])
+        server.put(ADVICE, uid("task/" + key), properties)
+
+    said = {key: said for key, *_, said in SUGGESTED}
+    for key, extra in NEXT_SUGGESTED.items():
+        properties = starts(extra)
+        if "asker" in extra:
+            properties.update({"asker": extra["asker"], "askedAt": stamp(day.said(*said[key]))})
+        server.patch(ADVICE, uid("task/" + key), properties)
+
+    for key in TAKEN_BACK:
+        server.put(CORRECTION, uid("correction/withme-" + key), {"subject": path(TASK, "task/" + key), "reason": "withme", "text": "Give it to me"})
+
+    for key, name, tool, project, state, started, active, visited, settled, last, question, links in SESSIONS:
+        properties = {"name": name, "tool": tool, "host": HOST, "project": project, "state": state, "startedAt": stamp(when(day, started)),
+                      "at": stamp(when(day, active)), "lastLine": last, "url": f"https://agents.example.com/sessions/{uid('session/' + key)}",
+                      "links": [pull_url(number) for number in links]}
+        if visited:
+            properties["visitedAt"] = stamp(when(day, visited))
+        if settled:
+            properties["settledAt"] = stamp(when(day, settled))
+        if question:
+            properties["question"] = question
+        server.put(SESSION, f"{HOST}:{uid('session/' + key)}", properties)
+
+    for key, task, to, text, channel, state, at, error in RECEIPTS:
+        sent = when(day, at)
+        properties = {"task": path(TASK, "task/" + task), "act": "reply", "to": to, "text": text, "state": state, "approved": "send", "at": stamp(sent),
+                      "target": {"provider": "providers.substrate.reamde.dev/slack", "channel": channel, "thread": None}}
+        if state == "sent":
+            ts = f"{int(sent.timestamp())}.000200"
+            properties.update({"result": {"ok": True, "channel": channel, "ts": ts},
+                               "url": f"https://example.slack.com/archives/{channel}/p{ts.replace('.', '')}"})
+        if error:
+            properties["error"] = error
+        server.put(RECEIPT, uid("receipt/" + key), properties)
+
+    server.patch(PREFERENCE, "default", {"recipe": RECIPE, "sessionStart": SESSION_START})
+    # No model key here, so a run of the checker would only fail, as the
+    # preparer's would: its trigger is off unless asked for. `prepare` still
+    # writes its preparation records, which is how to read what it would ask.
+    server.patch(TRIGGER, "today-checker-on-preparation", {"enabled": assistant})
+    held = sum(1 for advice in NEXT_ADVICE.values() if advice.get("holder") == "person")
+    done = sum(1 for advice in NEXT_ADVICE.values() if advice["verdict"] == "settled")
+    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({held} with someone, {done} that look done), "
+          f"{len(NEXT_SUGGESTED)} suggestions with a first step, {len(SESSIONS)} sessions, {len(RECEIPTS)} receipts")
+
+
 def urgent(server: Server, day: Day, states: list[str]) -> None:
     """Puts an urgent mark on, in each of its three states, or takes all off."""
     now = stamp(day.now)
@@ -815,6 +1121,7 @@ def main() -> int:
         wipe(server)
     if args.command == "day":
         write_day(server, day, args.assistant, args.morning_done)
+        write_next(server, day, args.assistant)
     return 0
 
 

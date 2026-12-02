@@ -65,6 +65,43 @@ page (`url`) and not a record the app could read. News later than now
 is left out, so "what is happening" fills as the day goes; `--day` writes a
 named day whole.
 
+### Where each thing starts (version 8 of the `today` package)
+
+`seed.py` then writes what says what to work on and where each thing starts
+(`write_next`, [docs/records.md](../docs/records.md#what-to-work-on-and-where-each-thing-starts-version-8)):
+
+| What                              | Which                                                                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An advice on an open task         | Twelve. Seven that stand, each with a first step and, where someone else asked, who and when: two to answer (with the one question), two to check (with a brief), two to open, one with nothing to do now |
+| A first step on a suggestion      | Six: two to answer, one to check, two to open, one with nothing to do now                                                                          |
+| Quoted facts                      | On six of them, each quoting a task, a meeting or a pull request this repository holds                                                             |
+| Waiting on someone                | Two open tasks: the proxy update (Ned Carver, since yesterday) and the staging rollout (Imran Sheikh, for five days, which is more than three)      |
+| Taken back                        | A third, the Tally resubmission, was handed to Milan Petrov two days ago and has a "Give it to me" correction (`reason: withme`) written since: it is the owner's again |
+| Looks done                        | Two open tasks made from a pull request: one the owner approved yesterday (its evidence is their review), one that was merged this morning (its evidence is the pull request) |
+| Agent sessions                    | Three on the host `studio`: one running, which names pull request 4201 in its `links` and so holds the task made from it; one waiting with a question, never looked at; one finished after the owner last looked |
+| Sent in the owner's name          | Two receipts of today: one `sent`, whose task is done, and one `unknown` (the answer never came), whose task is still open                           |
+| The preference                    | A `recipe` and a `sessionStart` (`https://agents.example.com/new?prompt={prompt}`)                                                                  |
+
+Four tasks are this section's own: three open ones made from a pull request,
+and one that was answered from the app and is done. That makes twenty-four
+tasks with the twenty above.
+
+**The pull requests are a stand-in.** No provider is connected, and a task
+that looks done needs a record that shows it. `seed.py` declares
+`~/code/pullrequest` and `~/code/review` in the repository's own namespace,
+as `calendar.yaml` stands in for a calendar, with the GitHub provider's
+property names (`pullRequestTitle`, `htmlUrl`, `mergedAt`), and writes three
+pull requests and one review of the owner's.
+
+**No chat is written here.** `quoteFrom` and `holderFrom` name a message, and
+this seed holds none, so both are left out: an advice here says who has a
+task and since when, with the quoted line, and names no record for it. The
+chat stand-in (`chat.py`) writes conversations of its own.
+
+A session's time of last activity is `at`: the kind binds `temporal(point)`
+and a binding cannot move the point to another name
+([records.md](../docs/records.md#todaysession-id-the-hosts-name-and-the-sessions-id)).
+
 Each suggested task carries `originAt`, when its words were said, and says
 that day as a date in its description: most are a day or two old, three are
 a week or more, which is past the seven quiet days after which the
@@ -83,17 +120,32 @@ away is the device's to keep, not a record's, so a fold is tried in the app
 A wipe purges every record of the kinds the day uses in that repository, so
 `seed.py` refuses a server that is not on this machine.
 
-## The preparer
+## The preparer and the checker
 
-What the package asks a model for (advice on suggested tasks, a dossier for
-a meeting, a check of an urgent mark) is run by its own agent, the
-`preparer`, on the provider bound to the package's `model` input. The dev
+What the package asks a model for (a dossier for a meeting, a check of
+suggested and open tasks, a check of an urgent mark) is run by agents of its
+own, on the provider bound to the package's `model` input. The dev
 server holds no model key, so a run would only fail. `seed.py` and
-`server.sh` turn off the trigger that runs it
-(`today-preparer-on-preparation`); the `prepare` function still writes its
+`server.sh` turn off the trigger that runs the preparer
+(`today-preparer-on-preparation`), and `seed.py` the one that runs the
+checker (`today-checker-on-preparation`); the `prepare` function still writes its
 `today/preparation` records, which is how to read what it would ask for.
-`TODAY_DEV_ASSISTANT=1` and `seed.py --assistant` leave the trigger on, for a
-server whose provider has been given a key.
+`TODAY_DEV_ASSISTANT=1` and `seed.py --assistant` leave the triggers on, for a
+server whose provider has been given a key. A `server.sh restart` adds the
+packages again, which turns the checker's trigger back on until the next
+`seed.py`.
+
+To see what `prepare` asks for now, without waiting for the quarter hour:
+
+```bash
+. .dev/today-dev.env
+SUBSTRATECTL_CONFIG="$TODAY_DEV_CTL" bin/substratectl function call substrate.reamde.dev/today/prepare
+SUBSTRATECTL_CONFIG="$TODAY_DEV_CTL" bin/substratectl get substrate.reamde.dev/today/preparation
+```
+
+A check of suggested tasks has an id that starts `c` and `checks: suggested`;
+one of open tasks starts `o`, says `checks: open`, names at most four, and
+there are at most twelve of those a day.
 
 ## Asking the assistant
 
