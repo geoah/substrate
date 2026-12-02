@@ -256,7 +256,7 @@ func (ds *dataset) writeSpooledWebhook(ctx context.Context, tr *trigger, req sub
 	}
 	fid := webhookFirePrefix + wid
 	var after int64
-	if err := ds.db.QueryRowContext(ctx, `SELECT coalesce(max(seq), 0) FROM changelog`).Scan(&after); err != nil {
+	if err := ds.db.QueryRowContext(ctx, `SELECT `+changelogHeadSQL).Scan(&after); err != nil {
 		return "", "", err
 	}
 	entry := spooledWebhook{

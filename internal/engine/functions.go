@@ -3525,7 +3525,7 @@ func cursorMoved(res sql.Result, err error) error {
 func (ds *dataset) changesPast(ctx context.Context, tr *trigger, after int64) ([]substrate.Change, int64, error) {
 	var head int64
 	if err := ds.db.QueryRowContext(ctx,
-		`SELECT COALESCE(max(seq), 0) FROM changelog`).Scan(&head); err != nil {
+		`SELECT `+changelogHeadSQL).Scan(&head); err != nil {
 		return nil, after, err
 	}
 	if head <= after {
@@ -3706,7 +3706,7 @@ func (ds *dataset) causalDepth(ctx context.Context, seq int64) (int, error) {
 func (ds *dataset) TriggerStatuses(ctx context.Context) ([]substrate.TriggerStatus, error) {
 	var head int64
 	if err := ds.db.QueryRowContext(ctx,
-		`SELECT COALESCE(max(seq), 0) FROM changelog`).Scan(&head); err != nil {
+		`SELECT `+changelogHeadSQL).Scan(&head); err != nil {
 		return nil, err
 	}
 	running, err := ds.runningFailureIDs()

@@ -672,7 +672,7 @@ func (t *txn) reserveSeq() (int64, error) {
 		return 0, err
 	}
 	var head int64
-	if err := t.row(`SELECT coalesce(max(seq), 0) FROM changelog`).Scan(&head); err != nil {
+	if err := t.row(`SELECT ` + changelogHeadSQL).Scan(&head); err != nil {
 		return 0, err
 	}
 	return head + 1, nil

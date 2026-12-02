@@ -320,8 +320,7 @@ func (ds *dataset) refreshArchiveStats(ctx context.Context, passErr error) {
 	var head int64
 	var oldest sql.NullTime
 	err := ds.db.QueryRowContext(ctx, `
-		SELECT coalesce(max(seq), 0), (SELECT ts FROM changelog WHERE seq > $1 ORDER BY seq LIMIT 1)
-		FROM changelog`, mark).Scan(&head, &oldest)
+		SELECT `+changelogHeadSQL+`, (SELECT ts FROM changelog WHERE seq > $1 ORDER BY seq LIMIT 1)`, mark).Scan(&head, &oldest)
 	a.statMu.Lock()
 	defer a.statMu.Unlock()
 	a.err = passErr

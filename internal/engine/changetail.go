@@ -193,7 +193,7 @@ func (ds *dataset) catchUpTail(ctx context.Context) error {
 func (ds *dataset) tailHead(ctx context.Context, fenced bool) (head, horizon int64, err error) {
 	// The head with the horizon, in one statement: the window opens at a
 	// head of the history the horizon belongs to.
-	const headSQL = `SELECT coalesce(max(seq), 0), coalesce((SELECT horizon FROM compaction_state), 0) FROM changelog`
+	const headSQL = `SELECT ` + changelogHeadSQL + `, coalesce((SELECT horizon FROM compaction_state), 0)`
 	if !fenced {
 		err := ds.db.QueryRowContext(ctx, headSQL).Scan(&head, &horizon)
 		if h := ds.svc.testTailHeadHook; h != nil {

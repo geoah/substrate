@@ -322,7 +322,7 @@ func (ds *dataset) aggregate(ctx context.Context, p *aggPlan) (*substrate.Aggreg
 		}
 	}
 	var head sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT max(seq) FROM changelog`).Scan(&head); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+changelogHeadOrNullSQL).Scan(&head); err != nil {
 		return nil, err
 	}
 	for _, m := range append([]*aggPlan{p}, p.metrics...) {

@@ -88,7 +88,7 @@ func (ds *dataset) Window(ctx context.Context, q substrate.WindowQuery) (*substr
 		Generation: ds.historyGeneration(),
 	}
 	var head sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT max(seq) FROM changelog`).Scan(&head); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT `+changelogHeadOrNullSQL).Scan(&head); err != nil {
 		return nil, err
 	}
 	page.Head = head.Int64

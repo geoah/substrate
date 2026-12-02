@@ -275,6 +275,41 @@ func nonNilStrings(ss []string) []string {
 // changelog, and RebuildRepository takes it first for the same reason.
 const changelogLockKey = "changelog"
 
+// changelogHeadSQL is the changelog's head as one SQL value: the newest
+// entry's seq, 0 where the changelog holds none. changelogHeadOrNullSQL is
+// the same value, NULL where it holds none.
+//
+// NEVER max(seq). A repository's statements run on a pool every repository
+// shares, and a connection keeps the plan it made for a statement: at its
+// first run for one without parameters, after a few runs for one with them.
+// The repository is the row level security policy's setting, so that plan
+// is made for whichever repository the connection served then. For a
+// repository of few entries the planner estimates one row, prices an
+// Aggregate over the repository's whole range of the key the same as the
+// walk back from its end, and takes the Aggregate; the connection then
+// reads every entry of a large repository for each head it is asked for
+// (#1568: 20 to 80 seconds a read, once per record trigger's turn). The
+// newest row by the key, ordered and limited, is the walk back from the end
+// at any estimate, so the plan a connection keeps is right for every
+// repository it serves.
+//
+// It is a value to select. Compared with a column of a table under row
+// level security it stands in a scalar subquery of its own,
+// `seq > (SELECT `+changelogHeadSQL+`)`: the planner does not hold COALESCE
+// leakproof, so a bare `seq > coalesce(…)` is a filter behind the policy and
+// bounds no index.
+const (
+	changelogHeadOrNullSQL = `(SELECT seq FROM changelog ORDER BY seq DESC LIMIT 1)`
+	changelogHeadSQL       = `coalesce(` + changelogHeadOrNullSQL + `, 0)`
+)
+
+// appendChangeSQL is appendChange's INSERT: one entry at the seq after the
+// head, which the changelog lock its caller holds keeps for it.
+const appendChangeSQL = `
+		INSERT INTO changelog (seq, ts, actor, on_behalf_of, principal, op, record_id, kind, payload, caused_by)
+		VALUES (` + changelogHeadSQL + ` + 1, $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+		RETURNING seq, payload::text`
+
 // changeEntry is one appended changelog row's ADDRESS: the seq addresses the
 // delta, kind and id address the record it moved. It is what an llm/message's
 // `changes` property stores per entry, so it carries no payload.
@@ -351,10 +386,7 @@ func (t *txn) appendChange(actor substrate.Actor, op substrate.Op, recordID, typ
 	// row must agree on every column the checksum covers, so both sides of
 	// this append stamp the same principal.
 	links := t.linksOf(actor)
-	if err := t.row(`
-		INSERT INTO changelog (seq, ts, actor, on_behalf_of, principal, op, record_id, kind, payload, caused_by)
-		VALUES ((SELECT coalesce(max(seq), 0) + 1 FROM changelog), $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-		RETURNING seq, payload::text`,
+	if err := t.row(appendChangeSQL,
 		t.now, links.actor, links.onBehalfOf, links.token, string(op), recordID, typ, raw, causedBy).Scan(&seq, &stored); err != nil {
 		return err
 	}
