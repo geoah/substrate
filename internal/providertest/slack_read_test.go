@@ -243,7 +243,6 @@ func TestSlackReadMessagesReadsAThreadFromSlack(t *testing.T) {
 	if n := countLive(t, ds, slackMessageKind); n != 1 {
 		t.Fatalf("the walk mirrored %d messages, want the parent alone: the replies must come from Slack", n)
 	}
-	asked := f.callsTo("auth.test")
 
 	whole := slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent})
 	wantRead(t, "the whole thread", whole, false, parent, mine, theirs)
@@ -308,9 +307,6 @@ func TestSlackReadMessagesReadsAThreadFromSlack(t *testing.T) {
 	wantRead(t, "windowed: a reply's ts, after the newest", slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": mine, "after": theirs}), false)
 	wantRead(t, "windowed: the whole thread", slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent}), false, parent, mine, theirs)
 
-	if n := f.callsTo("auth.test"); n != asked {
-		t.Fatalf("the reads asked auth.test %d times: the account already says whose token it is", n-asked)
-	}
 	if n := countLive(t, ds, slackMessageKind); n != 1 {
 		t.Fatalf("the reads left %d mirrored messages, want the 1 the walk wrote", n)
 	}
@@ -430,8 +426,8 @@ func TestSlackReadMessagesReadsAConversationNewestFirst(t *testing.T) {
 	wantRead(t, "after the first, two at most", slackRead(t, ds, map[string]any{"channel": "D1", "after": ts[0], "limit": 2}), true, ts[3:]...)
 	wantRead(t, "after the newest", slackRead(t, ds, map[string]any{"channel": "D1", "after": ts[4]}), false)
 
-	// Before any walk the account names no user, so auth.test said whose
-	// token it is, and with no mirror a name is the id.
+	// No walk has run, so the account names no user: Slack said whose token
+	// it is, and with no mirror a name is the id.
 	if n := f.callsTo("auth.test"); n == 0 {
 		t.Fatal("no walk has run and auth.test was never asked whose token this is")
 	}
@@ -447,6 +443,70 @@ func TestSlackReadMessagesReadsAConversationNewestFirst(t *testing.T) {
 			t.Fatalf("cursors=%v: two of five, one a page, took %d calls, want 3", cursors, n)
 		}
 		wantRead(t, "one a page, after the third", slackRead(t, ds, map[string]any{"channel": "D1", "after": ts[2]}), false, ts[3:]...)
+	}
+}
+
+// TestSlackReadMessagesAsksSlackWhoseTokenItIs: `mine` is decided by the user
+// Slack says the token is, asked on every read. The mirrored account names
+// the user of its last walk, which after a token is changed is somebody else
+// until the next one: the unfixed body trusted it, and read the owner's own
+// message, the one just posted, as another person's.
+func TestSlackReadMessagesAsksSlackWhoseTokenItIs(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	f.users = []map[string]any{slackUser("U1")}
+	f.channels = []map[string]any{slackChannel("C1")}
+	slackSetup(t, ds, f)
+	slackRun(t, ds, f, nil)
+	const theirs, mine = "1700000010.000100", "1700000020.000100"
+	scriptHistory(f, "C1", []map[string]any{slackMessage(theirs, slackOwner), slackMessage(mine, "U0NEXT")}, 0, false)
+
+	// The walk left the account naming the token's user as it was then.
+	before := f.callsTo("auth.test")
+	msgs := readMessages(t, slackRead(t, ds, map[string]any{"channel": "C1"}))
+	if msgs[0]["mine"] != true || msgs[1]["mine"] != false {
+		t.Fatalf("with the token the walk ran on, mine is %v then %v", msgs[0]["mine"], msgs[1]["mine"])
+	}
+
+	// The token is changed for another user's, and no walk has run since.
+	f.script["auth.test"] = func(w http.ResponseWriter, _ url.Values) bool {
+		writeJSON(w, map[string]any{"ok": true, "team_id": slackTeam, "user_id": "U0NEXT", "url": "https://example.slack.com/"})
+		return true
+	}
+	msgs = readMessages(t, slackRead(t, ds, map[string]any{"channel": "C1"}))
+	if msgs[0]["mine"] != false || msgs[1]["mine"] != true {
+		t.Fatalf("after the token changed, mine is %v then %v: want it to follow the user Slack names, not the account's", msgs[0]["mine"], msgs[1]["mine"])
+	}
+	if n := f.callsTo("auth.test") - before; n != 2 {
+		t.Fatalf("two reads asked auth.test %d times, want once each: the account's user is as old as its last walk", n)
+	}
+	thread := []map[string]any{slackRoot(theirs, slackOwner), slackReplyBy(mine, "U0NEXT", theirs)}
+	scriptThread(f, "C1", thread, 0, false)
+	msgs = readMessages(t, slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": theirs}))
+	if msgs[0]["mine"] != false || msgs[1]["mine"] != true {
+		t.Fatalf("in a thread, mine is %v then %v", msgs[0]["mine"], msgs[1]["mine"])
+	}
+
+	// A token Slack no longer takes fails the read in its own words, and a
+	// Slack that does not say whose the token is names nobody's messages.
+	ctx := context.Background()
+	f.script["auth.test"] = func(w http.ResponseWriter, _ url.Values) bool {
+		writeJSON(w, map[string]any{"ok": false, "error": "token_revoked"})
+		return true
+	}
+	if _, _, err := ds.CallFunction(ctx, substrate.ActorPerson, slackReadFn, map[string]any{"channel": "C1"}); err == nil ||
+		!strings.Contains(err.Error(), "The Slack token was revoked.") || !strings.Contains(err.Error(), "slack auth.test refused: token_revoked") {
+		t.Fatalf("a revoked token read as %v", err)
+	}
+	f.script["auth.test"] = func(w http.ResponseWriter, _ url.Values) bool {
+		writeJSON(w, map[string]any{"ok": true, "team_id": slackTeam})
+		return true
+	}
+	if _, _, err := ds.CallFunction(ctx, substrate.ActorPerson, slackReadFn, map[string]any{"channel": "C1"}); err == nil ||
+		!strings.Contains(err.Error(), "did not say whose it is") {
+		t.Fatalf("an auth.test with no user read as %v", err)
 	}
 }
 

@@ -1710,9 +1710,12 @@ ten calls is refused, since part of a thread is not an answer. A conversation is
 limit and sending no `oldest`: one call answers however many messages are
 later than `after`, and the extra message is what says there are more.
 
-Who the token's user is comes from the account's `user`, which every walk
-writes from `auth.test`. Before a first walk the function asks `auth.test`
-itself, so `mine` is never assumed. The only records it reads are `user` and
+Who the token's user is, is asked of Slack on every call: `auth.test` is the
+function's first request, and `mine` is decided by the user it names. The
+account's `user` is not read for it. A walk writes that reference, so it is
+as old as the last sync, and after a token is changed it names the old
+token's user until the next one, which would answer the owner's own message
+as somebody else's. The only records the function reads are `user` and
 `conversation` rows, for names. The token needs Slack's history scope for
 the conversation (`channels:history`, `groups:history`, `im:history` or
 `mpim:history`). A refusal fails the call with a sentence and Slack's own

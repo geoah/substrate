@@ -6639,10 +6639,12 @@ data:
 # walk, and a first reply to a parent more than a day behind its
 # conversation's newest message never reaches it at all (#711).
 #
-# THE MIRROR IS READ FOR NAMES ONLY, and for who the token's user is: the
-# account's `user`, which every walk stamps from auth.test. Where the account
-# does not say yet, auth.test is asked here, so `mine` is never a guess. A
-# name the mirror lacks is the one Slack inlines on the message, else the id.
+# THE MIRROR IS READ FOR NAMES ONLY. A name the mirror lacks is the one Slack
+# inlines on the message, else the id. Who the token's user is, is asked of
+# Slack on every call (auth.test) and never read off the account: the
+# account's `user` is as old as its last walk, and after a token is changed
+# it names the old token's user until the next one, which would answer the
+# owner's own message, the one just posted, as somebody else's.
 #
 # NOT `readthread`: the Google bundle ships a callable of that name, and no
 # two shipped callables share one (kinds_test.go,
@@ -6723,10 +6725,10 @@ data:
     The token arrives on the connector input
     (config.inputs.connector.properties.userToken) and leaves this body only
     toward https on a slack.com host, or loopback (the test seam). Every call
-    is a GET with the token in the Authorization header:
-    `conversations.replies` for a thread, `conversations.history` otherwise,
-    and `auth.test` only where the account does not yet say whose token it
-    is. A Slack refusal (`ok: false`) fails the read with a sentence saying
+    is a GET with the token in the Authorization header: `auth.test` first,
+    which says whose token it is, then `conversations.replies` for a thread
+    and `conversations.history` otherwise. A Slack refusal (`ok: false`)
+    fails the read with a sentence saying
     what to do, and the error still carries Slack's own code, as a
     `missing_scope` carries the `needed` and `provided` scopes.
 
@@ -7129,20 +7131,11 @@ data:
         return pick[0] if pick else {}
 
 
-    def _owner(host, account, call):
-        """The Slack id of the token's user: off the mirrored user the
-        account points at, which every walk stamps from auth.test, and from
-        auth.test itself where the account does not say yet. Never assumed:
-        a caller decides from `mine` whether its own message went out."""
-        ref = _ref_id((account.get("properties") or {}).get("user"), USER_TYPE)
-        if ref:
-            try:
-                row = host.records.get(USER_TYPE, ref) or {}
-            except Exception:  # noqa: BLE001 - auth.test answers instead
-                row = {}
-            uid = str((row.get("properties") or {}).get("userId") or "")
-            if uid:
-                return uid
+    def _owner(call):
+        """The Slack id of the token's user, as Slack says it now. Never
+        read off the mirrored account, which names the user of its last
+        walk, and never assumed: a caller decides from `mine` whether its
+        own message went out."""
         body, _ = call("auth.test", {})
         uid = str(body.get("user_id") or "")
         if not uid:
@@ -7309,6 +7302,9 @@ data:
         def call(method, params):
             return _call(base, token, method, params, started)
 
+        # First: a token Slack no longer takes fails here, in the token's
+        # own words, before anything is read with it.
+        owner = _owner(call)
         if thread:
             found, served = _read_thread(call, channel, thread, after)
             cut = False
@@ -7321,7 +7317,6 @@ data:
         times = times[-limit:]
 
         account = _account(cfg)
-        owner = _owner(host, account, call)
         users, rooms = _names(host, account, [found[at] for at in times])
         out = []
         for at in times:
