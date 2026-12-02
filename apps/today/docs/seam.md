@@ -32,7 +32,7 @@ own against the kit.
   whose `state` is `.now`, which is what cannot wait and nothing else, is drawn open with no close button.
 - **What is typed.** The text of "Add or ask", until it is sent; what is typed in a page's search field,
   which is never sent (the page answers with what it leaves: `ProjectsPage.shown(typed:)`,
-  `OpenTasksPage.shown(typed:)`); and what is typed under "Other" on a suggested task
+  `OpenTasksPage.shown(typed:)`); and what is typed under "Bad suggestion" on a suggested task
   (`SuggestedItem.other`), until its Save. A view sends that Save as `saveSuggested(ids, words:)` with the
   words of those ids, whatever `words` the button's own command carries.
 - **Ticks under "To raise"** on a meeting.
@@ -136,7 +136,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`) or open (its body); `Row.Trailing` is what ends the closed line's first line. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project and where the reason names it already), and has its first `step` as a button at the end of the first line under its title ([the grid](#the-grid-a-closed-line-stands-on)). A session's row has the body `.session(SessionRow)`. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's, a suggested task's and a routine's: open it finishes the thing (a suggested task's answers it "Already done"), filled (role `primary`, on a row whose `state` is `.done`) it takes that back. A suggested task's row is a task's with the assistant's mark for its glyph (`Glyph.moss`), which a screen reader is told as `Row.suggestedTask`. `menu` is what a long press on the closed row offers ([below](#a-tasks-row-its-tick-and-its-menu)). The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
-| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it says three lines under its title: `asked` (who asked and when, "Lena, Tue 17 Nov 18:55"), `advised` (what the assistant would do, "Moss: make it a task", nil where it was not checked) and `chosen` ("Your answer: dismiss", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
+| `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Bad suggestion" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it says three lines under its title: `asked` (who asked and when, "Lena, Tue 17 Nov 18:55"), `advised` (what the assistant would do, "Moss: make it a task", nil where it was not checked) and `chosen` ("Your answer: dismiss", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
 | `PageRowCard`                                                | What a row that opens a page holds: one line and one button ("Open the plan")                           |
 | `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of the meetings that share time, two or a chain of more ([below](#meetings-that-share-time)) |
 | `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing and whose `step` is Join while it is on or about to start, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
@@ -358,7 +358,7 @@ rows under its head; a group left with no row is not drawn.
    taken only by an owner who has opened the group.
 3. A row (`SuggestedRowView`) is the suggestion's title, `asked`, and `chosen` or else `advised`. It opens
    in place to what the item holds (the links, what was said, `proof`, its chips, `evidence`, `doubt`, the
-   five `options`, the field under "Other"), under the same head, which then says `asked` alone: the
+   five `options`, the field under "Bad suggestion"), under the same head, which then says `asked` alone: the
    options say what was chosen and what the assistant advises. A closed row is a line of its list and an
    opened one stands out of it as a card.
 4. `save` (`SaveBar`), fixed at the bottom of the page in place of the field: `line` says what the Save
@@ -559,7 +559,7 @@ long press and mark as bad suggestion/done/won't do or something".
   pill, and a view tells a screen reader `Row.suggestedTask` as the row's value. It ends with
   `.tick(button)` as a task's does, has its first `step`, and a tap opens it in place to its
   `SuggestedItem`: what was said, and its answers.
-- **Its tick answers it "Already done".** The button's command is `done(id)`, which on a task in
+- **Its tick answers it "Done".** The button's command is `done(id)`, which on a task in
   `proposed` writes what that answer writes on the suggested tasks' page
   ([records](records.md#a-tasks-row-what-its-tick-and-its-menu-write)). It waits in the view's `Finishing`
   as every tick does, and the same control takes it back.
@@ -572,10 +572,10 @@ long press and mark as bad suggestion/done/won't do or something".
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
-| Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as "Make it a task" makes one. It fades no more |
+| Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as the same answer of its opened list makes one. It fades no more |
 | Done           | an open task, a suggested task   | `done(_:)`              | The tick's own command                                               |
-| Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Drop it" drops one; a suggested task is dismissed |
-| Bad suggestion | a suggested task                 | `row(task:_:)`, `bad`   | Dismissed, and the owner's correction is kept for whoever suggests tasks. Nothing is sent to the assistant. Offered where the repository keeps corrections |
+| Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Won't do" drops one; a suggested task is dismissed |
+| Bad suggestion | a suggested task                 | `row(task:_:)`, `bad`   | Dismissed, and the owner's correction is kept, so the assistant suggests better. Nothing is sent to the assistant. Offered where the repository keeps corrections. The opened list's "Bad suggestion" saved with nothing typed writes the same |
 | Not mine       | a suggested task                 | `row(task:_:)`, `notMine` | Dismissed, with the correction that says it was never the owner's. Offered where a correction can say why |
 
 - **What closes the row waits as a tick does.** `TodayCommand.finishing` answers the task's own key
@@ -610,7 +610,7 @@ thread on the server, and the app keeps which thread each one is in.
 - **A conversation's scope** (`MossSubject.scope(on:)`). Each thing has one conversation for as long as it
   lives: `task:<id>`, `project:<id>`, `person:<path>`, `meeting:<id>`. So a question about a task a week
   later follows what was said before. The day has one a day, in the owner's time zone: `day:2026-11-24`,
-  where "Add or ask" and the plan's sends go. "Other" words on a suggested task go to that task's. An
+  where "Add or ask" and the plan's sends go. What is typed under "Bad suggestion" on a suggested task goes to that task's. An
   exchange keeps the scope it was asked in, so one sent before midnight stays in that day's.
 - **Continuing it.** `State.threads` holds the thread of each scope. A question is sent into it
   (`Effect.ask(_:message:context:thread:after:)`), with the thing's record as the turn's context every time,
@@ -1114,7 +1114,7 @@ one: it sends `button.command` or `row.command`.
 `TodayFixtures.all` is one named scene per moment the design draws, each made by running the root's presenter
 over the invented day at a fixed time: waking (and waking where logging has stopped), the routine, before the
 call, the catch-up with the night leading, the suggested tasks (ten to answer, one of them the assistant is not sure of, and three it would drop,
-one in each of its verdicts; a dismissal the assistant objects to, "Other" picked, one answered in words, and a
+one in each of its verdicts; a dismissal the assistant objects to, "Bad suggestion" picked, one answered in words, and a
 backlog of over a hundred),
 the plan's row and a plan draft, working at 11:30, a flag list open, projects inside projects and a task's steps
 (`today-nested`, with a task typed today whose project is chosen from the tree), the interrupt, before a meeting, in a

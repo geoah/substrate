@@ -436,13 +436,13 @@ struct NextTests {
         #expect(wei.row.glyph == .moss && wei.row.chips.pills.isEmpty && Row.suggestedTask == "Suggested task")
         // It ends with a tick, in place of the arrow: the row is tapped open as before, and needs no arrow for it.
         guard case let .tick(tick) = wei.row.trailing else { return #expect(Bool(false), "a suggested task's row ends with its tick") }
-        #expect(tick.title == "Already done" && tick.iconOnly && tick.glyph == .done && tick.role == .secondary)
+        #expect(tick.title == "Done" && tick.iconOnly && tick.glyph == .done && tick.role == .secondary)
         // The finish every tick sends, so it waits three seconds under the control that takes it back.
         #expect(tick.command == .done("t-wei") && tick.command?.finishing == "task:t-wei")
         // Its first step stays where a task's is; opened, it holds what was said and all five answers over its Save.
         #expect(wei.step?.kind == .open)
         guard case let .heard(item) = wei.row.body else { return #expect(Bool(false)) }
-        #expect(item.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"] && item.save != nil)
+        #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"] && item.save != nil)
         // Every suggested task of Next, on every day the fixtures hold; three at most, as before.
         var suggested = 0
         for fixture in TodayFixtures.all + TodayFixtures.next {
@@ -1144,7 +1144,7 @@ struct OpenTasksTests {
         // Each is a task's row: its tick answers it "Already done", a long press offers the rest, its words open
         // its page, and its line says who asked or who waits, as its row on the suggested tasks' page does.
         for row in listed {
-            #expect(row.tick.command == .done(row.id) && row.tick.title == "Already done" && row.tick.iconOnly && row.opens == .task(row.id))
+            #expect(row.tick.command == .done(row.id) && row.tick.title == "Done" && row.tick.iconOnly && row.opens == .task(row.id))
             #expect(row.menu.map { $0.title } == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"], "\(row.id)")
             #expect(row.line?.isEmpty == false && (row.stripe.flag == nil || row.stripe.suggested), "\(row.id)")
         }

@@ -124,7 +124,7 @@ extension TodayApp {
                     wrote(writes.correction(subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
                 }
             case .wrong:
-                // As "Other" on a suggestion: the words are a record of their own, and go to the assistant about
+                // As "Bad suggestion" on a suggestion: the words are a record of their own, and go to the assistant about
                 // this task. With no words nothing is written, and the pick stays.
                 let said = (words ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !said.isEmpty else { return out }

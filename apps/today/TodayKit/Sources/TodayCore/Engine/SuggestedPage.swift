@@ -309,9 +309,9 @@ extension DayEngine {
     }
 
     /// What the Save will do, in one sentence, its numbers in digits as
-    /// the button under it has them ("Save 15 answers"): "12 become tasks,
-    /// 1 is closed as done and 2 are dismissed." While nothing is chosen,
-    /// how to choose.
+    /// the button under it has them ("Save 15 answers"): "12 are kept as
+    /// tasks, 1 is closed as done and 2 are closed as not done." While
+    /// nothing is chosen, how to choose.
     func savingLine(_ answered: [TaskItem]) -> String {
         var counts = [0, 0, 0, 0]
         for task in answered { if let pick = pick(task) { counts[pick.counted] += 1 } }
@@ -319,8 +319,9 @@ extension DayEngine {
             count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
         }
         let parts = [
-            part(counts[0], "becomes a task", "become tasks"), part(counts[1], "is closed as done", "are closed as done"),
-            part(counts[2], "is dismissed", "are dismissed"), part(counts[3], "goes to Moss in your words", "go to Moss in your words"),
+            part(counts[0], "is kept as a task", "are kept as tasks"), part(counts[1], "is closed as done", "are closed as done"),
+            part(counts[2], "is closed as not done", "are closed as not done"),
+            part(counts[3], "is marked a bad suggestion", "are marked bad suggestions"),
         ].compactMap { $0 }
         return parts.isEmpty ? "Choose an answer on any row. Nothing is written until you save." : Words.list(parts) + "."
     }

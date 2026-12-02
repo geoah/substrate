@@ -154,7 +154,7 @@ struct YesterdayCardView: View {
 
 /// One suggested task: where it came from, the sentence that makes it the
 /// owner's and who is waiting, where the assistant's check found them, and
-/// its options, with the field "Other" shows while it is the pick. One the
+/// its options, with the field "Bad suggestion" shows while it is the pick. One the
 /// owner answered in words is drawn with what was said and the exchange
 /// that followed, and nothing else. It dims as it fades, and says so from
 /// the first day it does.
@@ -256,7 +256,7 @@ struct SuggestedEvidenceView: View {
 
 /// What a suggested task holds under what was said: how far it has faded,
 /// its chips, what the assistant's advice rests on, the assistant's doubt
-/// where it is not sure, its options, the field "Other" shows, the
+/// where it is not sure, its options, the field "Bad suggestion" shows, the
 /// assistant's one objection, and its own Save where it is drawn alone.
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
@@ -293,7 +293,7 @@ struct SuggestedAnswersView: View {
     }
 }
 
-/// The field under "Other": what is wrong with the suggestion, or what to
+/// The field under "Bad suggestion": what is wrong with the suggestion, or what to
 /// do instead. What is typed is the view's until the Save above which it
 /// stands, which sends it with the answers (`DayScreen` adds it to the
 /// command).

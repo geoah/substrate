@@ -166,11 +166,11 @@ struct MomentTests {
         var done = try #require(day.day.task("t-lin"))
         done.status = .done
         done.completedAt = TodayFixtures.at("09:20")
-        #expect(day.doneWords(done) == "Done at 09:20")
+        #expect(day.finishedWords(done) == "Done at 09:20")
         done.completedAt = TodayFixtures.at("16:52", day: -2)
-        #expect(day.doneWords(done) == "Done Tue 17 Nov 16:52")
+        #expect(day.finishedWords(done) == "Done Tue 17 Nov 16:52")
         done.completedAt = nil
-        #expect(day.doneWords(done) == "Done")
+        #expect(day.finishedWords(done) == "Done")
         // A task moved to later: when it comes back.
         let lin = try #require(day.day.task("t-lin"))
         var moved = lin
@@ -370,10 +370,10 @@ struct CountLineTests {
             state.drafts.suggested = ["p-kenji": .task, "p-tomas": .task, "p-marcus": .dismiss, "p-ticket": .done]
         }
         let page = day.suggestedPage
-        #expect(page.save.save.title == "Save 4 answers" && page.save.line == "2 become tasks, 1 is closed as done and 1 is dismissed.")
+        #expect(page.save.save.title == "Save 4 answers" && page.save.line == "2 are kept as tasks, 1 is closed as done and 1 is closed as not done.")
         // One of each is said in digits too, and never a word beside a digit.
         let two = engine("08:30") { $0.drafts.suggested = ["p-kenji": .task, "p-marcus": .dismiss] }.suggestedPage
-        #expect(two.save.save.title == "Save 2 answers" && two.save.line == "1 becomes a task and 1 is dismissed.")
+        #expect(two.save.save.title == "Save 2 answers" && two.save.line == "1 is kept as a task and 1 is closed as not done.")
         let said = Set(((two.save.line ?? "") + " " + (page.save.line ?? "")).lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
         #expect(said.isDisjoint(with: Words.numbers.map { $0.lowercased() }))
         // Every group of the page that holds something to answer says how many.
@@ -450,5 +450,81 @@ struct SessionWordsTests {
         let unplaced = Record(id: "nowhere", kind: TodayKinds.session, properties: ["state": "running", "project": "app"], version: 1)
         let alone = engine { $0.linked.records[RecordFold.key(unplaced.kind, unplaced.id)] = unplaced }
         #expect(alone.notWithYou.sessions.first { $0.id == "nowhere" }?.place == nil)
+    }
+}
+
+@Suite("One set of names for what is done with a suggested task", .timeLimit(.minutes(10)))
+struct AnswerNameTests {
+    @Test func theRowsMenuItsOpenedListAndThePageSayTheSameFiveNames() throws {
+        let day = engine("08:20")
+        let pane = day.pane
+        // A suggested task's row of Next: its menu behind a long press, in the order drawn, and its tick's name.
+        let row = try #require(pane.next.rows.first { $0.id.hasPrefix("heard:") }?.row)
+        #expect(row.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        guard case let .tick(tick) = row.trailing, case let .heard(item) = row.body else { return #expect(Bool(false)) }
+        #expect(tick.title == "Done" && tick.command == row.menu[1].command)
+        // Opened, its list: the same five names. What each writes is as it was.
+        #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
+        #expect(item.options.rows.map(\.id) == ["task", "done", "dismiss", "notmine", "other"])
+        #expect(Set(item.options.rows.map(\.name)) == Set(row.menu.map(\.title)))
+        // The page of every open task draws the same row: the same menu, the same tick.
+        guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
+        let listed = try #require(open.groups.flatMap(\.rows).first { $0.suggested })
+        #expect(listed.menu.map(\.title) == row.menu.map(\.title) && listed.tick.title == "Done")
+        // The suggested tasks' page: what Moss would do, in the same words, and every row's list.
+        let page = day.suggestedPage
+        let advised = Set(page.items.compactMap(\.advised))
+        #expect(advised.isSubset(of: ["Moss: keep as a task", "Moss: done", "Moss: won't do", "Moss is not sure", "With Moss"]))
+        #expect(advised.contains("Moss: done") && advised.contains("Moss: won't do"))
+        #expect(page.items.filter { $0.told == nil }.allSatisfy { $0.options.rows.map(\.name) == item.options.rows.map(\.name) })
+        // What the owner chose, said as its option names it.
+        let picks: [(SuggestedAnswer, String)] = [
+            (.task, "Keep as a task"), (.done, "Done"), (.dismiss, "Won't do"), (.notMine, "Not mine"), (.other, "Bad suggestion"),
+        ]
+        for (answer, name) in picks {
+            let picked = engine("08:20") { $0.drafts.suggested = ["p-kenji": answer] }.suggestedPage
+            #expect(picked.items.first { $0.id == "p-kenji" }?.chosen == "Your answer: \(name)", "\(answer)")
+        }
+        // The plan's and the close's list for a task that is not done say the same word.
+        guard case let .plan(plan) = day.page(.plan) else { return #expect(Bool(false)) }
+        #expect(plan.left.first?.options.rows.map(\.name) == ["Today", "Tomorrow", "Won't do"])
+        #expect(engine("21:30").wrapCard.carry.first?.options.rows.map(\.name) == ["Tomorrow", "Next week", "Won't do"])
+        // No screen says an old name for any of them.
+        for scene in [day, engine("08:20") { $0.drafts.suggested = ["p-kenji": .dismiss, "p-tomas": .other] }, engine("21:30")] {
+            let all = try everyWord(scene)
+            for old in ["Make it a task", "make it a task", "Already done", "already done", "\"Dismiss\"", "Moss: dismiss", "Drop it", "\"Other\""] {
+                #expect(!all.contains(old), "\(old)")
+            }
+        }
+    }
+
+    @Test func anAnswersLineSaysWhatItsNameDoesNotAndNeverRepeatsIt() throws {
+        let day = engine("08:20")
+        func lines(_ id: String) throws -> [String: String?] {
+            let item = day.suggestedItem(day.day.task(id)!, own: true)
+            return Dictionary(uniqueKeysWithValues: item.options.rows.map { ($0.id, $0.line) })
+        }
+        // "Keep as a task" says the day it is for and its flag, where it has them, and nothing where it has neither.
+        let kenji = try lines("p-kenji")
+        #expect(kenji["task"] == "Flagged High." && kenji["done"] == "Closed. Nothing more is asked." && kenji["dismiss"] == "Closed as not done.")
+        #expect(kenji["notmine"] == "Won't do. Kept, so Moss suggests better.")
+        // "Bad suggestion" has no line: the field it opens says what to write, and a line that said it too would say it twice.
+        #expect(kenji["other"] == .some(nil))
+        let plain = engine("08:20") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["priority"] = "none"
+        }
+        let unflagged = plain.suggestedItem(plain.day.task("p-kenji")!, own: true)
+        #expect(unflagged.options.rows.first?.name == "Keep as a task" && unflagged.options.rows.first?.line == nil)
+        let due = engine("08:20") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["dueDay"] = "2026-11-20"
+        }
+        #expect(due.suggestedItem(due.day.task("p-kenji")!, own: true).options.rows.first?.line == "For Fri 20 Nov, flagged High.")
+        // The field of the owner's own words: its placeholder says what to write, and its note that the words are kept.
+        let writing = engine("08:20") { $0.drafts.suggested = ["p-kenji": .other] }
+        let other = try #require(writing.suggestedItem(writing.day.task("p-kenji")!, own: true).other)
+        #expect(other.placeholder == "What is wrong, or what to do instead" && other.note == "Kept, so Moss suggests better.")
+        // How a save answered them is said by the same names.
+        #expect(day.savedLine([10, 1, 2, 1]) == "Ten kept as tasks, one done, two won't do and one told to Moss.")
+        #expect(day.savedLine([1, 0, 0, 0]) == "One kept as a task." && day.savedLine([0, 0, 0, 0]) == "Nothing was changed.")
     }
 }

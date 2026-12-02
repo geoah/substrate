@@ -265,7 +265,7 @@ public struct Advice: Equatable, Sendable {
 }
 
 /// What the owner said was wrong with something suggested, or what to do
-/// instead: a `today/correction`. The app writes one under "Other" and
+/// instead: a `today/correction`. The app writes one under "Bad suggestion" and
 /// "Not mine" on a suggested task, and under "Not related" on what a
 /// meeting's dossier links; whoever suggests things reads them later.
 public struct Correction: Equatable, Sendable {

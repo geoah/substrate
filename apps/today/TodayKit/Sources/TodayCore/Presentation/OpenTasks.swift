@@ -28,7 +28,7 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
         public var pill: Pill?
         public var stripe: Stripe
         /// Empty: it finishes the task, after the countdown every tick has.
-        /// A suggested task's answers it "Already done".
+        /// A suggested task's answers it "Done".
         public var tick: ButtonPresentation
         public var opens: TodayRoute
         /// It is a suggested task: the assistant's mark leads its line,

@@ -420,7 +420,7 @@ struct SaveCardTests {
         #expect(page.groups[0].items.map(\.id) == ["t-wei", "p-marcus", "p-tomas", "t-stefan"])
         #expect(page.groups[1].items.map(\.id) == ["p-dataplatform", "p-marco", "p-kenji", "p-ticket", "o-ben"])
         for item in page.items {
-            #expect(item.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"])
+            #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
             // Nothing is chosen for the owner on the page: no option is selected, and no row has a Save of its own.
             #expect(item.save == nil && item.other == nil && item.options.selected == nil && !item.pending && item.chosen == nil)
         }
@@ -467,12 +467,12 @@ struct SaveCardTests {
         for item in dropped.items {
             // Nothing is answered for the owner: every option is there and none is selected. Moss's carries the
             // Suggested pill and its reason, and no other does. A wrong verdict closes nothing by one tap.
-            #expect(item.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"])
+            #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
             #expect(item.options.selected == nil && !item.pending && item.save == nil && item.doubt == nil)
             #expect(item.options.rows.filter(\.suggested).count == 1 && advised(item)?.reason != nil)
         }
         // A closed row says what Moss would do with it, since the head of this group does not.
-        #expect(dropped.items.map(\.advised) == ["Moss: dismiss", "Moss: already done", "Moss: dismiss"])
+        #expect(dropped.items.map(\.advised) == ["Moss: won't do", "Moss: done", "Moss: won't do"])
         // The page's Save counts what the owner chose, and is not enabled until something is.
         #expect(page.save.save.title == "Save" && page.save.save.enabled == false)
         // Settled: a later message shows it done, and that message is the link.
@@ -554,11 +554,11 @@ struct SaveCardTests {
         #expect(dropped.items.map(\.id) == ["o-maya", "p-casey", "o-farid"])
         #expect(dropped.items.map(\.options.selected?.id) == ["task", "done", nil] && dropped.items.map(\.pending) == [true, true, false])
         // A closed row says the owner's answer, in place of Moss's.
-        #expect(dropped.items.map(\.chosen) == ["Your answer: make it a task", "Your answer: already done", nil])
+        #expect(dropped.items.map(\.chosen) == ["Your answer: Keep as a task", "Your answer: Done", nil])
         // The pill stays on Moss's option whatever the owner picks.
         #expect(dropped.items.map { $0.options.rows.first { $0.suggested }?.id } == ["dismiss", "done", "dismiss"])
         #expect(picked.save.save.title == "Save 2 answers" && picked.save.save.enabled == true)
-        #expect(picked.save.line == "1 becomes a task and 1 is closed as done.")
+        #expect(picked.save.line == "1 is kept as a task and 1 is closed as done.")
         await harness.send(try #require(picked.save.save.command))
         let written = Dictionary(uniqueKeysWithValues: writes(harness).flatMap(\.entries).map { ($0.recordID, $0.properties) })
         #expect(written == ["p-casey": ["status": "done"], "o-maya": ["status": "open", "prioritySetBy": "owner"]])
@@ -579,7 +579,7 @@ struct SaveCardTests {
         #expect(listed.groups.last?.items.contains { $0.id == "p-origin" } == false)
         let origin = try #require(unsure.items.last)
         // A plain suggestion: every option, none selected, none marked Suggested and none with a reason under it.
-        #expect(origin.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"])
+        #expect(origin.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
         #expect(origin.options.selected == nil && origin.options.rows.allSatisfy { !$0.suggested && $0.reason == nil })
         // Moss's reason is one quiet line that reads as doubt. The head of its group says Moss is not sure: its row does not.
         #expect(origin.doubt == "Moss is not sure: You said you would ask, and nothing since shows whether you did.")
@@ -615,7 +615,7 @@ struct SaveCardTests {
         guard case let .suggested(picked) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         let chosen = try #require(picked.items.first { $0.id == "p-origin" })
         #expect(chosen.options.selected?.id == "done" && chosen.pending && chosen.doubt == origin.doubt && !chosen.options.rows.contains { $0.suggested })
-        #expect(chosen.chosen == "Your answer: already done" && picked.save.save.title == "Save 1 answer")
+        #expect(chosen.chosen == "Your answer: Done" && picked.save.save.title == "Save 1 answer")
     }
 
     @Test func notMineDismissesTheSuggestionAndKeepsACorrectionThatSaysSo() async throws {
@@ -677,7 +677,7 @@ struct SaveCardTests {
         await harness.send(.suggest("p-origin", .task))
         #expect(writes(harness).isEmpty, "a pick writes nothing")
         guard case let .suggested(page) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(page.save.save.title == "Save 3 answers" && page.save.line == "2 become tasks and 1 is closed as done.")
+        #expect(page.save.save.title == "Save 3 answers" && page.save.line == "2 are kept as tasks and 1 is closed as done.")
         await harness.send(try #require(page.save.save.command))
         let written = writes(harness).flatMap(\.entries)
         // The three chosen, and none of the ten others, whatever Moss would do with them.
@@ -730,7 +730,7 @@ struct SaveCardTests {
         await harness.send(try #require(page.groups[0].take?.command))
         guard case let .suggested(drawn) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(drawn.groups[1].items.map(\.id) == page.groups[1].items.map(\.id), "a pick moves nothing")
-        #expect(drawn.save.save.title == "Save 4 answers" && drawn.save.line == "3 become tasks and 1 is dismissed.")
+        #expect(drawn.save.save.title == "Save 4 answers" && drawn.save.line == "3 are kept as tasks and 1 is closed as not done.")
         await harness.send(try #require(drawn.save.save.command))
         // Exactly the four chosen are written, of 113.
         let written = writes(harness).flatMap(\.entries)
@@ -744,7 +744,32 @@ struct SaveCardTests {
         #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 106")
     }
 
-    @Test func otherKeepsTheOwnersWordsAndSendsThemToTheAssistantAboutThatTask() async throws {
+    @Test func badSuggestionWithNothingTypedIsWhatTheRowsMenuWritesUnderThatName() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+        await load(harness, "08:30")
+        await harness.send(.suggest("p-marco", .other))
+        // Saved with no words, only spaces: the suggestion is bad and that is all there is to say. It is dismissed,
+        // and the fixed words are kept for whoever suggests tasks, as the long press writes them.
+        await harness.send(.saveSuggested(["p-marco"], words: ["p-marco": "  "]))
+        let entries = writes(harness).flatMap(\.entries)
+        #expect(entries.filter { $0.kind == TodayKinds.task }.map(\.recordID) == ["p-marco"])
+        #expect(entries.filter { $0.kind == TodayKinds.task }.allSatisfy { $0.properties == ["status": "abandoned"] })
+        let correction = try #require(entries.first { $0.kind == TodayKinds.correction })
+        #expect(correction.properties == ["subject": ["ref": .string("\(TodayKinds.task)/p-marco")], "text": "Bad suggestion", "reason": "other"])
+        // Nothing is asked of the assistant, the pick is one no more, and it is counted among what will not be done.
+        #expect(!harness.effects.contains { if case .ask = $0 { true } else { false } })
+        let picked = await harness.state.drafts.suggested["p-marco"]
+        let counts = await harness.state.notes?.suggestedSaved
+        #expect(picked == nil && counts == [0, 0, 1, 0])
+        // The same records as the row's menu writes under the same name.
+        let menu = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+        await load(menu, "08:30")
+        await menu.send(.row(task: "p-marco", .bad))
+        let same = writes(menu).flatMap(\.entries)
+        #expect(same.map(\.kind) == entries.map(\.kind) && same.map(\.properties) == entries.map(\.properties))
+    }
+
+    @Test func badSuggestionKeepsTheOwnersWordsAndSendsThemToTheAssistantAboutThatTask() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
         await load(harness, "08:30")
         await harness.send(.suggest("p-marco", .other))
@@ -752,18 +777,14 @@ struct SaveCardTests {
         let marco = try #require(page.items.first { $0.id == "p-marco" })
         // Chosen, it shows its field; the pill stays on the assistant's option.
         #expect(marco.options.selected?.id == "other" && marco.other?.placeholder == "What is wrong, or what to do instead")
-        #expect(marco.options.rows.first { $0.suggested }?.id == "task" && marco.pending && marco.chosen == "Your answer: other")
+        #expect(marco.options.rows.first { $0.suggested }?.id == "task" && marco.pending && marco.chosen == "Your answer: Bad suggestion")
         #expect(writes(harness).isEmpty, "nothing is written before the Save")
-        // With no words it is left as it is, and its pick stays.
-        await harness.send(.saveSuggested(["p-marco"], words: ["p-marco": "  "]))
-        let kept = await harness.state.drafts.suggested["p-marco"]
-        #expect(writes(harness).isEmpty && kept == .other)
 
         // Saved with two others the owner chose, in one Save.
         await harness.send(.suggest("p-tomas", .task))
         await harness.send(.suggest("o-ben", .task))
         guard case let .suggested(chosen) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(chosen.save.save.title == "Save 3 answers" && chosen.save.line == "2 become tasks and 1 goes to Moss in your words.")
+        #expect(chosen.save.save.title == "Save 3 answers" && chosen.save.line == "2 are kept as tasks and 1 is marked a bad suggestion.")
         guard case let .saveSuggested(ids, _)? = chosen.save.save.command else { return #expect(Bool(false)) }
         #expect(Set(ids) == ["p-marco", "p-tomas", "o-ben"])
         await harness.send(.saveSuggested(ids, words: ["p-marco": " Marco asked about the offsite, not what I drink. Ask him the dates. "]))
@@ -1041,7 +1062,7 @@ struct SaveCardTests {
         let left = try #require(plan.left.first)
         #expect(left.title == "Verify the safety vendor endpoint claims" && left.chips.project?.name == "External API reliability")
         #expect(left.line == "Was due Wed 18 Nov. A day late, and the vendors saw last night's errors." && left.chips.pills.isEmpty)
-        #expect(left.options.rows.map(\.name) == ["Today", "Tomorrow", "Drop it"] && left.options.selected == nil)
+        #expect(left.options.rows.map(\.name) == ["Today", "Tomorrow", "Won't do"] && left.options.selected == nil)
         #expect(plan.barLine.hasSuffix("One from yesterday has no answer yet."))
         #expect(plan.overlaps.count == 3 && plan.overlaps.allSatisfy { $0.options.selected == nil })
         #expect(plan.sends.rows.allSatisfy { !$0.selected })
@@ -1106,7 +1127,7 @@ struct SaveCardTests {
         let lines = await other.presentation.pane.items.compactMap { item -> [String]? in
             if case let .earlier(earlier) = item { earlier.lines.map(\.text) } else { nil }
         }.flatMap { $0 }
-        #expect(lines.contains("From yesterday: verify the safety vendor endpoint claims, dropped."))
+        #expect(lines.contains("From yesterday: verify the safety vendor endpoint claims, won't do."))
         guard case let .plan(after) = await other.presentation.page(.plan) else { return #expect(Bool(false)) }
         #expect(after.left.isEmpty && after.leftTitle == nil)
     }

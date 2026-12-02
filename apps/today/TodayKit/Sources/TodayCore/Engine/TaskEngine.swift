@@ -253,7 +253,7 @@ extension DayEngine {
             deferred: task.deferrals >= 3 ? "Put off \(Words.low(Words.num(task.deferrals))) times." : nil,
             markedTitle: held ? "Marked urgent, and waiting" : nil, marked: held ? markedBlock(task) : nil, doors: doors,
             done: task.isOpen ? ButtonPresentation("Done", role: .primary, command: .done(task.id)) : nil,
-            said: task.status == .done ? Words.dot(doneWords(task)) : nil,
+            said: task.status == .done ? Words.dot(finishedWords(task)) : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)
@@ -327,10 +327,9 @@ extension DayEngine {
     }
 
     /// The tick of a suggested task's row: empty, it answers the
-    /// suggestion "Already done", after the wait every tick has.
+    /// suggestion "Done", after the wait every tick has.
     func suggestedTick(_ task: TaskItem) -> ButtonPresentation {
-        ButtonPresentation(
-            DayEngine.answerNames[.done] ?? "Already done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
+        ButtonPresentation(DayEngine.doneWords, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,

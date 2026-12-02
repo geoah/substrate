@@ -113,7 +113,7 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 Writing:
 
 - **Closing a task closes its open steps with it**, at every depth and with the same status: Done (and the tick),
-  "Already done" and "Dismiss" on a suggestion, "Drop it" on the plan and on the wrap. A suggested step is left as it
+  "Done" and "Won't do" on a suggestion, "Won't do" on the plan and on the wrap. A suggested step is left as it
   is. It is one write, in the task's batch, the deepest steps first and the task last: the outbox keeps it in one
   save and sends a batch in order, holding the rest behind a write it refuses, so the task is never closed while a
   step it closes is left open. One way back covers all of it: the countdown is the task's, and nothing is written
@@ -492,7 +492,7 @@ What the app draws of an advice:
   every option. Nothing is hidden and nothing is answered for the owner: it is never preselected, and the
   button that takes the assistant's answer for a whole group is not offered on this one until the owner
   has opened it ([what the app must do](relevance.md#what-the-app-must-do)).
-- A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
+- A new option on every suggestion, "Not mine": it abandons the task as "Won't do" does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
 
 ## Where each thing starts (version 8)
@@ -645,7 +645,7 @@ When the ten seconds end the app does these in order, each only once the one bef
      of the output is one); the function failed without saying that Slack refused (it may have posted
      first); or an earlier attempt under the key ran to its end and kept no answer.
 5. **On `sent` alone, finishes the task** in the same write a tick makes: `status: done` with its open
-   steps, and for a suggested task the same, which is "Already done". The day's notes say it at once, and
+   steps, and for a suggested task the same, which is its answer "Done". The day's notes say it at once, and
    the usual way back opens it again. A task someone finished meanwhile is not written a second time.
 
 **What takes a send back.** Until the post has started, each of these withdraws the send: the field is the
@@ -766,7 +766,7 @@ owner picks, and one Save. A pick writes nothing. The Save writes:
 | -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Not now        | Not offered: a suggestion left unanswered is one already                                      | `notBefore` tomorrow's start and one more `deferrals`, as "When" writes it       |
 | Not mine       | `status: abandoned` with its open steps, and a `today/correction` with `reason: notmine`, as on the suggested tasks' page | The same: dropped with its open steps, and the `notmine` correction |
-| Wrong, and why | A `today/correction` with the owner's words as `text`, and the words go to the assistant about the task, as "Other" does | The same                                    |
+| Wrong, and why (on a suggested task it is named "Bad suggestion", as on its own list) | A `today/correction` with the owner's words as `text`, and the words go to the assistant about the task, as "Bad suggestion" with words typed does | The same |
 
 "Not now" is offered where a task can be moved, "Not mine" where the correction kind takes a `reason`,
 and "Wrong, and why" where the repository keeps corrections. With no words under "Wrong, and why" nothing
@@ -985,21 +985,24 @@ suggested, or what to do instead, in their words.
 | ------------------ | ------ | --------------------------------------------------------------------------------------------------- |
 | `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`, and since version 8 `withme` and `waiting`) and `link` (string: a dossier link's `id`) |
 
-- **The app writes it**, one per answer of "Other" on a suggestion, with an id it chooses (a UUIDv7, as it
-  chooses a task's), `subject` the suggested task's full path and `text` what the owner typed. It is
-  offered only where the repository holds the kind. `createdAt` is when it was said.
+- **The app writes it**, one per answer of "Bad suggestion" on a suggestion with words typed in its field,
+  with an id it chooses (a UUIDv7, as it chooses a task's), `subject` the suggested task's full path and
+  `text` what the owner typed; the words then go to the assistant about that task. It is offered only
+  where the repository holds the kind. `createdAt` is when it was said. The answer was named "Other"
+  before the answers had one set of names; what it writes is the same.
 - **Two more, with a `reason` and no words typed** (today 5, [what belongs](relevance.md)). "Not related"
   on a link of a meeting's dossier: `subject` the dossier's path, `reason: notrelated`, `link` the link's
-  `id` and `text` "Not related". "Not mine" on a suggestion: the task is abandoned as Dismiss abandons it,
+  `id` and `text` "Not related". "Not mine" on a suggestion: the task is abandoned as "Won't do" abandons it,
   and a correction is written with `subject` the task, `reason: notmine` and `text` "Not mine". Both are
   offered only where the repository's correction kind declares `reason` and `link`, which the app looks
   for when it reads what the repository holds; on an earlier version the record would be refused. Nothing
   is sent to the assistant for either.
-- **One more from a suggested task's row**, "Bad suggestion" in its menu
-  ([below](#a-tasks-row-what-its-tick-and-its-menu-write)): the task is abandoned as Dismiss abandons it,
-  and a correction is written with `subject` the task, `text` "Bad suggestion" (the option's own words,
-  since none are typed), and `reason: other` where the kind declares `reason`. Nothing is sent to the
-  assistant: it is no question, and the suggestion is closed.
+- **One more with no words typed**, "Bad suggestion": in a suggested task's row's menu
+  ([below](#a-tasks-row-what-its-tick-and-its-menu-write)), and the same answer of its opened list saved
+  with its field empty. The task is abandoned as "Won't do" abandons it, and a correction is written with
+  `subject` the task, `text` "Bad suggestion" (the option's own words, since none are typed), and
+  `reason: other` where the kind declares `reason`. Nothing is sent to the assistant: it is no question,
+  and the suggestion is closed.
 - **Three more are the owner's word about an open task**, each with a `reason`, `subject` the task and no
   words typed. "Waiting on…" writes `waiting`, with `text` the person's name as a record has it; "Give it
   to me" writes `withme`, with `text` "Give it to me" ([who has a task](#who-has-a-task)). "Still open",
@@ -1098,7 +1101,7 @@ task offered as done is still open (one with `reason: stillopen`). Keep what goe
 is sent when the app reconnects; a reply is the one thing that is not sent later, and its receipt is kept
 before it leaves ([the order of a send](#the-order-of-a-send)).
 
-## Suggested tasks: what the app reads to draw them, and what "Other" writes
+## Suggested tasks: what the app reads to draw them, and what "Bad suggestion" writes
 
 A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section lists, the app reads:
 
@@ -1115,7 +1118,7 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   or so where the task has no other line. So what an assistant writes into `description` is read where the
   task is.
 - **`today/advice`** for the same task id: its `answer` marks the option and is said on the suggestion's
-  row ("Moss: make it a task", "Moss: already done", "Moss: dismiss"). Above the Save of one suggestion it
+  row, by the names the answers have everywhere ("Moss: keep as a task", "Moss: done", "Moss: won't do"). Above the Save of one suggestion it
   starts selected; on the suggested tasks' page, whose one Save answers many, nothing is selected until
   the owner chooses or takes the assistant's answer for a group. It decides the suggestion's group: one
   with `waiting` and a verdict to keep it is under "Someone is waiting", another to keep under "Moss would
@@ -1164,14 +1167,14 @@ which the same control takes it back and two more drawn finished, and leaving th
 
 | Choice               | On an open task                                                 | On a suggested task (`status: proposed`)                                                                |
 | -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| The tick, and "Done" | `status: done`, with its open steps                             | The same write: it is the answer "Already done"                                                         |
-| "Keep as a task"     | not offered                                                     | `status: open`, as "Make it a task" writes: it is the owner's task now, and `fade` leaves it alone      |
-| "Won't do"           | `status: abandoned` with its open steps, as the plan's "Drop it" | `status: abandoned` with its open steps, as "Dismiss" writes                                            |
-| "Bad suggestion"     | not offered                                                     | Abandoned as "Dismiss" abandons it, and a `today/correction`: `subject` the task, `reason: other`, `text` "Bad suggestion" |
+| The tick, and "Done" | `status: done`, with its open steps                             | The same write: it is the answer "Done" of its opened list                                              |
+| "Keep as a task"     | not offered                                                     | `status: open`, as the same answer of its opened list writes: it is the owner's task now, and `fade` leaves it alone |
+| "Won't do"           | `status: abandoned` with its open steps, as the plan's "Won't do" | `status: abandoned` with its open steps, as the same answer of its opened list writes                 |
+| "Bad suggestion"     | not offered                                                     | Abandoned as "Won't do" abandons it, and a `today/correction`: `subject` the task, `reason: other`, `text` "Bad suggestion" |
 | "Not mine"           | not offered                                                     | Abandoned, and the `notmine` correction, as "Not mine" writes on the suggested tasks' page              |
 
 - **Nothing is sent to the assistant** for any of them. "Bad suggestion" is no question: the record is
-  what whoever suggests tasks reads, so the same suggestion is not made again
+  what the assistant reads when it suggests tasks, so the same suggestion is not made again
   ([the owner's corrections](#the-owners-corrections-todaycorrection)).
 - **What is offered follows the repository.** "Bad suggestion" is offered where it holds `today/correction`,
   and names its `reason` where the kind declares one (today 5); "Not mine" is offered where the kind takes
@@ -1247,7 +1250,7 @@ meeting may appear once they arrive.
 - **Left from yesterday** is a task that is `open`, has `dueDay` before today, and has no `notBefore` at or
   after the start of today. It is asked after on the plan page, and the plan's Save writes the answer:
   `dueDay` to today (and `notBefore` cleared) for Today; `dueDay` to tomorrow, `notBefore` to the start of
-  tomorrow and one more `deferrals` for Tomorrow; `status: abandoned` for Drop it. One chosen for today is in
+  tomorrow and one more `deferrals` for Tomorrow; `status: abandoned` for "Won't do". One chosen for today is in
   the plan's `picked`. A routine yesterday left is not planning: it is still asked after in the day, and its
   answer writes its `routines/routinelog` at once. What a routine left is each of yesterday's occurrences
   with no log, or with a log whose `at` is today; one logged on its own day, `done` or `skipped`, is settled

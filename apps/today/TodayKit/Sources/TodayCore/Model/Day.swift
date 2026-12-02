@@ -70,7 +70,7 @@ public struct DayNotes: Codable, Equatable, Sendable {
     public var suggestedSavedAt: Date?
     /// How the suggested tasks were saved: made tasks, already done, dismissed.
     public var suggestedSaved: [Int] = [0, 0, 0]
-    /// The suggested tasks answered "Already done" today: finished, but not
+    /// The suggested tasks answered "Done" today: finished, but not
     /// something done today. Optional, so the notes an earlier build kept
     /// still read.
     public var suggestedDone: Set<String>?

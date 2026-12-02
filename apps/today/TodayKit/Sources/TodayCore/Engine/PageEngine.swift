@@ -244,8 +244,8 @@ extension DayEngine: PageMaking {
     /// Nil where it has none of them.
     func pageLine(_ task: TaskItem, moved shown: Bool = true) -> String? {
         switch task.status {
-        case .done: return doneWords(task)
-        case .abandoned: return "Dropped."
+        case .done: return finishedWords(task)
+        case .abandoned: return DayEngine.wontDoWords
         case .proposed: return "A suggestion, not answered yet."
         case .open: break
         }
@@ -469,8 +469,8 @@ extension DayEngine: PageMaking {
 
     func taskPage(_ task: TaskItem) -> TaskPage {
         var eyebrow: String?
-        if task.status == .done { eyebrow = doneWords(task) }
-        if task.status == .abandoned { eyebrow = "Dropped" }
+        if task.status == .done { eyebrow = finishedWords(task) }
+        if task.status == .abandoned { eyebrow = DayEngine.wontDoWords }
         var card = taskCard(task)
         // The line above the title already says when it was done.
         if task.status == .done { card.said = nil }

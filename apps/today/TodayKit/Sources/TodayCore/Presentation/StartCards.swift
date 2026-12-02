@@ -77,7 +77,7 @@ public enum ReplyAnswer: String, Codable, Hashable, Sendable, CaseIterable {
     /// correction says so for whoever suggests tasks.
     case notMine
     /// Wrong, and why: the owner's words, kept as a correction on the task
-    /// and sent to the assistant with it, as "Other" on a suggestion is.
+    /// and sent to the assistant with it, as "Bad suggestion" on a suggestion is.
     case wrong
 }
 
@@ -255,7 +255,7 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         public struct Wrong: Codable, Equatable, Hashable, Sendable {
             /// "What is wrong, or what to do instead".
             public var placeholder: String
-            /// "Kept for whoever suggests tasks, and sent to Moss with this one."
+            /// "Kept, so Moss suggests better."
             public var note: String
 
             public init(placeholder: String, note: String) {

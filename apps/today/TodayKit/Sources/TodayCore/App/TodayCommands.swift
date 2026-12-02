@@ -57,10 +57,11 @@ public extension TodayApp {
 
         /// Each suggested task that has an answer, the owner's or the
         /// assistant's, is written with it; one with none is left as it
-        /// is. "Other" is written as the owner's words (`today/correction`)
-        /// and they go to the assistant about that task; with no words it
-        /// stays as it is, and so does its pick. "Not mine" dismisses the
-        /// task and keeps a correction that says so.
+        /// is. "Bad suggestion" with words typed is written as the owner's
+        /// words (`today/correction`) and they go to the assistant about
+        /// that task; with none typed it is what the row's menu writes
+        /// under that name, the task dismissed and the fixed words kept.
+        /// "Not mine" dismisses the task and keeps a correction that says so.
         func answer(_ tasks: [TaskItem], words: [String: String]) {
             var counts = notes.suggestedSaved
             while counts.count < 4 { counts.append(0) }
@@ -68,11 +69,25 @@ public extension TodayApp {
             guard tasks.contains(where: { engine.pending($0) != nil }) else { return }
             for task in tasks {
                 guard let answer = engine.pending(task) else { continue }
+                var counted = answer.counted
                 if answer == .other {
+                    guard engine.keepsCorrections else { continue }
                     let said = (words[task.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !said.isEmpty, engine.keepsCorrections else { continue }
-                    wrote(writes.correction(subject: task.path, said, id: writes.writes.newID()))
-                    ask(.task(task.id), said)
+                    if said.isEmpty {
+                        // Nothing typed: the suggestion is bad, and that is all there is to say. As the menu's
+                        // "Bad suggestion": dismissed with its open steps, and the fixed words kept for whoever
+                        // suggests tasks. Nothing is asked of the assistant.
+                        let steps = engine.openSteps(task).map { writes.status($0, .abandoned) }
+                        wrote(steps.isEmpty ? writes.answer(task, .dismiss) : writes.together(task, steps: steps, then: writes.answer(task, .dismiss)))
+                        wrote(
+                            writes.correction(
+                                subject: task.path, DayEngine.badSuggestionWords, reason: engine.keepsReasons ? Correction.other : nil,
+                                id: writes.writes.newID()))
+                        counted = SuggestedAnswer.dismiss.counted
+                    } else {
+                        wrote(writes.correction(subject: task.path, said, id: writes.writes.newID()))
+                        ask(.task(task.id), said)
+                    }
                 } else {
                     // Closed, it closes its open steps with it, in the same write.
                     let steps = answer == .task ? [] : engine.openSteps(task).map { writes.status($0, answer == .done ? .done : .abandoned) }
@@ -84,7 +99,7 @@ public extension TodayApp {
                                 subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
                     }
                 }
-                counts[answer.counted] += 1
+                counts[counted] += 1
                 drafts.suggested[task.id] = nil
             }
             notes.suggestedSaved = counts
@@ -349,7 +364,7 @@ public extension TodayApp {
             wrote(writes.together(task, steps: steps, then: writes.project(task, project)))
         case let .done(id):
             guard let task = day.task(id) else { break }
-            // A suggested task ticked in Next is answered "Already done" by this: the same write, the task done
+            // A suggested task ticked in Next is answered "Done" by this: the same write, the task done
             // with its open steps. It was finished from its row, so it is a row of what is done today, and an
             // answer picked for it on the suggested tasks' page is a pick no more.
             let steps = close(task, .done)
@@ -357,7 +372,7 @@ public extension TodayApp {
             if task.isProposed { drafts.suggested[id] = nil }
         case let .row(id, answer):
             guard let task = day.task(id) else { break }
-            // A suggested task is dismissed as its answer "Dismiss" dismisses it: abandoned, its open steps with it
+            // A suggested task is dismissed as its answer "Won't do" dismisses it: abandoned, its open steps with it
             // in the same write. An answer picked for it on the suggested tasks' page is a pick no more.
             func dismiss() {
                 let steps = engine.openSteps(task).map { writes.status($0, .abandoned) }
@@ -366,12 +381,12 @@ public extension TodayApp {
             }
             switch answer {
             case .keep:
-                // "Make it a task": open, and the owner's. It is no suggestion any more, so it does not fade.
+                // "Keep as a task": open, and the owner's. It is no suggestion any more, so it does not fade.
                 guard task.isProposed else { break }
                 wrote(writes.answer(task, .task))
                 drafts.suggested[id] = nil
             case .wontDo:
-                // An open task is dropped as the plan's "Drop it" drops one, with its open steps.
+                // An open task is dropped as the plan's "Won't do" drops one, with its open steps.
                 if task.isProposed { dismiss() } else if task.isOpen { _ = drop([task]) }
             case .bad:
                 // Kept for whoever suggests tasks, so the same suggestion is not made again. Nothing is asked of

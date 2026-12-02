@@ -502,7 +502,7 @@ extension TodayApp {
     /// A reply went: its task is finished, as a tick finishes one. The
     /// record's write is the effect's; the day's notes say it at once, so
     /// the task is a row of what is done from this moment, and a
-    /// suggestion is one answered "Already done".
+    /// suggestion is one answered "Done".
     private func finished(_ task: String, at: Date, in next: inout State, from previous: State) {
         next.starts.replies[task] = nil
         let closing = Self.closing(previous, task: task, at: at)
@@ -518,7 +518,7 @@ extension TodayApp {
 
     /// What finishing a task writes, and which tasks it finishes: the task
     /// done with its open steps, in one write, as "Done" writes it; a
-    /// suggestion as "Already done". Nothing for a task that is no longer
+    /// suggestion as "Done". Nothing for a task that is no longer
     /// open: someone finished it meanwhile.
     static func closing(_ state: State, task id: String, at: Date) -> (writes: [LocalWrite], done: [String], suggestion: Bool) {
         let zone = state.zone.flatMap(TimeZone.init(identifier:)) ?? TimeZone(identifier: "UTC")!

@@ -97,7 +97,7 @@ extension DayEngine {
     /// When a task was finished: "Done at 11:52" for one of today, a clock
     /// time as "Sent at 11:43." is; else the moment, "Done Tue 17 Nov
     /// 11:52"; "Done" where its record does not say when.
-    func doneWords(_ task: TaskItem) -> String {
+    func finishedWords(_ task: TaskItem) -> String {
         guard let at = task.completedAt else { return "Done" }
         return isToday(at) ? "Done at \(clock(at))" : "Done \(dateTime(at))"
     }
@@ -338,7 +338,7 @@ extension DayEngine {
     /// it is here, its first step as a button on that line, and what ends
     /// it: its tick, always. An open task's finishes the task. A suggested
     /// task is a task's row in every way but its glyph, the assistant's
-    /// mark: its tick answers it "Already done". It opens to the task as a
+    /// mark: its tick answers it "Done". It opens to the task as a
     /// row of the day does, and a suggestion to its quotation and its five
     /// answers; a long press offers the rest (`rowMenu`).
     func nextRow(_ entry: NextEntry) -> NextRow {
@@ -352,7 +352,7 @@ extension DayEngine {
             // hollow: the mark is all that says it is a suggested one. Its people and its pill are its card's.
             row.glyph = .moss
             row.chips = .none
-            // Finished from its row as a task is. The tick answers it "Already done": the task goes to done with
+            // Finished from its row as a task is. The tick answers it "Done": the task goes to done with
             // its open steps, which is what that answer writes on the suggested tasks' page, after the wait every
             // tick has. It is then a row of what is done today.
             row.trailing = .tick(suggestedTick(task))

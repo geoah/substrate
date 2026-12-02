@@ -248,11 +248,11 @@ enum HandScenes {
     }()
 
     static func taskRow(_ id: String, _ title: String, _ line: String?, flag: Flag?, state: Row.State, chips: Chips = .none, suggested: Bool = false) -> Row {
-        // A suggested task is a task's row with the assistant's mark for its glyph: its tick answers it "Already done".
+        // A suggested task is a task's row with the assistant's mark for its glyph: its tick answers it "Done".
         Row(
             id: id, glyph: suggested ? .moss : .task, title: title, line: line, stripe: Stripe(flag, suggested: suggested), state: state,
             trailing: .tick(
-                ButtonPresentation(suggested ? "Already done" : "Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
+                ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
             body: .task(
                 TaskCard(
                     id: id, chips: chips, doors: [flagDoor(flag), whenDoor],
@@ -539,18 +539,15 @@ enum HandScenes {
                 .round,
                 [
                     option(
-                        "task", "Make it a task", "A task for this morning, flagged High.", selected: pick == .task, suggested: true,
+                        "task", "Keep as a task", "For today, flagged High.", selected: pick == .task, suggested: true,
                         reason: "You said in the morning."),
-                    option("done", "Already done", "Closed. Nothing more is asked.", selected: pick == .done),
-                    option("dismiss", "Dismiss", "Not a task. What was said stays in memory.", selected: pick == .dismiss),
-                    option(
-                        "notmine", "Not mine", "Dismissed, and kept for whoever suggests tasks: this was never yours to do.",
-                        selected: pick == .notMine),
-                    option("other", "Other", "Say what is wrong, or what to do instead.", selected: pick == .other),
+                    option("done", "Done", "Closed. Nothing more is asked.", selected: pick == .done),
+                    option("dismiss", "Won't do", "Closed as not done.", selected: pick == .dismiss),
+                    option("notmine", "Not mine", "Won't do. Kept, so Moss suggests better.", selected: pick == .notMine),
+                    option("other", "Bad suggestion", selected: pick == .other),
                 ]),
             other: pick == .other
-                ? SuggestedItem.Other(
-                    placeholder: "What is wrong, or what to do instead", note: "Kept for whoever suggests tasks, and sent to Moss with this one.")
+                ? SuggestedItem.Other(placeholder: "What is wrong, or what to do instead", note: "Kept, so Moss suggests better.")
                 : nil,
             objection: objection
                 ? SuggestedItem.Objection(line: "Marcus asked twice, and the list is on the agenda at 17:40.", note: "Moss says this once and leaves it.")
@@ -613,7 +610,7 @@ enum HandScenes {
     /// owner chooses (`pick`), with the row's own lines.
     static func row(_ item: SuggestedItem, asked: String, advised: String? = nil, pick: String? = nil) -> SuggestedItem {
         var item = item
-        let names = ["task": "make it a task", "done": "already done", "dismiss": "dismiss", "notmine": "not mine", "other": "other"]
+        let names = ["task": "Keep as a task", "done": "Done", "dismiss": "Won't do", "notmine": "Not mine", "other": "Bad suggestion"]
         item.options.rows = item.options.rows.map { row in
             var row = row
             row.selected = row.id == pick
@@ -643,7 +640,7 @@ enum HandScenes {
                         label: "You already have this as a task",
                         task: TaskLine(
                             id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today", stripe: Stripe(.low), opens: .task("t-contrib"))),
-                    project: project("tally", "Tally", "TA")), asked: "Heard Wed 11 Nov 10:00, with Farid", advised: "Moss: dismiss"),
+                    project: project("tally", "Tally", "TA")), asked: "Heard Wed 11 Nov 10:00, with Farid", advised: "Moss: won't do"),
             row(
                 droppedItem(
                     "d-casey", "Answer Casey about renaming the account", origin: "Heard Wed 18 Nov 15:10, from a mail, with Casey.", answer: "done",
@@ -653,12 +650,12 @@ enum HandScenes {
                         links: [
                             SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p2"),
                             SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/y"),
-                        ]), project: nil), asked: "Casey, Wed 18 Nov 15:10", advised: "Moss: already done"),
+                        ]), project: nil), asked: "Casey, Wed 18 Nov 15:10", advised: "Moss: done"),
             row(
                 droppedItem(
                     "d-standup", "Join the platform standup", origin: "Heard Mon 16 Nov 09:02, from a transcript.", answer: "dismiss",
                     reason: "It was said to the room, and the standup is on your calendar already.", evidence: nil, project: security),
-                asked: "Heard Mon 16 Nov 09:02", advised: "Moss: dismiss", pick: "notmine"),
+                asked: "Heard Mon 16 Nov 09:02", advised: "Moss: won't do", pick: "notmine"),
         ])
 
     /// The suggested tasks' page: someone is waiting for two, Moss would
@@ -685,13 +682,13 @@ enum HandScenes {
                     row(
                         suggestedItem(
                             "p-marcus", "Go through Marcus's list", origin: "Suggested Thu 22 Oct 17:00, with Marcus.", quote: "I will go over these tomorrow",
-                            fade: 3, objection: true, project: nil), asked: "Marcus, Thu 22 Oct 16:00", advised: "Moss: make it a task", pick: "dismiss"),
+                            fade: 3, objection: true, project: nil), asked: "Marcus, Thu 22 Oct 16:00", advised: "Moss: keep as a task", pick: "dismiss"),
                     row(
                         suggestedItem(
                             "p-ticket", "File the IT ticket about permissions", origin: "Heard Wed 18 Nov 20:54, from a transcript.", quote: nil,
                             pick: .other, proof: "Let me file a ticket and talk to IT to see what is going on.",
                             waiting: "Hao is waiting since Wed 18 Nov"), asked: "Lena, Wed 18 Nov 20:54",
-                        advised: "Moss: make it a task"),
+                        advised: "Moss: keep as a task"),
                 ]),
             SuggestedPage.Group(
                 id: "suggested:task", title: "Moss would make a task", count: "1",
@@ -847,10 +844,10 @@ enum HandScenes {
                         option(
                             "tomorrow", "Tomorrow morning", "First thing, still flagged High.", selected: true, suggested: true,
                             reason: "Friday is free until 14:00."),
-                        option("monday", "Monday"), option("drop", "Drop it"),
+                        option("monday", "Monday"), option("drop", "Won't do"),
                     ]))
         ],
-        dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Dismissed at 08:38.")],
+        dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Won't do, at 08:38.")],
         tomorrow: "Presentation interview at 14:00. All hands at 17:00.",
         save: SaveRow(button: ButtonPresentation("Save and close the day", role: .primary, wide: true, command: .saveWrap)))
 
@@ -1021,7 +1018,7 @@ enum HandScenes {
                     .round,
                     [
                         option("today", "Today", "It goes into today's order.", selected: true),
-                        option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."), option("drop", "Drop it", "Closed as not done."),
+                        option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."), option("drop", "Won't do", "Closed as not done."),
                     ])),
             PlanPage.Left(
                 id: "l2", title: "Book the follow-up visit", line: "Was due Tue 17 Nov.",
@@ -1029,7 +1026,7 @@ enum HandScenes {
                     .round,
                     [
                         option("today", "Today", "It goes into today's order."), option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."),
-                        option("drop", "Drop it", "Closed as not done."),
+                        option("drop", "Won't do", "Closed as not done."),
                     ])),
         ],
         suggested: "Thirteen suggested tasks wait for an answer, on a page of their own.",

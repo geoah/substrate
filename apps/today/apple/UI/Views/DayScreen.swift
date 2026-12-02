@@ -215,7 +215,7 @@ struct DayScreen<Notices: View>: View {
             send: { command in
                 // What finishes a thing waits where it can be taken back, and is sent when its time is up.
                 if command.finishing != nil { return state.finish(command, deliver: send) }
-                // What was typed under "Other" is the view's until its Save: it goes with that Save, and is the view's no more.
+                // What was typed under "Bad suggestion" is the view's until its Save: it goes with that Save, and is the view's no more.
                 guard case let .saveSuggested(ids, _) = command else { return send(command) }
                 send(.saveSuggested(ids, words: state.words.filter { ids.contains($0.key) }))
                 for id in ids { state.words[id] = nil }
