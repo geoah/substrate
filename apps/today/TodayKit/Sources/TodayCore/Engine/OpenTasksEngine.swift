@@ -57,7 +57,8 @@ extension DayEngine {
     func openLine(_ task: TaskItem, with facts: NextFacts) -> String? {
         if away(task), let holder = holderLine(task) { return holder }
         if let back = comesBack(task) { return back }
-        if let found = nextReason(task, with: facts) { return found.reason }
+        // One that Next would hold for its flag alone has no reason to say: its stripe says it.
+        if let found = nextReason(task, with: facts), let reason = found.reason { return reason }
         return dueWords(task)
     }
 

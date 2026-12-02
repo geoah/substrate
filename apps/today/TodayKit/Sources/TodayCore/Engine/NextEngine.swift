@@ -17,11 +17,13 @@ extension DayEngine {
     static let putOffFrom = 2
 
     /// One thing in Next: a task, open or suggested, the first rule that
-    /// holds for it, and what that rule says as the row's reason.
+    /// holds for it, and what that rule says as the row's reason. Nil for
+    /// one that is here only because the owner flagged it High: its
+    /// stripe says so, and a flag is no reason to write out.
     struct NextEntry: Equatable {
         var task: TaskItem
         var rule: NextRule
-        var reason: String
+        var reason: String?
     }
 
     /// What the rules read of the day beside the task itself, worked out
@@ -132,8 +134,10 @@ extension DayEngine {
             if facts.added.contains(task.id) { return addedWords(task) }
             if let moved = task.notBefore, isToday(moved), moved <= now { return "Moved to today" }
             return nil
+        // Rule 6 holds for a task the owner flagged High. Its words are never a row's line (`nextReason`): the
+        // flag is drawn as the stripe, and said to a screen reader as the stripe is.
         case .flagged:
-            return ownHigh(task) ? "High" : nil
+            return ownHigh(task) ? Flag.high.word : nil
         case .putOff:
             guard task.deferrals >= DayEngine.putOffFrom else { return nil }
             return task.deferrals == 2 ? "Put off twice" : "Put off \(Words.low(Words.num(task.deferrals))) times"
@@ -206,10 +210,20 @@ extension DayEngine {
     /// is back because something was said stands where someone waiting
     /// does (rule 2): the thread waits on the owner. One that is back
     /// after three quiet days stands under rule 8.
-    func nextReason(_ task: TaskItem, with facts: NextFacts) -> (rule: NextRule, reason: String)? {
+    ///
+    /// The flag is not a reason. A task that is here by the owner's High
+    /// flag (rule 6) says what else holds for it, a later rule's words
+    /// ("Put off twice"), and where nothing else does it says nothing: its
+    /// stripe says why it is here. One an earlier rule names says that
+    /// rule's reason, flagged or not.
+    func nextReason(_ task: TaskItem, with facts: NextFacts) -> (rule: NextRule, reason: String?)? {
         let back = back(task)
-        for rule in nextRules(for: task) {
-            if let reason = says(rule, of: task, with: facts) { return (rule, back ?? reason) }
+        let rules = nextRules(for: task)
+        for (index, rule) in rules.enumerated() {
+            guard let words = says(rule, of: task, with: facts) else { continue }
+            guard rule == .flagged else { return (rule, back ?? words) }
+            let other = rules[(index + 1)...].lazy.compactMap { says($0, of: task, with: facts) }.first
+            return (rule, back ?? other)
         }
         return nil
     }
@@ -307,8 +321,8 @@ extension DayEngine {
     /// The project a row of Next says before its reason: the task's own,
     /// by its own name. None where the reason names it already, so nothing
     /// is said twice.
-    func rowProject(_ task: TaskItem, reason: String) -> ProjectChip? {
-        guard let chip = chip(task.list), !reason.lowercased().contains(chip.name.lowercased()) else { return nil }
+    func rowProject(_ task: TaskItem, reason: String?) -> ProjectChip? {
+        guard let chip = chip(task.list), reason?.lowercased().contains(chip.name.lowercased()) != true else { return nil }
         return chip
     }
 
@@ -322,7 +336,7 @@ extension DayEngine {
     func nextRow(_ entry: NextEntry) -> NextRow {
         let task = entry.task
         // Where the reason already says who asked and when, the quoted ask under it does not say it a second time.
-        let asked = entry.rule == .waiting && asking(task).map { $0.at != nil && entry.reason.hasPrefix($0.who + " asked ") } ?? false
+        let asked = entry.rule == .waiting && asking(task).map { $0.at != nil && entry.reason?.hasPrefix($0.who + " asked ") == true } ?? false
         var row: Row
         if task.isProposed {
             row = heardRow(task, state: .next)
