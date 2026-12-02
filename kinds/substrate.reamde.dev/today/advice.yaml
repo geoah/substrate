@@ -116,8 +116,9 @@ data:
       description: the record the quote is from
     waiting:
       type: string
-      description: who is waiting and since when, such as "Ana Lima, since
-        Monday 23 November"
+      description: who is waiting on you and since when, such as "Ana Lima,
+        since Monday 23 November"; never someone you are waiting on, who is
+        the holder
     checkedAt:
       type: datetime
       description: when it was checked against its sources

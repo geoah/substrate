@@ -4,6 +4,9 @@ Input: {"preparation", "task", "verdict": show | unsure | merge | settled | drop
 "quoteFrom", "evidence", "mergeInto", "waiting"}, and beside the verdict (today 8) "step", "question",
 "brief", "facts", "holder", "holderName", "holderQuote" and "holderFrom".
 
+`waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
+never where it names the person the owner is waiting on (`holder`), which says the opposite.
+
 EVERY CALL SERVES ONE PREPARATION: `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read and nothing written,
 unless it is there, is a check, is less than a day old, and lists this task among its `subjects`.
@@ -509,6 +512,32 @@ def handed(args, packet, host, path, verdict="show"):
             "holderQuote": quote, "holderFrom": {"ref": where}, "holderWhy": why}, None
 
 
+def _speaks_of(name, text):
+    """Whether a line names a person, by their whole name or by its first word."""
+    words = _words(name if isinstance(name, str) else "")
+    return bool(words) and (_where(name, text) >= 0 or _where(words[0], text) >= 0)
+
+
+def not_waiting(args, packet, kept, waiting, host):
+    """Why a `waiting` line does not stand, or None. `waiting` is who waits ON the owner and since
+    when, and nothing else. The person the owner is waiting on is the opposite, and has a place of
+    their own (`holder`): a line that names them here would show the task as someone waiting for
+    the owner when it is the owner who waits. So it never names the person a hold is kept for, nor
+    the person a hold was passed for and not kept, unless that person is who asked for the task:
+    whoever asked is waiting on the owner for as long as the task is the owner's."""
+    if kept.get("holder") == "person" and _speaks_of(kept.get("holderName"), waiting):
+        return "it names the person the owner is waiting on: `waiting` is who waits on the owner, and nobody else"
+    holder = args.get("holder")
+    if kept.get("holder") != "person" and isinstance(holder, str) and holder.strip().lower() == "person":
+        asker = asked_by(packet, host)["asker"]
+        message = next((m for m in (packet.get("source") or {}).get("messages") or []
+                        if isinstance(args.get("holderFrom"), str) and m.get("path") == args.get("holderFrom")), None)
+        for name in (args.get("holderName"), _whose(message) if message is not None and not message.get("mine") else ""):
+            if _speaks_of(name, waiting) and not (asker and _alike(name, asker)):
+                return "it names the person passed as the one the owner waits on: `waiting` is who waits on the owner, and nobody else"
+    return None
+
+
 def beside(args, packet, host, path, verdict="show"):
     """What a verdict carries beside itself, each kept only where code can check it against the
     packet, and what was left out with why. Nothing here fails the verdict: a part that does not
@@ -639,6 +668,11 @@ def main(input, host):
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
     more, dropped = beside(input, packet, host, path, verdict)
+    if props.get("waiting"):
+        mistaken = not_waiting(input, packet, more, props["waiting"], host)
+        if mistaken is not None:
+            props["waiting"] = None
+            dropped.append({"what": "waiting", "why": mistaken})
     props.update(more)
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)

@@ -563,6 +563,8 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"Open tasks. A task whose `status` is `open` is one the owner already took on.",
 		"on one of three grounds and no other", "Never merge or drop an open task",
 		"Do not call it again for what it dropped.",
+		"`waiting` is who waits on the owner and since when, and nothing else.",
+		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the checker's prompt does not say %q", want)
@@ -3462,6 +3464,42 @@ out, host = open_("oh", shared, holder="person", holderName="Cleo Vance", holder
 props = written(host, "oh")
 assert out == {"written": "show"} and tuple(props[k] for k in HELD) == ("person", "Ben Ortiz", "2026-11-18T14:20:00Z", "I will update you as soon as possible",
                                                                         ref(SLACK, "h3"), "taken"), (out, props)
+
+# WAITING MEANS ONE THING: who waits ON the owner. The person the owner is
+# waiting on is the opposite, so a line that names them is left out and the
+# answer says so; a line that names whoever asked stands beside the hold.
+out, host = open_("oh", shared, holder="person", holderFrom=SLACK + "/h3", holderQuote="I will update you as soon as possible",
+                  **dict(ASKED8, waiting="Ben Ortiz, since Wednesday 18 November"))
+props = written(host, "oh")
+assert (props["waiting"], props["holderName"]) == (None, "Ben Ortiz") and [d["what"] for d in out["dropped"]] == ["waiting"], (out, props)
+assert "who waits on the owner" in out["dropped"][0]["why"], out
+# By the first word of their name too, where the owner asked them.
+out, host = open_("oh", **dict(ASKED8, waiting="Ben, since Wednesday 18 November", **BEN))
+assert written(host, "oh")["waiting"] is None and written(host, "oh")["holder"] == "person" and [d["what"] for d in out["dropped"]] == ["waiting"], out
+out, host = open_("oh", **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November", **BEN))
+assert out == {"written": "show"} and (written(host, "oh")["waiting"], written(host, "oh")["holder"]) == ("Cleo Vance, since Wednesday 18 November", "person"), out
+# A hold that was passed and not kept: the person it was passed for is still
+# not someone waiting on the owner, by the name passed or as the author of the
+# message it rested on. Both are left out.
+thanks = then(("h3", 20, "u-ben", "Thanks both."))
+for passed in ("Ben Ortiz", None):
+    out, host = open_("oh", thanks, holder="person", holderName=passed, holderFrom=SLACK + "/h3", holderQuote="Thanks both.",
+                      **dict(ASKED8, waiting="Ben Ortiz, since Wednesday 18 November"))
+    assert sorted(d["what"] for d in out["dropped"]) == ["holder", "waiting"] and written(host, "oh")["waiting"] is None, (passed, out)
+# But whoever asked IS waiting on the owner: a question back to them is no
+# hold, and the line that says they wait stands.
+back_ = then(("h3", 20, "u-ada", "Cleo, which cutover do you mean?"), store={**gh, SLACK: {k: v for k, v in gh[SLACK].items() if k != "h2"}})
+out, host = open_("oh", back_, holder="person", holderName="Cleo Vance", holderFrom=SLACK + "/h3", holderQuote="Cleo, which cutover do you mean?",
+                  **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))
+assert [d["what"] for d in out["dropped"]] == ["holder"] and written(host, "oh")["waiting"] == "Cleo Vance, since Wednesday 18 November", out
+# Where whoever asked took it back to themselves, the owner waits on them, and they are not written as waiting.
+mine_ = then(("h3", 20, "u-cleo", "Actually I will check with the vendor myself and get back to you."), store=back_)
+out, host = open_("oh", mine_, holder="person", holderFrom=SLACK + "/h3", holderQuote="I will check with the vendor myself and get back to you",
+                  **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))
+props = written(host, "oh")
+assert (props["holderName"], props["holderWhy"], props["waiting"]) == ("Cleo Vance", "taken", None) and [d["what"] for d in out["dropped"]] == ["waiting"], (out, props)
+# With nothing said of who has it, the line is written as passed.
+assert written(open_("oh", **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))[1], "oh")["waiting"] == "Cleo Vance, since Wednesday 18 November"
 
 # Names. Two may be one person's when every word of the shorter is in the longer;
 # for who asked, also when one begins the other or they share a word.
