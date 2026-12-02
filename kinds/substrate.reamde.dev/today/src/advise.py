@@ -4,6 +4,10 @@ Input: {"preparation", "task", "verdict": show | unsure | merge | settled | drop
 "quoteFrom", "evidence", "mergeInto", "waiting"}, and beside the verdict (today 8) "step", "question",
 "brief", "facts", "holder", "holderName", "holderQuote" and "holderFrom".
 
+A MESSAGE AN APP POSTED IN THE OWNER'S NAME IS THE OWNER'S (`sentByApp` in the packet): it may settle
+a task and it may hand one on. The reason written to the owner then says an app sent it in their
+name; where the checker's sentence does not, that is added to it here.
+
 `waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
 never where it names the person the owner is waiting on (`holder`), which says the opposite.
 
@@ -101,6 +105,7 @@ GIVEN = ("approved", "changesrequested")
 STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
 STEPS = ("answer", "check", "open", "none")
 QUESTION, BRIEF, FACTS = 140, 1200, 3
+REASON = 200   # characters of the one sentence of why
 # What a verdict carries beside itself. A put merges, so each is cleared by name where it is not kept.
 BESIDE = ("step", "question", "brief", "facts", "asker", "askedAt", "holder", "holderName", "holderSince", "holderQuote", "holderFrom", "holderWhy")
 NOBODY = ("", "you", "me", "someone", "the owner", "owner")
@@ -214,7 +219,7 @@ def decide(args, packet, host):
     verdict, task, source = args["verdict"], packet["task"], packet.get("source") or {}
     # A task the owner took on: whose it is is not judged again, and it is no suggestion to answer.
     taken = task.get("status") == "open"
-    reason = _short(args.get("reason"), 200)
+    reason = _short(args.get("reason"), REASON)
     if not reason:
         return None, "a reason is needed"
     if taken and verdict not in TAKEN:
@@ -580,6 +585,23 @@ def not_waiting(args, packet, kept, waiting, host):
     return None
 
 
+def by_app(reason, packet, props, kept):
+    """The reason, saying that an app sent the message in the owner's name where that is so and the
+    reason does not say it. A message an app posted in the owner's name is the owner's: a report
+    their own agent sent counts as their answer, and an ask it sent as their ask. But the owner
+    did not type it, and what is written to them says so: of the message the verdict rests on (the
+    one quoted, or the one that settles it), or else of the one in which someone was asked."""
+    sent = {m.get("path") for m in (packet.get("source") or {}).get("messages") or [] if m.get("mine") and m.get("sentByApp")}
+    add = None
+    if _ref(props.get("evidence")) in sent or _ref(props.get("quoteFrom")) in sent:
+        add = "An app sent that message in your name."
+    elif kept.get("holderWhy") == "asked" and _ref(kept.get("holderFrom")) in sent:
+        add = "An app asked %s in your name." % kept.get("holderName")
+    if add is None or (re.search(r"\bapp\b", reason, re.I) and "in your name" in reason.lower()):
+        return reason
+    return _short(reason, max(REASON - len(add) - 1, 40)) + " " + add
+
+
 def beside(args, packet, host, path, verdict="show"):
     """What a verdict carries beside itself, each kept only where code can check it against the
     packet, and what was left out with why. Nothing here fails the verdict: a part that does not
@@ -716,6 +738,7 @@ def main(input, host):
             props["waiting"] = None
             dropped.append({"what": "waiting", "why": mistaken})
     props.update(more)
+    props["reason"] = by_app(props["reason"], packet, props, more)
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)
     out = {"written": verdict}

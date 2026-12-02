@@ -625,7 +625,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 		t.Fatalf("the tree declares no function %s", id)
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayLooksDoneCheck + todayTrackerQuoteCheck + todayNamesCheck + todayStampsCheck
+		todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -3689,6 +3689,46 @@ out, host = open_("oi2", items, verdict="show", reason="It is yours.", quote="pl
                   facts=[{"record": ISSUE + "/i2", "quote": "Rotate the signing key"}, {"record": ISSUE + "/i2", "quote": "before Friday 27 November"},
                          {"record": ISSUE + "/i2", "quote": "signing key Ada, please"}])
 assert [f["quote"] for f in written(host, "oi2")["facts"]] == ["Rotate the signing key", "before Friday 27 November"] and [d["what"] for d in out["dropped"]] == ["facts[3]"], out
+`
+
+const todayByAppCheck = `
+# ==== a message an app posted in the owner's name is theirs, and the reason says an app sent it ====
+# The owner's agent reports in their name, and their day planner sends what
+# they wrote: such a message settles a task and hands one on like any of
+# theirs. Nothing is closed for them on it. But they did not type it, so the
+# sentence written to them says so, whether the checker's did or not.
+SAYS = " An app sent that message in your name."
+got, host = packet_of("os1", gh)
+assert {m["path"].rpartition("/")[2]: m.get("sentByApp") for m in got["source"]["messages"]}["s4"] is True
+# It settles the task, and the reason gains the sentence.
+out, host = open_("os1", verdict="settled", reason="You told Cleo where the list is on Wednesday 18 November.", evidence=SLACK + "/s4", quote="The list is in the finance folder.")
+assert out == {"written": "settled"} and written(host, "os1")["reason"] == "You told Cleo where the list is on Wednesday 18 November." + SAYS, written(host, "os1")
+# A reason that says it already is left as it is.
+SAID = "An app sent it in your name on Wednesday 18 November."
+out, host = open_("os1", verdict="settled", reason=SAID, evidence=SLACK + "/s4", quote="The list is in the finance folder.")
+assert written(host, "os1")["reason"] == SAID, written(host, "os1")
+# A message the owner typed themselves gains nothing, and neither does a verdict that rests on no message.
+out, host = open_("os1", verdict="settled", reason="You sent it to finance on Wednesday 18 November.", evidence=SLACK + "/s2", quote="Sent it to finance just now.")
+assert written(host, "os1")["reason"] == "You sent it to finance on Wednesday 18 November.", written(host, "os1")
+assert written(open_("os1", verdict="unsure", reason="It cannot be told whether the list arrived.")[1], "os1")["reason"] == "It cannot be told whether the list arrived."
+# Shown on a line of such a message: said of the line that makes it the owner's too.
+out, host = open_("os1", verdict="show", reason="You said where the list is on Wednesday 18 November.", quoteFrom=SLACK + "/s4", quote="The list is in the finance folder.")
+assert written(host, "os1")["reason"].endswith(SAYS), written(host, "os1")
+# The sentence is never cut: a long reason gives way to it, and the whole stays inside its length.
+long_reason = "You told Cleo where the vendor list is, " + "and then again where it is, " * 5 + "on Wednesday 18 November."
+out, host = open_("os1", verdict="settled", reason=long_reason, evidence=SLACK + "/s4", quote="The list is in the finance folder.")
+reason = written(host, "os1")["reason"]
+assert len(long_reason) > advise.REASON - len(SAYS) and reason.endswith("…" + SAYS) and len(reason) <= advise.REASON == 200, (len(reason), reason)
+# IT HANDS A TASK ON TOO. The ask an app sent in the owner's name is the last
+# thing said in Cleo's thread: Ben has it, and the reason says who asked him.
+sent_ = {**gh, SLACK: {k: v for k, v in gh[SLACK].items() if k != "h2"}}
+sent_[SLACK]["h3"] = said("h3", "2026-11-18T14:20:00Z", "u-ada", "<@UBEN> can you ask the vendor for the cutover date?", "c-launch", parent=ref(SLACK, "h1"), appId="A0TODAY")
+out, host = open_("oh", sent_, holder="person", holderName="Ben Ortiz", holderFrom=SLACK + "/h3", holderQuote="@Ben Ortiz can you ask the vendor for the cutover date?", **ASKED8)
+props = written(host, "oh")
+assert (props["holder"], props["holderWhy"], props["reason"]) == ("person", "asked", "Cleo asked you on Wednesday 18 November. An app asked Ben Ortiz in your name."), props
+# Where the hold is not kept, nothing rests on that message and nothing is said of it.
+out, host = open_("oh", sent_, holder="person", holderName="everyone", holderFrom=SLACK + "/h3", holderQuote="@Ben Ortiz can you ask the vendor for the cutover date?", **ASKED8)
+assert written(host, "oh")["reason"] == "Cleo asked you on Wednesday 18 November." and [d["what"] for d in out["dropped"]] == ["holder"], out
 `
 
 const todayNamesCheck = `
