@@ -1,0 +1,60 @@
+#if os(macOS)
+import SubstrateScreens
+import SubstrateUI
+import SwiftUI
+import Testing
+import TodayCore
+
+@testable import SubstrateTodayUI
+
+extension GalleryTests {
+    /// Settings in its order: the server, signing out and what the device
+    /// keeps, then the assistant's instructions, one line each, closed and
+    /// with one opened in place; then how it prepares, and the app last.
+    @Test func settingsDrawInTheirOrder() async throws {
+        let moss = MossSettings(
+            rows: [
+                MossSettings.Row(
+                    id: "a", text: "Suggest, never act. Every change is a proposal the owner accepts. Never send a message; draft it.", on: true,
+                    source: "Came with a package"),
+                MossSettings.Row(
+                    id: "b", text: "Never estimate how long something takes or whether the day fits. Only real times.", on: false,
+                    source: "Came with a package"),
+                MossSettings.Row(id: "c", text: "Write to me in British English.", on: true, source: "Yours"),
+            ], footer: "Moss reads these at the start of everything it does, here and in every other app. One that is off is not read.")
+        let screen = SettingsPresentation(sections: [
+            SettingsSection(
+                id: .app("prepare"), title: "Preparing the day",
+                rows: [
+                    SettingsRow(id: .app("assistantPrepares"), label: "Moss prepares the day", control: .toggle(true)),
+                    SettingsRow(
+                        id: .app("prepareAt"), label: "The morning is prepared at",
+                        control: .choice(selected: "06:30", options: ["06:00", "06:30", "07:00"].map { SettingsOption(id: $0, label: $0) })),
+                ], footer: "Each morning Moss writes its advice on your suggested tasks and what to know before the day's meetings."),
+            SettingsSection(
+                id: .repository, title: "Repository",
+                rows: [
+                    SettingsRow(id: .repository(.server), label: "Server", control: .value("substrate.example.com", verbatim: true)),
+                    SettingsRow(id: .repository(.repository), label: "Repository", control: .value("owner.example", verbatim: true)),
+                    SettingsRow(id: .app("signout"), label: "Sign Out", control: .action(destructive: true, enabled: true)),
+                ]),
+            SettingsSection(
+                id: .storage, title: "On this device",
+                rows: [
+                    SettingsRow(id: .storage(.area(.records)), label: "Saved records", control: .value("4.2 MB", verbatim: false)),
+                    SettingsRow(id: .storage(.area(.outbox)), label: "Waiting to be sent", control: .value("3 changes", verbatim: false)),
+                ], footer: "Saved copies are read again from your substrate when needed. Changes waiting to be sent are never cleared."),
+            SettingsSection(
+                id: .about, title: "About", rows: [SettingsRow(id: .about(.version), label: "Version", control: .value("0.128.0 (1)", verbatim: false))]),
+        ])
+        func form(opened: Set<String> = []) -> some View {
+            TodaySettingsForm(screen: screen, moss: moss, words: ControlWords(), perform: { _ in }, send: { _ in }, edit: { _ in }, opened: opened) {
+                EmptyView()
+            }
+        }
+        try await both("settings-form", size: CGSize(width: 393, height: 1300)) { form() }
+        try await both("settings-form-instruction-open", size: CGSize(width: 393, height: 1500)) { form(opened: ["a", "b"]) }
+        try await write("settings-form-mac", form(opened: ["a"]), size: CGSize(width: 620, height: 1300))
+    }
+}
+#endif

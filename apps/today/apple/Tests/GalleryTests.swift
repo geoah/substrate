@@ -422,8 +422,9 @@ import TodayCore
     }
 
     /// Settings' own part: the assistant's standing instructions, one on,
-    /// one off and one the owner wrote, each with its switch and Edit, and
-    /// the editor of one.
+    /// one off and one the owner wrote, one line each (opened, with its
+    /// switch and Edit, in `settingsDrawInTheirOrder`), and the editor of
+    /// one.
     @Test func howMossBehavesDraws() async throws {
         let moss = MossSettings(
             rows: [

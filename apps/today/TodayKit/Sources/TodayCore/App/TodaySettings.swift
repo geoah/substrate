@@ -1,5 +1,6 @@
 import Foundation
 import SubstrateCore
+import SubstrateLocal
 import SubstrateScreens
 
 /// The app's part of Settings: how the assistant behaves (its standing
@@ -57,6 +58,17 @@ public enum TodaySettings {
                     ? "Each morning Moss writes its advice on your suggested tasks and what to know before the day's meetings, and suggests flags. It changes nothing you chose."
                     : "Moss prepares nothing: no advice on suggested tasks, nothing before meetings, and no check of an urgent mark.")
         ]
+    }
+
+    /// The kit's storage section, with what waits to be sent said as what
+    /// it is: how many changes, not how large the file that holds them is.
+    static func storage(_ usage: [AreaUsage], waiting: Int) -> SettingsSection {
+        var section = SettingsPresenter.storage(usage, budget: nil)
+        let words = waiting == 0 ? "Nothing" : waiting == 1 ? "1 change" : "\(waiting) changes"
+        for index in section.rows.indices where section.rows[index].id == .storage(.area(.outbox)) {
+            section.rows[index].control = .value(words, verbatim: false)
+        }
+        return section
     }
 
     /// What a row's command writes to the preference, as its properties.
