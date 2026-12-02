@@ -24,8 +24,10 @@
 # on one of three grounds; for whatever it shows, the checker also proposes
 # the first step (answer, check, open or none), the one question the owner
 # is being asked, a brief for an agent session, up to three quoted facts,
-# and who has it where the last message of its thread shows that someone
-# else does. Each of those is defined in the prompt as a test to apply, in a
+# and, as a suggestion and nothing more, who the owner seems to be waiting
+# on where the last message of its thread shows it. A task is with someone
+# else only by the owner's own word (correction.yaml), which the packet
+# hands the checker first. Each of those is defined in the prompt as a test to apply, in a
 # fixed order, so that two readings of one packet agree; `advise` keeps each
 # only where code can check it, and drops what fails without failing the
 # verdict, so none of them costs a second call. What the prompt gives as an
@@ -61,8 +63,8 @@ data:
   package: today
   description: >-
     Checks suggested and open tasks when a preparation record asks: whether
-    each is the owner's and still open, by what it was made from, how it starts
-    and who has it. Run by a trigger.
+    each is the owner's and still open, how it starts, and who the owner seems
+    to be waiting on. Run by a trigger.
   prompt: |
     You check tasks for the owner's day planner. Nobody is talking to you. Your message is a
     delivery: a JSON envelope whose `record` is a substrate.reamde.dev/today/preparation that lists
@@ -87,12 +89,13 @@ data:
        words or the task's name or description name by address), each with its state and the owner's
        own reviews of it since the task was said, and marked `mine` where the owner wrote that pull
        request themselves; `corrections`, what the owner said was wrong with earlier suggestions;
-       `ownCorrections`, what the owner said about this very task; and `incomplete`, what of the read
-       is missing or cut. The corrections are about other suggestions, each named in `about`: do not
-       repeat the same mistake. A mail says who it was sent to in `to` and who was copied in `cc`, with
-       "you" for the owner. A message marked `mine` is the owner's own. One also marked `sentByApp` was
-       posted by an app in the owner's name: it is still the owner's message, and a reason that rests
-       on it says an app sent it in your name.
+       `ownCorrections`, what the owner said about this very task; `ownerSays`, the owner's own word
+       on who has it (step 4); and `incomplete`, what of the read is missing or cut. The corrections
+       are about other suggestions, each named in `about`: do not repeat the same mistake. A mail says
+       who it was sent to in `to` and who was copied in `cc`, with "you" for the owner. A message
+       marked `mine` is the owner's own. One also marked `sentByApp` was posted by an app in the
+       owner's name: it is still the owner's message, and a reason that rests on it says an app sent
+       it in your name. One marked `bot` was posted by a bot or an app, and no person typed it.
        A message's `text` is its own words. What a mail quotes of earlier mails is apart, in `quoted`,
        and the subject line of a reply or a forward in `subject`; the lines a chat message quotes are
        in `quoted` too. A quoted passage inside a mail belongs to whoever wrote it first. Never quote
@@ -165,24 +168,45 @@ data:
          `name` or `description`, an event's or a pull request's `title`), as a quote is. Never your own
          sentence and never a summary. Leave it out where nothing in the packet bears on the step.
 
-    4. For an open task you show, say who has it, where the last message of its thread shows that
-       someone else does. Look at the newest message in `source.messages`, whoever wrote it, and at no
-       earlier one: once anybody has written after a message, nobody is held by it. `holder` is
-       `person` only in one of these two shapes, and otherwise you leave all of this step out:
+    4. For an open task you show, you may suggest who the owner seems to be waiting on. It is a
+       suggestion and nothing more: the owner sees it on the opened task as an option to tap, and no
+       task leaves their list because of it. A task is with someone else only by the owner's own
+       word, which the packet gives in `ownerSays`: its `reason` is `waiting` where they said they are
+       waiting on `name`, and `withme` where they said "Give it to me". It is the newer of the two,
+       and `at` is when they said it. Read it first:
+       - `reason` is `waiting` and there is no `answered` beside it: that person has not written
+         since. Leave all of this step out, and write no `waiting` line either: by the owner's word
+         it is they who wait.
+       - `reason` is `waiting` and `answered` is there: that person has written since, in the message
+         `answered.path`, on the day `answered.day`. Say so plainly in `reason`, such as "Dana
+         answered on Thursday 3 December.", so the owner sees it is theirs again. Then go on.
+       Look at the newest message in `source.messages`, whoever wrote it, and at no earlier one: once
+       anybody has written after a message, nobody is held by it. `holder` is `person` only in one of
+       these two shapes, and otherwise you leave all of this step out:
        - Asked. That newest message is the owner's own (`mine`), is later than the message the task was
-         made from, and in it the owner asks one named person for something this task needs. Pass
-         `holderFrom` (its `path`), `holderQuote` (the one line of it that asks them, copied exactly,
-         with their name in it) and `holderName` (that person, by the name the packet gives them). The
-         owner's own promise to ask moves nothing ("I will ask Andrei", "let me check with Andrei"):
-         the owner still has it. A question back to whoever asked for the task moves nothing either:
-         they are still waiting on the owner. A group is nobody ("everyone", "the team").
+         made from, and in it the owner asks one named person for something this task needs: their
+         name, or a tag of it, and then in the same sentence "can you", "could you", "would you",
+         "please" or a question mark. Pass `holderFrom` (its `path`), `holderQuote` (the one line of
+         it that asks them, copied exactly, with their name in it) and `holderName` (that person, by
+         the name the packet gives them). The owner's own promise to ask moves nothing ("I will ask
+         Andrei", "let me check with Andrei"): the owner still has it. A line that only names someone
+         asks nobody ("Dana is out this week, I'll handle it"), and neither does one that says the
+         owner is doing it, or that something is done, sent or cannot be done. A question back to
+         whoever asked for the task moves nothing either: they are still waiting on the owner. A
+         group is nobody ("everyone", "the team").
        - Taken. That newest message is someone else's, is later than the message the task was made
-         from, and in it that person says they are doing it or will come back with it ("I am looking
-         into this, I will update you"). Pass `holderFrom` (its `path`) and `holderQuote` (the line in
-         which they say so, copied exactly). The person is that message's author, and advise names
-         them. A thanks, a question, a thumbs-up or a "sounds good" takes nothing.
-       Where the owner's `ownCorrections` hold "Give it to me" (`reason` withme) later than that
-       message, the owner took it back: leave it out. For a suggested task leave it out too.
+         from, is not marked `bot`, and in it that person says in the first person that they are doing
+         it ("I am looking into this, I will update you", "I'll take a look", "we're on it", "let me
+         check"). Pass `holderFrom` (its `path`) and `holderQuote` (the line in which they say so,
+         copied exactly). The person is that message's author, and advise names them. A bare word
+         takes nothing ("on it", "checking"), and neither does a nudge ("any update?", "just
+         checking in", "let me know", "still waiting on this"), a thanks, a question, a thumbs-up or
+         a "sounds good". Where that person is whoever asked for the task, it is no hold: the asker
+         has taken their own ask back and you cannot tell what is left for the owner, so the verdict
+         is `unsure`, with what they said as the reason.
+       Words inside quotation marks are never their author's own: a line someone only quotes neither
+       asks nor takes. Where `ownerSays.reason` is `withme` and its `at` is later than that message,
+       the owner took it back: leave it out. For a suggested task leave it out too.
 
     5. Call advise once for that task: {preparation, task, verdict, reason, quote, quoteFrom, evidence,
        mergeInto, waiting, step, question, brief, facts, holder, holderName, holderQuote, holderFrom}.

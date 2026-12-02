@@ -25,22 +25,36 @@
 # on one of three grounds, never `merge` or `drop`, and it carries no
 # `answer`: that property is a suggestion's.
 #
-# WHERE IT STARTS AND WHO HAS IT (today 8). `step`, `question`, `facts` and
-# `brief` say how the thing begins, and `holder` with its five properties
-# says the owner is waiting on someone for it. The checker proposes each and
-# `advise` keeps it only where code can check it against the packet; what
-# fails is left out and the verdict still stands. `asker`, `askedAt`,
-# `holderSince` and `holderWhy` are never the model's: `advise` reads them
-# off the message itself. A reader that knows none of them draws the advice
-# as before.
+# WHERE IT STARTS AND WHO THE OWNER SEEMS TO BE WAITING ON (today 8). `step`,
+# `question`, `facts` and `brief` say how the thing begins, and `holder`
+# with its five properties is a suggestion of who the owner is waiting on
+# for it. The checker proposes each and `advise` keeps it only where code
+# can check it against the packet; what fails is left out and the verdict
+# still stands. `asker`, `askedAt`, `holderSince` and `holderWhy` are never
+# the model's: `advise` reads them off the message itself. A reader that
+# knows none of them draws the advice as before.
 #
-# A TASK IS WITH SOMEONE ELSE ONLY BY THE LAST THING SAID IN ITS THREAD, and
-# only an open task whose verdict is `show`. `holderWhy` says which of two
-# shapes that last message is: `asked`, the owner's own line asking a named
-# person for it, or `taken`, someone else's line saying they are doing it
-# or will come back with it (`holderName` is then that message's author).
-# Anything said there afterwards, by anyone, and the next check writes no
-# hold; so does "Give it to me" (correction.yaml).
+# `holder` IS A SUGGESTION, NEVER A STATE. A task is with someone else only
+# by the owner's own word: a correction of the task that says "Waiting on
+# <name>", until one that says "Give it to me" (correction.yaml). What is
+# written here is who the owner SEEMS to be waiting on, for a reader to
+# offer on the opened task as an option the owner may take, with the line
+# it rests on. NOTHING LEAVES A LIST BECAUSE OF IT. Until its second review
+# a `holder: person` took a task off the owner's main list, and the asker's
+# own "any update?", the owner's "Dana is out this week, I'll handle it",
+# and a line quoted inside a mail each wrote one.
+#
+# It is suggested only by the last thing said in the task's thread, and
+# only for an open task whose verdict is `show`. `holderWhy` says which of
+# two shapes that last message is: `asked`, the owner's own line asking a
+# named person for it, or `taken`, someone else's line saying in the first
+# person that they are doing it (`holderName` is then that message's
+# author; never who asked for the task, and never a bot). Anything said
+# there afterwards, by anyone, and the next check suggests nothing; nor
+# does it while the owner's word is that they are waiting on someone who
+# has not written since, or after "Give it to me". Where that person HAS
+# written since, the `reason` says so ("Dana answered on Thursday 3
+# December."), which is what tells a reader the thing is the owner's again.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -50,7 +64,7 @@ data:
   description: >-
     What a check found about one of your tasks, suggested or open: whether
     it is yours and still open, with one sentence of why, the line it rests
-    on, how it starts and who has it.
+    on, how it starts and who you seem to be waiting on.
   purpose: supporting
   ids:
     type: named
@@ -117,8 +131,8 @@ data:
     waiting:
       type: string
       description: who is waiting on you and since when, such as "Ana Lima,
-        since Monday 23 November"; never someone you are waiting on, who is
-        the holder
+        since Monday 23 November"; never someone you are waiting on, or seem
+        to be, who is the holder
     checkedAt:
       type: datetime
       description: when it was checked against its sources
@@ -171,16 +185,17 @@ data:
       description: when that message was said
     holder:
       type: enum
-      description: who has it; none reads as you
+      description: a suggestion of who has it, never a state; none reads as
+        you, and a task is with someone else only once you say so
       values:
         - value: owner
           label: You
         - value: person
-          label: Someone you are waiting on
+          label: Someone you seem to be waiting on
     holderName:
       type: string
-      description: the person you are waiting on, by the name your records
-        have for them
+      description: the person you seem to be waiting on, by the name your
+        records have for them
     holderSince:
       type: datetime
       description: when you asked them, or when they said they have it
@@ -195,7 +210,7 @@ data:
         thread when it was checked
     holderWhy:
       type: enum
-      description: why they have it, told by who wrote that message
+      description: why they seem to have it, told by who wrote that message
       values:
         - value: asked
           label: You asked them

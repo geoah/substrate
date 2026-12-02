@@ -9,7 +9,16 @@ a task and it may hand one on. The reason written to the owner then says an app 
 name; where the checker's sentence does not, that is added to it here.
 
 `waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
-never where it names the person the owner is waiting on (`holder`), which says the opposite.
+never where it names the person the owner seems to be waiting on (`holder`), by any part of their
+name, which says the opposite; and not at all while the owner's own word is that they are waiting on
+someone who has not written since.
+
+WHO HAS A TASK IS THE OWNER'S WORD, AND WHAT IS WRITTEN HERE IS A SUGGESTION. The packet gives that
+word as `ownerSays`: the newer of "Waiting on <name>" and "Give it to me". `holder` and its five
+properties say who the owner SEEMS to be waiting on, for the app to offer on the opened task as an
+option the owner may tap. Nothing leaves a list because of it. Two reviews found that no check over
+free text makes more than that safe: the asker's own "any update?", the owner's "Dana is out this
+week, I'll handle it", and a line quoted inside a mail each wrote a hold.
 
 A QUOTED PASSAGE BELONGS TO WHOEVER WROTE IT FIRST. A message's `text` in the packet is its own new
 words; what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
@@ -68,22 +77,35 @@ without failing the verdict; the answer names it under `dropped`:
             or approve as an instruction ("do not apply anything" is none)
   facts     at most FACTS of {record, quote}: the record is one the packet holds words of, and the
             quote one contiguous passage of them
-  holder    `person` only on the verdict show, only for a task the owner took on, and only by the
-            NEWEST message of its thread in the packet, whoever wrote it: `holderFrom` names that
-            message, it is strictly later than the one the task was made from, every message from
-            it on is in the packet, and `holderQuote` is a passage of it. Then one of two shapes,
-            which code tells by who wrote it and writes as `holderWhy`:
-              asked  the message is the owner's own, and the quoted line names `holderName` with no
-                     promise before the name ("I'll ask Andrei" asks nobody). `holderName` is one
-                     person, never a group, never the owner, and never who asked for the task: a
-                     question back to the asker leaves it with the owner
-              taken  the message is someone else's, and the quoted line holds their own word that
-                     they are doing it or will come back with it. `holderName` is that message's
-                     author as the packet names them, whatever was passed
-            And the owner said no "Give it to me" (a `withme` correction of this task, read here by
-            its subject) later than that message. Each step that fails leaves it with the owner
+  holder    a suggestion: `person` only on the verdict show, only for a task the owner took on,
+            and only by the NEWEST message of its thread in the packet, whoever wrote it:
+            `holderFrom` names that message, it is strictly later than the one the task was made
+            from, every message from it on is in the packet, and `holderQuote` is a passage of it.
+            Then one of two shapes, which code tells by who wrote it and writes as `holderWhy`:
+              asked  the message is the owner's own, and the quoted line asks `holderName`: it
+                     names them with no promise before the name ("I'll ask Andrei" asks nobody),
+                     and after the name the same sentence holds "can you", "could you", "would
+                     you", "please" or a question mark. That sentence holds no first-person taking
+                     and none of done, sent or can't ("Dana is out this week, I'll handle it" asks
+                     nobody). `holderName` is one person, never a group, never the owner, and never
+                     who asked for the task: a question back to the asker leaves it with the owner
+              taken  the message is someone else's, never a bot's or an app's (`bot`), and never
+                     by who asked for the task: the asker taking it back is the checker's `unsure`.
+                     The quoted line holds their own first-person word that they are doing it:
+                     I'll, I will, I'm or we're before look, work, check, handle, fix, take or "on
+                     it", or "let me" before check, look, find, ask or get. A bare word is none
+                     ("On it."), and neither is "let me know", "checking in", "any update" or
+                     "waiting on". `holderName` is that message's author as the packet names them
+            Words inside quotation marks are never the author's own, for either shape. And the
+            owner's word comes first (`ownerSays`): nothing is suggested where they said "Give it
+            to me" later than that message, nor where they already said they are waiting on someone
+            who has not written since. Each step that fails writes no suggestion
 
 `asker`, `askedAt`, `holderSince` and `holderWhy` are never the model's: each is read off the message.
+
+WHERE THE OWNER'S WORD IS `waiting` AND THAT PERSON HAS WRITTEN SINCE (`ownerSays.answered`), the
+reason says so: "Dana answered on Thursday 3 December.", added here where the checker's sentence does
+not say it. That is what tells a reader the thing is the owner's again.
 
 NOTHING SHAPED LIKE A SECRET IS WRITTEN: a token or a key by how it begins (xox?-, ghp_, github_pat_,
 sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A question, a
@@ -98,7 +120,6 @@ import datetime
 import re
 
 ADVICE = "substrate.reamde.dev/today/advice"
-CORRECTION = "substrate.reamde.dev/today/correction"
 PREPARATION = "substrate.reamde.dev/today/preparation"
 EVIDENCE = "substrate.reamde.dev/today/evidence"
 TASK = "substrate.reamde.dev/tasks/task"
@@ -125,6 +146,8 @@ QUESTION, BRIEF, FACTS = 140, 1200, 3
 REASON = 200   # characters of the one sentence of why
 # What a verdict carries beside itself. A put merges, so each is cleared by name where it is not kept.
 BESIDE = ("step", "question", "brief", "facts", "asker", "askedAt", "holder", "holderName", "holderSince", "holderQuote", "holderFrom", "holderWhy")
+# The owner's two words on who has a task, as the packet gives the newer of them (`ownerSays`).
+WAITING, WITHME = "waiting", "withme"
 NOBODY = ("", "you", "me", "someone", "the owner", "owner")
 # A word that names several people, or nobody in particular: never the one person a task is with.
 GROUP = frozenset(("everyone everybody anyone anybody someone somebody nobody all both team teams channel here folks guys people "
@@ -132,16 +155,23 @@ GROUP = frozenset(("everyone everybody anyone anybody someone somebody nobody al
 # Before a name, the words of a promise or a plan to ask: "I'll ask Andrei", "will check with Andrei",
 # "let me ask Andrei", "I need to ask Andrei". The owner who says so has asked nobody yet.
 PROMISE = re.compile(r"(?<![\w'])(?:\w+'ll|will|shall|going to|gonna|let me|need to|have to|should|must|want to|plan to|about to)(?![\w'])")
-# In someone's own line, their word that they are doing it or will come back with it. A thanks, a
-# question, a "got it" and a "will you" are none of these.
+# In someone's own line, their word that they are doing it: a first person, then a verb of taking it
+# on, or "let me" before a verb of finding out. A bare word is none ("On it.", "Checking now."), and
+# neither is a nudge or a wait: "let me know", "checking in", "any update", "waiting on".
+_TAKES = r"(?:look(?:ing)?(?! forward)|work(?:ing)?(?! from)|check(?:ing)?(?! in(?![\w']))|handl(?:e|ing)|fix(?:ing)?|tak(?:e|ing)|on it)"
+_STILL = r"(?:(?:still|already|now|just|also|currently|\w+ly) )?"
 TAKING = re.compile("|".join((
-    r"(?<![\w'])(?:i|we)(?:'ll| will| shall)(?! not)(?![\w'])",
-    r"(?<![\w'])(?:i|we)(?:'m|'re| am| are) (?:\w+ing|on it)(?![\w'])",
-    r"(?:^|[.!?,:;] ?)will (?!you|it|this|that|they|he|she|we|i|there|the|not)\w",
-    r"(?:^|[.!?,:;] ?)on it(?![\w'])",
-    r"(?<![\w'])(?:let me|leave (?:it|this|that) with me|looking into|working on|checking|get(?:ting)? back|report(?:ing)? back|update you"
-    r"|taking (?:it|this|that))(?![\w'])",
+    r"(?<![\w'])(?:i|we)(?:'ll| will) %s(?:be )?%s(?![\w'])" % (_STILL, _TAKES),
+    r"(?<![\w'])(?:i'm|i am|we're|we are) %s%s(?![\w'])" % (_STILL, _TAKES),
+    r"(?<![\w'])let me (?:check|look|find|ask|get)(?![\w'])",
 )))
+# After a name, in the same sentence, what makes the line an ask of that person.
+ASKING = re.compile(r"(?<![\w'])(?:can you|could you|would you|please)(?![\w'])|\?")
+# In the sentence that names them, what shows the line reports and does not ask: "Dana sent it",
+# "Dana is done", "Dana can't this week".
+REPORTS = re.compile(r"(?<![\w'])(?:done|sent|can't|cannot|can not)(?![\w'])")
+# What stands inside quotation marks: someone else's words, or a title. Never the author's own.
+SPOKEN = re.compile(r"\"[^\"]*(?:\"|$)|\u00ab[^\u00bb]*(?:\u00bb|$)|(?<![\w'])'(?=\S)(?:[^']|'(?=\w))*'(?!\w)")
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
 UNCONFIRMED = "The earlier advice could not be confirmed on re-check."
 
@@ -390,7 +420,12 @@ def _alike(one, other):
 def _where(name, text, last=False):
     """Where a name first stands in a text as whole words, in the text as `_flat` reads it, or
     where it last does; -1 where it does not."""
-    needle, hay = " ".join(_words(name)), _flat(text if isinstance(text, str) else "")
+    return _find(" ".join(_words(name)), _flat(text if isinstance(text, str) else ""), last)
+
+
+def _find(needle, hay, last=False):
+    """Where a name, as its words in lower case, first stands as whole words in a text that is
+    flat already, or where it last does; -1 where it does not, and for a name of one letter."""
     if len(re.findall(r"[^\W_]", needle)) < 2:
         return -1
     found, at = -1, hay.find(needle)
@@ -446,21 +481,20 @@ def asked_by(packet, host):
     return {"asker": _short(name, 80), "askedAt": at.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
-def taken_back(host, path):
-    """When the owner last said "Give it to me" of this task: the time of the newest `withme`
-    correction whose subject it is, None where there is none, and False where that could not be
-    read, so that a hand-over is not written over the owner's word unread."""
-    try:
-        page = host.records.list([CORRECTION], where={"subject": {"eq": path}, "reason": {"eq": "withme"}}, first=1, order="createdAt:desc") or {}
-    except Exception as error:  # noqa: BLE001
-        if "unknown type" in str(error):
-            return None  # no correction kind here, so nobody said it
-        host.log("advise: the task's corrections could not be read: %s" % str(error)[:200])
-        return False
-    rows = page.get("records") or []
-    if not rows:
-        return None
-    return _at(host, rows[0].get("createdAt")) or False
+def own_lines(quote, text):
+    """A quoted line as its author's own words. Answers the message, flat, with whatever stands
+    inside quotation marks blanked place for place, and each place the line stands in it as (start,
+    end). A line that stands only inside someone else's words ('Cleo said "I'll handle it"') is
+    then nothing but blanks."""
+    needle, hay = _flat(quote if isinstance(quote, str) else ""), _flat(text if isinstance(text, str) else "")
+    masked = SPOKEN.sub(lambda spoken: " " * len(spoken.group(0)), hay)
+    places, at = [], hay.find(needle) if needle else -1
+    while at >= 0:
+        end = at + len(needle)
+        if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
+            places.append((at, end))
+        at = hay.find(needle, at + 1)
+    return masked, places
 
 
 def _whose(message):
@@ -485,21 +519,46 @@ def _as_mirror(name, packet):
     return _short(next(iter(fits.values())), 80) if len(fits) == 1 else name
 
 
-def _asked(args, packet, quote, origin):
-    """The person the owner asked in a line of their own, or why that line hands nothing on."""
-    name = _short(args.get("holderName"), 80)
-    if not _words(name) or GROUP.intersection(_words(name)) or _same(name, (packet.get("owner") or {}).get("name")):
-        return None, "`holderName` is someone else than the owner, one person by name: never a group, and never a word for nobody"
+def _asks(name, said, start, end):
+    """Why a line of the owner's own does not ask a named person, or None where it does. `said` is
+    the message as `own_lines` gives it, and the line stands in it from `start` to `end`. The name
+    is looked for in the line; what makes it an ask, in the sentence of the message it stands in."""
     # A line names someone by their whole name or by its first word: "Andrei, can you" asks Andrei Popa.
     # Where the name stands more than once, the last place counts: someone called Will is not asked
     # by "I will ask Will", whose first "will" is the promise.
-    at = _where(name, quote, last=True)
+    needle = " ".join(_words(name))
+    at = _find(needle, said[start:end], last=True)
     if at < 0 and len(_words(name)) > 1:
-        at = _where(_words(name)[0], quote, last=True)
+        needle = _words(name)[0]
+        at = _find(needle, said[start:end], last=True)
     if at < 0:
-        return None, "`holderQuote` does not name `holderName`: quote the line of that message that asks them, with their name in it"
-    if PROMISE.search(_flat(quote)[:at]):
-        return None, "the words before the name are a promise to ask, not the asking: the owner still has it"
+        return "`holderQuote` does not name `holderName`: quote the line of that message that asks them, with their name in it"
+    at += start
+    # The sentence the name stands in: from the last full stop before it to the first after it.
+    opens = max(said.rfind(mark, 0, at) for mark in (". ", "! ", "? ")) + 1
+    closes = re.search(r"[.!?](?= |$)", said[at:])
+    stop = at + closes.end() if closes else len(said)
+    if PROMISE.search(said[opens:at]):
+        return "the words before the name are a promise to ask, not the asking: the owner still has it"
+    if not ASKING.search(said[at + len(needle):stop]):
+        return ("that line names them and does not ask them: an ask is their name and then, in the same sentence, "
+                "\"can you\", \"could you\", \"would you\", \"please\" or a question mark")
+    if TAKING.search(said[opens:stop]):
+        return "in that sentence the owner says they are doing it themselves, so it asks nobody"
+    if REPORTS.search(said[opens:stop]):
+        return "that sentence says something is done or sent, or that someone cannot: it reports, and asks nobody"
+    return None
+
+
+def _asked(args, packet, said, places, origin):
+    """The person the owner asked in a line of their own, or why that line asks nobody."""
+    name = _short(args.get("holderName"), 80)
+    if not _words(name) or GROUP.intersection(_words(name)) or _same(name, (packet.get("owner") or {}).get("name")):
+        return None, "`holderName` is someone else than the owner, one person by name: never a group, and never a word for nobody"
+    # The line stands where it asks them in the owner's own words: in one place at least.
+    refusals = [_asks(name, said, start, end) for start, end in places]
+    if not places or all(refusals):
+        return None, (refusals or ["`holderQuote` does not name `holderName`: quote the line of that message that asks them, with their name in it"])[0]
     if origin is not None and not origin.get("mine"):
         # Someone asked the owner for this, and is waiting on them whatever the owner asks back.
         if (packet.get("source") or {}).get("where") == "a direct message":
@@ -512,28 +571,44 @@ def _asked(args, packet, quote, origin):
     return _as_mirror(name, packet), None
 
 
-def _taken(packet, message, quote):
+def _taken(packet, message, said, places, origin):
     """The person who said, in a line of their own, that they have it, or why that line takes nothing."""
+    if message.get("bot"):
+        return None, "a bot or an app posted that message: nobody took anything on in it"
     name = _whose(message)
     if not _words(name):
         return None, "whoever wrote that message could not be named"
     if _same(name, (packet.get("owner") or {}).get("name")):
         return None, "that message is by someone of the owner's own name, so it hands nothing on"
-    if not TAKING.search(_flat(quote)):
-        return None, "that line does not say its author is doing it or will come back with it: quote the line that says so"
+    # Whoever asked for the task and now says they will look themselves has taken their own ask
+    # back: whether anything is left for the owner cannot be told from that, and it is no hold.
+    asker = _whose(origin) if origin is not None and not origin.get("mine") else ""
+    if asker and _alike(name, asker):
+        return None, ("that message is by who asked for the task: the asker taking it back is no hold. "
+                      "Say unsure, with what they said as the reason")
+    if not any(TAKING.search(said[start:end]) for start, end in places):
+        return None, ("that line does not say, in its author's own first-person words, that they are doing it (\"I'll look\", \"I'm on it\", "
+                      "\"we're checking\", \"let me check\"): a bare word, a nudge and words inside quotation marks are none")
     return name, None
 
 
-def handed(args, packet, host, path, verdict="show"):
-    """Who has the task, as it would be written, or why nobody but the owner does. A task is with
-    someone else only by the last thing said in its thread: the owner asking a named person for it,
-    or someone saying they are on it. Everything here is held in code, and each part that does not
-    stand leaves the task with the owner."""
+def handed(args, packet, host, verdict="show"):
+    """Who the owner seems to be waiting on, as it would be written, or why nobody is suggested.
+    It is a suggestion and nothing more: a task is with someone else only by the owner's own word
+    (`ownerSays` in the packet). It is suggested only by the last thing said in the task's thread:
+    the owner asking a named person for it, or someone saying they are on it. Everything here is
+    held in code, and each part that does not stand writes no suggestion."""
     task, source = packet.get("task") or {}, packet.get("source") or {}
     if verdict != "show":
         return None, "a task is with someone else only on the verdict show"
     if task.get("status") != "open":
         return None, "only a task the owner took on is with someone else: a suggestion is the owner's to answer first"
+    # THE OWNER'S OWN WORD COMES FIRST. Where they already said they are waiting on someone, and
+    # that person has not written since, there is nothing new to suggest.
+    word = packet.get("ownerSays") if isinstance(packet.get("ownerSays"), dict) else {}
+    if word.get("reason") == WAITING and not word.get("answered"):
+        return None, "the owner already said they are waiting on %s, who has not written since: nothing is suggested again" % (
+            _short(word.get("name"), 60) or "someone")
     messages = source.get("messages") or []
     where = args.get("holderFrom")
     message = next((m for m in messages if isinstance(where, str) and m.get("path") == where), None)
@@ -566,16 +641,17 @@ def handed(args, packet, host, path, verdict="show"):
     quote = _short(args.get("holderQuote"), 300)
     if not stands(quote, message.get("text")):
         return None, "`holderQuote` is not one contiguous passage of the message `holderFrom` names"
+    # The line as its author's own words: what stands inside quotation marks there is not theirs.
+    said, places = own_lines(quote, message.get("text"))
     # Which of the two shapes it is, is told by who wrote the message, never by what was passed.
     why = "asked" if message.get("mine") else "taken"
-    name, refusal = _asked(args, packet, quote, origin) if why == "asked" else _taken(packet, message, quote)
+    name, refusal = _asked(args, packet, said, places, origin) if why == "asked" else _taken(packet, message, said, places, origin)
     if refusal is not None:
         return None, refusal
-    back = taken_back(host, path)
-    if back is False:
-        return None, "what the owner said of this task could not be read"
-    if back is not None and back > then:
-        return None, "the owner took it back after that message"
+    if word.get("reason") == WITHME:
+        back = _at(host, word.get("at"))
+        if back is None or back > then:
+            return None, "the owner took it back after that message"
     return {"holder": "person", "holderName": name, "holderSince": then.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "holderQuote": quote, "holderFrom": {"ref": where}, "holderWhy": why}, None
 
@@ -724,18 +800,24 @@ def without_secrets(text):
 
 
 def _speaks_of(name, text):
-    """Whether a line names a person, by their whole name or by its first word."""
-    words = _words(name if isinstance(name, str) else "")
-    return bool(words) and (_where(name, text) >= 0 or _where(words[0], text) >= 0)
+    """Whether a line names a person, by any part of their name of two letters or more: the whole
+    of it, the given name alone, or the family name alone."""
+    return any(_where(word, text) >= 0 for word in _words(name if isinstance(name, str) else ""))
 
 
 def not_waiting(args, packet, kept, waiting, host):
     """Why a `waiting` line does not stand, or None. `waiting` is who waits ON the owner and since
     when, and nothing else. The person the owner is waiting on is the opposite, and has a place of
     their own (`holder`): a line that names them here would show the task as someone waiting for
-    the owner when it is the owner who waits. So it never names the person a hold is kept for, nor
-    the person a hold was passed for and not kept, unless that person is who asked for the task:
-    whoever asked is waiting on the owner for as long as the task is the owner's."""
+    the owner when it is the owner who waits. So it never names the person a hold is kept for, by
+    any part of their name, nor the person a hold was passed for and not kept, unless that person
+    is who asked for the task: whoever asked is waiting on the owner for as long as the task is
+    the owner's. And while the owner's own word is that they are waiting on someone who has not
+    written since, no line says that anyone waits on the owner: by their word it is the other way."""
+    word = packet.get("ownerSays") if isinstance(packet.get("ownerSays"), dict) else {}
+    if word.get("reason") == WAITING and not word.get("answered"):
+        return "the owner said they are waiting on %s, who has not written since: nobody is written as waiting on the owner while that stands" % (
+            _short(word.get("name"), 60) or "someone")
     if kept.get("holder") == "person" and _speaks_of(kept.get("holderName"), waiting):
         return "it names the person the owner is waiting on: `waiting` is who waits on the owner, and nobody else"
     holder = args.get("holder")
@@ -766,7 +848,23 @@ def by_app(reason, packet, props, kept):
     return _short(reason, max(REASON - len(add) - 1, 40)) + " " + add
 
 
-def beside(args, packet, host, path, verdict="show"):
+def answered(reason, packet):
+    """The reason, saying that the person the owner said they are waiting on has written since,
+    where that is so and the reason does not say it: "Dana answered on Thursday 3 December.", by the
+    name the owner chose and the day the packet gives. The owner's word still stands, since only
+    they change it; this sentence is what tells a reader the thing is theirs again."""
+    word = packet.get("ownerSays") if isinstance(packet.get("ownerSays"), dict) else {}
+    got = word.get("answered") if word.get("reason") == WAITING else None
+    name = _short(word.get("name"), 60)
+    if not isinstance(got, dict) or not isinstance(got.get("day"), str) or not got["day"].strip() or not name:
+        return reason
+    add = "%s answered on %s." % (name, got["day"].strip())
+    if _flat(got["day"]) in _flat(reason) and re.search(r"(?<![\w'])answered(?![\w'])", _flat(reason)) and _speaks_of(name, reason):
+        return reason
+    return _short(reason, max(REASON - len(add) - 1, 40)) + " " + add
+
+
+def beside(args, packet, host, verdict="show"):
     """What a verdict carries beside itself, each kept only where code can check it against the
     packet, and what was left out with why. Nothing here fails the verdict: a part that does not
     stand is dropped and the rest is written."""
@@ -834,7 +932,7 @@ def beside(args, packet, host, path, verdict="show"):
     holder = args.get("holder")
     holder = holder.strip().lower() if isinstance(holder, str) else holder
     if holder == "person":
-        hand, why = handed(args, packet, host, path, verdict)
+        hand, why = handed(args, packet, host, verdict)
         if why is None:
             kept.update(hand)
         else:
@@ -915,7 +1013,7 @@ def main(input, host):
         if was is None:
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
-    more, dropped = beside(input, packet, host, path, verdict)
+    more, dropped = beside(input, packet, host, verdict)
     dropped = cut + dropped
     if props.get("waiting"):
         mistaken = not_waiting(input, packet, more, props["waiting"], host)
@@ -923,7 +1021,7 @@ def main(input, host):
             props["waiting"] = None
             dropped.append({"what": "waiting", "why": mistaken})
     props.update(more)
-    props["reason"] = by_app(props["reason"], packet, props, more)
+    props["reason"] = by_app(answered(props["reason"], packet), packet, props, more)
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)
     out = {"written": verdict}
