@@ -10,7 +10,7 @@ proposal 098, one pane, and the order is proposal 111's: the day leads with Next
 | `UI/TodayShell`  | the kit's `AppShell` over `TodayApp`, asking for `full`, and the two debug hooks                        |
 | `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
 | `UI/Components/` | the guide's seventeen components                                                                        |
-| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the page of every open task (`OpenTasksPageView`), what the views keep to themselves (`PaneViewState`), the root |
+| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the columns of a wide window (`Arrangement`, `DayColumns`, `NextColumns`, `PageColumn`), the page of every open task (`OpenTasksPageView`), what the views keep to themselves (`PaneViewState`), the root |
 | `UI/Pages/`      | the pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks |
 | `Widgets/`       | the widget extension (`SubstrateTodayWidgets`, iPhone and iPad): the three widgets and the timeline it reads |
 | `Widgets/Views/` | the widgets' views and their look, compiled into the extension and into the tests                       |
@@ -32,7 +32,7 @@ second app draws them.
 | Pill                | `PillView`                                                              |
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
-| Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick |
+| Rows                | `RowView`, `MeetingRowView`, `TaskLineView`, `RowList`. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick. A row of Next whose page stands beside the day is drawn as selected by `SelectedLine` |
 | A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done; `EarlierView` is such a line over what is done |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
@@ -67,8 +67,8 @@ The rules the guide gives hold in the views, not in each screen:
   glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
   them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
 - The day is drawn by part (`PaneSection`: above Next, Next, the clock, below). `PaneSectionsView` draws the
-  parts it is given as one list of places, so one column draws all four and a wider window can draw two lists
-  side by side; no part draws a name over nothing.
+  parts it is given as one list of places, so one column draws all four, and a window that gives Next and the
+  clock a column each draws two lists side by side (`PaneView(sections:)`); no part draws a name over nothing.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
@@ -83,8 +83,14 @@ The rules the guide gives hold in the views, not in each screen:
   widths the columns change at with them. A new size draws each view again where it stands, so the page
   that is open and the conversation, with what is typed in it, stay.
 
-On a screen 900 points wide or more the day keeps its column and the page a route names opens beside it; with
-no page open the list of projects stands there.
+A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
+from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
+two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
+what is selected in Next, and three are Next, that page and the clock; a conversation opens as a card over the
+last of them. In the other arrangement (`DayColumns`), two are the day and the conversation, and three are
+the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
+no chat's screen) has the day and a page or the projects from 900 points
+([the seam](../docs/seam.md#next-a-page-the-clock)).
 
 ## Driving a debug build
 
@@ -121,7 +127,12 @@ eighty open tasks, an empty one, a morning, a meeting about to start, the evenin
 task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
 same drawn long, with what looks done opened, a row opened, a chain of four meetings to choose between and a
 cold open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
-`Tests/NextScenes.swift`. What belongs
+`Tests/NextScenes.swift`. The two arrangements of a wide window are drawn from
+`Tests/ArrangementGalleryTests.swift` (`arrangement-next-…`, `arrangement-day-…`): an iPhone Duo opened and held
+upright, an iPad upright and on its side, and a Mac, in light and in dark, with nothing selected, with a row
+selected (in the other arrangement, opened in place) and with a conversation open, where a stand-in says where
+the chat's own screen is; the states and the windows between; and the setting as Settings draws it
+(`arrangement-setting-…`). What belongs
 on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
 links, a 1:1 with what is open between the two and what only names the other, one with only its
 invitation's links, two with no dossier, "Not related" while it counts and once the link is gone, and the

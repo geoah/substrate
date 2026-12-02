@@ -82,7 +82,9 @@ A row of Next is an open task or a suggested one. It is two lines: its name,
 cut at two lines of its own where it is long, and the reason it is there, in
 real dates and never a day named from today. It ends with its first step as a
 button, else with its tick, and a tap on its words opens it in place to the
-task. A suggestion is led by the assistant's mark, and its stripe is hollow.
+task; beside the page column of a wide window the tap selects it instead
+([A wide window](#a-wide-window)). A suggestion is led by the assistant's mark,
+and its stripe is hollow.
 Nothing is in Next without a reason, so it may hold fewer than seven, and
 with none it says "Nothing needs you now".
 
@@ -234,6 +236,28 @@ The rules are the engine's, and a test pins each:
   day the lines are grouped by where they came from, each source said once over its lines
   ([the seam](docs/seam.md#a-projects-timeline)).
 
+### A wide window
+
+A window with the room draws more beside the day, and Settings chooses what,
+under "Columns". The choice is the device's own, and it applies where the
+window is wide enough for two columns: from 660 points, with three from 1,100.
+A narrower window draws the day alone whichever is chosen, and a row opens in
+place there.
+
+| Arrangement                                                         | Two columns                   | Three columns                                                                    |
+| ------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
+| **Next, a page, the clock**, which a device that never chose draws  | The day, and the page column  | Next with what stands above it, the page column, the clock with what is below it |
+| **The day, a page, the conversation**                               | The day, and the conversation | The day, a page or the projects, the conversation                                |
+
+Where the day leads with Next, a tap on a row of Next selects it: its page
+stands in the page column and the row is drawn as selected, with nothing opened
+in place. With nothing selected the page column holds the page of Next's first
+row, and the list of projects where Next is empty. A page that is opened stands
+there with the way back. The conversation is no column: it opens as a card over
+the last column when it is asked for, and Done gives the column back. "Add or
+ask" stays under the first column, and every column's first card stands at one
+height ([the seam](docs/seam.md#next-a-page-the-clock)).
+
 ## Widgets
 
 Three home-screen widgets, on iPhone and iPad, each in the two sizes that take a
@@ -318,7 +342,8 @@ Settings holds the app's own part above the kit's: **How Moss behaves** (the
 assistant's standing instructions, each with a switch and its text to edit,
 written as guarded patches) and **Preparing the day** (whether and when the
 assistant prepares, and how long an urgent mark nobody checked waits), from
-the one `today/preference`.
+the one `today/preference`. **Columns**, what a wide window draws beside the
+day ([A wide window](#a-wide-window)), is the device's own and no record's.
 
 ## Running it
 
