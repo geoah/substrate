@@ -123,11 +123,8 @@ extension DayEngine {
             if let news = news(task) { return news }
             // By the checked advice: a check that read the source found someone waiting, and found the task the
             // owner's. An open task's is the check that read it as an open task (`advice(_:)`).
-            guard let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show, let waiting = advice.waiting else { return nil }
-            // Who asked and when are a name and a time that code wrote (today 8): said where the advice has both,
-            // before the check's own sentence.
-            if let asking = asking(task), let at = asking.at { return "\(asking.who) asked \(Words.stamp(at, now: now, calendar))" }
-            return DayEngine.waits(waiting)
+            guard let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show, advice.waiting != nil else { return nil }
+            return waitingWords(task)
         case .owed:
             return facts.owed[task.id].map { "For your \(clock($0.start))\(named($0))" }
         case .planned:
@@ -149,15 +146,43 @@ extension DayEngine {
         }
     }
 
-    /// Who is waiting, as a row's one line where the advice does not say
-    /// who asked and when: the check's own words, "Ana Lima, since Monday
-    /// 23 November", with the day written as a row writes one, "Ana Lima,
-    /// since Mon 23 Nov", so a narrow row has room for both. Only what
-    /// follows "since" is shortened: a name is left as it is. Words in
-    /// another shape are said as they are.
-    static func waits(_ waiting: String) -> String {
-        guard let since = waiting.range(of: ", since ", options: .backwards) else { return waiting }
-        return waiting[..<since.upperBound] + Words.shortDates(String(waiting[since.upperBound...]))
+    /// Who waits on the owner for a task, as every line says it: its row
+    /// of Next and of the page of every open task, a suggested task's row,
+    /// its opened card, and under it on the page of what is not with the
+    /// owner. Who asked and when where the task's advice has both, a name
+    /// and a time that code wrote (today 8): "Lena asked Wed 18 Nov
+    /// 18:55". Else the check's own words in the one frame they are said
+    /// in (`waits`): "Marcus is waiting since Thu 22 Oct". Nil where the
+    /// advice says nobody waits.
+    func waitingWords(_ task: TaskItem) -> String? {
+        guard let waiting = advice(task)?.waiting else { return nil }
+        if let asking = asking(task), let at = asking.at { return "\(asking.who) asked \(dateTime(at))" }
+        return waits(waiting, among: task.people.compactMap(day.person))
+    }
+
+    /// Who a check's sentence says is waiting, and since when in its own
+    /// words: "Ana Lima, since Monday 23 November" is "Ana Lima" and
+    /// "Monday 23 November". Nil for words in another shape.
+    static func waitingParts(_ waiting: String) -> (name: String, since: String)? {
+        guard let cut = waiting.range(of: ", since ", options: .backwards) else { return nil }
+        let name = waiting[..<cut.lowerBound].trimmingCharacters(in: .whitespaces)
+        var since = waiting[cut.upperBound...].trimmingCharacters(in: .whitespaces)
+        while since.hasSuffix(".") { since.removeLast() }
+        return name.isEmpty || since.isEmpty ? nil : (name, since)
+    }
+
+    /// Someone waits on the owner, in one frame wherever a check's words
+    /// say so: "Marcus is waiting since Thu 22 Oct", "Ana and Ben are
+    /// waiting since Mon 23 Nov". The check wrote who and since when
+    /// ("Marcus Bell, since Thursday 22 October"): each person is named as
+    /// a row names them (`rowName`), and the day is written as every line
+    /// writes one. Never "Name, since date" alone, which reads as either
+    /// of them waiting on the other. Words in another shape are the
+    /// check's own and are said as they are, their days written short.
+    func waits(_ waiting: String, among people: [Person] = []) -> String {
+        guard let parts = DayEngine.waitingParts(waiting) else { return Words.shortDates(waiting) }
+        let names = DayEngine.names(in: parts.name).map { rowName($0, among: people) }
+        return "\(Words.list(names)) \(names.count == 1 ? "is" : "are") waiting since \(Words.shortDates(parts.since))"
     }
 
     /// The rules a thing may stand in Next under. An open task: any. A

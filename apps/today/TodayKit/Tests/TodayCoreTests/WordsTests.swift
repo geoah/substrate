@@ -182,3 +182,110 @@ struct MomentTests {
         #expect(day.night(leads: false).coverage?.firstMatch(of: /^Since (today|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}) \d{2}:\d{2}\.$/) != nil)
     }
 }
+
+@Suite("Who waits on whom", .timeLimit(.minutes(10)))
+struct WaitingWordsTests {
+    /// The check of a task: someone is waiting, in its own words.
+    private func waiting(_ task: String, _ words: String, _ more: [String: JSONValue] = [:], open: Bool = true) -> Record {
+        TodayFixtures.advice(
+            task, "task", "It was asked for.", check: ["verdict": "show", "waiting": .string(words)].merging(more) { _, new in new }, open: open)
+    }
+
+    @Test func someoneWaitingOnTheOwnerIsSaidInOneFrameAndNeverAsANameAndADateAlone() throws {
+        let records = [
+            task("marcus", list: "lantern", ["people": [.string(TodayFixtures.person("marcus"))]]), waiting("marcus", "Marcus Bell, since Thursday 22 October"),
+            // The task names no contact: the first word of the name as it was written.
+            task("ana", list: "lantern"), waiting("ana", "Ana Lima, since Monday 16 November."),
+            // A name the mirror wrote as an address, two people, and words that name no person.
+            task("address", list: "lantern"), waiting("address", "andrei.popescu@example.com, since Tuesday 17 November"),
+            task("two", list: "lantern"), waiting("two", "Ana Lima and Ben Ortiz, since Monday 16 November"),
+            task("group", list: "lantern"), waiting("group", "The pilot group, since Friday 13 November"),
+            task("other", list: "lantern"), waiting("other", "two people in the launch channel"),
+            // Who asked and when, written by code: said before the check's own sentence.
+            task("lena", list: "lantern"),
+            waiting("lena", "Lena Brandt, since Tuesday 17 November", ["asker": "Lena Brandt", "askedAt": "2026-11-17T18:55:00Z"]),
+            task("suggested", list: "lantern", status: "proposed"), waiting("suggested", "Wei Zhao, since Thursday 19 November", open: false),
+        ]
+        let day = engine(edit: only(records))
+        let said = [
+            "marcus": "Marcus is waiting since Thu 22 Oct", "ana": "Ana is waiting since Mon 16 Nov", "address": "Andrei is waiting since Tue 17 Nov",
+            "two": "Ana and Ben are waiting since Mon 16 Nov", "group": "The pilot group is waiting since Fri 13 Nov",
+            "other": "two people in the launch channel", "lena": "Lena asked Tue 17 Nov 18:55", "suggested": "Wei is waiting since Thu 19 Nov",
+        ]
+        guard case let .openTasks(open) = day.page(.openTasks), case let .suggested(page) = day.page(.suggested) else { return #expect(Bool(false)) }
+        let rows = Dictionary(uniqueKeysWithValues: open.groups.flatMap(\.rows).map { ($0.id, $0) })
+        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.map { ($0.task.id, $0.reason) })
+        for (id, words) in said {
+            let item = try #require(day.day.task(id))
+            // The one producer; a row of Next; and its row on the page of every open task, a suggested one's too.
+            #expect(day.waitingWords(item) == words, "\(id)")
+            #expect(rows[id]?.line == words, "\(id)")
+            if next[id] != nil { #expect(next[id] == words, "\(id)") }
+        }
+        // Next holds seven of them, each with the same words.
+        #expect(next.count == 7 && next.values.allSatisfy { said.values.contains($0) })
+        // A suggested task's row on its own page, and its opened card under what was said.
+        let wei = try #require(page.items.first { $0.id == "suggested" })
+        #expect(wei.asked == "Wei is waiting since Thu 19 Nov" && wei.waiting == nil)
+        let (suggested, marcus, two) = (day.day.task("suggested")!, day.day.task("marcus")!, day.day.task("two")!)
+        #expect(day.suggestedItem(suggested, own: true).waiting == "Wei is waiting since Thu 19 Nov")
+        // A project's row names the same people the same way.
+        #expect(day.waiter(marcus) == "Marcus" && day.waiter(two) == "Ana and Ben")
+        guard case let .projects(projects) = day.page(.projects) else { return #expect(Bool(false)) }
+        let lantern = try #require(projects.everything.first { $0.id == "lantern" })
+        #expect(lantern.pressing?.hasSuffix(" waiting: A task") == true && lantern.line == "7 open, 8 waiting")
+        // No line anywhere is a name, a comma and "since": that shape says nothing of who waits on whom.
+        let all = try everyWord(day)
+        #expect(all.firstMatch(of: /"[A-Z][A-Za-z .@]*, since [A-Z]/) == nil && !all.contains("Waiting on you:") && !all.contains("is waiting on you for it"))
+    }
+
+    @Test func theOwnerWaitingOnSomeoneIsSaidTheOtherWayRoundEverywhere() throws {
+        let day = engine { TodayFixtures.starts(&$0) }
+        // The owner said they are waiting on Andrei for it: its row on the page of what is not with them, its row on
+        // the page of every open task, and its own card say the same words.
+        let capacity = try #require(day.day.task("s-capacity"))
+        let row = try #require(day.notWithYou.waiting.first { $0.id == "s-capacity" })
+        #expect(row.line == "Waiting on Andrei since Wed 18 Nov" && day.holderLine(capacity) == row.line)
+        #expect(day.holding(capacity)?.line == row.line)
+        guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(open.groups.flatMap(\.rows).first { $0.id == "s-capacity" }?.line == row.line)
+        // Who waits on the owner for the same task is said under it the way Next says it: who asked, and when.
+        #expect(row.waiting == "Lena asked Wed 18 Nov 09:48")
+        // With no time on the advice, that she waits; and the check's own words where it names nobody as asking.
+        let untimed = engine {
+            TodayFixtures.starts(&$0)
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-capacity")]?.properties["askedAt"] = nil
+            $0.linked.records[RecordFold.key(TodayKinds.task, "s-capacity")]?.properties["originAt"] = nil
+        }
+        #expect(untimed.notWithYou.waiting.first { $0.id == "s-capacity" }?.waiting == "Lena is waiting")
+        let checked = engine {
+            TodayFixtures.starts(&$0)
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-capacity")]?.properties["asker"] = nil
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-capacity")]?.properties["waiting"] = "Lena Fischer, since Wednesday 18 November"
+        }
+        #expect(checked.notWithYou.waiting.first { $0.id == "s-capacity" }?.waiting == "Lena is waiting since Wed 18 Nov")
+        // The person waited on is not said to wait on the owner as well.
+        let same = engine {
+            TodayFixtures.starts(&$0)
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-capacity")]?.properties["asker"] = nil
+            $0.linked.records[RecordFold.key(TodayKinds.advice, "s-capacity")]?.properties["waiting"] = "Andrei Popa, since Wednesday 18 November"
+        }
+        #expect(same.notWithYou.waiting.first { $0.id == "s-capacity" }?.waiting == nil)
+        // Back after three quiet days, and back because something was said: both name the person the same way.
+        let contract = try #require(day.day.task("s-contract"))
+        #expect(day.quiet(contract) == "No answer from Ines since Sun 15 Nov")
+    }
+
+    @Test func aPersonIsNamedOneWayOnEveryRow() {
+        let day = engine()
+        let marcus = Person(path: TodayFixtures.person("marcus"), name: "Marcus Bell")
+        // The contact's own name inside a sentence where the task names the contact; else the first word of the
+        // name as it was written; and what is not written as a person's name is, as it is.
+        #expect(day.rowName("Marcus Bell", among: [marcus]) == "Marcus" && day.rowName("marcus bell", among: [marcus]) == "Marcus")
+        #expect(day.rowName("Ana Lima", among: []) == "Ana" && day.rowName("ana.lima@example.com", among: []) == "Ana")
+        #expect(day.rowName("The pilot group", among: []) == "The pilot group" && day.rowName("two people in #launch", among: []) == "two people in #launch")
+        #expect(DayEngine.names(in: "Ana Lima and Ben Ortiz") == ["Ana Lima", "Ben Ortiz"] && DayEngine.names(in: "Ana, Ben & Cy") == ["Ana", "Ben", "Cy"])
+        #expect(DayEngine.waitingParts("Ana Lima, since Monday 23 November.")?.since == "Monday 23 November")
+        #expect(DayEngine.waitingParts("Ana Lima") == nil && DayEngine.waitingParts(", since Monday") == nil)
+    }
+}

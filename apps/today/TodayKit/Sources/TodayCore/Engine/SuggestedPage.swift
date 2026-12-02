@@ -103,24 +103,67 @@ extension DayEngine {
         return key == person.name.lowercased() || key == person.short.lowercased()
     }
 
-    /// Who waits for a task, in a word or two: who asked, as its advice
-    /// names them, else the name its check's sentence starts with ("Ana
-    /// Lima, since Monday 23 November"). Nil where nobody is said to wait.
-    func waiter(_ task: TaskItem) -> String? {
-        guard let waiting = advice(task)?.waiting else { return nil }
-        if let asking = asking(task) { return asking.who }
+    /// The people a check's words name where it says who waits: "Ana Lima
+    /// and Ben Ortiz" is two.
+    static func names(in text: String) -> [String] {
+        text.replacingOccurrences(of: " & ", with: " and ").components(separatedBy: " and ")
+            .flatMap { $0.components(separatedBy: ", ") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Whether words are written as a person's name is: one to four words,
+    /// each starting with a capital. "Marcus Bell" is; "The pilot group"
+    /// and "two people in #launch" are not.
+    static func isPersonName(_ text: String) -> Bool {
+        let words = text.split(separator: " ")
+        return (1 ... 4).contains(words.count) && words.allSatisfy { $0.first?.isUppercase == true }
+    }
+
+    /// A person as every row names them, so nobody is "Marcus Bell" on one
+    /// row and "Marcus" on the next: the contact's own name inside a
+    /// sentence where the task names that contact, else the first word of
+    /// the name as it was written (`askerName`). Words that are not
+    /// written as a person's name is are left as they are: a check's free
+    /// words may name a group.
+    func rowName(_ written: String, among people: [Person]) -> String {
+        if let person = people.first(where: { names(written, $0) }) { return person.short }
+        let name = Words.written(written)
+        return DayEngine.isPersonName(name) ? DayEngine.short(name) : written
+    }
+
+    /// Who a task's check says is waiting, each as a row names them: who
+    /// its sentence names ("Ana Lima, since Monday 23 November"). Empty
+    /// where it says nobody waits.
+    func checkedWaiters(_ task: TaskItem) -> [String] {
+        guard let waiting = advice(task)?.waiting else { return [] }
         let people = task.people.compactMap(day.person)
+        if let parts = DayEngine.waitingParts(waiting) { return DayEngine.names(in: parts.name).map { rowName($0, among: people) } }
+        // Words in another shape: what stands before their first comma, where that is short enough to be a name.
         let name = waiting.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)
-        // The check's own words, unless they name someone the task names: then as a sentence names that person.
-        if let person = people.first(where: { names(name, $0) }) { return person.short }
-        return name.isEmpty || name.count > 40 ? "Someone" : name
+        return [name.isEmpty || name.count > 40 ? "Someone" : rowName(name, among: people)]
+    }
+
+    /// Who waits for a task, each as a row names them: who asked, as its
+    /// advice names them, else who its check's sentence says. Empty where
+    /// nobody is said to wait.
+    func waiters(_ task: TaskItem) -> [String] {
+        guard advice(task)?.waiting != nil else { return [] }
+        if let asking = asking(task) { return [asking.who] }
+        return checkedWaiters(task)
+    }
+
+    /// The same in a word or two, "Lena", "Ana and Ben": nil where nobody
+    /// is said to wait.
+    func waiter(_ task: TaskItem) -> String? {
+        let names = waiters(task)
+        return names.isEmpty ? nil : Words.list(names)
     }
 
     /// The line of a suggestion's row: who asked and when, where its advice
     /// says who ("Lena, Tue 1 Dec 18:55"); else who is waiting and since
-    /// when, in the check's own words with the day written as a row writes
-    /// one ("Wei Zhao, since Thu 19 Nov", as its row of Next says it); else
-    /// when its words were said and who it is with ("Heard Wed 18 Nov
+    /// when, in the check's own words in the frame every row says them in
+    /// ("Wei is waiting since Thu 19 Nov", as its row of Next says it);
+    /// else when its words were said and who it is with ("Heard Wed 18 Nov
     /// 21:37, with Kenji"), or when the suggestion was written where its
     /// record says no more.
     func askedLine(_ task: TaskItem) -> AskedLine {
@@ -130,14 +173,14 @@ extension DayEngine {
             let who = asking.who
             // The check's sentence says the same person waits: said once, by the line.
             let same = waiting.map { $0.lowercased().hasPrefix((who.split(separator: " ").first.map(String.init) ?? who).lowercased()) } ?? true
-            return AskedLine(line: asking.at.map { "\(who), \(Words.stamp($0, now: now, calendar))" } ?? who, person: asking.person?.path, waits: same)
+            return AskedLine(line: asking.at.map { "\(who), \(dateTime($0))" } ?? who, person: asking.person?.path, waits: same)
         }
         if let waiting {
             let person = people.first { waiting.lowercased().hasPrefix($0.name.lowercased()) || waiting.lowercased().hasPrefix($0.short.lowercased() + ",") }
-            // The check's words as a row of Next writes them, the day short: one line, and the same on both.
-            return AskedLine(line: DayEngine.waits(waiting), person: person?.path, waits: true)
+            // The check's words as a row of Next says them: one line, and the same on both.
+            return AskedLine(line: waits(waiting, among: people), person: person?.path, waits: true)
         }
-        var line = task.originAt.map { "Heard \(Words.stamp($0, now: now, calendar))" } ?? "Suggested \(Words.stamp(task.createdAt, now: now, calendar))"
+        var line = task.originAt.map { "Heard \(dateTime($0))" } ?? "Suggested \(dateTime(task.createdAt))"
         if let person = people.first { line += ", with \(person.short)" }
         return AskedLine(line: line, person: people.first?.path, waits: false)
     }

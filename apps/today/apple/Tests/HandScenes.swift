@@ -413,7 +413,7 @@ enum HandScenes {
                 next(
                     .waiting,
                     taskRow(
-                        "t-marcus", "Go through Marcus's list of alert gaps", "Marcus Bell, since Tue 17 Nov", flag: .medium, state: .next,
+                        "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                         chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true),
                     step: .open(links[0])),
             ],
@@ -689,7 +689,7 @@ enum HandScenes {
                         suggestedItem(
                             "p-ticket", "File the IT ticket about permissions", origin: "Heard Wed 18 Nov 20:54, from a transcript.", quote: nil,
                             pick: .other, proof: "Let me file a ticket and talk to IT to see what is going on.",
-                            waiting: "Waiting on you: Hao Chen, since Wednesday 18 November."), asked: "Lena, Wed 18 Nov 20:54",
+                            waiting: "Hao is waiting since Wed 18 Nov"), asked: "Lena, Wed 18 Nov 20:54",
                         advised: "Moss: make it a task"),
                 ]),
             SuggestedPage.Group(
@@ -740,7 +740,7 @@ enum HandScenes {
             next(
                 .waiting,
                 taskRow(
-                    "t-marcus", "Go through Marcus's list of alert gaps", "Marcus Bell, since Tue 17 Nov", flag: .medium, state: .next,
+                    "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
         lines: [openTasksLine],

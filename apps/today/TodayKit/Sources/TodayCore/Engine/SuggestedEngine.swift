@@ -252,8 +252,8 @@ extension DayEngine {
             pending: todo)
         item.links = day.links(for: task.origin)
         item.proof = proof(advice, of: task)
-        // The check's own words, with the day they name written as every line writes one.
-        item.waiting = advice?.waiting.map { "Waiting on you: \(Words.dot(Words.shortDates($0)))" }
+        // Who the check says is waiting, in the frame a row says it in: "Wei is waiting since Thu 19 Nov".
+        item.waiting = advice?.waiting.map { waits($0, among: task.people.compactMap(day.person)) }
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
         item.advised = advisedWords(task)
@@ -313,6 +313,12 @@ extension DayEngine {
                 item.proof = nil
                 // The same words are not drawn twice, as what the suggestion says and as the ask.
                 if let details = task.details, DayEngine.sameWords(details, quote) { (item.quote, item.brief) = (nil, nil) }
+                // The quotation's own line names who said it: where that is who the check says is waiting, it is
+                // said once, by that line.
+                if reply.ask.line != nil, let who = asker(task) {
+                    let waiting = checkedWaiters(task)
+                    if !waiting.isEmpty, waiting.allSatisfy({ DayEngine.sameName($0, who) }) { item.waiting = nil }
+                }
             }
             // One filled button: the reply's. The suggestion's own Save stands under its options, tinted.
             if reply.leads { item.save?.button?.role = .secondary }

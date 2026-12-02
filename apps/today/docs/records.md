@@ -818,7 +818,11 @@ live read's where both name one person, and never a name the owner typed. Nobody
 effect at once. It creates a `today/correction` under an id the app mints, with `subject` the task,
 `reason: waiting` and `text` that name, letter for letter; a name that was not offered is never written.
 From that write the task is not in Next and is on the page of what is not with the owner, where its row
-says who, since when, and who is waiting on the owner for it.
+says who and since when ("Waiting on Andrei since Wed 18 Nov", the words its own card and its row on the
+page of every open task say), and under it who waits on the owner for it, in the words a row of Next says
+it in ("Lena asked Wed 18 Nov 09:48"). The two directions never share a shape: the owner waiting on
+someone is "Waiting on <name> since <day>", and someone waiting on the owner is "<name> asked <when>" or
+"<name> is waiting since <day>".
 
 **"Give it to me"** creates a `today/correction` with `reason: withme` and `text` "Give it to me", and the
 task is the owner's from the moment it is written.
@@ -1198,7 +1202,7 @@ that holds for it:
 | Rule | It holds when                                                                                                   | The row says                                |
 | ---- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | 1    | The task's `dueDay` is today or before, or its `dueAt` is before the end of today                               | "Due today", "Due today at 12:00", "Was due Mon 30 Nov" |
-| 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | Who asked and when, where the advice has `asker` and a time (`askedAt`, else the task's `originAt`): "Lena asked Tue 1 Dec 18:55". Else `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
+| 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | Who asked and when, where the advice has `asker` and a time (`askedAt`, else the task's `originAt`): "Lena asked Tue 1 Dec 18:55". Else `waiting`, in the one frame every row says it in, each person named as a row names them and the day written short: "Lena is waiting since Tue 1 Dec" (`DayEngine.waits`); words in another shape are said as they are |
 | 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
 | 4    | A `today/session` that is `waiting`, or `finished` or `failed` with no `visitedAt` since it last did anything, and has no `settledAt`. The row is the session's own, not a task's | "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08", "Failed today 09:08" |
 | 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12" ("You added it today" while its write is still on its way and it has no stamp), "Moved to today" |

@@ -153,7 +153,7 @@ project's page and of a person's, and on the page of every open task
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |
 | 1    | Due today, or was due                                   | "Due today", "Due today at 12:00", "Was due Mon 30 Nov"      |
-| 2    | Someone is waiting, by an advice that was checked       | "Lena asked Tue 1 Dec 18:55", "Lena Brandt, since Tue 1 Dec" |
+| 2    | Someone is waiting, by an advice that was checked       | "Lena asked Tue 1 Dec 18:55", "Lena is waiting since Tue 1 Dec" |
 | 3    | Owed at a meeting today, by its dossier                 | "For your 15:00 with Tomas"                                  |
 | 4    | A session asked something, or ended with nobody looking | "Asked you something Tue 1 Dec 12:29", "Finished today 09:08" |
 | 5    | Picked in today's plan, typed today, or moved to today  | "On today's plan", "You added it at 09:12", "Moved to today" |
@@ -163,7 +163,13 @@ project's page and of a person's, and on the page of every open task
 
 Rule 2 says who asked and when where the task's advice has both (the name
 and the time code wrote from the message the task was made from), and else
-the check's own words. Who asked is read once for every line that says it: a
+the check's own words in one frame: "Marcus is waiting since Thu 22 Oct",
+never a name and a date alone, which could be read as either of the two
+waiting on the other. The owner waiting on someone is said the other way
+round, and the same everywhere: "Waiting on Andrei since Wed 18 Nov". A
+person is named one way on every row, by the name a sentence gives them
+("Marcus", never "Marcus Bell" on one row and "Marcus" on the next). Who
+asked is read once for every line that says it: a
 suggestion's row ("Lena, Tue 1 Dec 18:55"), this reason, and who waits on a
 project ("Lena is waiting: …"). A task the owner was waiting on someone for
 stands under rule 2 again once anything is said in its thread, and its reason

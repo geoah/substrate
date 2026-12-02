@@ -14,7 +14,7 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     case due = 1
     /// Someone is waiting, by the checked advice: "Lena asked Tue 1 Dec
     /// 18:55" where the advice says who asked and when, else the check's
-    /// own words, "Lena Brandt, since Tue 1 Dec". And a task the owner is
+    /// own words in one frame, "Lena is waiting since Tue 1 Dec". And a task the owner is
     /// waiting on someone for, once something was said in its thread: it
     /// is the owner's move again, "Dana wrote Thu 3 Dec".
     case waiting = 2

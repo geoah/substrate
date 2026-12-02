@@ -136,7 +136,7 @@ struct SuggestedRowsTests {
         // An advice written before today 8 names nobody in code: the row says who waits in the check's own words,
         // its day written short.
         let old = try suggested()
-        #expect(old.items.first { $0.id == "t-wei" }?.asked == "Wei Zhao, since Thu 19 Nov")
+        #expect(old.items.first { $0.id == "t-wei" }?.asked == "Wei is waiting since Thu 19 Nov")
         // With no check at all it says when its words were said, or when it was written where its record says no more.
         let bare = try suggested(edit: TodayFixtures.crowd)
         #expect(bare.items.first { $0.id == "b-091" }?.asked == "Suggested today 07:31" && bare.items.first { $0.id == "b-091" }?.advised == nil)
@@ -161,7 +161,7 @@ struct SuggestedRowsTests {
             TodayFixtures.four(&state)
             put(&state, TodayKinds.advice, "f-lena", ["waiting": "Mira Solberg, since Wednesday 18 November"])
         }
-        #expect(apart.items.first { $0.id == "f-lena" }?.waiting == "Waiting on you: Mira Solberg, since Wed 18 Nov.")
+        #expect(apart.items.first { $0.id == "f-lena" }?.waiting == "Mira is waiting since Wed 18 Nov")
     }
 
     @Test func takingMossAnswerForAllWritesNothingUntilSaveAndExactlyTheChosenOnesAfter() async throws {
