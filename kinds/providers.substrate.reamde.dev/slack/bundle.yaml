@@ -6322,10 +6322,13 @@ data:
 #
 # THE PERMALINK IS COMPOSED, as the sync composes a mirrored message's: from
 # the workspace's address, the conversation and the ts. The address is read
-# off the mirrored `slack/team` row the account points at, BEFORE the post,
-# so nothing that can fail runs after Slack has answered. A repository whose
-# workspace is not mirrored yet gets no `permalink`, and the post goes out
-# all the same.
+# off the mirrored `slack/team` row the account points at, AFTER Slack has
+# answered, and nothing about the link may cost the caller that answer: the
+# post never waits on the read, the read carries a bound of its own
+# (LINK_SECONDS), and a row that is not read inside it, a read that fails or
+# a repository whose workspace is not mirrored yet answers no `permalink`.
+# Read BEFORE the post, a slow read spent the post's own time, and a post
+# Slack accepted could end with no answer for its caller.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: providers.substrate.reamde.dev/slack/postmessage
@@ -6391,13 +6394,15 @@ data:
     beside it.
 
     The answer carries the message's permalink where the workspace's address
-    is known: the mirrored team row of the account that syncs, read before
-    the post.
+    is known: the mirrored team row of the account that syncs, read once
+    Slack has answered and inside a bound of its own. A link is never worth
+    the answer of a post that went out.
     """
     import errno
     import ssl
     import json
     import socket
+    import time
     import urllib.error
     import urllib.parse
     import urllib.request
@@ -6408,6 +6413,11 @@ data:
     SEALED_PREFIX = "substrate:sealsecret:v1:"
     HTTP_TIMEOUT = 20
     TEXT_MAX = 40000
+    # The permalink's one read is asked for inside LINK_SECONDS, and not at
+    # all once LINK_BY seconds of the function's thirty (`timeout:` above)
+    # are spent: the post's answer comes back with time to spare either way.
+    LINK_SECONDS = 2
+    LINK_BY = 25
 
 
     def _pinned(base):
@@ -6500,8 +6510,10 @@ data:
         """The workspace's host, off the mirrored team row of the account
         that syncs (the first live one by id, as the sync picks it); "" where
         no walk has mirrored it yet. The sync takes the same host from
-        auth.test's `url`, which team.info repeats on the row. A failed read
-        is no address, never a failed post."""
+        auth.test's `url`, which team.info repeats on the row. The read is
+        given LINK_SECONDS and no more, and one that fails or is not
+        answered by then is no address, never a failed post: the log says
+        why the answer carries no link."""
         accounts = [a for a in (cfg.get("accounts") or [])
                     if isinstance(a, dict) and a.get("id")]
         live = [a for a in accounts
@@ -6515,8 +6527,11 @@ data:
         if not (isinstance(path, str) and path.startswith(prefix)):
             return ""
         try:
-            row = host.records.get(TEAM_TYPE, path[len(prefix):]) or {}
-        except Exception:  # noqa: BLE001 - the link is optional
+            row = host.records.get(TEAM_TYPE, path[len(prefix):],
+                                   timeout=LINK_SECONDS) or {}
+        except Exception as e:  # noqa: BLE001 - the link is optional
+            host.log("slack postmessage: the workspace's row was not read, so "
+                     "the answer carries no permalink: %s" % e)
             return ""
         props = row.get("properties") or {}
         name = urllib.parse.urlsplit(str(props.get("url") or "")).hostname
@@ -6573,10 +6588,7 @@ data:
                 "a slack.com host, or loopback); refusing to send the user "
                 "token" % base)
 
-        # Read before the post: once Slack has answered, nothing that can
-        # fail stands between its answer and the caller.
-        domain = _domain(host, cfg)
-
+        started = time.monotonic()
         form = {"channel": channel, "text": text}
         if thread:
             form["thread_ts"] = thread
@@ -6620,11 +6632,25 @@ data:
                         "slack chat.postMessage answered ok with no ts")
         out = {"channel": str(body.get("channel") or channel),
                "ts": str(body.get("ts") or "")}
-        posted = body.get("message") if isinstance(body.get("message"), dict) else {}
-        link = _permalink(domain, out["channel"], out["ts"],
-                          str(posted.get("thread_ts") or thread))
-        if link:
-            out["permalink"] = link
+        # THE MESSAGE IS POSTED. From here on nothing may cost the caller
+        # that answer: the link is composed only now, its read is bounded,
+        # it is not asked for at all where the post left too little of the
+        # function's time, and whatever goes wrong with it is logged and
+        # left out.
+        try:
+            if time.monotonic() - started < LINK_BY:
+                posted = body.get("message") if isinstance(body.get("message"), dict) else {}
+                link = _permalink(_domain(host, cfg), out["channel"], out["ts"],
+                                  str(posted.get("thread_ts") or thread))
+                if link:
+                    out["permalink"] = link
+            else:
+                host.log("slack postmessage: the post took most of the "
+                         "function's time, so the answer carries no permalink")
+        except Exception as e:  # noqa: BLE001 - a link is not worth the answer
+            out.pop("permalink", None)
+            host.log("slack postmessage: the permalink was not composed, so "
+                     "the answer carries no permalink: %s" % e)
         return {"output": out}
 ---
 # ---- function: readmessages ------------------------------------------------

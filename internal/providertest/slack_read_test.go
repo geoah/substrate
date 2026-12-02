@@ -1097,3 +1097,101 @@ func TestSlackPostMessageAnswersThePermalinkTheSyncWrites(t *testing.T) {
 		t.Fatalf("the mirror links the reply at %v and postmessage answered %v", mirrored, link)
 	}
 }
+
+// slackPosts scripts chat.postMessage to accept every post at one ts and
+// returns the forms it was sent. answering, where set, runs while Slack is
+// answering: after the post has reached it and before the function has its
+// answer.
+func slackPosts(f *fakeSlack, ts string, answering func()) *[]url.Values {
+	var sent []url.Values
+	f.script["chat.postMessage"] = func(w http.ResponseWriter, q url.Values) bool {
+		sent = append(sent, q)
+		if answering != nil {
+			answering()
+		}
+		msg := map[string]any{"type": "message", "user": slackOwner, "text": q.Get("text"), "ts": ts}
+		if q.Get("thread_ts") != "" {
+			msg["thread_ts"] = q.Get("thread_ts")
+		}
+		writeJSON(w, map[string]any{"ok": true, "channel": q.Get("channel"), "ts": ts, "message": msg})
+		return true
+	}
+	return &sent
+}
+
+// slackWorkspace scripts team.info to answer a workspace with an address, so
+// the walk mirrors a row a permalink can be composed from.
+func slackWorkspace(f *fakeSlack) {
+	f.script["team.info"] = func(w http.ResponseWriter, _ url.Values) bool {
+		writeJSON(w, map[string]any{"ok": true, "team": map[string]any{
+			"id": slackTeam, "name": "Example", "domain": "example", "url": "https://example.slack.com/",
+		}})
+		return true
+	}
+}
+
+// TestSlackPostMessageReadsTheWorkspaceAfterItPosts: the row the permalink is
+// composed from is read once Slack has answered, never before the post. The
+// case moves the workspace's address while Slack is answering, and the link
+// carries the new one. The unfixed body read the row first: a read that was
+// slow spent the post's own time, and a post Slack accepted could end with
+// no answer for its caller.
+func TestSlackPostMessageReadsTheWorkspaceAfterItPosts(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	const reply = "1700000060.000200"
+	f.channels = []map[string]any{slackChannel("C1")}
+	slackWorkspace(f)
+	slackSetup(t, ds, f)
+	slackRun(t, ds, f, nil)
+	teams := listLive(t, ds, slackPackage+"/team")
+	if len(teams) != 1 || teams[0].Properties["url"] != "https://example.slack.com/" {
+		t.Fatalf("the walk mirrored %d workspaces, want one with its address", len(teams))
+	}
+	var moved error
+	sent := slackPosts(f, reply, func() {
+		_, moved = ds.Patch(context.Background(), substrate.ActorPerson, teams[0].Kind, teams[0].ID,
+			substrate.PatchInput{Properties: map[string]any{"url": "https://moved.slack.com/"}})
+	})
+	out, applied, err := ds.CallFunction(context.Background(), substrate.ActorPerson, slackPostFn, map[string]any{"channel": "C1", "text": "On it."})
+	if err != nil || applied != 0 || moved != nil {
+		t.Fatalf("postmessage: err=%v applied=%d, and moving the workspace: %v", err, applied, moved)
+	}
+	answer, _ := out.(map[string]any)
+	if want := "https://moved.slack.com/archives/C1/p1700000060000200"; answer["permalink"] != want || len(*sent) != 1 {
+		t.Fatalf("the answer is %v after %d posts, want the link at the address the workspace had once Slack answered, %s", out, len(*sent), want)
+	}
+}
+
+// TestSlackPostMessagePostsWhenTheWorkspaceReadFails: a read of the
+// workspace's row that raises costs the answer its permalink and nothing
+// else. The message is posted, once, and the caller is told where.
+func TestSlackPostMessagePostsWhenTheWorkspaceReadFails(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, logs := slackDataset(t)
+	f := newFakeSlack(t)
+	const reply = "1700000060.000200"
+	f.channels = []map[string]any{slackChannel("C1")}
+	slackWorkspace(f)
+	// The read names no kind, which the host refuses: the read raises.
+	slackSetup(t, ds, f, [2]string{"host.records.get(TEAM_TYPE,", `host.records.get("",`})
+	slackRun(t, ds, f, nil)
+	if teams := listLive(t, ds, slackPackage+"/team"); len(teams) != 1 || teams[0].Properties["url"] != "https://example.slack.com/" {
+		t.Fatalf("the walk mirrored %d workspaces, want the one a permalink would be composed from", len(teams))
+	}
+	sent := slackPosts(f, reply, nil)
+	out, applied, err := ds.CallFunction(context.Background(), substrate.ActorPerson, slackPostFn, map[string]any{"channel": "C1", "text": "On it."})
+	if err != nil || applied != 0 {
+		t.Fatalf("postmessage with a workspace read that raises: err=%v applied=%d", err, applied)
+	}
+	answer, _ := out.(map[string]any)
+	if len(answer) != 2 || answer["channel"] != "C1" || answer["ts"] != reply || len(*sent) != 1 {
+		t.Fatalf("the answer is %v after %d posts, want the channel and the ts alone, and one post", out, len(*sent))
+	}
+	if n := logs.lines("function log", "the answer carries no permalink"); n != 1 {
+		t.Fatalf("the server log says why the link was left out %d times, want once", n)
+	}
+}

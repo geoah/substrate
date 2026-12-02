@@ -1632,9 +1632,15 @@ The permalink is composed as the sync composes a mirrored message's
 (`https://<workspace host>/archives/<channel>/p<ts>`, with `?thread_ts=` on a
 reply), so it is the link the `message` row carries once a sync reads the
 message back. The host comes from the mirrored `team` row the account points
-at, the one record the function reads, and it reads it before it posts: a
-repository whose workspace no walk has mirrored yet gets no `permalink`, and
-the message is posted all the same. The pasted token
+at, the one record the function reads. It reads it after Slack has answered,
+and nothing about the link costs the caller that answer: the read is given
+two seconds ([a read's own bound](functions.md#the-sdk)), and a row not read
+by then, a read that fails, a post that took most of the function's thirty
+seconds, or a repository whose workspace no walk has mirrored yet leaves the
+answer without a `permalink`. The message is posted all the same, and the
+server log says why the link was left out. The row is the mirror's, so it is
+as old as the last sync: after a token is changed for another workspace's,
+the link's host is the old workspace's until the next one. The pasted token
 needs Slack's `chat:write` user scope; without it Slack answers
 `missing_scope`, and every refusal (`not_in_channel`, `channel_not_found`)
 fails the call with Slack's own error code. It writes no record: the message
