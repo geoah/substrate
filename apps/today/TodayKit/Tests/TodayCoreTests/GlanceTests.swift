@@ -61,14 +61,15 @@ struct GlanceTests {
         let next = try #require(day.next)
         #expect(
             next.title == "Tomas" && next.time == "14:20" && !next.counts && next.start == TodayFixtures.at("14:20") && next.end == TodayFixtures.at("14:40"))
-        // The tasks ahead are Next's, at most seven, and the meetings the four the owner chose not to go to less.
-        #expect(day.left == "7 tasks and 11 meetings left")
+        // The tasks ahead are today's, every one of them, and the meetings the four the owner chose not to go to less.
+        #expect(day.left == "11 tasks and 11 meetings left")
         // The tasks are the pane's task rows, which stand in Next, in its order, and the saved plan's row is no thing ahead.
         let rows = pane.items.compactMap { item -> String? in
             if case let .row(row) = item, row.id.hasPrefix("task:") { "row:" + row.id } else { nil }
         }
         #expect(day.tasks.items.map(\.id) == rows && rows == pane.next.rows.map { "row:" + $0.id } && rows.count == 7)
-        #expect(day.tasks.standing == "3 of 10 tasks done")
+        // Under those seven rows, how the day stands: three done of the fourteen that were on today.
+        #expect(day.tasks.standing == "3 of 14 tasks done")
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
         // A row of the day is two lines, and a widget still says each task's project.
         #expect(day.tasks.items.map(\.project).prefix(3) == ["External API reliability", "Lantern", "Security hardening"])
@@ -206,6 +207,137 @@ struct GlanceTests {
                 "Verify the safety vendor endpoint claims", "Triage the Vigil findings and review the four lockdown PRs",
             ])
         #expect(day.tasks.items.count == 7 && day.tasks.standing == "8 of 15 tasks done")
+    }
+
+    /// A widget lists no task that it does not count. Before the plan is
+    /// saved Next can hold more tasks than today has: flagged ones that
+    /// are not due today. Counted over today's tasks alone, the Tasks
+    /// widget then drew five rows over "0 of 3 tasks done". Where Next
+    /// shows more tasks than today has, the ones it shows are counted.
+    @Test func everyTaskAWidgetListsIsCountedAsLeft() throws {
+        /// What is left, from "2 of 6 tasks done".
+        func left(_ day: GlanceDay) -> Int? {
+            guard let numbers = day.tasks.standing?.split(separator: " ").compactMap({ Int($0) }), numbers.count == 2 else { return nil }
+            return numbers[1] - numbers[0]
+        }
+        for (moment, day) in TodayFixtures.glances where !day.tasks.items.isEmpty {
+            let count = try #require(left(day), "\(moment)")
+            #expect(count >= day.tasks.items.count, "\(moment): \(day.tasks.items.count) rows over \(day.tasks.standing ?? "-")")
+        }
+        // Five past seven, before the plan is saved: three tasks are today's, and Next holds five.
+        let wake = glance("07:05")
+        let state = TodayFixtures.state(at: "07:05")
+        let engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("07:05"), calendar: TodayFixtures.calendar))
+        #expect(engine.tasksAhead() == 3 && wake.tasks.items.count == 5)
+        #expect(wake.tasks.standing == "0 of 5 tasks done" && wake.left?.hasPrefix("5 tasks") == true)
+        // Where today has more than Next shows, the count is today's, whatever Next shows.
+        #expect(engine.tasksAhead(with: ["a", "b"]) == 3 && engine.tasksAhead(with: ["a", "b", "c", "d"]) == 4)
+    }
+
+    /// "3 tasks left" and "2 of 6 tasks done" say how the day stands: over
+    /// every task of today, as they did before the day led with Next, and
+    /// not over the rows Next draws, which are seven at most. The Tasks
+    /// widget's rows are Next's all the same.
+    @Test func howTheDayStandsIsCountedOverTodaysTasksAndNotOverTheRowsOfNext() throws {
+        /// Six more tasks due today than the invented day holds, none of them flagged.
+        func more(_ state: inout TodayApp.State) {
+            for index in 1 ... 6 {
+                let record = TodayFixtures.task(
+                    "x-\(index)", "Something more for today, \(index)", created: TodayFixtures.at("09:00", day: -2), extra: ["dueDay": "2026-11-19"])
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+        }
+        let plain = glance("11:30")
+        let heavy = glance("11:30", edit: more)
+        // Next draws seven of them, and the widget's rows are those seven on both days.
+        #expect(plain.tasks.items.count == 7 && heavy.tasks.items.count == 7)
+        // What is left and what the day held count all of them.
+        #expect(plain.left == "11 tasks and 11 meetings left" && plain.tasks.standing == "3 of 14 tasks done")
+        #expect(heavy.left == "17 tasks and 11 meetings left" && heavy.tasks.standing == "3 of 20 tasks done")
+        // The count is the engine's own of today's tasks: what the plan picked, what is due, what was typed or
+        // moved to today, and what cannot wait, each once.
+        let state = TodayFixtures.state(at: "11:30", edit: more)
+        let engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        #expect(engine.tasksAhead() == 17 && engine.todaysTasks.count == 17 && engine.nextEntries.count == 7)
+        // One of them done: one less is left, and one more is done, of the same twenty.
+        let one = glance("11:30") { state in
+            more(&state)
+            state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["status"] = "done"
+            state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["completedAt"] = TodayFixtures.ts("11:20")
+        }
+        #expect(one.left == "16 tasks and 11 meetings left" && one.tasks.standing == "4 of 20 tasks done")
+        // What cannot wait is a task of today, once, whether it interrupts or waits in what is happening.
+        let urgent = glance("11:40")
+        #expect(urgent.tasks.items.first?.id == "row:urgent:inc-2" && urgent.left?.hasPrefix("12 tasks") == true)
+
+        // Tasks are left today and Next holds none of them: each is hidden until later in the day. The Tasks
+        // widget has no row to draw, and does not say that none is left.
+        func later(_ count: Int) -> GlanceDay {
+            glance("11:30") { state in
+                for (key, record) in state.linked.records where record.kind == TodayKinds.task || record.kind == TodayKinds.advice {
+                    state.linked.records[key] = nil
+                }
+                state.notes?.added = []
+                for index in 1 ... count {
+                    let record = TodayFixtures.task(
+                        "l-\(index)", "For this afternoon, \(index)", created: TodayFixtures.at("09:00", day: -2),
+                        extra: ["dueDay": "2026-11-19", "notBefore": TodayFixtures.ts("16:00")])
+                    state.linked.records[RecordFold.key(record.kind, record.id)] = record
+                }
+            }
+        }
+        let two = later(2)
+        #expect(two.tasks.items.isEmpty && two.left?.hasPrefix("2 tasks") == true && two.tasks.standing == "0 of 2 tasks done")
+        #expect(two.tasks.empty == "2 tasks are left today. None is in Next.")
+        #expect(later(1).tasks.empty == "1 task is left today. It is not in Next.")
+        // With none left it says so, as before.
+        #expect(GlanceTasks().empty == "No tasks are left today.")
+    }
+
+    /// A suggested task is no task of the owner's until it is made one:
+    /// open, it was never counted as left, and ticked "Already done" from
+    /// its row it is not counted as done either, though it is a row of
+    /// what is done. Made a task, it is counted as any task is.
+    @Test func aSuggestionIsCountedOnNeitherSideUnlessItBecameATask() async throws {
+        func stands(_ harness: ControllerHarness<TodayApp>) async -> (left: String?, standing: String?, done: [String]) {
+            let state = await harness.state
+            let day = GlancePresenter.day(state, now: TodayFixtures.at("08:20"), calendar: TodayFixtures.calendar)
+            var done: [String] = []
+            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
+            return (day.left, day.tasks.standing, done)
+        }
+        let harness = root(app(), at: "08:20")
+        await load(harness, "08:20")
+        let before = await stands(harness)
+        #expect(await harness.presentation.pane.next.rows.contains { $0.id == "heard:t-wei" }, "the suggestion is a row of Next")
+        #expect(before.left?.contains("tasks") == true && before.standing != nil && !before.done.contains("task:t-wei"))
+
+        // Its tick, which answers it "Already done": a row of what is done, and no task done.
+        await harness.send(.done("t-wei"))
+        var after = await stands(harness)
+        #expect(after.done.contains("task:t-wei"))
+        #expect(after.left == before.left && after.standing == before.standing, "\(after.standing ?? "-") after \(before.standing ?? "-")")
+        #expect(await harness.state.notes?.suggestedTicked == ["t-wei"])
+
+        // Its filled tick takes that back: it is an open task from here, one that is not on today.
+        await harness.send(.reopen("t-wei"))
+        after = await stands(harness)
+        #expect(after.left == before.left && after.standing == before.standing && !after.done.contains("task:t-wei"))
+        #expect(await harness.state.notes?.suggestedTicked?.contains("t-wei") != true)
+        // Done as the task it became, it is one more task done.
+        await harness.send(.done("t-wei"))
+        after = await stands(harness)
+        let counts = try #require(before.standing?.split(separator: " ").compactMap { Int($0) })
+        #expect(counts.count == 2 && after.standing == "\(counts[0] + 1) of \(counts[1] + 1) tasks done" && after.left == before.left)
+
+        // "Keep as a task", then its tick: counted as done likewise, since it became a task first.
+        let kept = root(app(), at: "08:20")
+        await load(kept, "08:20")
+        await kept.send(.row(task: "t-wei", .keep))
+        #expect(await stands(kept).standing == before.standing)
+        await kept.send(.done("t-wei"))
+        #expect(await stands(kept).standing == after.standing)
+        #expect(await kept.state.notes?.suggestedTicked == nil)
     }
 
     @Test func somethingUrgentLeadsAndIsATask() throws {

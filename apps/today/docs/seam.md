@@ -1018,9 +1018,18 @@ What `GlancePresenter` keeps to:
   the owner goes to, in the pane's order, without what leads; `next` is among them, in its own place. The
   saved plan's row is not a thing ahead, and nor are the night's line, the priorities, what is happening and
   the lines that stand for more.
-- **`tasks.items`** are the pane's task rows, which are Next's, and something urgent, in its order;
-  `standing` counts them with the tasks done today from "Earlier today". A suggested task and a routine are
-  not tasks. **`meetings.items`** are in order of their start, wherever the day draws each: the lines of an
+- **`tasks.items`** are the pane's task rows, which are Next's, and something urgent, in its order.
+  **`left`** and **`tasks.standing`** say how the day stands, and count over the day and never over those
+  rows, which are seven at most: what is left is every task of today (`DayEngine.tasksAhead`: what the plan
+  picked, what is due, what was typed or moved to today, and what cannot wait, each once), and what is done
+  is the tasks done today from "Earlier today". A routine is no task. Nor is a suggested task until it is
+  made one: open, it is not counted as left, and ticked "Already done" from its row it is a row of what is
+  done and is not counted as done (the day's notes keep which, `DayNotes.suggestedTicked`); kept as a task
+  or opened again, it is counted as any task is. What is left is never fewer than the task rows drawn
+  (`tasksAhead(with:)`): before the plan is saved Next can hold more tasks than today has, and the widget
+  lists no task it does not count. Where tasks are left and none is a row of Next,
+  `tasks.empty` says that and not that none is left (`GlancePresenter.noTaskNow`: "2 tasks are left today.
+  None is in Next."). **`meetings.items`** are in order of their start, wherever the day draws each: the lines of an
   overlap still to choose are the first, the last and what stands between them of one band (`pair`).
 - **A routine** is its group and a count, as a reminder says it (`DayEngine.outsideTitle`): a dose in no group
   is "Medication" and "1 item.", and what was not logged yesterday says no more than that. No name and no dose

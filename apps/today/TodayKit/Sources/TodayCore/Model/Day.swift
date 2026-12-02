@@ -74,6 +74,12 @@ public struct DayNotes: Codable, Equatable, Sendable {
     /// something done today. Optional, so the notes an earlier build kept
     /// still read.
     public var suggestedDone: Set<String>?
+    /// The suggested tasks ticked done from their row today, which answers
+    /// them "Already done": each is a row of what is done, whose filled
+    /// tick takes it back, and was never a task of the owner's, so a
+    /// widget counts it neither as done nor as left. Opened again, it is a
+    /// task. Optional, as above.
+    public var suggestedTicked: Set<String>?
     /// When each task was marked done here today, by its id: the server
     /// stamps `completedAt` only once the write reaches it, and the task is
     /// a row of what is done from the moment it is marked. Optional, as above.

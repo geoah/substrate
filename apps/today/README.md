@@ -532,7 +532,7 @@ stands.
 | Widget | Kind | Draws |
 | --- | --- | --- |
 | Now and next | `today.now` | the day in its order: what leads it (what cannot wait, a meeting about to start, a routine that is due, else the first thing to act on), heavier, then what follows, tasks, routines and meetings alike. The next meeting the owner goes to is always among the rows: where it would fall below the last one, the rows before it give way to "and 4 more". Under them, "3 tasks and 2 meetings left" |
-| Tasks | `today.tasks` | the tasks of Next in its order, at most seven, each with its flag as a stripe, and at the end of its row why it is there or its project. Under them, "2 of 6 tasks done" |
+| Tasks | `today.tasks` | the tasks of Next in its order, at most seven, each with its flag as a stripe, and at the end of its row why it is there or its project. Under them, "2 of 6 tasks done", which counts every task of today and not those rows alone |
 | Meetings | `today.meetings` | the meetings of the rest of today, each with its start and its end: the one in progress is heavier and says "now", the ones that share time and wait for a choice (two, or a chain of more) stand on one band, and one the owner does not go to is struck through. Under them, "5 meetings left" |
 
 The count to the next meeting is in minutes, "in 12 min", as the app says it, and
@@ -566,6 +566,14 @@ be scrolled or paged: several of them in one place is the system's Smart Stack.
   its page, `substrate-today://task/<id>` or `substrate-today://meeting/<id>` (and
   `plan` and `suggested` for the rows that open those pages). A link the build does
   not know opens the day.
+- **How the day stands is said of today's tasks.** "3 tasks and 2 meetings left" and
+  "2 of 6 tasks done" count what is on today (what the plan picked, what is due, what
+  was typed or moved to today, what cannot wait), however many of them Next draws. A
+  suggested task is counted on neither side until it is made a task. A widget lists
+  no task it does not count: where Next shows more tasks than today has (before the
+  plan is saved, flagged ones that are not due today), the ones it shows are counted.
+  Where tasks are left and Next draws none of them, the Tasks widget has no row and
+  does not say that none is left: "2 tasks are left today. None is in Next."
 - **Signing out, or clearing what the device kept, takes the day back at once**:
   the item then holds one day that says to open the app.
 

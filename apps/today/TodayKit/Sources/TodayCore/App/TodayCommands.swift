@@ -357,7 +357,11 @@ public extension TodayApp {
             // answer picked for it on the suggested tasks' page is a pick no more.
             let steps = close(task, .done)
             for done in [task] + steps { notes.doneAt = (notes.doneAt ?? [:]).merging([done.id: now]) { _, new in new } }
-            if task.isProposed { drafts.suggested[id] = nil }
+            if task.isProposed {
+                drafts.suggested[id] = nil
+                // It was never a task of the owner's: a widget's count of the day's tasks leaves it out.
+                notes.suggestedTicked = (notes.suggestedTicked ?? []).union([id])
+            }
         case let .row(id, answer):
             // As Done: a choice of the row's menu reaches only a task that is still open or still suggested.
             guard let task = day.task(id), task.isOpen || task.isProposed else { break }
@@ -396,6 +400,8 @@ public extension TodayApp {
             // Its steps stay as they are: what was closed with it is opened one by one.
             wrote(writes.status(task, .open))
             notes.doneAt?[id] = nil
+            // A suggestion that was ticked done and is opened again is an open task from here.
+            notes.suggestedTicked?.remove(id)
         case let .addStep(id, name):
             let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let task = day.task(id), !typed.isEmpty, day.discovery.steps else { break }

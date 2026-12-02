@@ -166,6 +166,19 @@ public struct DayEngine: Sendable {
         }
     }
 
+    /// How many tasks are still to do today, as a widget says how the day
+    /// stands ("3 tasks left", "2 of 6 tasks done"): the tasks in the order
+    /// of the day and what cannot wait, each once. It is counted over the
+    /// day, as it was before the day led with Next, and never over the
+    /// rows Next draws, which are seven at most. But never fewer than the
+    /// tasks Next shows (`shown`), so a widget lists no task that it does
+    /// not count: before the plan is saved Next can hold more tasks than
+    /// today has, flagged ones that are not due today. An open task alone:
+    /// a suggested task is no task of the owner's until it is made one.
+    func tasksAhead(with shown: Set<String> = []) -> Int {
+        max(Set(todaysTasks.map(\.id)).union(interrupting.map(\.id)).count, shown.count)
+    }
+
     /// The suggested tasks still waiting for an answer. One the owner
     /// answered in words is with the assistant, and is not asked again.
     var proposed: [TaskItem] { day.tasks.filter { $0.isProposed && correction(of: $0) == nil } }

@@ -32,6 +32,8 @@ public enum GlancePresenter {
         }
         var done = 0
         var open: [GlanceItem] = []
+        /// The tasks those rows are of, by id.
+        var shown: Set<String> = []
         var meetings: [GlanceMeeting] = []
 
         func take(_ row: Row, leads: Bool) {
@@ -39,7 +41,10 @@ public enum GlancePresenter {
             guard row.state != .done, !(row.id == "plan" && engine.planSaved) else { return }
             let item = item(row, engine)
             if leads { out.now = item } else { out.upcoming.append(item) }
-            if row.id.hasPrefix("task:") || row.id.hasPrefix("urgent:") { open.append(item) }
+            for prefix in ["task:", "urgent:"] where row.id.hasPrefix(prefix) {
+                open.append(item)
+                shown.insert(String(row.id.dropFirst(prefix.count)))
+            }
         }
 
         // The day in the one order it is drawn in: what is above, Next's rows, the clock, what is below.
@@ -47,7 +52,10 @@ public enum GlancePresenter {
             let leads = item.id == pane.lead
             switch item {
             case let .earlier(earlier):
-                done = earlier.rows.filter { $0.id.hasPrefix("task:") }.count
+                // A suggestion ticked "Already done" from its row is a row of what is done, and was never a task
+                // of the owner's: it is counted on neither side.
+                let never = engine.day.notes.suggestedTicked ?? []
+                done = earlier.rows.filter { $0.id.hasPrefix("task:") && !never.contains(String($0.id.dropFirst("task:".count))) }.count
             case let .row(row):
                 take(row, leads: leads)
             case let .meeting(row):
@@ -73,8 +81,15 @@ public enum GlancePresenter {
         // In the Meetings widget they stand in order of their start, wherever the day draws each.
         meetings.sort { ($0.start, $0.id) < ($1.start, $1.id) }
         let going = meetings.filter { !$0.off }.count
-        out.left = left(tasks: open.count, meetings: going)
-        out.tasks = GlanceTasks(standing: done + open.count > 0 ? "\(done) of \(done + open.count) tasks done" : nil, items: open)
+        // How the day stands is counted over every task of today, and not over the seven of them Next draws at
+        // most: "3 tasks left" is true of the day. The Tasks widget's rows are Next's, and where they are more
+        // than today's tasks they are what is counted: the widget lists no task it does not count.
+        let ahead = engine.tasksAhead(with: shown)
+        out.left = left(tasks: ahead, meetings: going)
+        out.tasks = GlanceTasks(standing: done + ahead > 0 ? "\(done) of \(done + ahead) tasks done" : nil, items: open)
+        // Tasks are left today and Next draws none of them (each waits for its time, or for someone): the Tasks
+        // widget, which has no row to draw, does not say that none is left.
+        if open.isEmpty, ahead > 0 { out.tasks.empty = noTaskNow(ahead) }
         out.meetings = GlanceMeetings(
             standing: left(tasks: 0, meetings: going), items: meetings,
             empty: engine.todaysMeetings.isEmpty ? "No meetings today." : "No more meetings today.")
@@ -139,6 +154,14 @@ public enum GlancePresenter {
             note: live ? GlanceWords.now : pair == .first ? ((row.tie?.others.count ?? 1) > 1 ? "Choose" : "Choose one") : nil, live: live,
             off: row.off, pair: pair,
             counts: !row.off && row.until != nil, link: TodayLinks.link(.meeting(row.id)))
+    }
+
+    /// What the Tasks widget says in place of its rows where tasks are
+    /// left today and Next holds none of them: "2 tasks are left today.
+    /// None is in Next." It says what is known, and not why: one may
+    /// wait for its time, one for someone, one may look done.
+    static func noTaskNow(_ ahead: Int) -> String {
+        ahead == 1 ? "1 task is left today. It is not in Next." : "\(ahead) tasks are left today. None is in Next."
     }
 
     /// "3 tasks and 2 meetings left".
