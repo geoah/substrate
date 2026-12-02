@@ -564,6 +564,9 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"on one of three grounds and no other", "Never merge or drop an open task",
 		"Do not call it again for what it dropped.",
 		"`waiting` is who waits on the owner and since when, and nothing else.",
+		"closed since and closed now", "One that was opened again is not it.",
+		"that approves or asks for changes, and only when the task is to review that pull request",
+		"A review that only comments is not it.", "marked `mine`, which the owner wrote, no review of theirs is listed and none counts",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
 	} {
 		if !strings.Contains(flat, want) {
@@ -621,7 +624,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 		t.Fatalf("the tree declares no function %s", id)
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayNamesCheck + todayStampsCheck
+		todayLooksDoneCheck + todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -3512,6 +3515,112 @@ KNOWN = thread_(("Ben Ortiz", "Morning."), ("Ben Stone", "Morning."), ("Cleo Van
 KNOWN["task"]["people"] = [{"contact": "c", "name": "Dana Reyes"}]
 KNOWN["source"]["messages"][2]["tagged"] = ["Mara Lund"]
 assert [advise._as_mirror(n, KNOWN) for n in ("Cleo", "Dana", "Mara", "Ben", "Andrei", "Cleo Vance")] == ["Cleo Vance", "Dana Reyes", "Mara Lund", "Ben", "Andrei", "Cleo Vance"]
+`
+
+const todayLooksDoneCheck = `
+# ==== looks done: by what the owner did, on the pull request the task is about, and by what is closed now ====
+# A REVIEW THAT ONLY COMMENTS IS A REMARK, NOT A REVIEW GIVEN. The owner's own
+# comment on pull request 13 (rv5) is in the packet, with its state, and
+# settles nothing: not a task they took on, and not a suggestion.
+got, host = packet_of("orv", gh)
+assert [r["state"] for r in got["pulls"][1]["reviews"]] == ["commented"], got["pulls"][1]
+refused8("orv", "that review only comments", verdict="settled", reason="You commented on Thursday 19 November.", evidence=REVIEW + "/rv5")
+refused8("srv", "that review only comments", verdict="settled", reason="You commented on Thursday 19 November.", evidence=REVIEW + "/rv5")
+# One that approves and one that asks for changes are each a review given.
+assert open_("orv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")[0] == {"written": "settled"}
+assert open_("opr", verdict="settled", reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")[0] == {"written": "settled"}
+assert advise.GIVEN == ("approved", "changesrequested")
+
+# NEVER ON A PULL REQUEST THE OWNER WROTE. What they write on their own change
+# answers someone else's review: the packet marks that pull request as theirs,
+# lists no review on it, and does not read for one.
+own = copy.deepcopy(gh)
+own[PULL]["pr12"]["properties"]["user"] = ref(CODE_USER, "gh-ada")
+own[PULL]["pr13"]["properties"]["user"] = ref(CODE_USER, "gh-ben")
+got, host = packet_of("orv", own)
+assert [(p_["path"].rpartition("/")[2], p_.get("mine"), len(p_["reviews"])) for p_ in got["pulls"]] == [("pr12", True, 0), ("pr13", None, 1), ("pr14", None, 0)], got["pulls"]
+assert [r[1]["pullRequest"] for r in host.records.reads if r[0] == (REVIEW,)] == [{"in": [PULL + "/pr13", PULL + "/pr14"]}], host.records.reads
+refused8("orv", "a task the owner took on looks done only by", own, verdict="settled", reason="You approved it.", evidence=REVIEW + "/rv1")
+for id in ("pr13", "pr14"):
+    own[PULL][id]["properties"]["user"] = ref(CODE_USER, "gh-ada")
+got, host = packet_of("orv", own)
+assert [p_.get("mine") for p_ in got["pulls"]] == [True, True, True] and not [r for r in host.records.reads if r[0] == (REVIEW,)], (got["pulls"], host.records.reads)
+# Its being merged still closes a task made from it: that is the origin itself, closed.
+own[PULL]["pr16"]["properties"]["user"] = ref(CODE_USER, "gh-ada")
+assert packet_of("opr", own)[0]["pulls"][0]["reviews"] == []
+assert open_("opr", own, verdict="settled", reason="It was merged on Friday 20 November.", evidence=PULL + "/pr16")[0] == {"written": "settled"}
+
+# ONLY THE PULL REQUEST THE TASK IS ABOUT: the one the origin is, or one whose
+# address stands in the origin's own words or in the task's own name or
+# description. One named only in a later message of the thread is not it.
+about = copy.deepcopy(gh)
+about[TASK]["odesc"] = task("odesc", "2026-11-18T22:00:00Z", "Review the tiers change", "open", origin=ref(SLACK, "s1"), originAt="2026-11-18T10:00:00Z",
+                            description="Cleo asked for a review of https://github.com/acme/harbor/pull/12 by Friday.")
+about[TASK]["oname"] = task("oname", "2026-11-18T22:00:00Z", "Review https://github.com/acme/harbor/pull/14", "open", origin=ref(SLACK, "s1"),
+                            originAt="2026-11-18T10:00:00Z")
+about[SLACK]["s6"] = said("s6", "2026-11-18T11:30:00Z", "u-cleo", "By the way, https://github.com/acme/harbor/pull/13 is up too.", "c-launch", parent=ref(SLACK, "s1"))
+got, host = packet_of("odesc", about)
+assert [p_["path"] for p_ in got["pulls"]] == [PULL + "/pr12"] and [r["path"] for r in got["pulls"][0]["reviews"]] == [REVIEW + "/rv0", REVIEW + "/rv1"], got["pulls"]
+assert [p_["path"] for p_ in packet_of("oname", about)[0]["pulls"]] == [PULL + "/pr14"]
+got, host = packet_of("os1", about)
+assert SLACK + "/s6" in [m["path"] for m in got["source"]["messages"]] and got["pulls"] == [] and not [r for r in host.records.reads if r[0] == (PULL,)], got["pulls"]
+
+# A MAIL NAMES WHAT ITS OWN NEW TEXT NAMES. What it quotes of earlier mails was
+# said by them: every line that starts with ">", and everything from the line
+# that introduces the earlier mail on, as a reply and a forward write it.
+P12, P13 = "https://github.com/acme/harbor/pull/12", "https://github.com/acme/harbor/pull/13"
+QUOTING = {
+    "q1": "Can you review %s today?\n\nOn Tue, 17 Nov 2026 at 09:00, Cleo Vance <cleo@example.com> wrote:\n> The earlier one, %s, is merged.\n> Thanks" % (P12, P13),
+    # The line that introduces the earlier mail, as some mail programs break it in two.
+    "q2": "Please look at %s.\n\nOn Tue, Nov 17, 2026 at 9:00 AM Cleo Vance <cleo@example.com>\nwrote:\n\nSee %s first.\nIt is short." % (P12, P13),
+    # Quoted in between the lines of the answer.
+    "q3": "> Have you seen %s?\nYes. Can you review %s instead?\n> Sure." % (P13, P12),
+    "q4": "Over to you: %s\n\n-----Original Message-----\nFrom: Cleo Vance\nSubject: Tiers\n\n%s needs a look." % (P12, P13),
+    "q5": "For you, with %s.\n\n---------- Forwarded message ---------\nFrom: Cleo Vance\n\n%s" % (P12, P13),
+}
+for id, body in QUOTING.items():
+    about[MAIL][id] = record(MAIL, id, "2026-11-18T09:00:00Z", at="2026-11-18T09:00:00Z", subject="Tiers", body=body, **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
+    about[TASK]["o" + id] = task("o" + id, "2026-11-18T22:00:00Z", "Review the tiers change", "open", origin=ref(MAIL, id), originAt="2026-11-18T09:00:00Z")
+    got, host = packet_of("o" + id, about)
+    assert [p_["path"] for p_ in got["pulls"]] == [PULL + "/pr12"], (id, got["pulls"])
+    # The mail itself is still shown whole: only what it names is its own words'.
+    assert P13 in got["source"]["messages"][0]["text"], (id, got["source"]["messages"])
+# A pull request named only in what a mail quotes is named by nobody here, and nothing of the code host is read.
+about[MAIL]["q6"] = record(MAIL, "q6", "2026-11-18T09:00:00Z", at="2026-11-18T09:00:00Z", subject="Re: Tiers",
+                           body="Thanks, will look tomorrow.\n\nOn Tue, 17 Nov 2026 at 09:00, Cleo Vance wrote:\n> Can you review %s?" % P13,
+                           **{"from": [{"name": "Cleo Vance", "value": "cleo@example.com"}]})
+about[TASK]["oq6"] = task("oq6", "2026-11-18T22:00:00Z", "Look at the tiers change", "open", origin=ref(MAIL, "q6"), originAt="2026-11-18T09:00:00Z")
+got, host = packet_of("oq6", about)
+assert got["pulls"] == [] and not [r for r in host.records.reads if r[0] in ((PULL,), (REVIEW,), (CODE_ACCOUNT,))], (got["pulls"], host.records.reads)
+assert evidence.new_text("One.\n> two\n  > three\nFour.") == "One.\nFour." and evidence.new_text(None) == "" and evidence.new_text("No quote here.") == "No quote here."
+assert evidence.new_text("Top.\nOn Monday Cleo wrote:\nbelow") == "Top.\n" and evidence.new_text("On the day we agreed.\nNothing was quoted.") == "On the day we agreed.\nNothing was quoted."
+
+# CLOSED SINCE, AND STILL CLOSED. A tracker item that was opened again keeps
+# the time of its first closing: what settles a task is what the item says of
+# itself now. For a task the owner took on and for a suggestion alike.
+stale = copy.deepcopy(gh)
+stale[NOTE]["n1"]["properties"]["state"] = "open"
+assert packet_of("os5", stale)[0]["source"]["state"] == "open" and packet_of("os5", stale)[0]["source"]["closedAt"] == "2026-11-13T10:00:00Z"
+refused8("os5", "does not say it is closed now (its state is open)", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")
+refused_("p5", "does not say it is closed now (its state is open)", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")
+del stale[NOTE]["n1"]["properties"]["state"]
+refused8("os5", "its state is not given", stale, verdict="settled", reason="The renewal was closed.", evidence=NOTE + "/n1")
+for word in ("closed", "Done", "merged", "completed", "cancelled", "Canceled"):
+    stale[NOTE]["n1"]["properties"]["state"] = word
+    assert open_("os5", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")[0] == {"written": "settled"}, word
+assert advise.CLOSED == ("closed", "merged", "done", "completed", "cancelled", "canceled")
+# A tracker that keeps its states as records of their own is read through:
+# that state's type, else its name. One that is gone says nothing.
+STATE = "ada.example.com/tracker/state"
+stale[STATE] = {"shipped": record(STATE, "shipped", NOW, name="Shipped", type="completed"), "review": record(STATE, "review", NOW, name="In review", type="started"),
+                "done": record(STATE, "done", NOW, name="Done")}
+for state, says, settles in (("shipped", "completed", True), ("review", "started", False), ("done", "done", True), ("gone", None, False)):
+    stale[NOTE]["n1"]["properties"]["state"] = ref(STATE, state)
+    assert packet_of("os5", stale)[0]["source"]["state"] == says, (state, packet_of("os5", stale)[0]["source"])
+    out, host = open_("os5", stale, verdict="settled", reason="The renewal was closed on Friday 13 November.", evidence=NOTE + "/n1")
+    assert (out == {"written": "settled"}) == settles and (settles or "does not say it is closed now" in out["refused"]), (state, out)
+# A pull request that was merged says so of itself.
+assert packet_of("opr", gh)[0]["source"]["state"] == "merged"
 `
 
 const todayNamesCheck = `

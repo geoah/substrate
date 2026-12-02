@@ -79,8 +79,10 @@ data:
     1. Call evidence with `preparation` and the task's path. It answers a packet: the task; its `source`,
        which is the thread or the passage of the meeting it was made from, with what was said after;
        `calendar`, the meetings made with its people since; `similar`, tasks that may be the same thing;
-       `pulls`, the pull requests the source is or names, each with its state and the owner's own reviews
-       of it since the task was said; `corrections`, what the owner said was wrong with earlier
+       `pulls`, the pull requests the task is about (the source itself, or one that the source's own
+       words or the task's name or description name by address), each with its state and the owner's
+       own reviews of it since the task was said, and marked `mine` where the owner wrote that pull
+       request themselves; `corrections`, what the owner said was wrong with earlier
        suggestions; `ownCorrections`, what the owner said about this very task; and `incomplete`, what of
        the read is missing or cut. The corrections are about other suggestions, each named in `about`: do
        not repeat the same mistake. A mail says who it was sent to in `to` and who was copied in `cc`,
@@ -104,9 +106,12 @@ data:
            that makes it still theirs. The message the task was made from never settles it.
          - a calendar event made after the task was said, when the task is to book or find time with the
            people in it.
-         - the source itself, where it is a tracker item that was closed after the task was said.
+         - the source itself, where it is a tracker item or a pull request that was closed after the
+           task was said and is closed now: its `state` says closed, merged, done, completed or
+           cancelled. One that was opened again is not it.
          - a task in `similar` whose status is done.
-         - a review of the owner's own in `pulls`, when the task is to review that pull request.
+         - a review of the owner's own in `pulls` that approves or asks for changes, when the task is to
+           review that pull request. A review that only comments is not it.
        - merge: a task in `similar` is the same thing to do, for the same person, and it is open, or was
          suggested before this one. Name it as `mergeInto`. Two different things asked in one thread are two
          tasks.
@@ -183,8 +188,11 @@ data:
          - a message of the owner's own (`mine`) in the thread, later than the one the task was made
            from, that gives what was asked for. Quote the line of it that does as `quote`. A thumbs-up or
            a "will do" is not it.
-         - the source itself, closed since: a tracker item closed, a pull request merged or closed.
-         - a review of the owner's own in `pulls`.
+         - the source itself, closed since and closed now: a tracker item or a pull request whose
+           `state` says closed, merged, done, completed or cancelled. One that was opened again is not it.
+         - a review of the owner's own in `pulls` that approves or asks for changes, and only when the
+           task is to review that pull request. A review that only comments is not it. On a pull request
+           marked `mine`, which the owner wrote, no review of theirs is listed and none counts.
          Someone else's message, a meeting made since and a similar task do not settle a task the owner
          took on, whatever they say.
        - unsure: you cannot tell whether it was done.

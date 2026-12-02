@@ -7,8 +7,10 @@ the read is not whole, `incomplete` says what is missing. `quietSince` is when a
 where the task was made: the newest message of its thread, and where it was not made in a thread (a
 direct conversation, a meeting, a tracker item) when it was said. It reads and writes nothing.
 
-Since today 8 the packet also holds `pulls`, the pull requests the origin is or names by address, each
-with its state and the owner's own reviews submitted after the task was said; `ownCorrections`, what the
+Since today 8 the packet also holds `pulls`, the pull requests the origin is, or that the origin's own
+words or the task's own name and description name by address, each with its state and the owner's own
+reviews submitted after the task was said, and none of them on a pull request the owner wrote (`mine`).
+A mail's own words are its new text: what it quotes of earlier mails names nothing. `ownCorrections`, what the
 owner said about this very task; `sentByApp` on a message of the owner's that an app posted in their
 name; and, where a part of the thread is not shown, `source.completeFrom`: every message said there
 from that moment on is in the packet, so a claim that someone has been silent since a message stands
@@ -584,18 +586,53 @@ def own_corrections(host, path, as_of):
     return out
 
 
-def pulls(host, origin, text, said, as_of):
-    """The pull requests the origin is or names by address, MAX_PULLS at most, the origin first: each
-    with its state, when it was merged or closed, and the owner's own reviews of it submitted strictly
-    after the task was said. The owner is who the connected code accounts sign in as. A review still
-    pending has no time and one that was dismissed asks for another, so neither is listed. Nothing is
-    read where the origin is no pull request and names none."""
+# Where a mail starts to quote what was said before it: the line a mail program writes above the
+# earlier mail ("On Tue, 17 Nov 2026 at 09:00, Cleo Vance wrote:", which may run over two lines),
+# and the rulers of a reply and of a forward.
+QUOTED = re.compile(r"(?im)^[ \t>]*(?:On\b[^\n]*(?:\n[^\n]*)?\bwrote:[ \t]*$|-{2,} *Original Message *-{2,}|-{5,} *Forwarded message *-{5,})")
+
+
+def new_text(text):
+    """A mail's own new words: what it quotes of earlier mails is left out, which is every line
+    that starts with ">" and everything from the line that introduces the earlier mail on. What a
+    quoted mail names, the mail that quotes it does not name again."""
+    text = text if isinstance(text, str) else ""
+    cut = QUOTED.search(text)
+    if cut:
+        text = text[:cut.start()]
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">"))
+
+
+def _state(host, props, cache):
+    """What an item says of its own state, in lower case: open, closed, merged, done. A tracker
+    that keeps its states as records of their own is read through: that state's type (completed,
+    canceled, started), else its name. None where the item says nothing."""
+    if props.get("merged") is True:
+        return "merged"
+    state = props.get("state") if props.get("state") is not None else props.get("status")
+    if isinstance(state, dict):
+        named = (_get(host, _ref(state), cache) or {}).get("properties") or {}
+        state = named.get("type") or named.get("name")
+    return state.strip().lower() if isinstance(state, str) and state.strip() else None
+
+
+def pulls(host, origin, texts, said, as_of):
+    """The pull requests the origin is or that `texts` name by address, MAX_PULLS at most, the origin
+    first: each with its state, when it was merged or closed, and the owner's own reviews of it
+    submitted strictly after the task was said. `texts` are the origin's own words and the task's
+    own name and description, and nothing else: a pull request named only in what a mail quotes, or
+    in a later message of the thread, is not one the task is about. The owner is who the connected
+    code accounts sign in as. A review still pending has no time and one that was dismissed asks
+    for another, so neither is listed; and none is listed on a pull request the owner wrote
+    themselves (`mine`), where a review of theirs is an answer to someone else's. Nothing is read
+    where the origin is no pull request and none is named."""
     rows = [origin] if origin["kind"] == PULL else []
     own = ((origin.get("properties") or {}).get("htmlUrl") or "") if rows else ""
     named = []
-    for address in PULL_URL.findall(text or ""):
-        if address != own and address not in named:
-            named.append(address)
+    for text in texts:
+        for address in PULL_URL.findall(text if isinstance(text, str) else ""):
+            if address != own and address not in named:
+                named.append(address)
     named = named[:MAX_PULLS - len(rows)]
     if named:
         found = {(r.get("properties") or {}).get("htmlUrl"): r for r in _list(host, [PULL], {"htmlUrl": {"in": named}}, limit=MAX_PULLS)}
@@ -604,9 +641,11 @@ def pulls(host, origin, text, said, as_of):
         return []
     mine = sorted({user for user in (_ref((a.get("properties") or {}).get("user")) for a in _list(host, [CODE_ACCOUNT], limit=10)) if user})
     paths = [row["kind"] + "/" + row["id"] for row in rows]
+    # The owner's own pull requests: what they wrote on one of those is a reply, not a review given.
+    written = {path for row, path in zip(rows, paths) if _ref((row.get("properties") or {}).get("user")) in mine}
     reviews = {}
-    if mine and said is not None:
-        where = {"pullRequest": {"in": paths}, "user": {"in": mine}, "at": {"gt": _iso(said)}}
+    if mine and said is not None and len(written) < len(paths):
+        where = {"pullRequest": {"in": [path for path in paths if path not in written]}, "user": {"in": mine}, "at": {"gt": _iso(said)}}
         for row in _list(host, [REVIEW], where, limit=REVIEWS, order="at:desc"):
             p = row.get("properties") or {}
             when = _at(host, p.get("at"))
@@ -625,6 +664,8 @@ def pulls(host, origin, text, said, as_of):
                  "reviews": sorted(reviews.get(path) or [], key=lambda r: r["at"])}
         if row is origin:
             entry["origin"] = True
+        if path in written:
+            entry["mine"] = True
         out.append(entry)
     return out
 
@@ -681,7 +722,8 @@ def main(input, host):
             thread_paths.update(m["path"] for m in messages)
         elif origin["kind"] == MAIL:
             messages, notes, since = mail_thread(host, origin, owner, as_of, cache)
-            words = (oprops.get("subject") or "") + "\n" + (oprops.get("body") or oprops.get("snippet") or "")
+            # A mail's own words are its new text: what it quotes was said by an earlier mail.
+            words = (oprops.get("subject") or "") + "\n" + new_text(oprops.get("body") or oprops.get("snippet") or "")
             source.update({"where": "a mail thread", "messages": messages})
             thread = messages
             incomplete += notes
@@ -694,7 +736,10 @@ def main(input, host):
             if not found:
                 incomplete.append("meeting: the part the task came from was not found in the transcript, and its opening is shown")
         else:
-            source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": oprops.get("title"), "state": oprops.get("state") or oprops.get("status"),
+            # A tracker item or a pull request: what it is called, what it says of its state now
+            # (a time it was once closed at is not that: an item can be opened again), when it was
+            # closed, and its words.
+            source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": oprops.get("title"), "state": _state(host, oprops, cache),
                            "closedAt": oprops.get("closedAt") or oprops.get("mergedAt") or oprops.get("completedAt") or oprops.get("canceledAt"), "text": _clean(oprops.get("body") or oprops.get("description") or oprops.get("text"))})
             words = oprops.get("body") or oprops.get("description") or oprops.get("text") or ""
         if since is not None:
@@ -718,7 +763,7 @@ def main(input, host):
         "similar": similar(host, task, thread_paths, as_of),
         "corrections": corrections(host, cache),
         "ownCorrections": own_corrections(host, path, as_of),
-        "pulls": pulls(host, origin, words if isinstance(words, str) else "", said, as_of) if origin is not None else [],
+        "pulls": pulls(host, origin, [words, props.get("name"), props.get("description")], said, as_of) if origin is not None else [],
         "quietSince": _iso(quiet) if quiet is not None else None,
         "checkedThrough": _iso(as_of),
     }

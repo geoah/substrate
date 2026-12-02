@@ -19,9 +19,10 @@ The verdict is kept only when what it rests on is in the packet `evidence` gives
   settled  names what shows it done, which is one of: a message of the thread strictly later than the
            one the task was made from, with the line of it that answers quoted; a calendar event made
            strictly after the task was said; the source itself, where it is a tracker item closed
-           since; a similar task done at or after the time the task was said; a review of the owner's
-           own, submitted strictly after the task was said, on a pull request the source is or names.
-           A time that is missing on either side refuses
+           since AND STILL CLOSED (its state says closed, merged, done, completed or cancelled: one
+           opened again keeps its old closing time); a similar task done at or after the time the
+           task was said; a review of the owner's own, submitted strictly after the task was said, on
+           a pull request the source is or names. A time that is missing on either side refuses
   merge    names a similar task that is open, or one suggested earlier than this one
   drop     quotes the sentence that shows it is someone else's, or that nothing is asked, as show does
 
@@ -35,9 +36,11 @@ as the packet gives it: when anything was last said where the task was made, whi
 AN OPEN TASK IS ONE THE OWNER ALREADY TOOK ON (its status is `open`), so whose it is is not judged
 again: `merge` and `drop` are refused, `show` and `unsure` are as for a suggestion, and `settled`
 stands on one of three grounds and no other, each strictly after the task was said: a later message of
-the owner's own, with the line quoted; the source itself closed since; a review of the owner's own on
-a pull request the source is or names. Someone else's message, a meeting made since and a similar
-task settle a suggestion and never a task the owner took on. Its advice carries no `answer`.
+the owner's own, with the line quoted; the source itself closed since, and still closed; a review of
+the owner's own that approves or asks for changes (one that only comments is a remark), on a pull
+request the source is or that the task or the source's own words name, and never on one the owner
+wrote, whose reviews the packet does not list. Someone else's message, a meeting made since and a
+similar task settle a suggestion and never a task the owner took on. Its advice carries no `answer`.
 
 WHAT A VERDICT CARRIES BESIDE ITSELF IS KEPT ONLY WHERE CODE CAN CHECK IT, and what fails is left out
 without failing the verdict; the answer names it under `dropped`:
@@ -86,6 +89,12 @@ CHECKED = ("proposed", "open")
 TAKEN = ("show", "unsure", "settled")
 THREE = ("a task the owner took on looks done only by a later message of the owner's own with the line that answers quoted, "
          "by what it was made from being closed since, or by a review of the owner's own on a pull request it is or names")
+# What an item says of itself when it is closed now. A time it was closed at is not enough: an item
+# that was opened again keeps the time of its first closing.
+CLOSED = ("closed", "merged", "done", "completed", "cancelled", "canceled")
+# A review that is a review given: it approves, or asks for changes. One that only comments is a
+# remark, and may be the owner's question.
+GIVEN = ("approved", "changesrequested")
 STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
 STEPS = ("answer", "check", "open", "none")
 QUESTION, BRIEF, FACTS = 140, 1200, 3
@@ -260,6 +269,9 @@ def decide(args, packet, host):
                 return None, "a time is missing, so it cannot be told that the review came after the task was said"
             if then <= said:
                 return None, "that review was submitted before the task was said, so it cannot settle it"
+            # A review GIVEN settles it, never a remark left: suggested or taken on, the same.
+            if reviews[evidence].get("state") not in GIVEN:
+                return None, "that review only comments: a review settles a task when it approves or asks for changes"
         elif taken and evidence is not None and (evidence in calendar or evidence in similar):
             return None, "a meeting made since and a similar task settle a suggestion only: " + THREE
         elif evidence is not None and evidence in calendar:
@@ -272,6 +284,11 @@ def decide(args, packet, host):
             # What the task was made from settles it only as a tracker item that was closed since.
             if not source.get("closedAt"):
                 return None, "what the task was made from does not settle it: " + (THREE if taken else "name a later message, a calendar event made since, or a similar task that is done")
+            # Closed NOW, by what it says of itself: one that was opened again keeps its old closing time.
+            state = source.get("state")
+            if not isinstance(state, str) or state.strip().lower() not in CLOSED:
+                return None, "what the task was made from does not say it is closed now (its state is %s), so a time it was once closed at does not settle it" % (
+                    state if isinstance(state, str) and state.strip() else "not given")
             closed = _at(host, source.get("closedAt"))
             if said is None or closed is None:
                 return None, "a time is missing, so it cannot be told that it was closed after the task was said"
