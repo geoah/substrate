@@ -177,7 +177,7 @@ Two things had to change before they could be published:
 called, and its requests are not the walk's: it sends no
 `include_all_metadata`, and for a conversation it asks for one message more
 than its caller's limit and sends no `oldest`. A recording is named for the
-request it answers, so the function has four of its own. Each is cut by hand
+request it answers, so the function has six of its own. Each is cut by hand
 from a recording the walk already has, and holds no message that recording
 does not:
 
@@ -187,10 +187,13 @@ does not:
 | `…replies__channel-CYN8N70KH7F_limit-200_oldest-1747650326.571369_ts-….json` | the same | the thread after one reply: its first message, as Slack sends it at the head of every answer, then the two later replies |
 | `…history__channel-D65MJ8AYJH4_limit-31.json` | the DM's cold page, without its 429 seam | a read of thirty: all 18 messages, newest first |
 | `…history__channel-D65MJ8AYJH4_limit-4.json` | the same | a read of three: the newest four and `has_more`, with no cursor, since no page is behind it |
+| `…replies__channel-D65MJ8AYJH4_limit-200_ts-1747649171.630849.json` | a thread of the DM, its walk recording byte for byte | the thread under one top-level message of the DM, which a read naming it as `message` asks for beside the DM's own page |
+| `…replies__channel-D65MJ8AYJH4_limit-200_oldest-1747649171.630849_ts-….json` | the same, byte for byte | that thread after its own first message: the first message at the head, and its one reply |
 
 The thread holds messages by the account's own user and tags of two people
 and one channel; the DM holds a message with no text of its own, a shared
-message carried as an attachment. A re-cut of the set removes them with every
+message carried as an attachment, and a top-level message whose one reply, by
+the account's own user, is in its thread and not in the DM's page. A re-cut of the set removes them with every
 other `GET_*.json`, and they are cut again from the new recordings of a
 thread and a DM that hold the same. The scenario's section 20 reads the
 channel, the thread and the times out of their names.
