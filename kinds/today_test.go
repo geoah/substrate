@@ -273,6 +273,31 @@ func TestTheTodayQuoteRuleIsOneCode(t *testing.T) {
 	}
 }
 
+// ONE RULE FOR WHO A LINE OF A MEETING IS UNDER (today 9). `evidence` tells
+// which speakers of a transcript are rooms and under whom the words a task
+// quotes stand, and `advise` tells under whom the checker's quote stands,
+// each from the record's own lines: who a turn opens with, who a step is
+// given to. Were the two to read a line differently, a room `evidence` lists
+// would be a person where `advise` looks. Each body ships whole, so the rule
+// is written twice, and this holds the two copies to the same text.
+func TestTheTodayLabelRuleIsOneCode(t *testing.T) {
+	shared := func(name string) string {
+		raw, err := fs.ReadFile(kinds.All(), todayRef+"/src/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, found := strings.Cut(string(raw), "# ---- who a line of a meeting's record is under: the same code in evidence.py and advise.py")
+		body, _, closed := strings.Cut(after, "# ---- end of who a line is under")
+		if !found || !closed || !strings.Contains(body, "def under(") || !strings.Contains(body, "def where_stands(") || !strings.Contains(body, "def room_of(") {
+			t.Fatalf("src/%s does not hold the shared label rule between its two marks", name)
+		}
+		return body
+	}
+	if shared("evidence.py") != shared("advise.py") {
+		t.Error("the label rule in src/evidence.py is not the one in src/advise.py")
+	}
+}
+
 // WHAT REACHES THE OWNER'S DAY IS WRITTEN BY CODE THAT CHECKED IT. A dossier
 // is written by `admit` and an advice by `advise`, each of which reads its
 // packet again itself through the one function it may call, so the model
@@ -624,6 +649,19 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"Advise holds that in code too: the task was made from that pull request (it is marked `origin`), or the task's own `name` or `description` holds its address or its number, as \"#12\" or \"PR 12\", and names no other repository.",
 		"One that the source only names in its words does not count for an open task.",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
+		// A room is not a person (today 9): the rule, its two wrong readings,
+		// and what the code does where the checker does not follow it.
+		"One marked `room` is no person: it is a room, a site or a device",
+		"Several people sit in a room, the owner perhaps among them, and the record cannot say which of them spoke.",
+		"Words under a room's label are the room's. They are never the owner's words, even where the owner sat in that room.",
+		"Wrong: the transcript has \"Lantern (Lisbon, 2): yes, we can do that\", and you write that the owner said \"yes, we can do that\" to whoever asked.",
+		"A step the notes give to \"Someone in Lantern (Lisbon, 2)\" is not the owner's by that. Wrong: you show it as theirs, with someone waiting on them for it.",
+		"For a suggested task that rests on either, the verdict is `unsure`.",
+		"A task the owner took on is theirs by their own word, whatever it was made from.",
+		"Advise holds this in code: where you pass anything else it writes `unsure` itself, and answers `corrected`.",
+		"A room is never who asked, never who waits and never who has a task.",
+		"A person is named as asking or waiting only where the record names that person as the speaker of the turn or the sender of the message: never from the task's own words alone, which a reader wrote and may have guessed.",
+		"Where it answers `corrected` it has written `unsure` itself and says why",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("the checker's prompt does not say %q", want)
@@ -659,7 +697,8 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 // candidates by hard signals and never by a shared person, `admit` drops
 // every link whose quote does not stand, `evidence` reads the whole of what
 // a suggestion was made from, and `advise` refuses a verdict that rests on
-// nothing. `stampurgent` stamps a task only while its urgent mark is
+// nothing, and writes as unsure one that rests on what a room said in a
+// meeting. `stampurgent` stamps a task only while its urgent mark is
 // unchecked, and `stamporigin` stamps a task with its origin's own time. A
 // record's `createdAt` is the engine's and a schedule's fire is the clock's,
 // so no install test can reach these rules. This runs the shipped sources,
@@ -703,7 +742,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
 		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayPromptCheck +
-		todayNamesCheck + todaySecondReviewCheck + todayThirdReviewCheck + todayStampsCheck
+		todayNamesCheck + todaySecondReviewCheck + todayThirdReviewCheck + todayRoomsCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -5539,6 +5578,332 @@ def _():
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)
+`
+
+// todayRoomsCheck holds one case for each thing version 9 changed after a
+// review of the owner's own day: a meeting's transcript labels some speakers
+// as rooms, and what a room said is nobody's by name. It goes before
+// todayStampsCheck, which binds names the earlier consts use.
+const todayRoomsCheck = `
+# ==== version 9: a room is not a person, and a meeting's words are whose the record says ====
+# On the owner's own day three suggestions stood at the head of it as things
+# they took on with a named person waiting. Each came from a meeting whose
+# transcript labels a room as a speaker and whose notes give its next steps to
+# "Someone in" that room: the checker took the room's words for the owner's,
+# and a guess at who asked for the record's. Each case here runs by itself, as
+# the reviews' cases do, so one run over the bodies as they stood shows every
+# one failing. Every name, room and company is invented.
+FOUND = []
+
+# A meeting as a notes tool writes one down: who was invited, each with their
+# address; next steps, each given to someone in square brackets; and the
+# transcript, each turn under who spoke. Three of its speakers are rooms: two
+# say where they are with a number, one with a site and a dash, and the notes
+# name all three after "someone in". Juniper is a room by the invitation
+# alone. Dana Reyes writes her company after her name, and is a person.
+STANDUP = "\n\n".join([
+    "## **Cutover standup**",
+    "Nov 18, 2026  \n[Ada Park](mailto:ada@example.com) [Ben Ortiz](mailto:ben@example.com) [Cleo Vance](mailto:cleo@example.com) "
+    "[Dana Reyes](mailto:dana@other.example)",
+    "The cutover moved to the 28th and the first day was walked through.",
+    "## **Next steps**",
+    "- [ ] \\[Cleo Vance\\] Review the runbook: Read the cutover runbook and send questions.",
+    "- [ ] \\[Someone in Lantern (Lisbon, 2)\\] Write up the seating plan: Say who sits where on the first day.",
+    "- [ ] \\[Someone in Lantern (Lisbon, 2)\\] Count the badges: Check the print order against the sign-up list.",
+    "- [ ] \\[Ada\\] Book the dry run: Find a slot for the cutover dry run next week.",
+    "- [ ] \\[Someone in Tern (Northside \\- Porto), Ben Ortiz\\] Draft the rollback: Write the rollback steps.",
+    "### **Details**",
+    "**Seating and badges**: someone in Lantern (Lisbon, 2\\) and someone in Quay (411 \\- Porto) went through the sign-up list.",
+    "## **Cutover standup \\- Transcript**",
+    "### **00:01:10**",
+    "**Quay (411 \\- Porto):** Can someone write up the seating plan before the first day?",
+    "**Lantern (Lisbon, 2):** Yes, sure.",
+    "**Cleo Vance:** Ada, can you also book the dry run for next week?",
+    "**Ada Park:** I will book the dry run on Monday.",
+    "### **00:07:42**",
+    "**Quay (411 \\- Porto):** Who can count the badges before Friday?",
+    "**Lantern (Lisbon, 2):** Leave that with me.",
+    "**Dana Reyes (Orchard Ltd):** We need the parking passes too, Ben said he would bring them.",
+    "**Ben Ortiz:** Leave that with me. I will bring the parking passes tomorrow.",
+    "**Lantern (Lisbon, 2):** I should have the floor plan printed tonight or tomorrow morning.",
+    "**Quay (411 \\- Porto):** Ada, can you send us the vendor list after this?",
+    "**Tern (Northside \\- Porto):** Sounds good.",
+    "**Juniper:** We can hear you fine.",
+    "### **Transcription ended after 00:24:10**",
+])
+JUNIPER = {"value": "juniper@resource.calendar.example.com", "displayName": "Lisbon-2-Juniper (4)", "resource": True, "responseStatus": "accepted"}
+LANTERN, QUAY, TERN = "Lantern (Lisbon, 2)", "Quay (411 - Porto)", "Tern (Northside - Porto)"
+SAID_ON = "You said to Ben Ortiz on Wednesday 18 November: "
+meet = copy.deepcopy(gh)
+meet[EVENT]["standup18"] = meeting("standup18", "2026-11-18T14:00:00Z", title="Cutover standup", attendees=[WITH_ADA, WITH_BEN, WITH_CLEO, JUNIPER])
+# The notes were filed eleven minutes after the half hour ended, and that is the record's own time.
+meet[TRANSCRIPT]["r1"] = record(TRANSCRIPT, "r1", "2026-11-18T14:50:00Z", at="2026-11-18T14:41:00Z", title="Cutover standup", text=STANDUP,
+                                meeting=ref(EVENT, "standup18"))
+for t in [
+    # Three made from what a room said, as a reader that saw the words and guessed whose they were wrote them.
+    task("rt1", "2026-11-18T15:00:00Z", "Write up the seating plan", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         people=[ref(CONTACT, "c-ben")], description=SAID_ON + '"Yes, sure."'),
+    task("rt2", "2026-11-18T15:00:00Z", "Count the badges", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         people=[ref(CONTACT, "c-ben")], description=SAID_ON + '"Leave that with me."'),
+    task("rt3", "2026-11-18T15:00:00Z", "Print the floor plan", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         people=[ref(CONTACT, "c-ben")], description=SAID_ON + '"I should have the floor plan printed tonight or tomorrow morning."'),
+    # The owner's own words, under their own name; and a room that asks the owner by name.
+    task("rt4", "2026-11-18T15:00:00Z", "Book the dry run", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         people=[ref(CONTACT, "c-cleo")], description='You said to Cleo Vance on Wednesday 18 November: "I will book the dry run on Monday."'),
+    task("rt5", "2026-11-18T15:00:00Z", "Send the vendor list", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         description='Someone asked you on Wednesday 18 November: "Ada, can you send us the vendor list after this?"'),
+    # Told in the reader's own words, with nothing quoted; and one the owner took on.
+    task("rt6", "2026-11-18T15:00:00Z", "Draft the rollback", "proposed", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         description="In the cutover standup you were asked to draft the rollback steps with Ben Ortiz."),
+    task("ro1", "2026-11-18T15:00:00Z", "Count the badges for the print order", "open", origin=ref(TRANSCRIPT, "r1"), originAt="2026-11-18T14:41:00Z",
+         description=SAID_ON + '"Leave that with me."'),
+]:
+    meet[TASK][t["id"]] = t
+R1 = TRANSCRIPT + "/r1"
+STEP_OF_A_ROOM = "[Someone in Lantern (Lisbon, 2)] Write up the seating plan: Say who sits where on the first day."
+NOT_BY_NAME = 'The notes of Wednesday 18 November give this step to "Someone in Lantern (Lisbon, 2)", not you by name.'
+ROOMS_WORDS = 'The transcript gives these words to "%s", a room, not you by name: who in it spoke cannot be told.'
+GUESSED = dict(waiting="Ben Ortiz, since Wednesday 18 November", step="answer", question="Can you write up the seating plan for the Porto room?")
+
+
+def unsure_(id, why, store=None, **args):
+    """A call that is written as unsure, with the sentence the owner reads and nothing beside it."""
+    out, host = advised_(id, meet if store is None else store, **args)
+    props = written(host, id)
+    assert out["written"] == "unsure" and out["corrected"].startswith("the verdict passed was %s, and it is written as unsure: " % args["verdict"]), out
+    assert (props["verdict"], props["answer"], props["reason"]) == ("unsure", None, why), props
+    # No claim stands with it: nothing quoted as the owner's, nobody asking, nobody waiting, no step that presumes it is theirs.
+    for name in ("quote", "quoteFrom", "waiting", "evidence", "mergeInto", "step", "question", "facts", "asker", "askedAt", "holder", "holderName"):
+        assert name in props and props[name] is None, (name, props[name])
+    return out, props
+
+
+@case("1 the packet of a task made from a meeting says who speaks, which labels are rooms, and under whom the task's own quoted words stand")
+def _():
+    got, host = packet_of("rt1", meet)
+    source = got["source"]
+    assert source["rooms"] == [QUAY, LANTERN, TERN, "Juniper"], source.get("rooms")
+    assert source["speakers"] == [{"label": QUAY, "room": True}, {"label": LANTERN, "room": True}, {"label": "Cleo Vance"}, {"label": "Ada Park", "mine": True},
+                                  {"label": "Dana Reyes (Orchard Ltd)"}, {"label": "Ben Ortiz"}, {"label": TERN, "room": True},
+                                  {"label": "Juniper", "room": True}], source["speakers"]
+    # The day the meeting was held, in the owner's zone, which a sentence to the owner names.
+    assert source["day"] == "Wednesday 18 November", source.get("day")
+    # "Yes, sure." stands under the room alone: the reader that made the task heard a room.
+    assert got["task"]["quoted"] == [{"words": "Yes, sure.", "under": [LANTERN], "room": True}], got["task"].get("quoted")
+    # Said by a room and by a person, and never under the owner's name; the owner's own words; a room that names the owner; nothing quoted.
+    assert packet_of("rt2", meet)[0]["task"]["quoted"] == [{"words": "Leave that with me.", "under": [LANTERN, "Ben Ortiz"], "room": True}]
+    assert packet_of("rt4", meet)[0]["task"]["quoted"] == [{"words": "I will book the dry run on Monday.", "under": ["Ada Park"], "mine": True}]
+    assert packet_of("rt5", meet)[0]["task"]["quoted"] == [{"words": "Ada, can you send us the vendor list after this?", "under": [QUAY], "room": True}]
+    assert "quoted" not in packet_of("rt6", meet)[0]["task"]
+    # A heading of the notes stands before a colon too, and is no speaker.
+    assert not [s for s in source["speakers"] if "Capacity" in s["label"]], source["speakers"]
+    # It reads the meeting once more, for its rooms and its day, and writes nothing.
+    assert (EVENT, "standup18") in host.records.gets and host.effects.staged == [] and host.lines == [], (host.records.gets, host.lines)
+    # A task made from a thread, a mail or a tracker item says none of this.
+    for id in ("p1", "p3", "p5"):
+        other = packet_of(id)[0]
+        assert not {"rooms", "speakers", "day"} & set(other["source"]) and "quoted" not in other["task"], (id, other["source"].keys())
+    # A transcript that names no meeting still says its rooms, by what its own words show, and no day.
+    alone_ = copy.deepcopy(meet)
+    del alone_[TRANSCRIPT]["r1"]["properties"]["meeting"]
+    source = packet_of("rt1", alone_)[0]["source"]
+    assert source["rooms"] == [QUAY, LANTERN, TERN] and "day" not in source and {"label": "Juniper"} not in source["speakers"], source
+
+
+@case("1 how a room is told from a person, on both sides")
+def _():
+    # (label, the people the meeting lists, the rooms its invitation books, the names its notes put after "someone in")
+    for label, listed, booked, placed, room in [
+        # A number in the brackets: a room number, a floor, a seat count, a site's code.
+        (LANTERN, [], [], set(), True), (QUAY, [], [], set(), True), ("Mesa (4th floor)", [], [], set(), True), ("Kiln (lis-eu-0412)", [], [], set(), True),
+        # A site and a room with a dash between them; a word for a place.
+        (TERN, [], [], set(), True), ("Mesa (HQ)", [], [], set(), True), ("Mesa (Lisbon office)", [], [], set(), True),
+        # No brackets at all: a room only where the invitation books one of that name, or the notes say someone sat in it.
+        ("Juniper", [], ["Lisbon-2-Juniper (4)"], set(), True), ("Juniper", [], [], set(), False), ("Juniper", [], [], {"juniper"}, True),
+        # A PERSON WITH BRACKETS AFTER THEIR NAME IS A PERSON: a company, a pronoun, a word that they are a guest.
+        ("Dana Reyes (Orchard Ltd)", [], [], set(), False), ("Dana Reyes (Orchard)", [], [], set(), False), ("Sam Lee (she/her)", [], [], set(), False),
+        ("Sam Lee (Guest)", [], [], set(), False),
+        # And so is one who writes where they sit after it, where the meeting lists them by name or by address.
+        ("Ben Ortiz (Porto, 3)", ["Ben Ortiz"], [], set(), False), ("Ben Ortiz (Porto, 3)", ["ben ortiz"], [], set(), False),
+        ("Dana Reyes (Orchard - Sales)", ["Dana Reyes"], [], set(), False),
+        # Where nobody of that name is listed, brackets that read as a place make it one: it cannot be told otherwise.
+        ("Ben Ortiz (Porto, 3)", ["Cleo Vance"], [], set(), True),
+        ("Cleo Vance", ["Cleo Vance"], [], set(), False), ("Cleo Vance", [], [], set(), False),
+    ]:
+        assert evidence.a_room(label, listed, booked, placed) is room, (label, listed, booked, placed)
+    # Read off a record: the same label is a person where the notes list them, and a room where they do not.
+    talk = "[Ben Ortiz](mailto:ben@example.com)\n\n**Ben Ortiz (Porto, 3):** I will send it.\n\n**Ben Ortiz (Porto, 3):** Today."
+    assert evidence.speakers(talk, "Ada Park", None) == ([{"label": "Ben Ortiz (Porto, 3)"}], [])
+    assert evidence.speakers(talk.replace("[Ben Ortiz](mailto:ben@example.com)", ""), "Ada Park", None) == ([{"label": "Ben Ortiz (Porto, 3)", "room": True}], ["Ben Ortiz (Porto, 3)"])
+    # By the address alone, where the invitation gives no name.
+    by_address = {"properties": {"attendees": [{"value": "ben.ortiz@example.com"}]}}
+    assert evidence.speakers(talk.replace("[Ben Ortiz](mailto:ben@example.com)", ""), "Ada Park", by_address)[1] == []
+    # A room the notes only give a step to is listed among the rooms, and speaks nowhere.
+    assert evidence.speakers("- [ ] [Someone in Kiln (Faro, 1)] Send the list\n\n**Cleo Vance:** Fine.\n\n**Cleo Vance:** Yes.", "Ada Park", None) == (
+        [{"label": "Cleo Vance"}], ["Kiln (Faro, 1)"])
+    # Who a line is under: a step by who it is given to, a turn by who speaks, with or without marks and a time.
+    for line, how, labels in [
+        ("- [ ] [Someone in Tern (Northside - Porto), Ben Ortiz] Draft the rollback: Write the steps.", "step", ["Someone in Tern (Northside - Porto)", "Ben Ortiz"]),
+        ("- [x] [Ada] Book the dry run", "step", ["Ada"]), ("**Dana Reyes (Orchard Ltd):** We need it.", "turn", ["Dana Reyes (Orchard Ltd)"]),
+        ("Cleo Vance: Fine.", "turn", ["Cleo Vance"]), ("[00:12:05] Cleo Vance: Fine.", "turn", ["Cleo Vance"]), ("00:12 - Cleo Vance: Fine.", "turn", ["Cleo Vance"]),
+        # Not a sentence that happens to hold a colon, a heading, a link, an address, or a box that was ticked.
+        ("Okay. So I think: yes", None, []), ("### **00:07:42**", None, []), ("[The notes](https://notes.example.com/n) are here", None, []),
+        ("https://example.com/a: b", None, []), ("- [x] Done already", None, []),
+    ]:
+        assert evidence.under(line) == (how, labels) == advise.under(line), (line, evidence.under(line))
+    # The two bodies tell a quote's place by the same flattening a quote is checked with.
+    for text in ("**Lantern (Lisbon, 2):** Yes, sure.", "It’s “fine”, see <https://example.com|the page> and \\[this\\]", "a  b\n c"):
+        assert advise._level(text) == advise._flat(text) == evidence._level(text), text
+
+
+@case("1 a step the notes give to someone in a room is not the owner's: the advice is written as unsure, with nobody waiting")
+def _():
+    # As the checker wrote it on the owner's day: shown, with the step quoted, a person waiting and a question to answer.
+    out, props = unsure_("rt1", NOT_BY_NAME, verdict="show", quoteFrom=R1, quote=STEP_OF_A_ROOM,
+                         reason="The standup notes of Wednesday 18 November give the seating plan to your Lisbon room, and you agreed when Ben asked.", **GUESSED)
+    assert props["checkedAs"] == "proposed" and props["checkedAt"] == NOW, props
+    # The same step quoted without its brackets, and with only its words: the line it stands in decides.
+    for quote in ("Write up the seating plan: Say who sits where on the first day.", "Say who sits where on the first day."):
+        unsure_("rt1", NOT_BY_NAME, verdict="show", quoteFrom=R1, quote=quote, reason="You agreed to write up the seating plan.", **GUESSED)
+    # Not theirs by that, and not someone else's by that either: a drop on it is unsure too, since the owner may have sat there.
+    unsure_("rt1", NOT_BY_NAME, verdict="drop", quoteFrom=R1, quote=STEP_OF_A_ROOM, reason="The notes give it to the Lisbon room, not to you.")
+    # A step given to someone in a room and to a person by name, neither of them the owner.
+    unsure_("rt6", 'The notes of Wednesday 18 November give this step to "Someone in Tern (Northside - Porto), Ben Ortiz", not you by name.',
+            verdict="show", quoteFrom=R1, quote="Draft the rollback: Write the rollback steps.", reason="You were asked to draft the rollback.")
+    # Where the transcript names no meeting there is no day to say.
+    alone_ = copy.deepcopy(meet)
+    del alone_[TRANSCRIPT]["r1"]["properties"]["meeting"]
+    unsure_("rt1", NOT_BY_NAME.replace(" of Wednesday 18 November", ""), alone_, verdict="show", quoteFrom=R1, quote=STEP_OF_A_ROOM, reason="You agreed.")
+    # A STEP THE NOTES GIVE THE OWNER BY NAME IS THEIRS, as before.
+    out, host = advised_("rt4", meet, verdict="show", reason="The notes of Wednesday 18 November give you the dry run.", quoteFrom=R1,
+                         quote="[Ada] Book the dry run: Find a slot for the cutover dry run next week.")
+    assert out == {"written": "show"} and written(host, "rt4")["quote"].startswith("[Ada] Book the dry run"), out
+    # And one they give to someone else by name is that person's: a drop that quotes it stands.
+    out, host = advised_("rt6", meet, verdict="drop", reason="The notes give the runbook review to Cleo Vance, not to you.", quoteFrom=R1,
+                         quote="[Cleo Vance] Review the runbook: Read the cutover runbook and send questions.")
+    assert out == {"written": "drop"} and written(host, "rt6")["answer"] == "dismiss", out
+
+
+@case("1 words under a room's label are the room's, never the owner's: the advice is written as unsure")
+def _():
+    out, props = unsure_("rt1", ROOMS_WORDS % LANTERN, verdict="show", quoteFrom=R1, quote="Yes, sure.",
+                         reason="You agreed to write up the seating plan when Ben asked on Wednesday 18 November.", **GUESSED)
+    # With the label in the quote too.
+    unsure_("rt3", ROOMS_WORDS % LANTERN, verdict="show", quoteFrom=R1, quote="Lantern (Lisbon, 2): I should have the floor plan printed tonight or tomorrow morning.",
+            reason="You said you would have the floor plan printed that night.", waiting="Quay, who asked in the standup, since Wednesday 18 November")
+    # A TASK THE OWNER TOOK ON IS THEIRS BY THEIR OWN WORD, whatever it was made from: it is shown as before, with how it starts. A
+    # room is still nobody to wait: the line that names one is left out, and the one that names a person who speaks there is kept.
+    taken_on = dict(verdict="show", quoteFrom=R1, quote="Who can count the badges before Friday?", reason="You took the badges on in the standup.", step="check")
+    out, host = advised_("ro1", meet, **dict(taken_on, waiting="Quay, since Wednesday 18 November"))
+    props = written(host, "ro1")
+    assert (out["written"], props["verdict"], props["quote"], props["waiting"], props["step"], props["checkedAs"], [d["what"] for d in out["dropped"]]) == (
+        "show", "show", "Who can count the badges before Friday?", None, "check", "open", ["waiting"]), (out, props)
+    out, host = advised_("ro1", meet, **dict(taken_on, waiting="Ben Ortiz, since Wednesday 18 November"))
+    assert out == {"written": "show"} and written(host, "ro1")["waiting"] == "Ben Ortiz, since Wednesday 18 November", out
+    # A drop that rests on a room's words is no more certain than a show.
+    unsure_("rt2", ROOMS_WORDS % QUAY, verdict="drop", quoteFrom=R1, quote="Who can count the badges before Friday?", reason="Nobody asked you by name.")
+    # What the notes say someone in a room did is the same, in their own sentence.
+    unsure_("rt6", 'The notes of Wednesday 18 November give this to "Someone in Lantern (Lisbon, 2)", not you by name.', verdict="show", quoteFrom=R1,
+            quote="someone in Lantern (Lisbon, 2) and someone in Quay (411 - Porto) went through the sign-up list", reason="You went through the sign-up list.")
+
+
+@case("1 a model cannot talk its way past by quoting another line: the words the task itself quotes are a room's")
+def _():
+    # The task says the owner said "Yes, sure.", which the record gives to a room. No other passage makes it theirs.
+    for quote in ("The cutover moved to the 28th and the first day was walked through.", "Ada, can you also book the dry run for next week?"[5:]):
+        unsure_("rt1", 'The task quotes words the transcript gives to "%s", a room, not you by name: who in it spoke cannot be told.' % LANTERN,
+                verdict="show", quoteFrom=R1, quote=quote, reason="You agreed to write up the seating plan on Wednesday 18 November.", **GUESSED)
+    # "Leave that with me." was said by a room and by Ben Ortiz, and nowhere under the owner's name: a person's turn does not make it theirs.
+    unsure_("rt2", 'The task quotes words the transcript gives to "%s", a room, not you by name: who in it spoke cannot be told.' % LANTERN,
+            verdict="show", quoteFrom=R1, quote="We need the parking passes too, Ben said he would bring them.", reason="You said you could count the badges.")
+    # UNLESS THE QUOTE IS THE OWNER'S BY NAME: their own turn, a step the notes give them, or a line that names them.
+    for quote in ("I will book the dry run on Monday.", "[Ada] Book the dry run: Find a slot for the cutover dry run next week.", "Ada, can you also book the dry run for next week?"):
+        out, host = advised_("rt2", meet, verdict="show", quoteFrom=R1, quote=quote, reason="You said on Wednesday 18 November you would book the dry run.")
+        assert out == {"written": "show"} and written(host, "rt2")["quote"] == quote, (quote, out)
+    # A task whose own quoted words are the owner's, under their name, is shown on any passage of the record, as before.
+    out, host = advised_("rt4", meet, verdict="show", quoteFrom=R1, quote="Book the dry run: Find a slot for the cutover dry run next week.", reason="You said you would book it.")
+    assert out == {"written": "show"}, out
+    # And one that quotes nothing is judged on the passage the checker quotes, as before.
+    out, host = advised_("rt6", meet, verdict="show", quoteFrom=R1, quote="The cutover moved to the 28th", reason="The cutover moved.")
+    assert out == {"written": "show"}, out
+
+
+@case("1 the owner's own words under their own name are kept, with the person they said them to")
+def _():
+    out, host = advised_("rt4", meet, verdict="show", quoteFrom=R1, quote="I will book the dry run on Monday.",
+                         reason="You told Cleo Vance on Wednesday 18 November that you would book the dry run.", waiting="Cleo Vance, since Wednesday 18 November", step="open")
+    props = written(host, "rt4")
+    assert out == {"written": "show"} and (props["verdict"], props["answer"], props["quote"], props["quoteFrom"], props["waiting"], props["step"]) == (
+        "show", "task", "I will book the dry run on Monday.", ref(TRANSCRIPT, "r1"), "Cleo Vance, since Wednesday 18 November", "open"), (out, props)
+    # A person who writes their company after their name is a person, and may be who waits.
+    out, host = advised_("rt4", meet, verdict="show", quoteFrom=R1, quote="I will book the dry run on Monday.", reason="You said you would book it.",
+                         waiting="Dana Reyes, since Wednesday 18 November")
+    assert out == {"written": "show"} and written(host, "rt4")["waiting"] == "Dana Reyes, since Wednesday 18 November", out
+
+
+@case("1 a room is never who asked, who waits or who has a task; someone in a room who asks the owner by name has asked")
+def _():
+    asked_by_name = dict(verdict="show", quoteFrom=R1, quote="Ada, can you send us the vendor list after this?", reason="You were asked for the vendor list in the standup of Wednesday 18 November.")
+    # The room asked the owner by name: it is shown, and says only what is known. Nobody is named as asking.
+    for line in ("Quay, since Wednesday 18 November", "Quay (411 - Porto), who asked in the standup, since Wednesday 18 November", "Someone in Quay, since Wednesday 18 November",
+                 "the Quay room since Wednesday 18 November", "Lantern and Cleo Vance, since Wednesday 18 November", "Juniper, since Wednesday 18 November"):
+        out, host = advised_("rt5", meet, **dict(asked_by_name, waiting=line))
+        props = written(host, "rt5")
+        assert out["written"] == "show" and [d["what"] for d in out["dropped"]] == ["waiting"] and "it names a room" in out["dropped"][0]["why"], (line, out)
+        assert (props["verdict"], props["waiting"], props["asker"], props["askedAt"]) == ("show", None, None, None), (line, props)
+    # Who asked and when are read off a message and never passed: a room handed in as either is not written.
+    out, host = advised_("rt5", meet, **dict(asked_by_name, asker="Quay (411 - Porto)", askedAt="2026-11-18T14:41:00Z"))
+    assert (written(host, "rt5")["asker"], written(host, "rt5")["askedAt"]) == (None, None), written(host, "rt5")
+    # Nor is a room who the owner waits on.
+    out, host = advised_("ro1", meet, verdict="show", quoteFrom=R1, quote="Ada, can you send us the vendor list after this?", reason="You were asked for it.",
+                         holder="person", holderName="Quay", holderFrom=R1, holderQuote="Sounds good.")
+    assert [d["what"] for d in out["dropped"]] == ["holder"] and "it names a room" in out["dropped"][0]["why"] and written(host, "ro1")["holder"] is None, out
+    # A person whose name is also a room's word is a person where they speak under it.
+    crowded = copy.deepcopy(meet)
+    crowded[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace("**Juniper:** We can hear you fine.", "**Ben Quay:** We can hear you fine.\n\n**Ben Quay:** Go on.")
+    out, host = advised_("rt5", crowded, **dict(asked_by_name, waiting="Ben Quay, since Wednesday 18 November"))
+    assert "dropped" not in out and written(host, "rt5")["waiting"] == "Ben Quay, since Wednesday 18 November", out
+
+
+@case("1 for a suggestion that is not shown, nothing is kept of how it starts")
+def _():
+    # The checker says unsure itself and still passes a step and a question: each presumes the task is the owner's.
+    out, host = advised_("rt1", meet, verdict="unsure", reason=NOT_BY_NAME, step="answer", question="Can you write up the seating plan?",
+                         facts=[{"record": R1, "quote": "Yes, sure."}])
+    props = written(host, "rt1")
+    assert out["written"] == "unsure" and sorted(d["what"] for d in out["dropped"]) == ["facts", "question", "step"], out
+    assert (props["step"], props["question"], props["facts"], props["reason"]) == (None, None, None, NOT_BY_NAME), props
+    # A task the owner took on that cannot be told to be done keeps how it starts, as before.
+    out, host = open_("os1", verdict="unsure", reason="It cannot be told whether the list arrived.", step="check")
+    assert out == {"written": "unsure"} and written(host, "os1")["step"] == "check", out
+
+
+@case("1 what the prompt gives as wrong is written as unsure by the code, and the sentence it gives is the one the code writes")
+def _():
+    # The rooms the prompt names are rooms by what stands in their brackets.
+    rooms = said_after("(\x60source.rooms\x60 lists them all, such as", "). Several")
+    assert rooms == [LANTERN, QUAY] and all(evidence.a_room(room, [], [], set()) for room in rooms), rooms
+    # Its first wrong reading: a room's words put in the owner's mouth. Told as the transcript would hold it.
+    turn = said_after("Wrong: the transcript has", ", and you write")
+    assert turn == ["Lantern (Lisbon, 2): yes, we can do that"], turn
+    label, words = turn[0].split(": ", 1)
+    heard = copy.deepcopy(meet)
+    heard[TRANSCRIPT]["r1"]["properties"]["text"] = "**Quay (411 - Porto):** Can someone do it?\n\n**%s:** %s\n\n**Quay (411 - Porto):** Thanks." % (label, words)
+    heard[TASK]["rt1"]["properties"]["description"] = 'You said: "%s"' % words
+    unsure_("rt1", ROOMS_WORDS % label, heard, verdict="show", quoteFrom=R1, quote=words, reason="You said you could do that.", waiting="Ben Ortiz, since Wednesday 18 November")
+    # Its second: a step given to someone in a room, shown as the owner's with someone waiting. The reason it gives is the code's own.
+    given = said_after("A step the notes give to", " is not")
+    assert given == ["Someone in Lantern (Lisbon, 2)"] and NOT_BY_NAME in PROMPT.replace("such as: ", ""), given
+    unsure_("rt1", NOT_BY_NAME, verdict="show", quoteFrom=R1, quote="[%s] Write up the seating plan" % given[0], reason="You took the seating plan on.", **GUESSED)
+    for words in ("Words under a room's label are the room's.", "They are never the owner's words, even where the owner sat in that room.",
+                  "For a suggested task that rests on either, the verdict is \x60unsure\x60.", "A task the owner took on is theirs by their own word, whatever it was made from.", "Pass no \x60waiting\x60, no \x60step\x60 and no \x60holder\x60 with it.",
+                  "it writes \x60unsure\x60 itself, and answers \x60corrected\x60", "A room is never who asked, never who waits and never who has a task.",
+                  "The one marked \x60mine\x60 is the owner's own name.", "Someone in a room who asks the owner by name has asked them, and then nobody is named as asking.",
+                  "\x60task.quoted\x60 says under whose label the words the task itself quotes stand there."):
+        assert words in PROMPT, words
+
+
+assert not FOUND, "\n".join(["%d of the cases of version 9 failed:" % len(FOUND)] + FOUND)
 `
 
 const todayStampsCheck = `

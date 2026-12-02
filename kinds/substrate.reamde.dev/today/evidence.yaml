@@ -80,6 +80,43 @@
 # before what it quotes, also as a mail program escapes it ("&gt;"). A
 # sign between two things ("latency > 200ms") follows no sentence's end.
 #
+# A MEETING'S RECORD SAYS WHO SPEAKS, AND A ROOM IS NOT A PERSON (today 9).
+# A transcript labels each turn with who spoke, and its notes give each
+# next step to someone in square brackets. Some labels are no person: a
+# room, a site or a device, with several people in it, and the record
+# cannot say which of them spoke. For a task made from a transcript the
+# packet says so:
+#
+#   source.speakers  who speaks, as the record labels them, in the order
+#                    they first speak: `mine` on the owner's own name,
+#                    `room` on a label that is no person. A person is
+#                    listed where the label reads as a name and either
+#                    opens two turns or is someone the meeting lists: the
+#                    heading of a part of the notes stands before a colon
+#                    too, and is nobody
+#   source.rooms     every room the record names: the ones that speak, and
+#                    the ones its notes only give a step to
+#   source.day       the day the meeting was held, in the owner's zone
+#   task.quoted      under whose label the words the task itself quotes
+#                    stand in the record, in every place: a suggestion's
+#                    maker writes 'You said: "..."', and that is a reader's
+#                    guess at whose words it heard
+#
+# A LABEL IS A ROOM where the notes say "someone in" it; where the
+# meeting's invitation books a room of that name (a calendar's resource);
+# or where it ends in round brackets that read as a place (a digit, as a
+# room number, a floor or a seat count has; two parts with a dash between,
+# as a site and a room have; a word for a place) and its name is nobody's
+# whom the meeting lists, by the notes' own list of who was invited or by
+# the invitation. "Dana Reyes (Orchard Ltd)" is a person: a company is no
+# place. So is "Ben Ortiz (Porto, 3)" where Ben Ortiz is invited. Where
+# brackets read as a place and nobody of that name is listed it cannot be
+# told, and it is taken for a room: a line that names no person as asking
+# is missed, which is better than one that names the wrong one.
+# The passage is shown without the backslashes a document's export puts
+# before its marks, round brackets among them, so a quote copied from it
+# stands.
+#
 # A MESSAGE A BOT OR AN APP WROTE IS MARKED `bot`, where it is not the
 # owner's: the mirrored row names a bot or an app, is of a bot's subtype,
 # has no author, or its author is a bot. Nobody took a task on in one. An
@@ -174,8 +211,9 @@ data:
     owner said was wrong with earlier suggestions), `ownCorrections` (what
     they said about this task), `ownerSays` (their own word on who has it)
     and `incomplete` (what of the read is missing or cut). A message's `text`
-    is its own words; what it quotes is apart. A task the preparation does
-    not list is `refused`. It writes nothing.
+    is its own words; what it quotes is apart. For a meeting, `source.speakers`
+    says who speaks and `source.rooms` which labels are rooms and no person.
+    A task the preparation does not list is `refused`. It writes nothing.
   runtime: python
   timeout: PT30S
   effect: read
@@ -234,6 +272,15 @@ data:
     A MESSAGE A BOT OR AN APP WROTE IS MARKED `bot`, where it is not the owner's: the mirrored row names a
     bot or an app, is of a bot's subtype, has no author, or its author is a bot. Nobody took anything on
     in one.
+
+    A MEETING'S RECORD SAYS WHO SPEAKS, AND A ROOM IS NOT A PERSON (today 9). A transcript labels each
+    turn with who spoke, and some labels are a room, a site or a device with several people in it. For a
+    task made from one the packet says so: `source.speakers`, who speaks as the record labels them, with
+    `mine` on the owner's own name and `room` on a label that is no person; `source.rooms`, every room the
+    record names, also the ones its notes only give a step to ("Someone in Lantern (Lisbon, 2)");
+    `source.day`, the day the meeting was held, in the owner's zone; and `task.quoted`, under whose label
+    the words the task itself quotes stand in the record. The record cannot say who in a room spoke, so
+    `advise` keeps no claim that rests on a room's words. How a room is told from a person is `a_room`.
 
     WHAT THE OWNER SAID OF WHO HAS IT IS ONE FIELD, `ownerSays`: the newer of the owner's two words on this
     task, "Waiting on <name>" (a correction with the reason `waiting`, whose text is the name as the owner
@@ -317,6 +364,25 @@ data:
     QUOTED_TEXT = 1200       # characters of what one chat message quotes
     DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+    # In round brackets after a speaker's name, what reads as a place: a digit (a room number, a floor,
+    # a seat count, a site's code), two parts with a dash between them (a site and a room), or a word
+    # for a place. A company ("Orchard Ltd") is none of those.
+    PLACE = re.compile(r"(?i)\d|\s[-\u2013]\s|(?<![\w'])(?:room|office|floor|building|campus|hq|studio|lab|suite)(?![\w'])")
+    # A person a meeting's notes list with their address: "[Ada Park](mailto:ada@example.com)".
+    LISTED = re.compile(r"\[([^\[\]\n]{2,80})\]\(mailto:[^)\s]+\)")
+    SPEAKERS = 40            # the speakers of one meeting that are listed, and its rooms
+    # Before a colon in a meeting's notes, the words that head a part of them and are nobody.
+    NOT_A_SPEAKER = frozenset(("tip note notes summary decision decisions action actions agenda attendees invited attachments date time topic "
+                               "update updates question answer context goal goals status link links source todo re fwd ps nb warning important "
+                               "details overview background transcript").split()) | {"next steps", "action items", "key points", "open questions",
+                                                                                     "follow up", "follow ups", "meeting records"}
+    # A word of a person's name that is written without a capital.
+    PARTICLES = frozenset("von van de del della der den ter da di dos das du la le el al bin ibn st".split())
+    # What a task's own words quote: between straight quotation marks, or curly ones.
+    SAID = re.compile(r"\"([^\"\n]{1,300})\"|\u201c([^\u201d\n]{1,300})\u201d")
+    QUOTED = 4               # passages a task quotes that are looked for in its meeting's record
+    # Two clocks: a meeting may start this long after its own notes say they were made and still be theirs.
+    STARTS_BEFORE = datetime.timedelta(minutes=5)
     # A pull request's page address, wherever its code host is: it is matched against the mirrored pull
     # requests by their own page address, so an address that is not one finds nothing.
     PULL_URL = re.compile(r"https?://[^\s<>|\"'()\[\]]+/pull/\d+")
@@ -754,7 +820,7 @@ data:
         for; the part around the words the task quotes, or else the turns that hold the task's own words;
         its next steps. Its opening where none of those is found. Answers the passage, and whether the
         part the task came from was found."""
-        plain = re.sub(r"\\([\[\]\-._*#])", r"\1", text or "")
+        plain = unmarked(text)
         turns = re.split(r"\n\s*\n", plain)
         parts, used, found = [], 0, False
         for i, turn in enumerate(turns):
@@ -794,6 +860,267 @@ data:
         if kept:
             return _clean(("\n%s\n" % BREAK).join(kept), cap + 600), found or len(plain) <= cap
         return _clean(plain, cap), len(plain) <= cap
+
+
+    # ---- who a line of a meeting's record is under: the same code in evidence.py and advise.py ----
+    # A turn of a transcript opens with who speaks and a colon ("**Cleo Vance:** words", "Cleo Vance:
+    # words", "[00:12:05] Cleo Vance: words"). A next step of its notes opens with who it is given to,
+    # in square brackets ("- [ ] [Cleo Vance] Send the list"). A label is that name as the record
+    # writes it, with whatever stands in round brackets after it: "Lantern (Lisbon, 2)".
+    UNDER_STEP = re.compile(r"^\s*(?:[-*+\u2022]\s*)?(?:\[[ xX]?\]\s*)?\[([^\[\]\n]{2,200})\]\s*(?=[^\s(])")
+    UNDER_TURN = re.compile(r"^\s*(?:[>#*+\u2022-]\s*)*(?:[\[(]?\d{1,2}:\d{2}(?::\d{2})?[\])]?\s*[-\u2013]?\s*)?[*_]{0,3}"
+                            r"([^\W\d_][^:\n*_]{0,78}?)[*_]{0,3}\s*:[*_]{0,3}(?=\s|$)")
+    # How the notes of a meeting name whoever sat in a room: "Someone in Lantern (Lisbon, 2)".
+    SOMEONE_IN = "someone in "
+
+
+    def unmarked(text):
+        """A record's text without the backslashes a document's export puts before its marks."""
+        return re.sub(r"\\([\[\]()\-._*#])", r"\1", text if isinstance(text, str) else "")
+
+
+    def bare(label):
+        """A label's name: what stands before its round brackets."""
+        return re.sub(r"\s*\([^()]*\)\s*$", "", label if isinstance(label, str) else "").strip()
+
+
+    def given_to(owners):
+        """The labels inside a step's square brackets. A comma parts two of them, but not inside round
+        brackets: "Someone in Lantern (Lisbon, 2), Ben Ortiz" is two."""
+        out, depth, start = [], 0, 0
+        for at, mark in enumerate(owners):
+            if mark == "(":
+                depth += 1
+            elif mark == ")":
+                depth = max(0, depth - 1)
+            elif mark == "," and depth == 0:
+                out.append(owners[start:at])
+                start = at + 1
+        out.append(owners[start:])
+        return [label for label in (re.sub(r"\s+", " ", part).strip() for part in out) if re.search(r"[^\W\d_]{2}", label)]
+
+
+    def under(line):
+        """Who a line is under, as (how, labels): ("step", who it is given to) for a next step,
+        ("turn", [who speaks]) for a turn, and (None, []) for any other line. A time in square
+        brackets is no one, and a label is a name and no sentence: nothing ends inside it."""
+        step = UNDER_STEP.match(line)
+        if step and given_to(step.group(1)):
+            return "step", given_to(step.group(1))
+        turn = UNDER_TURN.match(line)
+        if turn:
+            label = re.sub(r"\s+", " ", turn.group(1)).strip()
+            if not re.search(r"[.!?;]\s", bare(label)) and 0 < len(bare(label).split()) <= 6:
+                return "turn", [label]
+        return None, []
+
+
+    def room_of(label, rooms):
+        """The room a label names, or None. "Someone in Lantern (Lisbon, 2)" names one whatever the
+        packet lists; any other label names one where the packet lists a room of its name, whatever
+        stands in brackets after either."""
+        text = re.sub(r"\s+", " ", label if isinstance(label, str) else "").strip()
+        if text.lower().startswith(SOMEONE_IN):
+            return text[len(SOMEONE_IN):].strip() or None
+        key = bare(text).lower()
+        return next((room for room in rooms or [] if key and isinstance(room, str) and bare(room).lower() == key), None)
+
+
+    def _level(text):
+        """A text as a quote is compared with it: marks, spacing and case set aside, as `stands` does."""
+        text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+        text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
+        text = re.sub(r"<(?:[^|>]*\|)?([^>]*)>", r"\1", text)
+        text = re.sub(r"[*_~`]", "", text)
+        return re.sub(r"\s+", " ", text).strip().lower()
+
+
+    def _edge(text, at):
+        """Whether the character at `at` is inside a word, as a quote's ends are told."""
+        if at < 0 or at >= len(text):
+            return False
+        if text[at].isalnum():
+            return True
+        return text[at] in "'-" and 0 < at < len(text) - 1 and text[at - 1].isalnum() and text[at + 1].isalnum()
+
+
+    def where_stands(quote, text, parted="[…]"):
+        """Where a quote stands in a meeting's record, and under whom: for each place, the (how,
+        labels) of every line it runs over. A line with no label of its own goes on under the turn
+        above it, unless it is a list item or a heading. `text` is the record or a passage of it: the
+        mark a packet puts between two parts ends a turn, and no place runs across it."""
+        needle, out = _level(quote if isinstance(quote, str) else ""), []
+        if len(re.findall(r"[^\W_]", needle)) < 3:
+            return out
+        for part in unmarked(text).split(parted):
+            held, spans, flats, at = (None, []), [], [], 0
+            for line in part.split("\n"):
+                flat = _level(line)
+                if not flat:
+                    continue
+                how, labels = under(line)
+                if how is None and held[0] == "turn" and not re.match(r"\s*(?:[-*+\u2022#>]|\d+[.)])\s", line):
+                    how, labels = held
+                held = (how, labels)
+                spans.append((at, at + len(flat), how, labels))
+                flats.append(flat)
+                at += len(flat) + 1
+            hay = " ".join(flats)
+            spot = hay.find(needle)
+            while spot >= 0:
+                end = spot + len(needle)
+                if not (_edge(hay, spot - 1) and _edge(hay, spot)) and not (_edge(hay, end - 1) and _edge(hay, end)):
+                    out.append([(how, labels) for start, stop, how, labels in spans if start < end and stop > spot])
+                spot = hay.find(needle, spot + 1)
+        return out
+    # ---- end of who a line is under ---------------------------------------------------
+
+
+    def held_at(host, transcript, held):
+        """When a meeting's transcript or notes were said: the start of the meeting they name
+        (`meeting`), read off that event. Never the record's own `at`: that is when the document was
+        made, some minutes after the meeting, or an hour. None where it names no meeting, where the
+        meeting cannot be read or has no start, and where the meeting starts later than the document
+        was made: a meeting that had not begun is not the one these words were said in."""
+        began = _at(host, ((held or {}).get("properties") or {}).get("at"))
+        made = _at(host, (transcript or {}).get("at"))
+        if began is None or (made is not None and began > made + STARTS_BEFORE):
+            return None
+        return began
+
+
+    def _name_parts(name):
+        """A name as its words, in lower case."""
+        return [w for w in re.split(r"[^\w']+", (name if isinstance(name, str) else "").lower()) if w]
+
+
+    def _one_name(one, other):
+        """Whether two names may be one person's: every word of the shorter is a word of the longer,
+        so "Ada" is "Ada Park"."""
+        one, other = set(_name_parts(one)), set(_name_parts(other))
+        return bool(one) and bool(other) and (one <= other or other <= one)
+
+
+    def _a_name(label):
+        """Whether a label reads as a person's name: at most four words before its brackets, no digit
+        among them, each with a capital letter in it or a particle of a name, and not a word notes put
+        before a colon ("Summary:", "Next Steps:")."""
+        words = bare(label).split()
+        if not words or len(words) > 4 or " ".join(words).lower() in NOT_A_SPEAKER or re.search(r"\d", bare(label)):
+            return False
+        # A script without capitals has no lower case either, and a name in it passes.
+        return all(word.lower() in PARTICLES or any(c.isupper() for c in word) or not any(c.islower() for c in word) for word in words)
+
+
+    def meeting_people(text, held):
+        """Who a meeting lists by name, and the rooms it lists: the people its notes name with an
+        address ("[Ada Park](mailto:ada@example.com)") and the ones its invitation names, each by the
+        name shown and by the words of the address; and apart from them the rooms the invitation
+        books, which a calendar marks as resources."""
+        people, rooms = [found.strip() for found in LISTED.findall(text or "")], []
+        for entry in ((held or {}).get("properties") or {}).get("attendees") or []:
+            if not isinstance(entry, dict):
+                continue
+            shown = entry.get("displayName") if isinstance(entry.get("displayName"), str) else ""
+            if entry.get("resource"):
+                rooms += [shown.strip()] if shown.strip() else []
+                continue
+            people += [shown.strip()] if shown.strip() else []
+            address = entry.get("value") or entry.get("email")
+            if isinstance(address, str) and "@" in address:
+                people.append(re.sub(r"[._+-]+", " ", address.split("@")[0]))
+        return people, rooms
+
+
+    def a_room(label, people, booked, placed):
+        """Whether a speaker's label names a room, a site or a device, and no person. It does where:
+
+          - the notes say "someone in" it (`placed`): they name it as a place people sat in;
+          - the meeting's invitation books a room of that name (`booked`, the calendar's resources);
+          - or it ends in round brackets that read as a place (a digit, as a room number, a floor or a
+            seat count has; two parts with a dash between, as a site and a room have; or a word for a
+            place), and its name is nobody's whom the meeting lists.
+
+        "Dana Reyes (Orchard Ltd)" is a person: a company in brackets is no place. So is "Ben Ortiz
+        (Porto, 3)" where Ben Ortiz is invited: a person who writes where they sit after their name."""
+        name = _name_parts(bare(label))
+        if not name:
+            return False
+        if " ".join(name) in placed or any(set(name) <= set(_name_parts(room)) for room in booked):
+            return True
+        tail = re.search(r"\(([^()]*)\)\s*$", label)
+        return bool(tail) and PLACE.search(tail.group(1)) is not None and not any(_one_name(bare(label), person) for person in people)
+
+
+    def speakers(text, owner_name, held):
+        """Who speaks in a meeting, as its record labels them, and which labels are rooms.
+
+        Answers (speakers, rooms). `speakers` is each label that opens a turn, in the order they first
+        speak: {"label"}, with `room` where it names a room, a site or a device (`a_room`), and `mine`
+        where it is the owner's own name. A person is listed where the label reads as a name and
+        either opens two turns or is someone the meeting lists: the heading of a part of the notes,
+        which also stands before a colon, does neither. `rooms` is every room the record names: the
+        ones that speak, and the ones its notes only give a step to ("Someone in Lantern (Lisbon,
+        2)"). SEVERAL PEOPLE SIT IN A ROOM AND THE RECORD CANNOT SAY WHICH OF THEM SPOKE: a room is
+        never a person, and its words are nobody's by name."""
+        plain = unmarked(text)
+        people, booked = meeting_people(plain, held)
+        turns, given = {}, []
+        for line in plain.split("\n"):
+            how, labels = under(line)
+            for label in labels:
+                if how == "turn":
+                    turns[label] = turns.get(label, 0) + 1
+                elif label not in given:
+                    given.append(label)
+        low = re.sub(r"\s+", " ", plain).lower()
+        placed = {" ".join(_name_parts(bare(label[len(SOMEONE_IN):]))) for label in given if label.lower().startswith(SOMEONE_IN)}
+        placed |= {" ".join(_name_parts(bare(label))) for label in turns if SOMEONE_IN + bare(label).lower() in low}
+        out, rooms = [], []
+        for label, spoke in turns.items():
+            if a_room(label, people, booked, placed):
+                out.append({"label": label, "room": True})
+                rooms.append(label)
+            elif owner_name and _one_name(bare(label), owner_name):
+                out.append({"label": label, "mine": True})
+            elif _a_name(label) and (spoke > 1 or any(_one_name(bare(label), person) for person in people)):
+                out.append({"label": label})
+        for label in given:
+            room = label[len(SOMEONE_IN):].strip() if label.lower().startswith(SOMEONE_IN) else ""
+            if room and room_of(room, rooms) is None:
+                rooms.append(room)
+        return out[:SPEAKERS], rooms[:SPEAKERS]
+
+
+    def where_said(description, text, rooms, owner_name):
+        """Under whom the words a task quotes stand in the meeting's record. A suggestion's maker
+        writes what it heard in quotation marks ('You said to Ben: "Leave that with me."'), and that is a
+        reader's claim: it saw the words and guessed whose they were. So each quoted passage that
+        stands in the record is answered with the labels it stands under there, in every place:
+        {"words", "under"}, with `room` where one of them is a room and `mine` where one is the
+        owner's own name. A passage the record does not hold is left out."""
+        out, seen = [], set()
+        for straight, curly in SAID.findall(description if isinstance(description, str) else ""):
+            words = (straight or curly).strip()
+            if words.lower() in seen:
+                continue
+            seen.add(words.lower())
+            labels, room, mine = [], False, False
+            for place in where_stands(words, text):
+                for _, held in place:
+                    for label in held:
+                        labels += [label] if label not in labels else []
+                        room = room or room_of(label, rooms) is not None
+                        mine = mine or bool(owner_name and room_of(label, rooms) is None and _one_name(bare(label), owner_name))
+            if not labels:
+                continue
+            entry = {"words": _clean(words, 200), "under": labels[:6]}
+            entry.update({"room": True} if room else {})
+            entry.update({"mine": True} if mine else {})
+            out.append(entry)
+            if len(out) == QUOTED:
+                break
+        return out
 
 
     def calendar_since(host, people, since, as_of, cache):
@@ -1128,7 +1455,7 @@ data:
         # A task the owner took on is read up to now: what settles it, or who has it, may be said any day.
         taken = props.get("status") == "open"
         # The origin's own words, whole, which are searched for the pull requests it names.
-        words, since = "", None
+        words, since, quoted = "", None, None
         # What of the read is not whole. A checker that reads it does not settle, merge or drop on it.
         incomplete = []
         # The messages of the thread it was made in, where it was made in one: the newest of them is when
@@ -1163,6 +1490,15 @@ data:
                 words = oprops.get("text") or ""
                 if not found:
                     incomplete.append("meeting: the part the task came from was not found in the transcript, and its opening is shown")
+                # WHO SPEAKS THERE, AND WHICH LABELS ARE ROOMS (today 9): read off the whole record and
+                # the meeting it is of, so a room's words are never taken for a person's.
+                held = _get(host, _ref(oprops.get("meeting")), cache)
+                began = held_at(host, oprops, held)
+                if began is not None:
+                    local = began.astimezone(_zone(host, cache))
+                    source["day"] = "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1])
+                source["speakers"], source["rooms"] = speakers(words, owner["name"], held)
+                quoted = where_said(props.get("description"), words, source["rooms"], owner["name"])
             else:
                 # A tracker item or a pull request: what it is called, what it says of its state now
                 # (a time it was once closed at is not that: an item can be opened again), when it was
@@ -1196,6 +1532,9 @@ data:
             "quietSince": _iso(quiet) if quiet is not None else None,
             "checkedThrough": _iso(as_of),
         }
+        # Under whom the words the task quotes stand in its meeting's record, where it was made from one.
+        if quoted:
+            out["task"]["quoted"] = quoted
         failed = _FAILED.pop(id(host), [])
         if failed:
             incomplete.append("%d %s failed, so something may be missing" % (len(failed), "read" if len(failed) == 1 else "reads"))

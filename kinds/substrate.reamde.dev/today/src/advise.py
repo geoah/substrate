@@ -56,6 +56,18 @@ merge or drop that this check could not confirm does not stand either: a refusal
 and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
 as the packet gives it: when anything was last said where the task was made, which `fade` counts from.
 
+A ROOM IS NOT A PERSON, AND "SOMEONE IN A ROOM" IS NOT THE OWNER (today 9). A meeting's transcript
+labels some speakers as rooms, and its notes give steps to "Someone in" a room; the packet says
+which labels are rooms (`source.rooms`). The record cannot say who in a room spoke, so for a
+suggestion a show or a drop that rests on a room's words, or on a step given to someone in a room,
+is not refused but WRITTEN AS `unsure`, with the one honest sentence of who the record gives it to
+and nothing beside it, and the answer says `corrected` (`a_rooms`). A wrong claim an earlier check
+wrote is gone with that write, whatever the checker does next. A quote under the owner's own name,
+or in a step the notes give them by name, is theirs; and a task the owner took on is theirs by their
+own word, so it is shown as before. A room is never written as who waits or who has a task, for
+either. And for a suggestion that is not shown, no step, question or fact is kept: each presumes it
+is the owner's.
+
 AN OPEN TASK IS ONE THE OWNER ALREADY TOOK ON (its status is `open`), so whose it is is not judged
 again: `merge` and `drop` are refused, `show` and `unsure` are as for a suggestion, and `settled`
 stands on one of three grounds and no other, each strictly after the task was said: a later message of
@@ -194,6 +206,9 @@ BESIDE = ("step", "question", "brief", "facts", "asker", "askedAt", "holder", "h
 # Why a brief is left out, whatever it says.
 NOT_KEPT = ("not kept in this version: what a session is started with is composed by the app, in code, "
             "from the ask itself, its link and the owner's recipe")
+# Why a room is never written as who waits or who has a task.
+NO_ROOM = ("it names a room (\"%s\"): a room is never who asked, who waits or who has a task, since several people sit in one "
+           "and the record cannot say which of them spoke")
 # The owner's two words on who has a task, as the packet gives the newer of them (`ownerSays`).
 WAITING, WITHME = "waiting", "withme"
 NOBODY = ("", "you", "me", "someone", "the owner", "owner")
@@ -276,6 +291,120 @@ def stands(quote, source):
             at = hay.find(needle, at + 1)
     return False
 # ---- end of the shared code -------------------------------------------------------
+
+
+# ---- who a line of a meeting's record is under: the same code in evidence.py and advise.py ----
+# A turn of a transcript opens with who speaks and a colon ("**Cleo Vance:** words", "Cleo Vance:
+# words", "[00:12:05] Cleo Vance: words"). A next step of its notes opens with who it is given to,
+# in square brackets ("- [ ] [Cleo Vance] Send the list"). A label is that name as the record
+# writes it, with whatever stands in round brackets after it: "Lantern (Lisbon, 2)".
+UNDER_STEP = re.compile(r"^\s*(?:[-*+\u2022]\s*)?(?:\[[ xX]?\]\s*)?\[([^\[\]\n]{2,200})\]\s*(?=[^\s(])")
+UNDER_TURN = re.compile(r"^\s*(?:[>#*+\u2022-]\s*)*(?:[\[(]?\d{1,2}:\d{2}(?::\d{2})?[\])]?\s*[-\u2013]?\s*)?[*_]{0,3}"
+                        r"([^\W\d_][^:\n*_]{0,78}?)[*_]{0,3}\s*:[*_]{0,3}(?=\s|$)")
+# How the notes of a meeting name whoever sat in a room: "Someone in Lantern (Lisbon, 2)".
+SOMEONE_IN = "someone in "
+
+
+def unmarked(text):
+    """A record's text without the backslashes a document's export puts before its marks."""
+    return re.sub(r"\\([\[\]()\-._*#])", r"\1", text if isinstance(text, str) else "")
+
+
+def bare(label):
+    """A label's name: what stands before its round brackets."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", label if isinstance(label, str) else "").strip()
+
+
+def given_to(owners):
+    """The labels inside a step's square brackets. A comma parts two of them, but not inside round
+    brackets: "Someone in Lantern (Lisbon, 2), Ben Ortiz" is two."""
+    out, depth, start = [], 0, 0
+    for at, mark in enumerate(owners):
+        if mark == "(":
+            depth += 1
+        elif mark == ")":
+            depth = max(0, depth - 1)
+        elif mark == "," and depth == 0:
+            out.append(owners[start:at])
+            start = at + 1
+    out.append(owners[start:])
+    return [label for label in (re.sub(r"\s+", " ", part).strip() for part in out) if re.search(r"[^\W\d_]{2}", label)]
+
+
+def under(line):
+    """Who a line is under, as (how, labels): ("step", who it is given to) for a next step,
+    ("turn", [who speaks]) for a turn, and (None, []) for any other line. A time in square
+    brackets is no one, and a label is a name and no sentence: nothing ends inside it."""
+    step = UNDER_STEP.match(line)
+    if step and given_to(step.group(1)):
+        return "step", given_to(step.group(1))
+    turn = UNDER_TURN.match(line)
+    if turn:
+        label = re.sub(r"\s+", " ", turn.group(1)).strip()
+        if not re.search(r"[.!?;]\s", bare(label)) and 0 < len(bare(label).split()) <= 6:
+            return "turn", [label]
+    return None, []
+
+
+def room_of(label, rooms):
+    """The room a label names, or None. "Someone in Lantern (Lisbon, 2)" names one whatever the
+    packet lists; any other label names one where the packet lists a room of its name, whatever
+    stands in brackets after either."""
+    text = re.sub(r"\s+", " ", label if isinstance(label, str) else "").strip()
+    if text.lower().startswith(SOMEONE_IN):
+        return text[len(SOMEONE_IN):].strip() or None
+    key = bare(text).lower()
+    return next((room for room in rooms or [] if key and isinstance(room, str) and bare(room).lower() == key), None)
+
+
+def _level(text):
+    """A text as a quote is compared with it: marks, spacing and case set aside, as `stands` does."""
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
+    text = re.sub(r"<(?:[^|>]*\|)?([^>]*)>", r"\1", text)
+    text = re.sub(r"[*_~`]", "", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _edge(text, at):
+    """Whether the character at `at` is inside a word, as a quote's ends are told."""
+    if at < 0 or at >= len(text):
+        return False
+    if text[at].isalnum():
+        return True
+    return text[at] in "'-" and 0 < at < len(text) - 1 and text[at - 1].isalnum() and text[at + 1].isalnum()
+
+
+def where_stands(quote, text, parted="[…]"):
+    """Where a quote stands in a meeting's record, and under whom: for each place, the (how,
+    labels) of every line it runs over. A line with no label of its own goes on under the turn
+    above it, unless it is a list item or a heading. `text` is the record or a passage of it: the
+    mark a packet puts between two parts ends a turn, and no place runs across it."""
+    needle, out = _level(quote if isinstance(quote, str) else ""), []
+    if len(re.findall(r"[^\W_]", needle)) < 3:
+        return out
+    for part in unmarked(text).split(parted):
+        held, spans, flats, at = (None, []), [], [], 0
+        for line in part.split("\n"):
+            flat = _level(line)
+            if not flat:
+                continue
+            how, labels = under(line)
+            if how is None and held[0] == "turn" and not re.match(r"\s*(?:[-*+\u2022#>]|\d+[.)])\s", line):
+                how, labels = held
+            held = (how, labels)
+            spans.append((at, at + len(flat), how, labels))
+            flats.append(flat)
+            at += len(flat) + 1
+        hay = " ".join(flats)
+        spot = hay.find(needle)
+        while spot >= 0:
+            end = spot + len(needle)
+            if not (_edge(hay, spot - 1) and _edge(hay, spot)) and not (_edge(hay, end - 1) and _edge(hay, end)):
+                out.append([(how, labels) for start, stop, how, labels in spans if start < end and stop > spot])
+            spot = hay.find(needle, spot + 1)
+    return out
+# ---- end of who a line is under ---------------------------------------------------
 
 
 def _at(host, text):
@@ -372,6 +501,12 @@ def decide(args, packet, host):
                               "which is quoted by its title or by its text, never by both joined; copy it exactly, with no ellipsis, or say unsure")
             return None, ("`quote` is what failed (`quoteFrom` stands): the quote is not one contiguous passage of the record `quoteFrom` names; "
                           "copy it exactly from that one message, with no ellipsis, or say unsure")
+        # A MEETING'S WORDS ARE WHOSE THE RECORD SAYS THEY ARE. What it gives to a room is nobody's
+        # by name, so the advice says that and no more: `unsure`, written here, never the claim.
+        # A task the owner took on is theirs by their own word, and is not judged again by this.
+        nobodys = None if taken else a_rooms(packet, verdict, quote)
+        if nobodys is not None:
+            return dict(props, verdict="unsure", answer=ANSWER["unsure"], reason=_short(nobodys, REASON)), None
         props.update({"quote": quote, "quoteFrom": {"ref": where}})
         if verdict == "show" and args.get("waiting"):
             props["waiting"] = _short(args["waiting"], 120)
@@ -473,6 +608,107 @@ def decide(args, packet, host):
         return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
     props["mergeInto"] = {"ref": target["path"]}
     return props, None
+
+
+def _owners(label, packet):
+    """Whether a label is the owner's own name, as the packet names the owner."""
+    name = (packet.get("owner") or {}).get("name")
+    return isinstance(name, str) and name.strip().lower() not in NOBODY and _same(bare(label), name)
+
+
+def _by_name(text, packet):
+    """Whether a passage names the owner: their whole name, or the first word of it, as whole
+    words. Someone in a room who says "Ada, can you send it?" asked Ada, whoever they were."""
+    name = (packet.get("owner") or {}).get("name")
+    if not isinstance(name, str) or name.strip().lower() in NOBODY or not _words(name):
+        return False
+    return _named(name, text) or _named(_words(name)[0], text)
+
+
+def a_rooms(packet, verdict, quote):
+    """Why a verdict that rests on a meeting's record is written as `unsure`, as the one sentence
+    the owner reads, or None where it stands.
+
+    A ROOM IS NOT A PERSON, AND "SOMEONE IN A ROOM" IS NOT THE OWNER. A meeting's transcript labels
+    who speaks, and some labels are a room, a site or a device (`source.rooms` in the packet):
+    several people sit in one, the owner perhaps among them, and the record cannot say which of
+    them spoke. On the owner's own day three suggestions were shown as theirs, with a named person
+    waiting, from steps the notes gave to "Someone in" a room and from two words that room said. So,
+    for a show or a drop on a suggestion made from a meeting (a task the owner took on is theirs
+    by their own word, whatever it was made from):
+
+      - a quote that stands only under a room's label is the room's. It makes the task nobody's by
+        name, unless the words themselves name the owner: then someone in that room asked the
+        owner, which is an ask, with nobody to name as asking;
+      - a quote that stands only in steps the notes give to someone in a room, or to a room, is
+        not the owner's by that, whatever the step says. The labels in its brackets decide;
+      - a quote that itself says "someone in" a room did it is the same;
+      - and, for a show, where the words the TASK quotes stand under a room's label and nowhere
+        under the owner's own name (`task.quoted`), no other passage makes it theirs either: the
+        task's maker heard a room and guessed. This is what a model cannot talk its way past by
+        quoting another line.
+
+    A quote in a turn under the owner's own name, or in a step the notes give them by name, is
+    theirs, and everything here stands aside for it."""
+    source = packet.get("source") or {}
+    text = source.get("text")
+    if not isinstance(source.get("rooms"), list) or not isinstance(text, str):
+        return None
+    rooms = [room for room in source["rooms"] if isinstance(room, str)]
+    notes = "The notes of %s" % source["day"].strip() if isinstance(source.get("day"), str) and source["day"].strip() else "The notes"
+    named, found = _by_name(quote, packet), []
+    for place in where_stands(quote, text):
+        held = None
+        for how, labels in place:
+            if any(room_of(label, rooms) is None and _owners(label, packet) for label in labels):
+                return None
+            if held is None and any(room_of(label, rooms) is not None for label in labels):
+                held = (how, labels)
+        found.append(held)
+    if found and all(held is not None for held in found):
+        how, labels = found[0]
+        if how == "step":
+            return "%s give this step to \"%s\", not you by name." % (notes, ", ".join(labels))
+        if not named:
+            room = next(label for label in labels if room_of(label, rooms) is not None)
+            return "The transcript gives these words to \"%s\", a room, not you by name: who in it spoke cannot be told." % room
+    if SOMEONE_IN in _flat(quote) and not named:
+        # The room the quote names first, by the label the record gives it.
+        said = sorted((_flat(quote).find(SOMEONE_IN + bare(room).lower()), room) for room in rooms if SOMEONE_IN + bare(room).lower() in _flat(quote))
+        return "%s give this to %s, not you by name." % (notes, "\"Someone in %s\"" % said[0][1] if said else "someone in a room")
+    if verdict == "show" and not named:
+        claims = [claim for claim in (packet.get("task") or {}).get("quoted") or [] if isinstance(claim, dict)]
+        if any(claim.get("room") for claim in claims) and not any(claim.get("mine") for claim in claims):
+            label = next((label for claim in claims if claim.get("room") for label in claim.get("under") or [] if room_of(label, rooms) is not None), "")
+            if label.lower().startswith(SOMEONE_IN):
+                return "%s give what this task quotes to \"%s\", not you by name." % (notes, label)
+            return "The task quotes words the transcript gives to \"%s\", a room, not you by name: who in it spoke cannot be told." % (label or "a room")
+    return None
+
+
+def who_waits(line):
+    """Who a `waiting` line names, as its parts: what stands before its first comma, or before
+    "since" where no comma comes first, parted at "and". "Ana Lima, since Monday 23 November" names
+    Ana Lima, and "Ana Lima and Ben Ortiz since Monday" names two."""
+    who = re.split(r",|(?i:(?<![\w'])since(?![\w']))", line if isinstance(line, str) else "", maxsplit=1)[0]
+    return [part.strip() for part in re.split(r"(?i)(?<![\w'])and(?![\w'])|[&/+]", who) if part.strip()]
+
+
+def a_room_named(name, packet):
+    """The room a name is, among the ones a meeting's packet lists, or None: by every word of the
+    room's own name, whatever stands in brackets after it ("Quay", "the Quay room"), or with
+    "someone in" before it. A name that is a speaker's own, who is a person, is no room."""
+    source = packet.get("source") or {}
+    text = re.sub(r"\s+", " ", name if isinstance(name, str) else "").strip()
+    if not isinstance(source.get("rooms"), list) or not text:
+        return None
+    if text.lower().startswith(SOMEONE_IN):
+        return text
+    people = [bare(s.get("label")) for s in source.get("speakers") or [] if isinstance(s, dict) and not s.get("room")]
+    if any(_same(bare(text), person) for person in people):
+        return None
+    words = set(_words(bare(text)))
+    return next((room for room in source["rooms"] if isinstance(room, str) and _words(bare(room)) and set(_words(bare(room))) <= words), None)
 
 
 def about(task, pull, origin):
@@ -961,6 +1197,10 @@ def not_waiting(args, packet, kept, waiting, host):
     if word.get("reason") == WAITING and not word.get("answered"):
         return "the owner said they are waiting on %s, who has not written since: nobody is written as waiting on the owner while that stands" % (
             _short(word.get("name"), 60) or "someone")
+    for name in who_waits(waiting):
+        room = a_room_named(name, packet)
+        if room:
+            return NO_ROOM % room
     if kept.get("holder") == "person" and _speaks_of(kept.get("holderName"), waiting):
         return "it names the person the owner is waiting on: `waiting` is who waits on the owner, and nobody else"
     holder = args.get("holder")
@@ -1023,6 +1263,13 @@ def beside(args, packet, host, verdict="show"):
 
     def drop(what, why):
         dropped.append({"what": what, "why": why})
+    # HOW A THING STARTS PRESUMES WHOSE IT IS. A suggestion that is not shown is not the owner's
+    # yet, or cannot be told to be: no step, question or fact is kept for it, whatever was passed.
+    if verdict != "show" and (packet.get("task") or {}).get("status") == "proposed":
+        for what in ("step", "question", "facts"):
+            if args.get(what) is not None:
+                drop(what, "kept only for a suggestion that is shown: how a thing starts presumes it is the owner's")
+        args = {name: value for name, value in args.items() if name not in ("step", "question", "facts")}
     step = args.get("step")
     if step is not None:
         if isinstance(step, str) and step.strip().lower() in STEPS:
@@ -1075,7 +1322,8 @@ def beside(args, packet, host, verdict="show"):
     holder = args.get("holder")
     holder = holder.strip().lower() if isinstance(holder, str) else holder
     if holder == "person":
-        hand, why = handed(args, packet, host, verdict)
+        room = a_room_named(args.get("holderName"), packet)
+        hand, why = (None, NO_ROOM % room) if room else handed(args, packet, host, verdict)
         if why is None:
             kept.update(hand)
         else:
@@ -1158,7 +1406,10 @@ def main(input, host):
         if was is None:
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
-    more, dropped = beside(input, packet, host, verdict)
+    # A verdict `decide` turned to `unsure` itself (a meeting's words that are a room's) carries
+    # nothing beside it: no step, no question, nobody waiting. Each presumes the task is the owner's.
+    corrected = props["verdict"] != verdict
+    more, dropped = (dict.fromkeys(BESIDE), []) if corrected else beside(input, packet, host, verdict)
     dropped = cut + dropped
     if props.get("waiting"):
         mistaken = not_waiting(input, packet, more, props["waiting"], host)
@@ -1166,10 +1417,14 @@ def main(input, host):
             props["waiting"] = None
             dropped.append({"what": "waiting", "why": mistaken})
     props.update(more)
-    props["reason"] = by_app(answered(props["reason"], packet), packet, props, more)
+    if not corrected:
+        props["reason"] = by_app(answered(props["reason"], packet), packet, props, more)
     props.update(stamps)
     host.effects.put(ADVICE, rid, properties=props)
-    out = {"written": verdict}
+    out = {"written": props["verdict"]}
+    if corrected:
+        out["corrected"] = ("the verdict passed was %s, and it is written as unsure: %s Call advise again for this task only with a quote that is "
+                            "the owner's by name: a turn under their own name, or a step the notes give them by name" % (verdict, props["reason"]))
     if dropped:
         out["dropped"] = dropped
     return {"output": out}
