@@ -824,13 +824,17 @@ Change nothing."""
 # The advice on an open task, as the check of version 8 writes it: the verdict
 # with the line it rests on, how it starts (`step`, with a `question` for
 # answer and a `brief` for check, and `facts` quoted from records this
-# repository holds), who asked and when, and who has it. `{since}` and
-# `{day}` become dates. A fact's record is ("task", key) or ("meeting", key).
-# No chat is connected, so `quoteFrom` and `holderFrom` name no message.
-# `holderWhy` says which of the two shapes a hold is: the owner asked a named
-# person (`asked`), or someone said they are on it (`taken`). Code writes it
-# from who wrote the last message of the thread, and the quoted line is then
-# the owner's own or theirs.
+# repository holds), who asked and when, and who the owner seems to be
+# waiting on. `{since}`, `{day}` and `{answered}` become dates. A fact's
+# record is ("task", key) or ("meeting", key). No chat is connected, so
+# `quoteFrom` and `holderFrom` name no message.
+#
+# WHO THE OWNER SEEMS TO BE WAITING ON IS A SUGGESTION (`holder` and its
+# five properties), for the app to offer on the opened task, and never a
+# state: NO TASK HERE IS HIDDEN BY ONE. `holderWhy` says which of the two
+# shapes it is: the owner asked a named person (`asked`), or someone said
+# they are on it (`taken`). A task is with someone else only by the owner's
+# own word, a correction of it (OWNER_SAID, below).
 NEXT_ADVICE = {
     "t-vigil": {"verdict": "show", "reason": "Patrick asked you {day} to review the four lockdown pull requests.",
                 "quote": "Can you look at the four lockdown PRs this week? They block the staging rollout.",
@@ -849,17 +853,22 @@ NEXT_ADVICE = {
     "t-henrik": {"verdict": "show", "reason": "Henrik asked {day} for comments on the proposal.", "quote": "Comments welcome before Thursday.",
                  "waiting": "Henrik Aalto, since {since}", "asker": "Henrik Aalto", "asked": (4, "16:00"), "step": "open",
                  "facts": [(("meeting", "henrik"), "Henrik / George")]},
-    "t-followup": {"verdict": "show", "reason": "Dana asked you {day} to book it, and no day was named.", "quote": "Please book the follow-up when you can.",
-                   "asker": "Dana Whitlock", "asked": (6, "08:20"), "step": "none"},
+    # The owner said "Waiting on Dana" (OWNER_SAID), and Dana has written
+    # since: the reason says so, which is what tells the app the thing is
+    # theirs again, and she is the one waiting on them once more.
+    "t-followup": {"verdict": "show", "reason": "Dana asked you {day} to book it. Dana answered {answered}.", "quote": "Please book the follow-up when you can.",
+                   "waiting": "Dana Whitlock, since {since}", "asker": "Dana Whitlock", "asked": (6, "08:20"), "step": "answer",
+                   "question": "Which day suits you for the follow-up visit?"},
     "t-pr4201": {"verdict": "show", "reason": "Patrick asked you {day} whether denying egress breaks the image pulls.",
                  "quote": "Does denying egress by default break the image pulls in staging?", "waiting": "Patrick Doyle, since {since}",
                  "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check", "brief": BRIEF_EGRESS,
                  "facts": [(("pull", "pr-4201"), "Lockdown policy: deny egress by default in staging")]},
-    # Waiting on someone, by the last thing said in the thread. ASKED: you
-    # asked Ned by name yesterday, in a line of your own, and nothing was
-    # said since. TAKEN: Imran said five days ago that he is on it and would
-    # come back, which is more than three days; Patrick, who asked, is still
-    # the one waiting on you, so `waiting` names him and never Imran.
+    # TWO THAT ONLY SUGGEST who you are waiting on, by the last thing said in
+    # the thread; neither has a word of yours, so both are yours and on your
+    # list. ASKED: you asked Ned by name yesterday, in a line of your own, and
+    # nothing was said since. TAKEN: Imran said five days ago that he is
+    # checking and would come back; Patrick, who asked, is still the one
+    # waiting on you, so `waiting` names him and never Imran.
     "t-proxy": {"verdict": "show", "reason": "You asked Ned {day} to approve the proxy update.", "quote": "A bot approved; it needs a person.",
                 "asked": (2, "09:10"), "step": "none", "holder": "person", "holderName": "Ned Carver", "holderSince": (1, "15:20"), "holderWhy": "asked",
                 "holderQuote": "Ned, can you approve the proxy update today? A bot approved it and it needs a person."},
@@ -868,11 +877,11 @@ NEXT_ADVICE = {
                   "asker": "Patrick Doyle", "asked": (6, "09:30"), "step": "none", "holder": "person", "holderName": "Imran Sheikh",
                   "holderSince": (5, "11:00"), "holderWhy": "taken",
                   "holderQuote": "I am checking the staging window with the platform team and will come back to you."},
-    # Asked two days ago, and taken back since: "Give it to me" (TAKEN_BACK).
+    # You said "Waiting on Milan" (OWNER_SAID), and Milan has not written
+    # since: the check suggests nothing again, and writes nobody as waiting
+    # on you.
     "t-tally": {"verdict": "show", "reason": "App review flagged the build {day}, and you asked Milan to resubmit it.",
-                "quote": "The submission was flagged for the missing privacy label.", "asked": (3, "12:00"), "step": "none",
-                "holder": "person", "holderName": "Milan Petrov", "holderSince": (2, "10:00"), "holderWhy": "asked",
-                "holderQuote": "Milan, can you resubmit once the privacy label is in?"},
+                "quote": "The submission was flagged for the missing privacy label.", "asked": (3, "12:00"), "step": "none"},
     # Looks done: a review of yours, and the pull request itself merged.
     "t-pr4127": {"verdict": "settled", "reason": "You approved pull request 4127 {day}.", "asker": "Tomas Varga", "asked": (2, "09:45"),
                  "evidence": ("review", "rv-4127"), "at": (1, "16:12")},
@@ -883,9 +892,10 @@ NEXT_ADVICE = {
 # the advice it got as a suggestion, under version 7 of the package: settled
 # by someone else's word, which settles a suggestion and never a task the
 # owner took on, with the `answer` a suggestion's advice carries and no first
-# step. It is no check of the open task. On an open task a reader ignores any
-# advice that carries `answer`, and `prepare` asks for a check of it as a
-# task no check ever read (`why: unchecked`), which writes over this.
+# step. It is no check of the open task: it does not say `checkedAs: open`.
+# On an open task a reader ignores any advice that does not, and `prepare`
+# asks for a check of it as a task no check ever read (`why: unchecked`),
+# which writes over this.
 # `at` is when the other person wrote, and `checked` when version 7 read it.
 BEFORE_ADVICE = {
     "t-pr377": {"verdict": "settled", "answer": "done", "reason": "Rahul wrote {day} that Hao had already looked at it.", "at": (3, "16:30"),
@@ -901,10 +911,19 @@ NEXT_SUGGESTED = {
     "p-ticket": {"step": "open"},
     "p-kenji": {"step": "none"},
 }
-# "Give it to me", said of a task that was handed on. When a correction was
-# said is when the server wrote it, so this one is said now: later than the
-# hand-over, which is what takes the task back.
-TAKEN_BACK = ["t-tally"]
+# WHO HAS A TASK IS THE OWNER'S OWN WORD: a correction of it, "Waiting on
+# <name>" (`waiting`, its text the name as the owner chose it) or "Give it
+# to me" (`withme`), and the newer of the two stands. When a correction was
+# said is when the server wrote it, so each is said now, in this order.
+# (the task, [(reason, text)] as said)
+OWNER_SAID = [
+    # Waiting on Milan, who has not written since.
+    ("t-tally", [("waiting", "Milan")]),
+    # Waiting on Dana, who has answered since: its advice says so.
+    ("t-followup", [("waiting", "Dana")]),
+    # Waiting on Rahul, and then taken back: it is yours again.
+    ("p-vendor", [("waiting", "Rahul"), ("withme", "Give it to me")]),
+]
 
 # The owner's agent sessions, as a reader on their machine writes them. One
 # runs and names the place of an open task in its `links`; one waits with a
@@ -1007,8 +1026,10 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
     for key, advice in NEXT_ADVICE.items():
         asked = day.said(*advice["asked"])
         at = day.said(*advice["at"]) if "at" in advice else asked
-        properties = {"task": path(TASK, "task/" + key), "verdict": advice["verdict"], "reason": advice["reason"].format(day=day.date_words(at)),
-                      "checkedAt": checked, "checkedThrough": checked, "quietSince": stamp(asked)}
+        # As what it was checked: an open task. Advice that does not say so is no check of one.
+        properties = {"task": path(TASK, "task/" + key), "verdict": advice["verdict"],
+                      "reason": advice["reason"].format(day=day.date_words(at), answered=day.date_words(day.now)),
+                      "checkedAt": checked, "checkedThrough": checked, "quietSince": stamp(asked), "checkedAs": "open"}
         properties.update(starts(advice))
         for name in ("quote", "holder", "holderName", "holderQuote", "holderWhy"):
             if name in advice:
@@ -1032,13 +1053,14 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
 
     said = {key: said for key, *_, said in SUGGESTED}
     for key, extra in NEXT_SUGGESTED.items():
-        properties = starts(extra)
+        properties = dict(starts(extra), checkedAs="proposed")
         if "asker" in extra:
             properties.update({"asker": extra["asker"], "askedAt": stamp(day.said(*said[key]))})
         server.patch(ADVICE, uid("task/" + key), properties)
 
-    for key in TAKEN_BACK:
-        server.put(CORRECTION, uid("correction/withme-" + key), {"subject": path(TASK, "task/" + key), "reason": "withme", "text": "Give it to me"})
+    for key, words in OWNER_SAID:
+        for reason, text in words:
+            server.put(CORRECTION, uid("correction/%s-%s" % (reason, key)), {"subject": path(TASK, "task/" + key), "reason": reason, "text": text})
 
     for key, name, tool, project, state, started, active, visited, settled, last, question, links in SESSIONS:
         properties = {"name": name, "tool": tool, "host": HOST, "project": project, "state": state, "startedAt": stamp(when(day, started)),
@@ -1071,8 +1093,10 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
     server.patch(TRIGGER, "today-checker-on-preparation", {"enabled": assistant})
     held = [advice["holderWhy"] for advice in NEXT_ADVICE.values() if advice.get("holder") == "person"]
     done = sum(1 for advice in NEXT_ADVICE.values() if advice["verdict"] == "settled")
-    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({len(held)} with someone, {held.count('asked')} asked "
-          f"and {held.count('taken')} taken, {done} that look done), {len(BEFORE_ADVICE)} with advice from before, "
+    last = [words[-1][0] for _, words in OWNER_SAID]
+    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({len(held)} that suggest who you are waiting on, "
+          f"{held.count('asked')} asked and {held.count('taken')} taken, {done} that look done), {len(OWNER_SAID)} with your own word on who has it "
+          f"({last.count('waiting')} waiting on someone, {last.count('withme')} taken back), {len(BEFORE_ADVICE)} with advice from before, "
           f"{len(NEXT_SUGGESTED)} suggestions with a first step, {len(SESSIONS)} sessions, {len(RECEIPTS)} receipts")
 
 
