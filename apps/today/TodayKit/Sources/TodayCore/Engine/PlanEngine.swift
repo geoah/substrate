@@ -61,7 +61,7 @@ extension DayEngine {
 
     static let leftOptions: [(id: String, name: String, line: String)] = [
         ("today", "Today", "It goes into today's order."), ("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."),
-        ("drop", "Drop it", "Closed as not done."),
+        ("drop", DayEngine.wontDoWords, "Closed as not done."),
     ]
 
     func leftItem(_ task: TaskItem) -> PlanPage.Left {
@@ -218,7 +218,7 @@ extension DayEngine {
 
     static let carryOptions: [(id: String, name: String, line: String)] = [
         ("tomorrow", "Tomorrow", "It carries to tomorrow."), ("nextweek", "Next week", "It leaves this week and comes back on Monday."),
-        ("drop", "Drop it", "Closed as not done."),
+        ("drop", DayEngine.wontDoWords, "Closed as not done."),
     ]
 
     var wrapCard: WrapCard {

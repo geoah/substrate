@@ -251,7 +251,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         /// A task, a suggested task of Next or a routine: the tick icon
         /// button. Open, it finishes the thing (a view counts down first,
         /// `Finishing`); filled, on a row that is done, it takes that back
-        /// at once. A suggested task's answers it "Already done". A task's
+        /// at once. A suggested task's answers it "Done". A task's
         /// flag is not here: it is changed from the opened row.
         case tick(ButtonPresentation)
         /// It opens a page: a right chevron, and a tap on the row opens it.

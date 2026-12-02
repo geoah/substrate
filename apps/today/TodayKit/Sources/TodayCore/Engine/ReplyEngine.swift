@@ -394,14 +394,13 @@ public extension DayEngine {
         let offered = replyAnswers(task)
         guard !offered.isEmpty else { return nil }
         let picked = picked.flatMap { offered.contains($0) ? $0 : nil }
-        let names: [ReplyAnswer: String] = [.notNow: "Not now", .notMine: DayEngine.notMineWords, .wrong: "Wrong, and why"]
-        let lines: [ReplyAnswer: String] = [
-            .notNow: "It leaves today and is in tomorrow's order.",
-            .notMine: task.isProposed
-                ? "Dismissed, and kept for whoever suggests tasks: this was never yours to do."
-                : "Dropped, and kept for whoever suggests tasks: this was never yours to do.",
-            .wrong: "Say what is wrong, or what to do instead.",
+        // On a suggested task the owner's own words say the suggestion is bad, as its own list names it; a task
+        // they took on is no suggestion, and its ask is what may be wrong.
+        let names: [ReplyAnswer: String] = [
+            .notNow: "Not now", .notMine: DayEngine.notMineWords, .wrong: task.isProposed ? DayEngine.badSuggestionWords : "Wrong, and why",
         ]
+        // What choosing each means. The owner's words have none: the field they open says what to write.
+        let lines: [ReplyAnswer: String] = [.notNow: "It leaves today and is in tomorrow's order.", .notMine: DayEngine.notMineLine]
         let rows = offered.map { answer in
             OptionRow(
                 id: answer.rawValue, name: names[answer] ?? answer.rawValue, line: lines[answer], selected: picked == answer,
@@ -410,8 +409,7 @@ public extension DayEngine {
         return ReplyCard.Answers(
             options: OptionList(.round, rows),
             wrong: picked == .wrong
-                ? ReplyCard.Answers.Wrong(
-                    placeholder: "What is wrong, or what to do instead", note: "Kept for whoever suggests tasks, and sent to Moss with this one.")
+                ? ReplyCard.Answers.Wrong(placeholder: "What is wrong, or what to do instead", note: DayEngine.keptWords)
                 : nil,
             // No tick before its word: a button that showed one read as a thing already done.
             save: ButtonPresentation("Save", role: .secondary, enabled: picked != nil, command: .start(.saveAnswer(task: task.id))))

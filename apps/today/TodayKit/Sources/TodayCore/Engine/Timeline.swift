@@ -307,8 +307,8 @@ extension DayEngine {
     func taskLine(_ task: TaskItem) -> TaskLine {
         let line: String
         switch task.status {
-        case .done: line = doneWords(task)
-        case .abandoned: line = "Dropped."
+        case .done: line = finishedWords(task)
+        case .abandoned: line = DayEngine.wontDoWords
         case .proposed: line = "A suggestion, not answered yet."
         case .open:
             // On today, else when it comes back or is due, as a real date and in the words every line says it in.

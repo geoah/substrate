@@ -121,18 +121,18 @@ struct SuggestedRowsTests {
         // Who asked and when, as the advice says them (today 8): a name and a real date, never a day named from today.
         let lena = try #require(rows["f-lena"])
         #expect(lena.title == "Tell Lena which programme moves first" && lena.asked == "Lena, Tue 17 Nov 18:55")
-        #expect(lena.advised == "Moss: make it a task" && lena.chosen == nil)
+        #expect(lena.advised == "Moss: keep as a task" && lena.chosen == nil)
         // The line has said who: the opened row names nobody twice. No chip for Lena, and no sentence that she waits.
         #expect(lena.chips.people.isEmpty && lena.waiting == nil && lena.chips.project?.id == "lantern")
         // What the opened row holds is all there: the quotation, the links, the five answers.
         #expect(lena.quote == "Which programme do we move first? I need to tell the reviewers on Thursday." && lena.links.map(\.title) == ["Slack", "Record"])
-        #expect(lena.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"])
+        #expect(lena.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
         // Under a head that says what Moss would do, a row does not say it again.
         #expect(rows["f-notes"]?.advised == nil && rows["f-notes"]?.asked == "Heard Wed 18 Nov 16:10")
         #expect(rows["f-adapter"]?.advised == nil && rows["f-adapter"]?.asked == "Heard Mon 16 Nov 09:30, with Oskar")
         #expect(rows["f-adapter"]?.chips.people.isEmpty == true)
         // Among what Moss would drop a row says which way: already done, or dismiss.
-        #expect(rows["f-status"]?.advised == "Moss: already done")
+        #expect(rows["f-status"]?.advised == "Moss: done")
         // An advice written before today 8 names nobody in code: the row says who waits in the check's own words,
         // its day written short.
         let old = try suggested()
@@ -183,10 +183,10 @@ struct SuggestedRowsTests {
         #expect(entries(harness).isEmpty, "taking Moss's answer writes nothing")
         guard case let .suggested(taken) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         // Every row of that group is chosen, and no row of another.
-        #expect(taken.groups[1].items.allSatisfy { $0.options.selected?.id == "task" && $0.chosen == "Your answer: make it a task" })
+        #expect(taken.groups[1].items.allSatisfy { $0.options.selected?.id == "task" && $0.chosen == "Your answer: Keep as a task" })
         #expect((taken.groups[0].items + taken.groups[2].items + taken.groups[3].items + taken.groups[4].items).allSatisfy { $0.options.selected == nil })
         #expect(taken.groups[1].take == nil, "nothing is left to take")
-        #expect(taken.save.save.title == "Save 22 answers" && taken.save.save.enabled && taken.save.line == "22 become tasks.")
+        #expect(taken.save.save.title == "Save 22 answers" && taken.save.save.enabled && taken.save.line == "22 are kept as tasks.")
         #expect(taken.groups.map { $0.items.map(\.id) } == page.groups.map { $0.items.map(\.id) }, "a pick moves no row")
 
         // One of them answered another way by hand, one of another group answered, and one pick taken back.
@@ -197,7 +197,7 @@ struct SuggestedRowsTests {
         #expect(mixed.groups[1].items[1].options.selected == nil && mixed.groups[1].items[1].chosen == nil, "the answer picked again is taken back")
         // What is left to take is what has no answer: the one taken back.
         #expect(mixed.groups[1].take?.title == "Take Moss's answer for 1 of 22")
-        #expect(mixed.save.save.title == "Save 22 answers" && mixed.save.line == "20 become tasks, 1 is closed as done and 1 is dismissed.")
+        #expect(mixed.save.save.title == "Save 22 answers" && mixed.save.line == "20 are kept as tasks, 1 is closed as done and 1 is closed as not done.")
         #expect(entries(harness).isEmpty)
 
         await harness.send(try #require(mixed.save.save.command))
@@ -266,7 +266,7 @@ struct SuggestedRowsTests {
         // Back on every project, Lantern's pick is still a draft, waiting for a Save.
         await harness.send(.filter(.suggested(project: nil)))
         guard case let .suggested(all) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(all.save.save.title == "Save 1 answer" && all.items.first { $0.id == "t-wei" }?.chosen == "Your answer: make it a task")
+        #expect(all.save.save.title == "Save 1 answer" && all.items.first { $0.id == "t-wei" }?.chosen == "Your answer: Keep as a task")
         // What is on no project is a choice of its own.
         await harness.send(.filter(.suggested(project: "none")))
         guard case let .suggested(none) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }

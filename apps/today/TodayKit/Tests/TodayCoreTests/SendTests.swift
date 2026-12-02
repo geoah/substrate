@@ -2023,11 +2023,10 @@ struct SendTests {
         var answers = try #require(await sender.card()?.answers)
         #expect(answers.label == "Instead of a reply" && answers.options.mark == .round)
         #expect(answers.options.rows.map(\.name) == ["Not now", "Not mine", "Wrong, and why"] && answers.options.selected == nil)
+        // What choosing each means. The owner's own words have no line under their name: the field they open says
+        // what to write, and a line that said it too would say it twice.
         #expect(
-            answers.options.rows.map(\.line) == [
-                "It leaves today and is in tomorrow's order.", "Dropped, and kept for whoever suggests tasks: this was never yours to do.",
-                "Say what is wrong, or what to do instead.",
-            ])
+            answers.options.rows.map(\.line) == ["It leaves today and is in tomorrow's order.", "Won't do. Kept, so Moss suggests better.", nil])
         #expect(answers.save == ButtonPresentation("Save", role: .secondary, enabled: false, command: .start(.saveAnswer(task: pilot))))
         #expect(answers.wrong == nil && answers.options.rows.allSatisfy { !$0.suggested })
         // Save with nothing picked does nothing.
@@ -2050,7 +2049,7 @@ struct SendTests {
         await sender.harness.send(.start(.answer(task: pilot, .wrong)))
         answers = try #require(await sender.card()?.answers)
         #expect(answers.wrong?.placeholder == "What is wrong, or what to do instead")
-        #expect(answers.wrong?.note == "Kept for whoever suggests tasks, and sent to Moss with this one.")
+        #expect(answers.wrong?.note == "Kept, so Moss suggests better.")
         await sender.harness.send(.start(.saveAnswer(task: pilot, words: "  ")))
         #expect(startWrites(sender.harness).isEmpty)
         #expect(await sender.card()?.answers?.options.selected?.id == "wrong")
@@ -2086,8 +2085,9 @@ struct SendTests {
         var suggested = await Sender.make { $0.linked.records[RecordFold.key(TodayKinds.task, pilot)]?.properties["status"] = "proposed" }
         await suggested.open()
         answers = try #require(await suggested.card()?.answers)
-        #expect(answers.options.rows.map(\.name) == ["Not mine", "Wrong, and why"])
-        #expect(answers.options.rows.first?.line == "Dismissed, and kept for whoever suggests tasks: this was never yours to do.")
+        // On a suggested task the owner's words are named as its own list names them: "Bad suggestion".
+        #expect(answers.options.rows.map(\.name) == ["Not mine", "Bad suggestion"])
+        #expect(answers.options.rows.first?.line == "Won't do. Kept, so Moss suggests better.")
         await suggested.harness.send(.start(.answer(task: pilot, .notNow)))
         #expect(await suggested.card()?.answers?.options.selected == nil)
         await suggested.harness.send(.start(.answer(task: pilot, .notMine)))

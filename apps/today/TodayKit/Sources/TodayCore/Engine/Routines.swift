@@ -295,7 +295,7 @@ extension DayEngine {
             let done = logs.filter(\.done).count
             return "\(Words.low(Words.num(done))) \(word) and \(Words.low(Words.num(logs.count - done))) skipped"
         case .task:
-            return ["today": "moved to today", "tomorrow": "moved to tomorrow", "drop": "dropped"][item.answered ?? ""]
+            return ["today": "moved to today", "tomorrow": "moved to tomorrow", "drop": Words.low(DayEngine.wontDoWords)][item.answered ?? ""]
         }
     }
 

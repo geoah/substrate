@@ -9,7 +9,7 @@ public struct WrapLabels: Codable, Equatable, Hashable, Sendable {
     public var done = "Done today"
     public var moved = "Moved earlier today"
     public var carry = "Carries over: where does each go?"
-    public var dismissed = "Dismissed today"
+    public var dismissed = "Won't do"
     public var tomorrow = "Tomorrow"
 
     public init() {}

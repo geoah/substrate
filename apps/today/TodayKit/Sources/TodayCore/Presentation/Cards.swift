@@ -471,12 +471,12 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The field "Other" shows while it is the pick: what is typed there is
+    /// The field "Bad suggestion" shows while it is the pick: what is typed there is
     /// the view's until the Save, which sends it with `saveSuggested`.
     public struct Other: Codable, Equatable, Hashable, Sendable {
         /// "What is wrong, or what to do instead".
         public var placeholder: String
-        /// "Kept for whoever suggests tasks, and sent to Moss with the task."
+        /// "Kept, so Moss suggests better."
         public var note: String
 
         public init(placeholder: String, note: String) {
@@ -519,7 +519,7 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     public var chips: Chips
     public var stripe: Stripe
     public var options: OptionList
-    /// Set while "Other" is the pick.
+    /// Set while "Bad suggestion" is the pick.
     public var other: Other?
     public var objection: Objection?
     /// Its own Save, where it is drawn alone: it arrived during the day, or
@@ -537,14 +537,15 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// 18 Nov 21:37, with Kenji". It names one person at most, and nothing
     /// the opened row holds names that person again.
     public var asked: String?
-    /// What the assistant would do, in words, on a closed row: "Moss: make
-    /// it a task", "Moss: already done", "Moss: dismiss", "Moss is not
-    /// sure". Nil where it was not checked, and where the head of the
-    /// row's group says the same. "With Moss" on one the owner answered
-    /// in words.
+    /// What the assistant would do, in words, on a closed row, by the
+    /// names the answers have everywhere: "Moss: keep as a task", "Moss:
+    /// done", "Moss: won't do", "Moss is not sure". Nil where it was not
+    /// checked, and where the head of the row's group says the same. "With
+    /// Moss" on one the owner answered in words.
     public var advised: String?
-    /// The owner's pick while it is a draft, on a closed row: "Your
-    /// answer: dismiss". An opened row says it by the option filled.
+    /// The owner's pick while it is a draft, on a closed row, as its
+    /// option names it: "Your answer: Won't do". An opened row says it by
+    /// the option filled.
     public var chosen: String?
     /// What it was made from, as buttons that leave the app: its page at
     /// the source ("Slack"), and the record itself. Empty where it was made
@@ -1163,7 +1164,7 @@ public struct WrapCard: Codable, Equatable, Sendable {
     public var moved: [Titled]
     /// "Carries over: where does each go?"
     public var carry: [Carry]
-    /// "Dismissed today".
+    /// "Won't do".
     public var dismissed: [Titled]
     /// "Tomorrow": what is first.
     public var tomorrow: String?

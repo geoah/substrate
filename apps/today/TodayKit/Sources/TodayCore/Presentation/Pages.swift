@@ -487,7 +487,7 @@ public struct PlanPage: Codable, Equatable, Sendable {
         public var line: String?
         public var chips: Chips
         public var stripe: Stripe
-        /// Today, Tomorrow, Drop it.
+        /// Today, Tomorrow, Won't do.
         public var options: OptionList
 
         public init(id: String, title: String, line: String? = nil, chips: Chips = .none, stripe: Stripe = .none, options: OptionList) {

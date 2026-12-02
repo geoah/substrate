@@ -59,18 +59,21 @@ public extension MossSubject {
 /// The answers a suggested task has, always: the three the assistant may
 /// advise, that it is not the owner's, and the owner's own words.
 public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
-    /// Make it a task.
+    /// Keep as a task.
     case task
-    /// Already done.
+    /// Done.
     case done
-    /// Dismiss.
+    /// Won't do.
     case dismiss
-    /// Not mine: dismissed as Dismiss does, and kept as a
+    /// Not mine: dismissed as "Won't do" does, and kept as a
     /// `today/correction` that says it was never the owner's to do.
     /// Offered only where the repository's corrections can say why.
     case notMine = "notmine"
-    /// Other: the owner says what is wrong, or what to do instead. Offered
-    /// only where the repository keeps such words (`today/correction`).
+    /// Bad suggestion: the owner says what is wrong, or what to do
+    /// instead, in a field of its own. Offered only where the repository
+    /// keeps such words (`today/correction`). With nothing typed it is
+    /// what the row's menu writes under the same name: dismissed, and the
+    /// fixed words kept.
     case other
 
     /// The three the assistant may advise. It never advises the owner's words.
@@ -93,11 +96,11 @@ public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
 /// alone; a suggested task has all of them.
 public enum RowAnswer: String, Codable, Hashable, Sendable, CaseIterable {
     /// "Keep as a task": a suggested task becomes an open one, as its
-    /// answer "Make it a task" makes it, and no longer fades. At once.
+    /// answer "Keep as a task" makes it, and no longer fades. At once.
     case keep
     /// "Won't do": an open task is dropped with its open steps, as the
-    /// plan's "Drop it" drops one; a suggested task is dismissed, as its
-    /// answer "Dismiss" does.
+    /// plan's "Won't do" drops one; a suggested task is dismissed, as its
+    /// answer "Won't do" does.
     case wontDo = "wontdo"
     /// "Bad suggestion": dismissed, and kept as a `today/correction` that
     /// says so, for whoever suggests tasks. Nothing is asked of the
@@ -174,7 +177,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// Save: the bar at the bottom of the suggested tasks' page, which
     /// names exactly the ones an answer was chosen for, or the button
     /// under one drawn alone. Nothing it does not name is answered.
-    /// `words` is what was typed under "Other", by task: the view's until
+    /// `words` is what was typed under "Bad suggestion", by task: the view's until
     /// now, as every typed text is.
     case saveSuggested([String], words: [String: String])
 
@@ -221,7 +224,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The task's project: a list's id, or nil for none.
     case setProject(task: String, project: String?)
     /// Done. A task with steps still open closes them with it, under the
-    /// same way back. On a suggested task it is the answer "Already done".
+    /// same way back. On a suggested task it is the answer "Done".
     case done(String)
     /// A choice of a task's row's menu, by the task's id: Keep as a task,
     /// Won't do, Bad suggestion, Not mine. Every one but the first closes

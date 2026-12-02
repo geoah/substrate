@@ -5,7 +5,7 @@ import TodayCore
 /// What the views keep to themselves: which lines are opened in place,
 /// which pages are opened and which row of Next is selected, which of a
 /// meeting's points to raise are ticked, which link of a meeting was said
-/// to be not related a moment ago, what is typed under "Other" on a
+/// to be not related a moment ago, what is typed under "Bad suggestion" on a
 /// suggested task until its Save, what was finished a moment ago and can
 /// still be taken back, whether what is done is shown, and which projects
 /// and tasks have what they hold folded away. None of it is a record; only
@@ -15,7 +15,7 @@ import TodayCore
 final class PaneViewState {
     var opened: Set<String> = []
     var ticked: Set<String> = []
-    /// What is typed under "Other", by the suggested task's id; and, under
+    /// What is typed under "Bad suggestion", by the suggested task's id; and, under
     /// keys of their own (`replyKey`, `wrongKey`), what is typed into a
     /// reply's field and under "Wrong, and why".
     var words: [String: String] = [:]
@@ -198,10 +198,10 @@ final class PaneViewState {
     /// day's screen sends goes through here (`PaneActions.send`). What
     /// finishes a thing waits where it can be taken back (`finish`); what
     /// keeps a thing takes back whatever waited to close it; what was
-    /// typed under "Other" goes with the Save it was typed above; and
+    /// typed under "Bad suggestion" goes with the Save it was typed above; and
     /// everything else goes at once.
     func send(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
-        // What was typed under "Other" is the view's until its Save: it goes with that Save, and is the view's no more.
+        // What was typed under "Bad suggestion" is the view's until its Save: it goes with that Save, and is the view's no more.
         guard case let .saveSuggested(ids, _) = command else { return finish(command, deliver: deliver) }
         deliver(.saveSuggested(ids, words: words.filter { ids.contains($0.key) }))
         for id in ids { words[id] = nil }

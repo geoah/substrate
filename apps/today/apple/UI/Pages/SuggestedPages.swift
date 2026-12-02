@@ -101,7 +101,7 @@ struct SuggestedGroupView: View {
 /// One suggestion as a row: its name, who asked and when, and what the
 /// assistant would do or what the owner chose. It opens in place to what
 /// it holds (what was said, what the advice rests on, the links, the five
-/// answers and the field under "Other"), and the head stays where it is.
+/// answers and the field under "Bad suggestion"), and the head stays where it is.
 /// It is one view closed and open, on one surface, as a row of the day is.
 struct SuggestedRowView: View {
     @Environment(\.sizes) private var sizes

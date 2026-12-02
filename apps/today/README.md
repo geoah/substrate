@@ -124,7 +124,7 @@ the tap selects it instead ([A wide window](#a-wide-window)).
 **A suggested task is a task's row.** The assistant's mark stands where a
 task's glyph stands and its stripe is hollow, and nothing else says it is
 suggested: it carries no pill, and a screen reader is told "Suggested task".
-It ends with a tick in the tick's column. The tick answers it "Already done"
+It ends with a tick in the tick's column. The tick answers it "Done"
 after the three seconds every tick has, and the same control takes that
 back. It has its first step's button, and a tap opens it in place to what
 was said and its answers.
@@ -137,13 +137,22 @@ opens on a Mac and a screen reader offers as the row's actions:
 | An open task     | Done, Won't do                                           |
 | A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
 
+What is done with a suggested task has one set of names, the owner's own,
+wherever it is offered or said: Keep as a task, Done, Won't do, Bad
+suggestion, Not mine. The menu has them, the opened row's list has them (in
+its order: Keep as a task, Done, Won't do, Not mine, Bad suggestion), the
+suggested tasks' page says what the assistant would do and what the owner
+chose in them ("Moss: won't do", "Your answer: Won't do"), a suggested
+task's tick is named "Done", and the plan and the close of the day offer
+"Won't do" for a task that will not be done. What each writes is unchanged.
+
 "Keep as a task" makes it an open task at once, and it no longer fades;
 chosen while another choice of the menu still waits, it takes that choice
 back first, so the task that was just kept is not closed a moment later.
-"Done" is the tick. "Won't do" drops an open task as the plan's "Drop it"
+"Done" is the tick. "Won't do" drops an open task as the plan's "Won't do"
 does, and dismisses a suggested one. "Bad suggestion" dismisses it and keeps
-the owner's correction for whoever suggests tasks; nothing is sent to the
-assistant. "Not mine" dismisses it and says it was never the owner's to do.
+the owner's correction, so the assistant suggests better; nothing is sent to
+the assistant. "Not mine" dismisses it and says it was never the owner's to do.
 Every one that closes the row waits as a tick does: for three seconds the
 tick's place is the countdown and the way back, for two more the row is
 drawn crossed out where it stands, and then it is written. Nothing asks to
@@ -245,7 +254,8 @@ the thread again, and where no look can tell, asks the owner whether it went
 once they have opened the thread from that row. Where no function can send
 it, the button is "Copy and open". Under the field are the answers that are
 no reply, one list with nothing chosen and its own Save: Not now, Not mine,
-Wrong and why. [The order of a send](docs/records.md#the-order-of-a-send)
+Wrong and why (a task the owner took on is no suggestion, so its list has no
+"Bad suggestion"). [The order of a send](docs/records.md#the-order-of-a-send)
 has what is written and when.
 
 **A send follows the owner inside the app.** The ten seconds are the reply's
@@ -459,10 +469,14 @@ then the mark of what the line is, its words, and what ends it.
 - **The suggested tasks are one row each.** A row is the suggestion's name,
   who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where that
   says, else when it was heard or suggested), and what the assistant would
-  do, in words: "Moss: make it a task", "Moss: already done", "Moss is not
-  sure", and nothing where it was not checked. A row opens in place to what
-  was said, what the advice rests on, the links, the five answers and the
-  field under "Other", and says who asked once.
+  do, in words: "Moss: keep as a task", "Moss: done", "Moss: won't do",
+  "Moss is not sure", and nothing where it was not checked. A row opens in
+  place to what was said, what the advice rests on, the links, the five
+  answers and the field under "Bad suggestion", and says who asked once. An
+  answer has a line under its name only where the line says more than the
+  name: "Keep as a task" says the day it is for and its flag where it has
+  them, and "Bad suggestion" says nothing, since its field says what to
+  write.
 - **They are answered in five groups, under one Save.** Someone is waiting,
   Moss would make a task, Moss is not sure, Not checked yet, Moss would
   drop: in that order, each with how many it holds, and none drawn that
@@ -483,10 +497,12 @@ then the mark of what the line is, its words, and what ends it.
   option, the assistant's with the Suggested pill. The Save writes only the
   ones the owner chose an answer for, so a wrong verdict closes nothing by
   one tap ([what belongs](docs/relevance.md)).
-- **Other.** Every suggestion can be answered in the owner's own words:
-  what is wrong, or what to do instead. They are kept as a record for
-  whoever suggests tasks, and sent to the assistant with the task. That
-  suggestion is then with the assistant and is not asked again.
+- **Bad suggestion.** Every suggestion can be answered in the owner's own
+  words: what is wrong, or what to do instead. Typed, they are kept as a
+  record, so the assistant suggests better, and sent to the assistant with
+  the task; that suggestion is then with the assistant and is not asked
+  again. With nothing typed the answer is what the row's menu writes under
+  the same name: the suggestion is dismissed, and the fixed words are kept.
 - **Not mine.** A suggestion that was never the owner's to do is dismissed
   with that said: the same record, with the reason and no words to type.
 - **Heard means said.** A suggestion says "Heard" only with the time its

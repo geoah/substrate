@@ -1,9 +1,9 @@
 import Foundation
 import SubstrateCore
 
-// Suggested tasks: a `tasks/task` in `proposed`. Its options, always: make
-// it a task, already done, dismiss, and the owner's own words ("Other",
-// where the repository keeps them). Drawn alone, above a Save of its own,
+// Suggested tasks: a `tasks/task` in `proposed`. Its options, always: keep
+// it as a task, done, won't do, and the owner's own words ("Bad suggestion",
+// where the repository keeps them), by one set of names (`answerNames`). Drawn alone, above a Save of its own,
 // the assistant's answer is selected where it is to make the task; an
 // answer that would close the suggestion carries the Suggested pill and is
 // never selected for the owner, and where the assistant is not sure no
@@ -72,12 +72,15 @@ extension DayEngine {
         return ("aeiou".contains(first) ? "an " : "a ") + noun
     }
 
-    /// The line under "Make it a task".
-    func taskEffect(_ task: TaskItem) -> String {
-        var text = "A task"
-        if let due = task.dueDay { text += " for \(due == day.today ? "today" : dated(due.start(in: calendar, hour: 12)))" }
-        if let flag = task.flag { text += ", flagged \(flag.word)" }
-        return text + "."
+    /// The line under "Keep as a task": what the task it becomes has that
+    /// the option's own name does not say, the day it is for and its flag
+    /// ("For Fri 20 Nov, flagged High."). Nil where it has neither: a line
+    /// that only said "A task." would repeat its option.
+    func taskEffect(_ task: TaskItem) -> String? {
+        var parts: [String] = []
+        if let due = task.dueDay { parts.append("for \(due == day.today ? "today" : dated(due.start(in: calendar, hour: 12)))") }
+        if let flag = task.flag { parts.append("flagged \(flag.word)") }
+        return parts.isEmpty ? nil : Words.cap(parts.joined(separator: ", ")) + "."
     }
 
     // MARK: Other: the owner's own words
@@ -111,7 +114,7 @@ extension DayEngine {
         return item
     }
 
-    /// The owner's pick for a suggestion, as the draft has it. "Other" is
+    /// The owner's pick for a suggestion, as the draft has it. "Bad suggestion" is
     /// no pick where the repository does not keep such words, and "Not
     /// mine" none where its corrections cannot say why.
     func pick(_ task: TaskItem) -> SuggestedAnswer? {
@@ -124,7 +127,7 @@ extension DayEngine {
 
     /// The answers a suggestion is given, in the order they are drawn: the
     /// three the assistant may advise, "Not mine" where a correction can
-    /// say so, and "Other" where the owner's words are kept.
+    /// say so, and "Bad suggestion" where the owner's words are kept.
     var suggestedAnswers: [SuggestedAnswer] {
         SuggestedAnswer.allCases.filter { answer in
             switch answer {
@@ -179,12 +182,26 @@ extension DayEngine {
         advice(task).flatMap { $0.unsure ? nil : $0.answer }
     }
 
+    /// What can be done with a suggested task, by one set of names
+    /// wherever it is offered or said: the row's menu behind a long press
+    /// (`rowMenu`), the opened row's list, the page's lines of what Moss
+    /// would do and what the owner chose, and a tick's name. "Bad
+    /// suggestion" is the one with the field: the owner's own words.
     static let answerNames: [SuggestedAnswer: String] = [
-        .task: "Make it a task", .done: "Already done", .dismiss: "Dismiss", .notMine: DayEngine.notMineWords, .other: "Other",
+        .task: DayEngine.keepWords, .done: DayEngine.doneWords, .dismiss: DayEngine.wontDoWords, .notMine: DayEngine.notMineWords,
+        .other: DayEngine.badSuggestionWords,
     ]
 
+    /// Said under what the owner writes about a suggestion, and where an
+    /// answer says it was never theirs: the words are kept as a correction.
+    static let keptWords = "Kept, so Moss suggests better."
+
+    /// The line under "Not mine", on a suggested task and on an open one.
+    static let notMineLine = "\(DayEngine.wontDoWords). \(DayEngine.keptWords)"
+
     /// What the assistant would do with a suggestion, in words: "Moss:
-    /// make it a task". Nil where it has not looked.
+    /// keep as a task", "Moss: done", "Moss: won't do". Nil where it has
+    /// not looked.
     func advisedWords(_ task: TaskItem) -> String? {
         guard let advice = advice(task) else { return nil }
         if advice.unsure { return "Moss is not sure" }
@@ -214,11 +231,12 @@ extension DayEngine {
         let selected = own ? pick ?? preselected(task) : pick
         // The option the assistant's advice marks. Where it is not sure it advises nothing.
         let marked = advised(task)
-        let lines: [SuggestedAnswer: String] = [
-            .task: taskEffect(task), .done: "Closed. Nothing more is asked.", .dismiss: "Not a task. What was said stays in memory.",
-            .notMine: "Dismissed, and kept for whoever suggests tasks: this was never yours to do.",
-            .other: "Say what is wrong, or what to do instead.",
+        // What choosing each means, where its name does not say it all. "Bad suggestion" has none: the field it
+        // opens says what to write.
+        var lines: [SuggestedAnswer: String] = [
+            .done: "Closed. Nothing more is asked.", .dismiss: "Closed as not done.", .notMine: DayEngine.notMineLine,
         ]
+        lines[.task] = taskEffect(task)
         let names = DayEngine.answerNames
         let options = OptionList(
             .round,
@@ -228,11 +246,11 @@ extension DayEngine {
                     suggested: marked == answer, reason: marked == answer ? advice?.reason : nil,
                     command: .suggest(task.id, answer))
             })
-        // The assistant objects once, in place, when the owner picks Dismiss
+        // The assistant objects once, in place, when the owner picks "Won't do"
         // on something it thinks matters.
         var objection: SuggestedItem.Objection?
         if pick == .dismiss, let advice, advice.answer != .dismiss, let line = advice.objection {
-            objection = SuggestedItem.Objection(line: line, note: "It is said once. Dismiss stands if you save it.")
+            objection = SuggestedItem.Objection(line: line, note: "It is said once. \(DayEngine.wontDoWords) stands if you save it.")
         }
         let todo = selected != nil
         var item = SuggestedItem(
@@ -241,8 +259,7 @@ extension DayEngine {
             fade: fade(task), chips: Chips(project: named ?? own ? chip(task.list) : nil, people: people(task)), stripe: stripe(task),
             options: options,
             other: selected == .other
-                ? SuggestedItem.Other(
-                    placeholder: "What is wrong, or what to do instead", note: "Kept for whoever suggests tasks, and sent to Moss with this one.")
+                ? SuggestedItem.Other(placeholder: "What is wrong, or what to do instead", note: DayEngine.keptWords)
                 : nil,
             objection: objection,
             save: own
@@ -257,7 +274,8 @@ extension DayEngine {
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
         item.advised = advisedWords(task)
-        item.chosen = pick.flatMap { names[$0] }.map { "Your answer: \(Words.low($0))" }
+        // The answer as its option names it.
+        item.chosen = pick.flatMap { names[$0] }.map { "Your answer: \($0)" }
         return item
     }
 
@@ -269,14 +287,15 @@ extension DayEngine {
         return suggestedItem(task, own: true)
     }
 
-    /// "Twelve made tasks, one already done, one dismissed and one told to Moss."
+    /// "Twelve kept as tasks, one done, one won't do and one told to Moss.":
+    /// how a save answered them, each by its answer's own name.
     func savedLine(_ counts: [Int]) -> String {
         func count(_ index: Int) -> Int { counts.indices.contains(index) ? counts[index] : 0 }
         let (made, done, dismissed, told) = (count(0), count(1), count(2), count(3))
         var parts: [String] = []
-        if made > 0 { parts.append("\(Words.low(Words.num(made))) made \(made == 1 ? "a task" : "tasks")") }
-        if done > 0 { parts.append("\(Words.low(Words.num(done))) already done") }
-        if dismissed > 0 { parts.append("\(Words.low(Words.num(dismissed))) dismissed") }
+        if made > 0 { parts.append("\(Words.low(Words.num(made))) kept as \(made == 1 ? "a task" : "tasks")") }
+        if done > 0 { parts.append("\(Words.low(Words.num(done))) \(Words.low(DayEngine.doneWords))") }
+        if dismissed > 0 { parts.append("\(Words.low(Words.num(dismissed))) \(Words.low(DayEngine.wontDoWords))") }
         if told > 0 { parts.append("\(Words.low(Words.num(told))) told to Moss") }
         return parts.isEmpty ? "Nothing was changed." : Words.cap(Words.list(parts)) + "."
     }

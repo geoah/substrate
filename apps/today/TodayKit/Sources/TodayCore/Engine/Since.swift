@@ -188,7 +188,7 @@ extension DayEngine {
     var earlier: EarlierPresentation? {
         var entries: [(at: Date, entry: EarlierPresentation.Entry)] = []
         var lines: [(at: Date, line: EarlierPresentation.Line)] = []
-        // A suggestion answered "Already done" is finished, but not something done today.
+        // A suggestion answered "Done" is finished, but not something done today.
         let answered = day.notes.suggestedDone ?? []
         var done: [(task: TaskItem, at: Date)] = []
         for task in day.tasks where task.status == .done && !answered.contains(task.id) {
