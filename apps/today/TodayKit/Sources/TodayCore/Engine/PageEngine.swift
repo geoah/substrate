@@ -94,9 +94,10 @@ extension DayEngine: PageMaking {
             facts.pressing[list] = ProjectFacts.Pressing(rank: rank, at: at, line: line)
         }
         func waits(_ task: TaskItem, on list: String) {
-            guard let who = waiter(task) else { return }
-            if !(facts.waiting[list] ?? []).contains(who) { facts.waiting[list, default: []].append(who) }
-            press(list, 3, askedAt(task) ?? task.createdAt, "\(who) is waiting: \(task.name)")
+            let who = waiters(task)
+            guard !who.isEmpty else { return }
+            for name in who where !(facts.waiting[list] ?? []).contains(name) { facts.waiting[list, default: []].append(name) }
+            press(list, 3, askedAt(task) ?? task.createdAt, "\(Words.list(who)) \(who.count == 1 ? "is" : "are") waiting: \(task.name)")
         }
         for task in day.tasks {
             guard let list = task.list, day.list(list) != nil else { continue }
@@ -377,7 +378,7 @@ extension DayEngine: PageMaking {
         let waiting = facts.waiting[list.id] ?? []
         var words = "\(suggested) suggested"
         // Who waits on its open tasks is said on those: here, who waits on what is suggested.
-        let asking = day.tasks.filter { $0.list == list.id && $0.isProposed && correction(of: $0) == nil && !drops($0) }.compactMap(waiter)
+        let asking = day.tasks.filter { $0.list == list.id && $0.isProposed && correction(of: $0) == nil && !drops($0) }.flatMap(waiters)
         let who = waiting.filter(asking.contains)
         if who.count == 1 {
             words += ", \(who[0]) is waiting"

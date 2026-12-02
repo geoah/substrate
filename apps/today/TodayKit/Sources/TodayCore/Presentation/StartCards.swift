@@ -569,9 +569,12 @@ public struct WaitingRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var title: String
     public var page: TodayRoute
     public var stripe: Stripe
-    /// Who, and since when the owner said so: "Dana, since Thu 3 Dec".
+    /// Who the owner waits on, and since when the owner said so: "Waiting
+    /// on Dana since Thu 3 Dec", as the task's own row and card say it.
     public var line: String
-    /// Who is waiting on the owner for it: "Lena is waiting on you for it."
+    /// Who waits on the owner for it, in the words a row of Next says it
+    /// in: "Lena asked Wed 18 Nov 09:48", "Lena is waiting since Wed 18
+    /// Nov". Nil where nobody is said to, or only the person waited on.
     public var waiting: String?
     /// "Give it to me". Nil where the repository cannot keep the answer.
     public var give: ButtonPresentation?

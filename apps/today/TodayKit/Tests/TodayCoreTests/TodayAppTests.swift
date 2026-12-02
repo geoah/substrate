@@ -512,15 +512,24 @@ struct SaveCardTests {
         #expect(stefan.quote == nil && stefan.proof == "Can you reply on the inventory before Halden and Brightwell on Friday?")
         // Who waits is the row's own line, under the head that says someone does: the opened row does not say it again.
         // Its day is written short, as the reason of its row of Next writes it.
-        #expect(stefan.asked == "Stefan Kovac, since Tue 17 Nov" && stefan.waiting == nil)
+        #expect(stefan.asked == "Stefan is waiting since Tue 17 Nov" && stefan.waiting == nil)
         // Where they do, it is not said twice.
         let kenji = try #require(items.first { $0.id == "p-kenji" })
         #expect(kenji.quote == "I will catch Kenji in the morning, we are in the same office" && kenji.proof == nil && kenji.waiting == nil)
-        // On the task's own page, which has no such line, who waits is a sentence. Made from a chat message, the
-        // sentence is the quoted ask of its reply there, and is drawn once.
+        // On the task's own page, made from a chat message, the sentence is the quoted ask of its reply, drawn once.
+        // The quotation's own line names Stefan and when he said it, so that he waits is not said a second time.
         guard case let .task(own) = page("08:30", .task("t-stefan")) else { return #expect(Bool(false)) }
         #expect(own.suggestion?.reply?.ask.quote == stefan.proof && own.suggestion?.proof == nil)
-        #expect(own.suggestion?.waiting == "Waiting on you: Stefan Kovac, since Tue 17 Nov.")
+        #expect(own.suggestion?.reply?.ask.line == "Stefan, Tue 17 Nov 11:00" && own.suggestion?.waiting == nil)
+        // Where the check says someone else waits than who the quotation's line names, it is still said.
+        guard
+            case let .task(apart) = page(
+                "08:30", .task("t-stefan"),
+                edit: {
+                    $0.linked.records[RecordFold.key(TodayKinds.advice, "t-stefan")]?.properties["waiting"] = "Halden Brightwell, since Monday 16 November"
+                })
+        else { return #expect(Bool(false)) }
+        #expect(apart.suggestion?.waiting == "Halden is waiting since Mon 16 Nov")
         // Where the suggestion's own words are that sentence, they are the ask and nothing more.
         guard case let .task(same) = page("08:30", .task("p-kenji")) else { return #expect(Bool(false)) }
         #expect(same.suggestion?.reply?.ask.quote == kenji.quote && same.suggestion?.quote == nil && same.suggestion?.proof == nil)

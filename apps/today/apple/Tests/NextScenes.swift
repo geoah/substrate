@@ -58,7 +58,7 @@ extension HandScenes {
                 "On today's plan", flag: .low, state: .next)),
         next(
             .waiting,
-            taskRow("n-wei", "Review Wei's refactor, PR 4188", "Wei Zhao, since Thu 19 Nov", flag: .medium, state: .next, suggested: true),
+            taskRow("n-wei", "Review Wei's refactor, PR 4188", "Wei is waiting since Thu 19 Nov", flag: .medium, state: .next, suggested: true),
             step: .open(links[0])),
         next(.putOff, taskRow("n-passport", "Renew the passport", "Put off three times", flag: nil, state: .next)),
     ]

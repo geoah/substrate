@@ -554,7 +554,9 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// assistant's check found it: drawn as a quotation. Nil where `quote`
     /// already holds those words.
     public var proof: String?
-    /// "Waiting on you: Ana Lima, since Monday 23 November."
+    /// Who the check says is waiting, as a row says it: "Ana is waiting
+    /// since Mon 23 Nov". Nil where the row's own line, or the line over
+    /// the quoted ask, names the same person already.
     public var waiting: String?
     /// "Moss is not sure: nothing since shows whether you asked." Set
     /// where the assistant's check could not tell whose the suggestion is

@@ -337,15 +337,18 @@ public extension DayEngine {
     }
 
     func waitingRow(_ task: TaskItem, _ hold: PersonHold) -> WaitingRow {
-        // Who is waiting on the owner for it, where that is another person than the one waited on.
+        // Who waits on the owner for it, where that is another person than the one waited on: who asked, and
+        // when where the advice says, else who the check says is waiting, each in the words a row of Next says.
         var waiting: String?
+        let held = DayEngine.short(hold.name)
         if let asking = asking(task) {
-            if !DayEngine.sameName(asking.who, DayEngine.short(hold.name)) { waiting = "\(asking.who) is waiting on you for it." }
-        } else if let said = advice(task)?.waiting {
-            waiting = "Waiting on you: \(Words.dot(Words.shortDates(said)))"
+            if !DayEngine.sameName(asking.who, held) { waiting = asking.at.map { "\(asking.who) asked \(dateTime($0))" } ?? "\(asking.who) is waiting" }
+        } else if !waiters(task).contains(where: { DayEngine.sameName($0, held) }) {
+            waiting = waitingWords(task)
         }
+        // The owner waits on someone: "Waiting on Andrei since Wed 18 Nov", as the task's own row and card say it.
         return WaitingRow(
-            id: task.id, title: task.name, stripe: stripe(task), line: "\(DayEngine.short(hold.name)), since \(dated(hold.since))", waiting: waiting,
+            id: task.id, title: task.name, stripe: stripe(task), line: "Waiting on \(held) since \(dated(hold.since))", waiting: waiting,
             give: keepsWithMe ? ButtonPresentation(DayEngine.withMeWords, role: .quiet, command: .start(.giveToMe(task: task.id))) : nil)
     }
 

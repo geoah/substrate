@@ -1368,8 +1368,8 @@ struct HolderTests {
         // Waiting on someone: who, since when the owner said so, and who is waiting on the owner for it.
         #expect(page.waiting.map(\.id) == ["s-capacity"], "the one whose person has been quiet is in Next, not here")
         let row = page.waiting[0]
-        #expect(row.title == "Get the capacity numbers to Lena" && row.line == "Andrei, since Wed 18 Nov" && row.page == .task("s-capacity"))
-        #expect(row.waiting == "Lena is waiting on you for it.")
+        #expect(row.title == "Get the capacity numbers to Lena" && row.line == "Waiting on Andrei since Wed 18 Nov" && row.page == .task("s-capacity"))
+        #expect(row.waiting == "Lena asked Wed 18 Nov 09:48")
         #expect(row.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-capacity"))))
         // In a session: the ones that run. One that asked or ended is in Next. A task named as its session is not said twice.
         #expect(page.sessions.map(\.id) == ["studio-a1"])

@@ -88,13 +88,13 @@ struct NextTests {
                 task("shown"), TodayFixtures.advice("shown", "task", "It is yours.", check: ["verdict": "show"], open: true),
                 task("other-words"), waiting("other-words", "two people in the launch channel"),
             ]))
-        // The advice's own words, the day written as a row writes one.
-        #expect(reason(day, "asked") == "Ana Lima, since Mon 16 Nov")
+        // The advice's own words in the one frame a row says them in, the day written as a row writes one.
+        #expect(reason(day, "asked") == "Ana is waiting since Mon 16 Nov")
         #expect(reason(day, "other-words") == "two people in the launch channel", "words in another shape are said as they are")
         #expect(Set(day.nextEntries.map(\.task.id)) == ["asked", "other-words"] && day.nextEntries.allSatisfy { $0.rule == .waiting })
-        #expect(DayEngine.waits("Ana Lima and Ben Ortiz, since Monday 23 November") == "Ana Lima and Ben Ortiz, since Mon 23 Nov")
+        #expect(day.waits("Ana Lima and Ben Ortiz, since Monday 23 November") == "Ana and Ben are waiting since Mon 23 Nov")
         #expect(Words.shortDates("since Thursday 19 November, by March Hare") == "since Thu 19 Nov, by Mar Hare")
-        #expect(DayEngine.waits("May Lee, since Saturday 5 December") == "May Lee, since Sat 5 Dec", "only the day is written short")
+        #expect(day.waits("May Lee, since Saturday 5 December") == "May is waiting since Sat 5 Dec", "only the day is written short")
     }
 
     @Test func ruleTwoSaysWhoAskedAndWhenWhereTheAdviceHasThem() throws {
@@ -117,7 +117,7 @@ struct NextTests {
                 task("suggested", status: "proposed"), asked("suggested", ["asker": "Lena Brandt", "askedAt": "2026-11-18T08:10:00Z"], open: false),
             ]))
         #expect(reason(day, "both") == "Lena asked Tue 17 Nov 18:55" && reason(day, "origin") == "Lena asked Mon 16 Nov 09:05")
-        #expect(reason(day, "who-only") == "Lena Brandt, since Tue 17 Nov" && reason(day, "when-only") == "Lena Brandt, since Tue 17 Nov")
+        #expect(reason(day, "who-only") == "Lena is waiting since Tue 17 Nov" && reason(day, "when-only") == "Lena is waiting since Tue 17 Nov")
         // A name written as an address is said by its first word, and another year is said.
         #expect(reason(day, "last-year") == "Andrei asked Tue 30 Dec 2025 09:05")
         // One reading: a suggestion's row on its page, the reason of its row in Next and who waits on a project
@@ -1099,7 +1099,7 @@ struct OpenTasksTests {
         #expect(rows["p-vendor"]?.line == "Due today" && rows["h-credits"]?.line == "Was due Mon 16 Nov")
         #expect(rows["h-ingrid"]?.line == "Ingrid asked Mon 16 Nov 17:05" && rows["t-vigil"]?.line == "On today's plan")
         // A task checked before the advice said who asked says the check's own words.
-        #expect(rows["p-marcus"]?.line == "Marcus Bell, since Thu 22 Oct")
+        #expect(rows["p-marcus"]?.line == "Marcus is waiting since Thu 22 Oct")
         #expect(rows["h-custody"]?.line == "High" && rows["h-badges"]?.line == "Put off four times")
         // Else its real date: the day it is due, or the day it comes back.
         #expect(rows["h-dryrun"]?.line == "Due Tue 24 Nov" && rows["h-insurance"]?.line == "Due Mon 30 Nov")
