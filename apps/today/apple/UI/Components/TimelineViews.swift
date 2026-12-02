@@ -175,7 +175,7 @@ struct NightView: View {
             HStack(alignment: .top, spacing: 4) {
                 RowHead(icon: .glyph(.night), title: night.title, line: night.headline ?? night.line, size: night.leads ? .lead : .open)
                 if !night.leads {
-                    IconButton(Symbol.open, label: words.close, small: true) {
+                    IconButton(Symbol.closes, label: words.close, small: true) {
                         state.toggle("night")
                     }
                 }

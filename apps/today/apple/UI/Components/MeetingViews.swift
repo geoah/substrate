@@ -315,7 +315,7 @@ struct MeetingRowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !meeting.leads {
-                    IconButton(Symbol.open, label: words.close, small: true) {
+                    IconButton(Symbol.closes, label: words.close, small: true) {
                         state.toggle(openID)
                     }
                 }

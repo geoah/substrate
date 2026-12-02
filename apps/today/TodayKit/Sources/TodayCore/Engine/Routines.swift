@@ -104,7 +104,7 @@ extension DayEngine {
         return RoutineCard(
             items: items,
             done: done == nil
-                ? ButtonPresentation(allWord(row), glyph: .done, role: .primary, wide: true, command: .log(row: row.id, done: true)) : nil,
+                ? ButtonPresentation(allWord(row), role: .primary, wide: true, command: .log(row: row.id, done: true)) : nil,
             skip: done == nil ? ButtonPresentation("Skip", role: .quiet, command: .log(row: row.id, done: false)) : nil,
             said: done.map { "\(settled(row)) at \(clock($0))." }, notLogged: done == nil ? notLogged(row) : nil)
     }
@@ -122,7 +122,17 @@ extension DayEngine {
         return "\(done) of \(logs.count) \(word), \(logs.count - done) skipped,"
     }
 
+    /// Said in place of a routine's line while its logs are not read.
+    static let reading = "Reading\u{2026}"
+
     func row(_ routine: RoutineRow, state: Row.State) -> Row {
+        // A cold open has the day's routines from what the device kept before it has their logs: one logged this
+        // morning would stand unticked, and could be logged a second time. Until the logs are read it waits.
+        guard day.read else {
+            return Row(
+                id: routine.id, glyph: .routine, title: routine.title, line: DayEngine.reading, state: state, trailing: .waits,
+                body: .routine(RoutineCard(items: [], done: nil, skip: nil)))
+        }
         let left = open(routine).count
         let count = routine.occurrences.count
         let line: String
@@ -186,6 +196,8 @@ extension DayEngine {
     /// plan's Save has answered it.
     var yesterdayLeft: [Left] {
         var out: [Left] = []
+        // Before the logs are read nothing is known to have been left.
+        guard day.read else { return out }
         let answered = day.notes.yesterday
         for row in yesterdaysRoutines {
             let id = "y-" + row.id

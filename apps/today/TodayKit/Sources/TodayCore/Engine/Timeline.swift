@@ -99,8 +99,8 @@ extension DayEngine {
     /// moving: a run of meetings comes near, a meeting starts or ends, a
     /// routine comes within its hour, a task moved to a time reaches it,
     /// something marked urgent that nobody checked starts to interrupt, the
-    /// evening and the closing of the day begin, and the day ends. In
-    /// order, each once. What draws the day ahead of time, a widget's
+    /// night stops being called the night at midday, the evening and the
+    /// closing of the day begin, and the day ends. In order, each once. What draws the day ahead of time, a widget's
     /// timeline, is made at these and at no instant between them.
     var turns: [Date] {
         var out: Set<Date> = [day.startOfTomorrow]
@@ -111,7 +111,7 @@ extension DayEngine {
             if let moved = task.notBefore { out.insert(moved) }
             if case .unchecked(interrupts: false)? = urgentState(task) { out.insert(task.updatedAt.addingTimeInterval(day.preference.urgentWait)) }
         }
-        for hour in [DayEngine.eveningHour, DayEngine.closingHour] {
+        for hour in [DayEngine.middayHour, DayEngine.eveningHour, DayEngine.closingHour] {
             if let at = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now) { out.insert(at) }
         }
         return out.filter { $0 > now && $0 <= day.startOfTomorrow }.sorted()
@@ -302,7 +302,8 @@ extension DayEngine {
     func meetingCard(_ meeting: Meeting) -> MeetingCard {
         let dossier = day.dossier(meeting)
         let who = people(meeting)
-        let soon = meeting.start.timeIntervalSince(now) <= 10 * 60 && meeting.end > now
+        let over = meeting.end <= now
+        let soon = meeting.start.timeIntervalSince(now) <= 10 * 60 && !over
         var meta: [String] = []
         if let place = meeting.place { meta.append(place) }
         if meeting.count > 1 { meta.append("\(meeting.count) people") }
@@ -311,14 +312,17 @@ extension DayEngine {
         var card = MeetingCard(
             meta: meta.isEmpty ? nil : Words.cap(meta.joined(separator: ", ")), chips: chips, purpose: purpose(of: dossier),
             overlap: overlap(of: meeting).map(card),
-            join: meeting.join.flatMap { url in
-                soon
-                    ? ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: url)
-                    : ButtonPresentation("Join link", glyph: .join, role: .quiet, url: url)
-            },
+            // A meeting that ended is joined no more, and is not prepared for: hours after it, its card led with both.
+            join: over
+                ? nil
+                : meeting.join.flatMap { url in
+                    soon
+                        ? ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: url)
+                        : ButtonPresentation("Join link", glyph: .join, role: .quiet, url: url)
+                },
             moss: mossBox(
                 .meeting(meeting.id), about: meeting.title, named: meeting.title,
-                asks: ["Prepare me in three lines", "What is open with the people in it?"]))
+                asks: (over ? [] : ["Prepare me in three lines"]) + ["What is open with the people in it?"]))
         if let page = meeting.page, let url = URL(string: page), url.scheme?.hasPrefix("http") == true {
             let name = SourcePages.name(of: url)
             card.links = [SourceLink(id: "source", title: name, label: "Open in \(name)", url: page)]

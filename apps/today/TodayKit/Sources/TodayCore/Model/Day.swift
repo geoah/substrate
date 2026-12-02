@@ -242,6 +242,12 @@ public struct Day: Sendable {
     public var threads: [String: MossThread] = [:]
     /// False once the assistant could not be reached and until it answers.
     public var reachable = true
+    /// Whether the records the day is drawn from were read: false while
+    /// the device has not handed over what it kept, and through a first
+    /// read of the repository, when what it kept may be nothing. Until
+    /// then a thing with no log is not known to be open, and is not drawn
+    /// as if it were.
+    public var read = true
     /// The records' versions, for the writes: by `kind/id`.
     public var versions: [String: Int] = [:]
     /// Whether the repository holds each part: a part it lacks stays empty.

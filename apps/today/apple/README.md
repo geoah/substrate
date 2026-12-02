@@ -49,13 +49,17 @@ The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target.
-- `RowChevron` is the only arrow, the arrow of what opens or folds in place: right while closed, turned down while
-  open, in the second ink, at the trailing edge of its line (a meeting, the night, "Earlier today", a door, a
-  project's or a task's fold, `FoldArrow`). Every row can be tapped, so nothing draws an arrow only to say it opens
-  a page.
+- `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
+  does: down for what opens or folds in place, turned up while open (a meeting, the night, "Earlier today", a
+  door, a project's or a task's fold, `FoldArrow`), and right for a line that opens a page. An open card's close
+  button is the same arrow up. A row that ends with a control of its own (a tick) draws none.
+- A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
+  tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
 - Colour is `TodayLook`'s and nothing else names one. The mock-up is light only; the dark values are
-  `TodayLook`'s second column, chosen so words stay at 4.5:1 and the three flags stay apart in lightness.
+  `TodayLook`'s second column, chosen so words stay at 4.5:1. A flag is its stripe's colour alone, so each of the
+  three reads at 3:1 or more on a card and on a list over every ground, in both appearances, and they stay apart
+  in lightness (`LookTests`).
 - Text is a Dynamic Type style through `PaneSizes.font`, and each view reads its type and every size from
   its environment (`sizes`), never from a global. On a Mac, which has no text size of its own, the pane is
   drawn at the sizes an iPhone draws by default, so it is one design on every screen, or smaller: Settings

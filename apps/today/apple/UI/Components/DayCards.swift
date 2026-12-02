@@ -398,10 +398,10 @@ struct Folded<Content: View>: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(all ? brief.less : brief.more)
-                        // The one arrow of what opens in place: right, turned down while open.
-                        Image(systemName: Symbol.page.systemName)
+                        // The arrow of what opens in place: down, turned up while open.
+                        Image(systemName: Symbol.opens.systemName)
                             .font(sizes.font(.caption, weight: .bold))
-                            .rotationEffect(.degrees(all ? 90 : 0))
+                            .rotationEffect(.degrees(all ? 180 : 0))
                             .accessibilityHidden(true)
                     }
                 }

@@ -39,17 +39,21 @@ enum TodayLook {
     static let cautionWords = Colour(light: 0x8A5A0A, dark: 0xE9BE6A)
     static let cautionFill = Colour(light: 0xFBEFD3, dark: 0x3A2E14)
 
-    /// The three flags. In light mode High is the darkest and Low the
-    /// palest; on a dark card the order turns, High the brightest and Low
-    /// the dimmest, each a clear step from the next and Low still 3:1 on
-    /// the card.
+    /// The three flags. A flag is its stripe's colour and nothing else, so
+    /// each reads at 3:1 or more on every surface a stripe is drawn on, in
+    /// both appearances: a card, and a list of closed lines on any ground
+    /// (`LookTests`). Medium was 2.1:1 and Low 1.9:1 on a white card. They
+    /// differ in hue first, and still in lightness: in light mode High is
+    /// the darkest and Low the palest; on a dark card the order turns, High
+    /// the brightest and Low the dimmest.
     static let flagHigh = Colour(light: 0xD63E18, dark: 0xFF8259)
-    static let flagMedium = Colour(light: 0xE7A52A, dark: 0xB8862A)
-    static let flagLow = Colour(light: 0xB1BBCA, dark: 0x6B7686)
+    static let flagMedium = Colour(light: 0xB26B00, dark: 0xCC922D)
+    static let flagLow = Colour(light: 0x748399, dark: 0x8D9AA8)
 
     /// A surface over the ground that is not a card: a list of rows, a
-    /// closed line.
-    static func soft(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color.white.opacity(0.07) : Color.white.opacity(0.55) }
+    /// closed line. White over the ground, at `softOpacity`.
+    static func soft(_ scheme: ColorScheme) -> Color { Color.white.opacity(softOpacity(dark: scheme == .dark)) }
+    static func softOpacity(dark: Bool) -> Double { dark ? 0.07 : 0.55 }
     /// The strip and the bar at the bottom, where glass is not drawn.
     static func glass(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 34 / 255, green: 36 / 255, blue: 44 / 255).opacity(0.78) : Color.white.opacity(0.74)

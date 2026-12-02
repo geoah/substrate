@@ -41,9 +41,10 @@ the day has one a day, and each task, project, person and meeting has its own,
 for as long as it lives ([Asking the assistant](docs/seam.md#asking-the-assistant)). The
 priorities, the list of projects, a project, a person, a meeting, a task,
 the plan and the suggested tasks are pages; everything else opens in place.
-Every row can be tapped, so a row that opens a page draws no arrow to say so;
-what opens or folds in place ends its line with one arrow, right while closed
-and turned down while open.
+An arrow says what a tap does: what opens or folds in place ends its line
+with an arrow down while closed and up while open, and a line that opens a
+page ends with an arrow right, or with none where its own control ends it.
+No button with a word carries a tick before it is pressed.
 
 A task's and a routine's closed row ends with a tick, and a task's flag is
 its colour stripe alone: the flag is changed from the opened row. Finishing

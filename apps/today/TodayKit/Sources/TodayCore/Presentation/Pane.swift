@@ -203,6 +203,9 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         case page(TodayRoute)
         /// Everything else opens in place: a down chevron.
         case opens
+        /// Nothing ends it and a tap opens nothing: a routine whose logs
+        /// are not read yet, which is not known to be open.
+        case waits
     }
 
     public var id: String

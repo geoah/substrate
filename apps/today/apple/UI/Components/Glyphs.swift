@@ -5,10 +5,12 @@ import TodayCore
 /// inside a button's shape, or as the chevron of a row.
 enum Symbol: String, Sendable {
     case back = "chevron.backward"
-    /// What opens in place, closed: `RowChevron` turns it down while open.
+    /// Opens a page: after a button's word, and at the end of a line that opens one.
     case page = "chevron.right"
+    /// What opens or folds in place, while it is closed: `RowChevron` turns it up while open.
+    case opens = "chevron.down"
     /// Open in place: closes it.
-    case open = "chevron.down"
+    case closes = "chevron.up"
     case flag = "flag"
     case dismiss = "xmark"
     case settings = "gearshape"
@@ -164,24 +166,29 @@ struct FirstLineMark<Mark: View>: View {
     }
 }
 
-/// The arrow of what opens and folds in place, at the trailing edge of its
-/// line: right while folded, turned down while open, turning as it moves,
-/// in the second ink. Every row may be tapped, so nothing draws an arrow
-/// only to say it opens a page. No other arrow is drawn anywhere.
+/// The arrow at the trailing edge of a line, which says what a tap does:
+/// down for what opens or folds in place, turned up while it is open, and
+/// right for a line that opens a page. In the second ink. No other arrow
+/// is drawn anywhere, and nothing moves up or down by hand.
 struct RowChevron: View {
     enum Turn {
+        /// Opens in place: down.
         case closed
+        /// Open in place: up, and a tap closes it.
         case open
+        /// Opens a page: right.
+        case page
     }
 
     var turn: Turn
     @Environment(\.sizes) private var sizes
 
     var body: some View {
-        Image(systemName: Symbol.page.systemName)
+        Image(systemName: (turn == .page ? Symbol.page : Symbol.opens).systemName)
             .font(sizes.font(.footnote, weight: .semibold))
             .foregroundStyle(.inkSecond)
-            .rotationEffect(.degrees(turn == .open ? 90 : 0))
+            // The same arrow turned over as its panel opens, not one arrow put in the place of another.
+            .rotationEffect(.degrees(turn == .open ? 180 : 0))
             .frame(width: sizes(20), height: sizes(20))
             .accessibilityHidden(true)
     }

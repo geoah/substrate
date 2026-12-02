@@ -114,7 +114,7 @@ struct RowView: View {
     /// Where the words of a closed line start: past the glyph, and the stripe's room.
     private var textStart: CGFloat { sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10) }
 
-    var isCard: Bool { row.state == .now || state.isOpen(openID) }
+    var isCard: Bool { row.trailing != .waits && (row.state == .now || state.isOpen(openID)) }
 
     private var lead: Bool { row.state == .now }
 
@@ -171,7 +171,7 @@ struct RowView: View {
     /// nothing.
     private var head: some View {
         Button {
-            guard !isCard else { return }
+            guard !isCard, !waits else { return }
             // A row that opens a page opens it; every other opens in place.
             if case let .page(route) = row.trailing { pane.open(route) } else { state.toggle(openID) }
         } label: {
@@ -194,9 +194,9 @@ struct RowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .allowsHitTesting(!isCard)
-        .accessibilityRemoveTraits(isCard ? .isButton : [])
-        .accessibilityHint(isCard ? "" : (opensPage ? "Opens its page" : "Opens in place"))
+        .allowsHitTesting(!isCard && !waits)
+        .accessibilityRemoveTraits(isCard || waits ? .isButton : [])
+        .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : "Opens in place"))
         .accessibilityValue(row.state == .done ? "Finished" : "")
     }
 
@@ -208,7 +208,7 @@ struct RowView: View {
     @ViewBuilder private var trailing: some View {
         if isCard {
             if !lead {
-                IconButton(Symbol.open, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
+                IconButton(Symbol.closes, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
             }
         } else if case let .tick(button) = row.trailing {
             Text(verbatim: "H")
@@ -220,15 +220,19 @@ struct RowView: View {
         }
     }
 
-    /// The arrow a closed row ends with where it opens in place. A row
-    /// with a tick has none, and nor has one that opens a page: every row
-    /// may be tapped.
+    /// The arrow a closed row ends with: down where it opens in place,
+    /// right where it opens a page. A row with a tick has none, and nor
+    /// has one that waits to be read.
     private var chevronTurn: RowChevron.Turn? {
         switch row.trailing {
-        case .tick, .page: nil
+        case .tick, .waits: nil
+        case .page: .page
         case .opens: .closed
         }
     }
+
+    /// Its records are not read yet: it is drawn as a line and opens nothing.
+    private var waits: Bool { row.trailing == .waits }
 
     private var opensPage: Bool {
         if case .page = row.trailing { true } else { false }

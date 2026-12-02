@@ -103,7 +103,7 @@ enum HandScenes {
                                     option("ask", "Ask Patrick who has them"), option("not", "Not mine"),
                                 ])),
                         open: ButtonPresentation("Open the project", opens: .project("security")),
-                        gotIt: ButtonPresentation("Got it", glyph: .done, command: .gotIt(project: "security")))
+                        gotIt: ButtonPresentation("Got it", command: .gotIt(project: "security")))
                 ]),
             NightPresentation.Group(
                 id: "priorities", label: "On your priorities",
@@ -116,7 +116,7 @@ enum HandScenes {
                         text: "Wei posted the backend refactor with you tagged.", seen: true),
                 ]),
         ],
-        quiet: "Three had nothing: Hiring, Tally and Home.", gotIt: ButtonPresentation("Got it, all read", glyph: .done, role: .primary, command: .readNight))
+        quiet: "Three had nothing: Hiring, Tally and Home.", gotIt: ButtonPresentation("Got it, all read", role: .primary, command: .readNight))
 
     /// A thing finished today, as "Earlier today" holds it: closed, crossed
     /// out, with a filled tick that takes it back.
@@ -190,7 +190,7 @@ enum HandScenes {
                     id: "unfiled", tile: nil, name: "On no project", opens: nil,
                     items: [HappeningItem(id: "h6", time: "09:50", text: "The dentist confirmed Thursday at 08:30.", source: "Mail.")]),
             ],
-            gotIt: ButtonPresentation("Got it", glyph: .done, role: .primary, command: .gotIt(project: nil)))
+            gotIt: ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)))
     }
 
     static func moss(_ about: String, asks: [String], exchanges: [AnswerCard] = []) -> MossBox {
@@ -223,7 +223,7 @@ enum HandScenes {
     static let vigilCard: TaskCard = {
         var card = TaskCard(
             id: "t-vigil", chips: Chips(project: security), doors: [flagDoor(.high), whenDoor],
-            done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-vigil")),
+            done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
             moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
         card.links = links
         return card
@@ -236,7 +236,7 @@ enum HandScenes {
             body: .task(
                 TaskCard(
                     id: id, chips: chips, doors: [flagDoor(flag), whenDoor],
-                    done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(id)),
+                    done: ButtonPresentation("Done", role: .primary, command: .done(id)),
                     moss: moss("this task", asks: ["Who else could take this?"]))))
     }
 
@@ -381,7 +381,7 @@ enum HandScenes {
                         trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .log(row: "r-walk", done: true))),
                         body: .routine(
                             RoutineCard(
-                                items: [], done: ButtonPresentation("Done", glyph: .done, role: .primary, wide: true, command: .log(row: "r-walk", done: true)),
+                                items: [], done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-walk", done: true)),
                                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-walk", done: false)))))),
                 .meeting(
                     meeting(
@@ -420,7 +420,7 @@ enum HandScenes {
                                 dose("o1", "Vitamin D", "1,000 IU", taken: "07:02"), dose("o2", "Magnesium", "200 mg"),
                                 dose("o3", "Omega-3", "1 capsule"), dose("o4", "Zinc", "15 mg"), dose("o5", "Probiotic", "1 capsule"),
                             ],
-                            done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
+                            done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
                             skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
                             notLogged: "Not logged since 17 October.")))),
             .row(
@@ -448,7 +448,7 @@ enum HandScenes {
                                 RoutineCard.Item(id: "s1", name: "Cleanser", logged: "Done at 07:31."), RoutineCard.Item(id: "s2", name: "Toner"),
                                 RoutineCard.Item(id: "s3", name: "Sunscreen", detail: "SPF 50"),
                             ],
-                            done: ButtonPresentation("Done", glyph: .done, role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
+                            done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
                             skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))))),
             .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda.", until: "in 55 min")),
         ])
@@ -496,7 +496,7 @@ enum HandScenes {
                 ? SuggestedItem.Objection(line: "Marcus asked twice, and the list is on the agenda at 17:40.", note: "Moss says this once and leaves it.")
                 : nil,
             save: own
-                ? SaveRow(button: ButtonPresentation("Save", glyph: .done, role: .primary, command: .saveSuggested([id], words: [:]))) : nil,
+                ? SaveRow(button: ButtonPresentation("Save", role: .primary, command: .saveSuggested([id], words: [:]))) : nil,
             pending: true)
     }
 
@@ -577,7 +577,7 @@ enum HandScenes {
         ],
         save: SaveRow(
             button: ButtonPresentation(
-                "Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
+                "Save 1 answer", role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
 
     /// The suggested tasks' page: a flagged project's group with one answered in words, what is on no project,
     /// and what the assistant would drop.
@@ -606,7 +606,7 @@ enum HandScenes {
                 ],
                 save: SaveRow(
                     button: ButtonPresentation(
-                        "Save 2 answers", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-kenji", "p-ticket"], words: [:])))),
+                        "Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-kenji", "p-ticket"], words: [:])))),
             SuggestedPage.Group(
                 id: "none", tile: nil, name: "On no project", count: "1 suggested",
                 items: [
@@ -615,7 +615,7 @@ enum HandScenes {
                         fade: 3, pick: .dismiss, objection: true, project: nil)
                 ],
                 save: SaveRow(
-                    button: ButtonPresentation("Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
+                    button: ButtonPresentation("Save 1 answer", role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
         ], dropped: dropped)
 
     /// 08:30: the suggested tasks.
@@ -727,7 +727,7 @@ enum HandScenes {
         answer: ButtonPresentation("Open the suggested tasks", role: .secondary, opens: .suggested),
         dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Dismissed at 08:38.")],
         tomorrow: "Presentation interview at 14:00. All hands at 17:00.",
-        save: SaveRow(button: ButtonPresentation("Save and close the day", glyph: .done, role: .primary, wide: true, command: .saveWrap)))
+        save: SaveRow(button: ButtonPresentation("Save and close the day", role: .primary, wide: true, command: .saveWrap)))
 
     /// 22:15: the day closing.
     static let closing = pane(
@@ -880,7 +880,7 @@ enum HandScenes {
                 id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 20:26",
                 left: TaskCard.Left(heading: "Where you left it, 13:55", text: "Findings sorted to OPS-2041. PR 3 of 4 is half read."),
                 deferred: "Put off three times.", doors: [flagDoor(.high), whenDoor],
-                done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-vigil")),
+                done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
                 moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
             card.links = links
             return card
@@ -939,7 +939,7 @@ enum HandScenes {
                     command: .planSend("s1"))
             ]),
         note: "Lantern is flagged High and has nothing ticked for today.", barLine: "Save 13 for today, 6 of them High. No message goes.",
-        save: ButtonPresentation("Save the plan", glyph: .done, role: .primary, wide: true, command: .planSave),
+        save: ButtonPresentation("Save the plan", role: .primary, wide: true, command: .planSave),
         reset: nil)
 
     static let pages: [TodayRoute: PagePresentation] = [

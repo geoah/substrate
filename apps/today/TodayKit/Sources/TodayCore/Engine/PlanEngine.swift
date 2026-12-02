@@ -166,7 +166,7 @@ extension DayEngine {
             note: picked.isEmpty || empty.isEmpty ? nil : empty.map { "\($0.name) is flagged High and has nothing ticked for today." }.joined(separator: " "),
             barLine: bar + (asked > 0 ? " \(Words.num(asked)) from yesterday \(asked == 1 ? "has" : "have") no answer yet." : ""),
             save: ButtonPresentation(
-                "Save the plan", glyph: .done, role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
+                "Save the plan", role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
             reset: day.drafts.plan == nil ? nil : ButtonPresentation("Reset", role: .quiet, command: .planReset),
             saved: day.plan?.savedAt.map { "Plan saved at \(clock($0))." },
             empty: all.isEmpty && left.isEmpty ? "Nothing is on the table today." : nil)
@@ -264,7 +264,7 @@ extension DayEngine {
             save: SaveRow(
                 button: saved == nil || !day.drafts.carry.isEmpty
                     ? ButtonPresentation(
-                        carry.isEmpty ? "Close the day" : "Save and close the day", glyph: .done, role: .primary, wide: true, command: .saveWrap)
+                        carry.isEmpty ? "Close the day" : "Save and close the day", role: .primary, wide: true, command: .saveWrap)
                     : nil,
                 saved: saved.map { "Day closed at \(clock($0))." }))
     }

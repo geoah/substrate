@@ -277,7 +277,7 @@ struct OpensInPlace<Label: View>: View {
 /// One line that says how many things it holds and opens in place to
 /// them: its words, and at its trailing edge the arrow of what opens in
 /// place, at the middle of the words' first line however far they run
-/// (`FirstLineMark`), right while closed and turned down while open. The
+/// (`FirstLineMark`), down while closed and turned up while open. The
 /// whole line is its button, a whole target tall.
 struct OpensToList<Label: View>: View {
     var id: String

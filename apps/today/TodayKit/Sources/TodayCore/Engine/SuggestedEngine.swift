@@ -234,7 +234,7 @@ extension DayEngine {
             objection: objection,
             save: own
                 ? SaveRow(
-                    button: ButtonPresentation("Save", glyph: .done, role: .primary, enabled: todo, command: .saveSuggested([task.id], words: [:])))
+                    button: ButtonPresentation("Save", role: .primary, enabled: todo, command: .saveSuggested([task.id], words: [:])))
                 : nil,
             pending: todo)
         item.links = day.links(for: task.origin)
@@ -314,7 +314,7 @@ extension DayEngine {
                 told: told.filter { (day.list($0.0.list)?.id ?? "none") == id }.map(\.1),
                 save: SaveRow(
                     button: ButtonPresentation(
-                        "Save \(todo) \(todo == 1 ? "answer" : "answers")", glyph: .done, role: .primary, wide: true, enabled: todo > 0,
+                        "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
                         command: .saveSuggested(drawn.map(\.id), words: [:]))))
         }
         // A project whose every suggestion was answered in words keeps its card while an exchange is here.
@@ -360,7 +360,7 @@ extension DayEngine {
                 ? ButtonPresentation("Show the other \(rest)", role: .secondary, command: .showSuggested(group: DayEngine.droppedGroupID)) : nil,
             save: SaveRow(
                 button: ButtonPresentation(
-                    "Save \(todo) \(todo == 1 ? "answer" : "answers")", glyph: .done, role: .primary, wide: true, enabled: todo > 0,
+                    "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
                     command: .saveSuggested(drawn.map(\.id), words: [:]))))
     }
 

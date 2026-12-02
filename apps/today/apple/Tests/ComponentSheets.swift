@@ -106,7 +106,7 @@ enum ComponentSheets {
                 id: "d2", name: "Vitamin D", detail: "1,000 IU",
                 tick: ButtonPresentation("Taken", glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence("d2", done: true))),
         ],
-        done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "meds", done: true)),
+        done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "meds", done: true)),
         skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "meds", done: false)))
 
     /// What belongs on a meeting and on a suggestion (docs/relevance.md):
@@ -216,10 +216,11 @@ enum ComponentSheets {
             Case(caption: "On the current item") {
                 HStack(spacing: 12) { ForEach([Glyph.task, .meeting, .routine], id: \.self) { GlyphView(glyph: $0, size: .lead) } }
             }
-            Case(caption: "The arrow of what folds in place: folded, open") {
+            Case(caption: "The arrow at the end of a line: opens in place, open, opens a page") {
                 HStack(spacing: 16) {
                     RowChevron(turn: .closed)
                     RowChevron(turn: .open)
+                    RowChevron(turn: .page)
                 }
             }
         }
@@ -261,14 +262,14 @@ enum ComponentSheets {
 
     static var button: some View {
         Group {
-            Case(caption: "Primary") { PaneButton(ButtonPresentation("Done", glyph: .done, role: .primary)) }
+            Case(caption: "Primary") { PaneButton(ButtonPresentation("Done", role: .primary)) }
             Case(caption: "A card's action, with what the thing was made from beside it: links that leave the app") {
-                ActionRow(action: ButtonPresentation("Done", glyph: .done, role: .primary), links: h.links)
+                ActionRow(action: ButtonPresentation("Done", role: .primary), links: h.links)
             }
-            Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", glyph: .done, role: .primary, wide: true)) }
+            Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", role: .primary, wide: true)) }
             Case(caption: "Secondary, and outlined") {
                 HStack {
-                    PaneButton(ButtonPresentation("Got it", glyph: .done))
+                    PaneButton(ButtonPresentation("Got it"))
                     PaneButton(ButtonPresentation("Not now", role: .quiet))
                 }
             }
@@ -289,7 +290,7 @@ enum ComponentSheets {
                     IconButton(Symbol.flag, label: "Flag", small: true, look: .pressed) {}
                 }
             }
-            Case(caption: "Disabled") { PaneButton(ButtonPresentation("Save 0 answers", glyph: .done, role: .primary, wide: true, enabled: false)) }
+            Case(caption: "Disabled") { PaneButton(ButtonPresentation("Save 0 answers", role: .primary, wide: true, enabled: false)) }
         }
     }
 
@@ -427,7 +428,7 @@ enum ComponentSheets {
                                     h.dose("e1", "Magnesium", "200 mg", taken: "21:02"), h.dose("e2", "Zinc", "15 mg"),
                                     h.dose("e3", "Probiotic", "1 capsule"),
                                 ],
-                                done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "r-evening", done: true)),
+                                done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-evening", done: true)),
                                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-evening", done: false)),
                                 notLogged: "Not logged since 17 October."))))
             }
@@ -459,7 +460,7 @@ enum ComponentSheets {
                                 "Asked in the finance channel whether the October ledger was checked against the bank export, and you said you would look before the quarter closes. The\u{2026}"
                         ) : nil,
                     doors: [h.flagDoor(.medium), h.whenDoor],
-                    done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-ledger")),
+                    done: ButtonPresentation("Done", role: .primary, command: .done("t-ledger")),
                     moss: h.moss("this task", asks: ["Break it into steps"]))))
     }
 

@@ -249,7 +249,7 @@ extension DayEngine {
             id: task.id, chips: taskChips(task), details: details(task), left: left,
             deferred: task.deferrals >= 3 ? "Put off \(Words.low(Words.num(task.deferrals))) times." : nil,
             markedTitle: held ? "Marked urgent, and waiting" : nil, marked: held ? markedBlock(task) : nil, doors: doors,
-            done: task.isOpen ? ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(task.id)) : nil,
+            done: task.isOpen ? ButtonPresentation("Done", role: .primary, command: .done(task.id)) : nil,
             said: task.status == .done ? (task.completedAt.map { "Done at \(clock($0))." } ?? "Done.") : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
@@ -297,7 +297,7 @@ extension DayEngine {
             unchecked: unchecked ? (day.reachable ? "Nobody has checked this yet." : "Moss cannot be reached, so nobody has checked this.") : nil,
             took: parked.map { "It takes the place of \(Words.low($0)), which waits where you left it." } ?? "It takes the place of what you were doing.",
             options: OptionList(.round, rows), project: chip(task.list),
-            done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(task.id)),
+            done: ButtonPresentation("Done", role: .primary, command: .done(task.id)),
             moss: day.reachable
                 ? mossBox(.task(task.id), about: "this task", named: task.name, asks: ["What do I need to know?", "Who else could take this?"]) : nil)
         card.links = day.links(for: task.origin)

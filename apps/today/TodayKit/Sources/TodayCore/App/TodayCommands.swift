@@ -131,8 +131,8 @@ public extension TodayApp {
         // MARK: Routines
         case let .log(row, done):
             guard let routine = engine.routine(row) else { break }
+            // The permission to remind is not asked for here: its alert covered the seconds in which a tick is taken back.
             for occurrence in engine.open(routine) { wrote(writes.log(occurrence, done: done)) }
-            if state.permission == .notAsked { out.append(.permissionWanted) }
         case let .logOccurrence(id, done):
             guard let occurrence = day.occurrences.first(where: { $0.id == id }) else { break }
             wrote(writes.log(occurrence, done: done))
@@ -448,6 +448,9 @@ public extension TodayApp {
         case .looked, .foreground:
             if command == .foreground { out.append(.records(.foregrounded)) }
             out.append(.looked(at: now, today: day.today, zone: context.environment.timeZone.identifier))
+            // Where a reminder is first needed, the device is asked whether it may remind: on a look at a day that
+            // holds a routine still to come, never on a tap.
+            if state.permission == .notAsked, !engine.reminders.isEmpty { out.append(.permissionWanted) }
             // The last look is kept in the repository too, no more often
             // than every five minutes: the assistant prepares nothing until
             // the preference exists, and reads the owner's time zone there.

@@ -84,7 +84,7 @@ enum PaneRun: Equatable {
     /// The run an item is drawn in while it is closed.
     static func of(_ item: PaneItem, open: Set<String>) -> PaneRun? {
         switch item {
-        case let .row(row) where !(row.state == .now || open.contains("row:" + row.id)): .rows
+        case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
         case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
         default: nil
         }

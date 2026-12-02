@@ -70,7 +70,7 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
@@ -397,15 +397,16 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
 - **Dense.** A tree costs almost nothing over a flat list: no row gains a column or a line because it holds
   something. Each level is drawn in 20 points.
 - **The fold** (`Disclosure`) is one arrow at the trailing edge of the line that holds something, the app's one
-  arrow of what opens in place: right while folded, turned down while shown, in the second ink (`FoldArrow`, over
+  arrow of what opens in place: down while folded, turned up while shown, in the second ink (`FoldArrow`, over
   `RowChevron`). It is the button, a whole target of its own that no other target reaches into. A task says how many
   of its steps are done as plain words under its own, "1 of 5 steps"; a project that holds projects says how many
   beside its arrow while they are folded away, "2" (`Disclosure.short`). The arrow's name says what a tap does, "Show
   steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
   right arrow key shows and the left one folds. Nothing folds from the leading side. Everything starts shown, and the
   device keeps each fold by its key (`PaneViewState.folded`).
-- **No arrow says "opens".** Every row can be tapped, so a line that opens a page (a project, a task, a step, a
-  meeting, a group's head) ends with nothing, or with its fold's arrow.
+- **An arrow says what a tap does.** Down opens or folds in place and is up while open; right opens a page. In a
+  tree every line opens a page and may end with its fold's arrow, so a line there (a project, a task, a step, a
+  group's head) draws no arrow right: two arrows at one end would say two things.
 - **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
   projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
   is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
@@ -541,8 +542,10 @@ one: it sends `button.command` or `row.command`.
 - **Coming forward**: the shell's `refresh` is `.foreground`, which reads again and counts as a look. A view
   that shows the pane without the app coming forward sends `.looked`.
 - **Notifications**: `respond: TodayReminders.command(for:)`. The root registers the category (Taken, Skip,
-  Later), plans the reminders (`TodayPresentation.reminders`) and reconciles them itself; it asks for
-  permission the first time a routine is logged, or on `.notificationsAsked`.
+  Later), plans the reminders (`TodayPresentation.reminders`) and reconciles them itself. It asks for
+  permission where a reminder is first needed: on a look (`.looked`, `.foreground`) at a day that holds a
+  routine still to come, or on `.notificationsAsked`. Never on a tick: the alert covered the seconds in which
+  a tick is taken back.
 - **The clock**: the root asks to be drawn again at `TodayPresentation.nextChange` (the next minute, or the
   moment an unchecked urgent mark starts to interrupt), so a view keeps no timer.
 - **A debug session**: `TodayFixtures.state(at:)` and `TodayFixtures.present(_:at:)` make any moment of the
