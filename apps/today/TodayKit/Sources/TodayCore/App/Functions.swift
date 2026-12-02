@@ -134,6 +134,10 @@ public enum ThreadRead: Codable, Equatable, Sendable {
     /// The provider has no live read (its function is not there): the
     /// thread cannot be read now, by this provider at all.
     case unavailable
+    /// The message the read was made under is no longer there: the asked
+    /// message, or the first message of the thread (the provider's
+    /// `thread_not_found`). No read by it will answer again.
+    case gone
     /// The read failed: why, in the app's words.
     case failed(String)
 }
@@ -176,20 +180,25 @@ extension Functions {
         var input: JSONObject = ["channel": .string(target.channel), "limit": .number(Decimal(limit))]
         if let thread = target.thread { input["threadTs"] = .string(thread) } else if let asked { input["message"] = .string(asked) }
         if let after { input["after"] = .string(after) }
-        // By each name the provider may ship its read under: one that is not there is passed over.
-        for function in target.readFunctions {
-            switch await call(client, function, input: input, timeout: readTimeout, app: app) {
-            case let .success(called):
-                guard let messages = called.output["messages"]?.array else { return .failed("The thread came back in a shape \(app) cannot read.") }
-                return .read(ThreadMessage.ordered(messages.compactMap(message)), more: called.output["more"]?.bool ?? false)
-            case .failure(.missing):
-                continue
-            case let .failure(failure):
-                return .failed(said(failure.words))
-            }
+        // One function, under one name. A function named `readthread` is another provider's, with another
+        // contract: nothing else is called in this one's place.
+        switch await call(client, target.readFunction, input: input, timeout: readTimeout, app: app) {
+        case let .success(called):
+            guard let messages = called.output["messages"]?.array else { return .failed("The thread came back in a shape \(app) cannot read.") }
+            return .read(ThreadMessage.ordered(messages.compactMap(message)), more: called.output["more"]?.bool ?? false)
+        case let .failure(failure):
+            // The provider's own word for a message that is not there, however the server reports the failure
+            // that carries it: as the function's, or as not found.
+            if failure.words.contains(threadNotFound) { return .gone }
+            // Only the server's own not-found for the function itself says the provider has no live read.
+            if case .missing = failure { return .unavailable }
+            return .failed(said(failure.words))
         }
-        return .unavailable
     }
+
+    /// The provider's code for a read made under a message its conversation
+    /// does not hold: the asked message, or a thread's first.
+    static let threadNotFound = "thread_not_found"
 
     /// One message of a read, tolerantly: one with no id is left out.
     static func message(_ value: JSONValue) -> ThreadMessage? {

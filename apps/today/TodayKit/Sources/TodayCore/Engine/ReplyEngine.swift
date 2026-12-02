@@ -53,11 +53,11 @@ public extension DayEngine {
     var keepsReceipts: Bool { day.discovery.holds(TodayKinds.receipt) }
 
     /// Whether a provider can post and read a thread now: the repository
-    /// holds its post function and a live read, and no call has found the
-    /// read missing.
+    /// holds its post function and its live read, and no call has found
+    /// the read missing.
     func answers(through provider: String) -> Bool {
         let held = day.discovery.functions ?? []
-        return held.contains(ReplyTarget.postFunction(provider)) && ReplyTarget.readFunctions(provider).contains(where: held.contains)
+        return held.contains(ReplyTarget.postFunction(provider)) && held.contains(ReplyTarget.readFunction(provider))
             && !day.starts.noLiveRead.contains(provider)
     }
 
@@ -386,7 +386,9 @@ public extension DayEngine {
         return ReplyCard.Doubt(
             line: "This may have gone.", text: receipt.text, note: note, link: day.links(for: task.origin).first { $0.id == "source" },
             checking: checking || early,
-            check: reads && !early ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
+            // No button reads a thread again whose first message is gone: no read by it will answer.
+            check: reads && !early && !(own && draft.undecided == .gone)
+                ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
             notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil)
     }
 

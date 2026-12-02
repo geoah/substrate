@@ -697,6 +697,61 @@ struct SendTests {
         #expect(await unkept.card()?.notice == "This device could not keep a record of the send. Not sent.")
     }
 
+    /// The message a read was made under is gone (the provider's `thread_not_found`). The row says that, in its
+    /// own words; a send on its way is taken back; and nothing reads again by itself. It is not a provider with
+    /// no live read: sending stays as it was for everything else.
+    @Test func aMessageThatIsGoneIsSaidSoAndTakesTheSendBack() async throws {
+        let gone = "The message this answers is no longer there."
+        // As the row opens.
+        var sender = await Sender.make()
+        await sender.harness.send(.start(.reply(task: pilot)))
+        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .open, .gone, at: sender.now)))
+        var card = try #require(await sender.card())
+        #expect(card.since?.note == gone && card.since?.reading == false)
+        #expect(await sender.harness.state.starts.noLiveRead.isEmpty, "the provider reads live as before")
+        #expect((await sender.card("s-checklist"))?.send != nil)
+        // At the moment of sending: nothing goes, and the receipt says why.
+        await sender.open()
+        let receipt = try await sender.upToTheRead()
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .gone, at: sender.zero.addingTimeInterval(1))))
+        #expect(!sender.posts && sender.asked.count == 1)
+        #expect(
+            sender.writes.first?.entries.first?.properties
+                == ["state": "refused", "error": .string("Withdrawn before anything was sent. " + gone)])
+        card = try #require(await sender.card())
+        #expect(card.state == .writing && card.notice == gone + " Not sent." && card.field?.text == words && card.send != nil)
+        // The row's own read finding it gone takes a send back in every phase before the post.
+        for phase in ["counting", "reading"] {
+            var early = await Sender.make()
+            await early.open()
+            if phase == "counting" { await early.harness.send(.start(.send(task: pilot, text: words))) } else { _ = try await early.upToTheRead() }
+            early.harness.clearTrace()
+            await early.harness.deliver(.start(.threadRead(task: pilot, for: .open, .gone, at: early.now)))
+            #expect(await early.draft()?.phase == .writing, "\(phase)")
+            #expect((await early.card())?.notice == gone + " Not sent." && !early.posts, "\(phase)")
+        }
+        // A look for a reply that may have gone, in a thread whose first message is gone: said so, with no button
+        // that would read it again, and nothing reads it again when the app comes forward.
+        var doubted = await Sender.make()
+        await doubted.open()
+        let sent = try await doubted.upToThePost()
+        _ = await doubted.end(sent, .unknown("Slack did not answer in time."))
+        await doubted.harness.send(.start(.check(task: pilot)))
+        await doubted.harness.deliver(
+            .start(.threadRead(task: pilot, for: .settle(receipt: sent), .gone, at: TodayFixtures.at("11:40"), asked: TodayFixtures.at("11:40"))))
+        card = try #require(await doubted.card())
+        #expect(card.state == .doubt && card.doubt?.note == gone + " Open the thread to look." && card.doubt?.checking == false)
+        #expect(card.doubt?.check == nil && card.doubt?.notGone == nil && card.doubt?.link != nil)
+        doubted.harness.clearTrace()
+        await doubted.harness.send(.foreground)
+        await doubted.harness.send(.start(.reply(task: pilot)))
+        await doubted.harness.send(.start(.check(task: pilot)))
+        await doubted.harness.deliver(.ticked(TodayFixtures.at("11:45")))
+        #expect(!doubted.asked.contains { if case .readThread(_, .settle, _, _) = $0 { true } else { false } }, "no look is made again")
+        #expect((await doubted.card())?.doubt?.note == gone + " Open the thread to look.")
+    }
+
     @Test func aRefusedPostLeavesARefusedReceiptAndAnOpenTask() async throws {
         var sender = await Sender.make()
         await sender.open()

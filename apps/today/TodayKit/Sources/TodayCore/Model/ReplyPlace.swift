@@ -100,18 +100,22 @@ public struct ReplyTarget: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    /// The provider's function that posts a message, and the ones that
-    /// read a thread live. The today package names neither: the app is
+    /// The provider's function that posts a message, and the one that
+    /// reads a thread live. The today package names neither: the app is
     /// what knows which function of which provider does it.
     public var postFunction: String { ReplyTarget.postFunction(provider) }
+    public var readFunction: String { ReplyTarget.readFunction(provider) }
+    /// The live read, as a list of the one name it has (`readFunction`).
     public var readFunctions: [String] { ReplyTarget.readFunctions(provider) }
 
     public static func postFunction(_ provider: String) -> String { "\(provider)/postmessage" }
 
-    /// The live read, by the names a provider may ship it under, the one
-    /// to try first: Slack's is `readmessages`, since another provider's
-    /// callable already has the name the design gave it, `readthread`.
-    public static func readFunctions(_ provider: String) -> [String] { ["\(provider)/readmessages", "\(provider)/readthread"] }
+    /// The live read: `readmessages`, and no other name. A function named
+    /// `readthread`, the name the design first gave it, is another
+    /// provider's with another contract: it is neither looked for nor
+    /// called, whatever a repository holds.
+    public static func readFunction(_ provider: String) -> String { "\(provider)/readmessages" }
+    public static func readFunctions(_ provider: String) -> [String] { [readFunction(provider)] }
 
     /// What a receipt keeps of where it went (`today/receipt.target`).
     public var json: JSONValue { json(after: nil) }

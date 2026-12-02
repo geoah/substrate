@@ -87,6 +87,10 @@ public enum StartEffect: Equatable, Sendable {
 // the event, read off the device's clock where the event was made.
 extension TodayApp {
     static let cannotRead = "Could not read the thread just now."
+    /// The message a read was made under is gone: the asked message, or
+    /// the first of its thread. Not a read to make again.
+    static let askGone = "The message this answers is no longer there."
+    static let askGoneLook = askGone + " Open the thread to look."
     static let tookTooLong = "It took too long."
     static let wasAway = "The app was away when the ten seconds ended."
     static let taskClosed = "This task was closed."
@@ -207,7 +211,7 @@ extension TodayApp {
             }
             next.starts.replies[task] = draft
         case let .checking(task):
-            guard let doubt = Self.doubts(next).first(where: { $0.task == task }) else { break }
+            guard let doubt = Self.doubts(next).first(where: { $0.task == task }), Self.looksAgain(doubt, next) else { break }
             Self.look(for: doubt.receipt.id, task, in: &next)
         case let .notGone(task, _, text):
             var draft = next.starts.replies[task] ?? ReplyDraft()
@@ -275,7 +279,16 @@ extension TodayApp {
         draft.looks(for: receipt)
         draft.checking = true
         draft.checkProblem = nil
+        draft.undecided = nil
         next.starts.replies[task] = draft
+    }
+
+    /// Whether a doubt's thread is looked in again: it can be read from
+    /// here, and no look found the message it hangs under gone.
+    static func looksAgain(_ doubt: (task: String, receipt: Receipt, target: ReplyTarget?), _ state: State) -> Bool {
+        guard doubt.target != nil else { return false }
+        guard let draft = state.starts.replies[doubt.task], draft.checkFor == doubt.receipt.id else { return true }
+        return draft.undecided != .gone
     }
 
     private func applyRead(_ task: String, _ purpose: ReadPurpose, _ answered: ThreadRead, at: Date?, asked: Date?, to next: inout State) {
@@ -305,6 +318,11 @@ extension TodayApp {
                 if draft.phase.withdrawable != nil { Self.withdraw(&draft, Self.cannotRead, in: &next) }
             case .failed:
                 draft.readProblem = Self.cannotRead
+            case .gone:
+                // Said in its own words, in place. The provider reads live as before, so nothing else changes
+                // for it; a send that was on its way had not been shown this.
+                draft.readProblem = Self.askGone
+                if draft.phase.withdrawable != nil { Self.withdraw(&draft, Self.askGone, in: &next) }
             }
         case let .send(receipt):
             guard case var .reading(sending) = draft.phase, sending.receipt == receipt else { return }
@@ -333,6 +351,8 @@ extension TodayApp {
                 }
             case .unavailable, .failed:
                 Self.withdraw(&draft, Self.cannotRead, in: &next)
+            case .gone:
+                Self.withdraw(&draft, Self.askGone, in: &next)
             }
         case let .settle(receipt):
             // A look for a receipt this row no longer doubts says nothing.
@@ -371,6 +391,12 @@ extension TodayApp {
                 }
             case .unavailable, .failed:
                 draft.checkProblem = Self.cannotRead
+            case .gone:
+                // The thread this reply went into hangs under a message that is gone: no look will read it, so
+                // none is made again.
+                draft.early = false
+                draft.checkProblem = Self.askGoneLook
+                draft.undecided = .gone
             }
         }
     }
@@ -592,7 +618,7 @@ extension TodayApp {
     /// that can be read now and is not being read already.
     private func look(_ next: inout State) {
         guard next.linked.link?.signedIn == true, next.linked.link?.online != false else { return }
-        for doubt in Self.doubts(next) where doubt.target != nil && !Self.looking(doubt, next) {
+        for doubt in Self.doubts(next) where Self.looksAgain(doubt, next) && !Self.looking(doubt, next) {
             Self.look(for: doubt.receipt.id, doubt.task, in: &next)
         }
     }

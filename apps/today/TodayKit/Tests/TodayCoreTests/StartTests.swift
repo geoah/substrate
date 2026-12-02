@@ -242,7 +242,10 @@ struct ReplyPlaceTests {
         let target = ReplyTarget(place, person: "Lena")
         #expect(target.thread == nil && target.channel == "D0LENA" && target.words == "To Lena, direct message")
         #expect(ReplyTarget(place).words == "In the direct message")
-        #expect(target.postFunction == "\(slack)/postmessage" && target.readFunctions == ["\(slack)/readmessages", "\(slack)/readthread"])
+        // One live read, under one name. `readthread` is another provider's function with another contract: the
+        // app neither looks for it nor calls it.
+        #expect(target.postFunction == "\(slack)/postmessage" && target.readFunction == "\(slack)/readmessages")
+        #expect(target.readFunctions == ["\(slack)/readmessages"] && ReplyPlaces.functions == ["\(slack)/postmessage", "\(slack)/readmessages"])
         // By what the conversation says where the message does not.
         #expect(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "d0lena"), with: related)?.kind == .direct)
     }
@@ -608,18 +611,25 @@ struct FunctionCallTests {
             return #expect(Bool(false))
         }
         #expect(once.map(\.ts) == ["1795174260.000100", "1795175000.000200"])
-        // A provider that ships the read under the design's name is read by that name.
-        stub.replace("POST", path, status: 404, json: refusal("not_found", "no such function"))
+        // A provider with no live read says so by the server's own not-found for the function. No other function
+        // is tried in its place: one named `readthread` is there, and would answer, and is never called.
+        stub.replace("POST", path, status: 404, json: refusal("not_found", "no function providers.substrate.reamde.dev/slack/readmessages"))
         stub.on("POST", older, json: answer)
-        guard case .read = await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") else { return #expect(Bool(false)) }
-        #expect(stub.sent("POST", older).count == 1)
-        // A provider too old to read live says so by having neither; anything else is a read that failed.
-        stub.replace("POST", older, status: 404, json: refusal("not_found", "no such function"))
         #expect(await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") == .unavailable)
+        #expect(stub.sent("POST", older).isEmpty && stub.requests.count == 2)
+        // Anything else is a read that failed.
         stub.replace("POST", path, status: 500, json: refusal("function_failed", "substrate: function body failed: Slack did not answer in time."))
         #expect(await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") == .failed("Slack did not answer in time."))
         stub.replace("POST", path, json: #"{"output":{"nothing":true},"effects":0}"#)
         guard case .failed = await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") else { return #expect(Bool(false)) }
+        // The message the read was made under is gone: the provider's `thread_not_found`, in the failure's words.
+        // That is neither a read to try again nor a function that is absent, however the server reports it.
+        let gone = #"Slack cannot find the message this was asked about.\nslack conversations.replies refused: thread_not_found"#
+        stub.replace("POST", path, status: 500, json: refusal("function_failed", "substrate: function body failed: " + gone))
+        #expect(await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") == .gone)
+        stub.replace("POST", path, status: 404, json: refusal("not_found", gone))
+        #expect(await Functions.readThread(try client(stub), Self.target, after: nil, app: "Today") == .gone)
+        #expect(stub.sent("POST", older).isEmpty)
     }
 }
 
@@ -651,6 +661,11 @@ struct FirstStepTests {
         let old = TodayCoreTests.engine { $0.starts.noLiveRead = [slack] }
         #expect(old.firstStep(task(old, "s-checklist")) == .open && old.firstStep(task(old, "s-pilot")) == .answer)
         #expect(old.sendTarget(task(old, "s-pilot")) == nil)
+        // A repository that holds a function named `readthread` and not the read itself has no live read: that
+        // name is another provider's, with another contract, and nothing is sent on the strength of it.
+        let other = TodayCoreTests.engine { $0.discovery?.functions = ["\(slack)/postmessage", "\(slack)/readthread"] }
+        #expect(other.sendTarget(task(other, "s-pilot")) == nil && !other.answers(through: slack))
+        #expect(engine.answers(through: slack))
     }
 
     @Test func pullRequestsAreFoundInADescriptionAndComparedAsPlaces() {

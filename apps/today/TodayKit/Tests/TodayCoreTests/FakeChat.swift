@@ -58,6 +58,7 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
     private var postRequests: [URLRequest] = []
     private var script: [Post] = []
     private var serial = 0
+    private var others: [String] = []
     /// Whether a message that is not there is said as the function's failure (500) or as the server's not-found (404).
     var missingIsNotFound = false
 
@@ -67,6 +68,8 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
     var reads: [JSONValue] { lock.withLock { readInputs } }
     /// Every post asked for, in order, whatever became of it.
     var posts: [URLRequest] { lock.withLock { postRequests } }
+    /// The paths asked for that are neither of the two functions.
+    var strays: [String] { lock.withLock { others } }
 
     func say(_ said: Said) { lock.withLock { held.append(said) } }
 
@@ -88,7 +91,9 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
         switch path {
         case Self.readPath: (status, body) = read(input)
         case Self.postPath: (status, body) = try post(input, request)
-        default: (status, body) = (404, #"{"error":{"code":"not_found","message":"no route \#(path)"}}"#)
+        default:
+            lock.withLock { others.append(path) }
+            (status, body) = (404, #"{"error":{"code":"not_found","message":"no route \#(path)"}}"#)
         }
         return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: [:])!)
     }

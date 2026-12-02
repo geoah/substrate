@@ -21,8 +21,10 @@ extension TodayApp {
             guard let task = day.task(id), task.isOpen || task.isProposed else { break }
             let target = engine.sendTarget(task)
             out.append(.start(.replyOpened(task: id, target: target, after: engine.replyPlace(task)?.ts, reads: signedIn && online)))
-            // One that may have gone is looked for as the row opens.
-            if signedIn, online, Self.doubts(state).contains(where: { $0.task == id && $0.target != nil }) { out.append(.start(.checking(task: id))) }
+            // One that may have gone is looked for as the row opens, where a look can still read its thread.
+            if signedIn, online, Self.doubts(state).contains(where: { $0.task == id && Self.looksAgain($0, state) }) {
+                out.append(.start(.checking(task: id)))
+            }
         case let .typed(id, text):
             guard day.task(id) != nil else { break }
             out.append(.start(.typed(task: id, text: text)))
@@ -59,7 +61,7 @@ extension TodayApp {
         case let .stop(id):
             out.append(.start(.stopped(task: id)))
         case let .check(id):
-            guard signedIn, online, Self.doubts(state).contains(where: { $0.task == id && $0.target != nil }) else { break }
+            guard signedIn, online, Self.doubts(state).contains(where: { $0.task == id && Self.looksAgain($0, state) }) else { break }
             out.append(.start(.checking(task: id)))
         case let .didNotGo(id):
             guard let doubt = Self.doubts(state).first(where: { $0.task == id }) else { break }

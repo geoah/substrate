@@ -450,6 +450,41 @@ struct SendWorkTests {
         #expect(card.since?.lines.map(\.text) == ["Good morning.", "Any news?", "Still there?"])
     }
 
+    /// The asked message is deleted. Reading by it fails with the provider's `thread_not_found`, which the server
+    /// may report as the function's failure or as not found: either way the row says the message is gone, the
+    /// send is taken back, no other function is called in the read's place and sending is not turned off.
+    @Test func aDeletedQuestionIsSaidGoneWhicheverWayTheServerReportsIt() async throws {
+        for notFound in [false, true] {
+            let chat = FakeChat()
+            chat.missingIsNotFound = notFound
+            let ask = TodayFixtures.slackTS("18:55", day: -1)
+            chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+            let rig = try Rig(chat: chat)
+            await rig.load()
+            await rig.harness.send(.start(.reply(task: pilot)))
+            await rig.pump()
+            await rig.harness.send(.start(.send(task: pilot, text: words)))
+            await rig.pump()
+            // Deleted while the ten seconds run.
+            chat.delete(ask)
+            await rig.tenSeconds()
+            #expect(chat.posts.isEmpty, "\(notFound)")
+            var card = try #require(await rig.card())
+            #expect(card.state == .writing && card.notice == "The message this answers is no longer there. Not sent." && card.field?.text == words)
+            #expect(
+                rig.server.writes.last?.properties
+                    == ["state": "refused", "error": "Withdrawn before anything was sent. The message this answers is no longer there."])
+            // Opened again: the row says so in place.
+            await rig.harness.send(.start(.reply(task: pilot)))
+            await rig.pump()
+            card = try #require(await rig.card())
+            #expect(card.since?.note == "The message this answers is no longer there.")
+            // Nothing else was asked of the server in the read's place, and the provider still sends.
+            #expect(chat.strays.isEmpty && card.send != nil, "\(notFound)")
+            #expect(await rig.harness.state.starts.noLiveRead.isEmpty)
+        }
+    }
+
     /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
     /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
     @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {

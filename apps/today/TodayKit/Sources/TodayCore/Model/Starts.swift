@@ -110,6 +110,15 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         }
     }
 
+    /// Why a look for a reply that may have gone could not say, where no
+    /// other look will say more.
+    public enum Undecided: String, Codable, Hashable, Sendable {
+        /// The message the thread hangs under is no longer there (the
+        /// provider's `thread_not_found`): the thread cannot be read, and
+        /// is not read again.
+        case gone
+    }
+
     /// What is typed.
     public var text = ""
     /// Where the reply goes, as it stood when the row was opened: what
@@ -148,6 +157,8 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// The last look was whole and did not find it, and came before
     /// `settlesFrom`: it is no miss, and the thread is read again later.
     public var early = false
+    /// The last look could not say, and no other look will (`Undecided`).
+    public var undecided: Undecided?
     /// Which of the other answers under the field is picked, above their
     /// Save. Nothing is written by a pick.
     public var answer: ReplyAnswer?
@@ -172,6 +183,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         checkFor = try container.decodeIfPresent(String.self, forKey: .checkFor)
         settlesFrom = try container.decodeIfPresent(Date.self, forKey: .settlesFrom)
         early = try container.decodeIfPresent(Bool.self, forKey: .early) ?? false
+        undecided = try container.decodeIfPresent(Undecided.self, forKey: .undecided)
         answer = try container.decodeIfPresent(ReplyAnswer.self, forKey: .answer)
     }
 
@@ -185,6 +197,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         checkProblem = nil
         settlesFrom = nil
         early = false
+        undecided = nil
     }
 
     /// Whether anything of it is worth keeping.
