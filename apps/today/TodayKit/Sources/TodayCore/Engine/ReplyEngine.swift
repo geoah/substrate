@@ -12,6 +12,8 @@ public extension ReplyDraft {
     /// this the app was not running when the ten seconds ended, and a
     /// message does not go out on the owner's return to it.
     static let late: TimeInterval = 5
+    /// What ends the row's words for a send that was taken back.
+    static let notSent = " Not sent."
 }
 
 public extension DayEngine {
@@ -154,12 +156,13 @@ public extension DayEngine {
     // MARK: Receipts
 
     /// Whether a receipt may stand for a message that went: its send was
-    /// not heard of again, or it is still `sending` and no send of this
-    /// run goes out under it.
+    /// not heard of again, or it is still `sending` and this run knows
+    /// nothing of it (no send of this run goes out under it, and this run
+    /// did not take its send back).
     func inDoubt(_ receipt: Receipt) -> Bool {
         switch receipt.state {
         case .unknown: true
-        case .sending: !day.starts.replies.values.contains { $0.phase.sending?.receipt == receipt.id }
+        case .sending: !day.starts.inFlight.contains(receipt.id)
         case .sent, .refused: false
         }
     }

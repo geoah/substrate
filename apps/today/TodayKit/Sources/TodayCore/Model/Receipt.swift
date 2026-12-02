@@ -45,6 +45,10 @@ public struct Receipt: Equatable, Sendable, Identifiable {
 
     public var path: String { "\(TodayKinds.receipt)/\(id)" }
 
+    /// How the `error` of a receipt starts where the app took its send
+    /// back before the post was made: nothing went, by the app's own hand.
+    public static let withdrew = "Withdrawn before anything was sent."
+
     init?(_ record: Record) {
         guard record.kind == TodayKinds.receipt else { return nil }
         id = record.id

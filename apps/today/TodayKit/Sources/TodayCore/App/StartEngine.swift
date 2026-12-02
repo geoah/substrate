@@ -8,8 +8,9 @@ import SubstrateScreens
 public enum ReadPurpose: Codable, Equatable, Hashable, Sendable {
     /// The reply was opened: what was said since the ask.
     case open
-    /// The ten seconds are over: anything newer than what was shown
-    /// withdraws the send.
+    /// The receipt of a send is kept: anything newer than what the owner
+    /// had been shown when Send was pressed withdraws it, and nothing new
+    /// posts it at once.
     case send(receipt: String)
     /// A reply that may have gone is looked for.
     case settle(receipt: String)
@@ -60,16 +61,47 @@ public enum StartEffect: Equatable, Sendable {
     case count(task: String, receipt: String, until: Date)
     case stopCounting(task: String)
     /// The message is posted as the owner, under the receipt's id.
-    case post(task: String, receipt: String, target: ReplyTarget, text: String)
+    /// - Parameter by: the instant past which the call is not made: the
+    ///   work reads the clock as it starts, so a post asked for before the
+    ///   app was left is not made on the way back to it.
+    case post(task: String, receipt: String, target: ReplyTarget, text: String, by: Date)
     /// Writes for the outbox, in order. Their entries' ids are minted as
     /// they are handed over: an effect is a value and mints nothing.
     case write([LocalWrite])
 }
 
 // The engine of it: what each event leaves in the state. Pure, as the
-// root's own is.
+// root's own is: it holds no clock, so every instant it weighs came with
+// the event, read off the device's clock where the event was made.
 extension TodayApp {
     static let cannotRead = "Could not read the thread just now."
+    static let tookTooLong = "It took too long."
+    static let wasAway = "The app was away when the ten seconds ended."
+    static let taskClosed = "This task was closed."
+    static let signInChanged = "The sign-in changed."
+
+    /// How long the whole run from zero to the post starting may take: the
+    /// receipt kept, the thread read. Past it the send is taken back.
+    static let runLimit: TimeInterval = 30
+    /// How long after its read answered the post may still start. Past it
+    /// the read is too old to post against.
+    static let postWindow: TimeInterval = 5
+
+    /// The instant past which a send's post is not started: the earlier of
+    /// the run's limit from zero and the window from its read's answer.
+    static func postBy(_ sending: ReplyDraft.Sending) -> Date {
+        let zero = sending.zero ?? sending.since.addingTimeInterval(ReplyDraft.countdown)
+        return min(zero.addingTimeInterval(runLimit), (sending.readAt ?? zero).addingTimeInterval(postWindow))
+    }
+
+    /// Whether a task still takes a reply: it is there, and open or
+    /// suggested. One ticked done, dropped or answered "Not mine" while
+    /// its reply was on the way, here or on another device, does not.
+    static func takesReply(_ task: String, _ state: State) -> Bool {
+        guard let record = state.linked.records[RecordFold.key(TodayKinds.task, task)] else { return false }
+        let status = record["status"]?.text ?? "open"
+        return status == "open" || status == "proposed"
+    }
 
     func applyStart(_ event: StartEvent, to next: inout State, from previous: State) {
         switch event {
@@ -112,12 +144,17 @@ extension TodayApp {
         case let .stopped(task):
             if case .counting? = next.starts.replies[task]?.phase { next.starts.replies[task]?.phase = .writing }
         case let .due(task, receipt, at):
-            guard case let .counting(sending)? = next.starts.replies[task]?.phase, sending.receipt == receipt else { break }
+            guard case var .counting(sending)? = next.starts.replies[task]?.phase, sending.receipt == receipt else { break }
             if at.timeIntervalSince(sending.since) > ReplyDraft.countdown + ReplyDraft.late {
                 // The app was not running when the ten seconds ended: nothing goes out on the way back to it.
-                withdraw(task, "The app was away when the ten seconds ended. Not sent.", in: &next)
+                withdraw(task, Self.wasAway, in: &next)
+            } else if !Self.takesReply(task, next) {
+                withdraw(task, Self.taskClosed, in: &next)
             } else {
-                next.starts.replies[task]?.phase = .reading(sending)
+                // Zero. From here the receipt is kept first, so that when the thread has been read nothing slow
+                // stands between that read and the post.
+                sending.zero = at
+                next.starts.replies[task]?.phase = .keeping(sending, entries: [])
             }
         case let .threadRead(task, purpose, read, at):
             applyRead(task, purpose, read, at: at, to: &next)
@@ -127,11 +164,13 @@ extension TodayApp {
                 finished(task, at: at ?? sending?.since ?? .distantPast, in: &next, from: previous)
                 break
             }
+            if case let .withdrawn(why) = outcome { next.starts.withdrawn[receipt] = why }
             guard sending != nil, var draft = next.starts.replies[task] else { break }
             draft.phase = .writing
-            if case let .refused(words) = outcome {
-                draft.notice = "Not sent. " + words
-            } else {
+            switch outcome {
+            case let .refused(words): draft.notice = "Not sent. " + words
+            case let .withdrawn(why): draft.notice = why + ReplyDraft.notSent
+            case .unknown, .sent:
                 // The receipt says it from here: the row reads it, and offers no second Send.
                 draft.notice = nil
                 draft.notFoundAt = nil
@@ -154,10 +193,20 @@ extension TodayApp {
     }
 
     /// A send is taken back before anything went out: the field is the
-    /// owner's again, with its words, and the row says why.
-    private func withdraw(_ task: String, _ words: String, in next: inout State) {
-        next.starts.replies[task]?.phase = .writing
-        next.starts.replies[task]?.notice = words
+    /// owner's again, with its words, and the row says why. Past zero its
+    /// receipt was asked to be kept, so the run remembers that it took
+    /// this one back and why, and the effects settle the record as not
+    /// sent (`StartEffects`).
+    private func withdraw(_ task: String, _ why: String, in next: inout State) {
+        guard var draft = next.starts.replies[task] else { return }
+        Self.withdraw(&draft, why, in: &next)
+        next.starts.replies[task] = draft
+    }
+
+    private static func withdraw(_ draft: inout ReplyDraft, _ why: String, in next: inout State) {
+        if let sending = draft.phase.withdrawable, sending.zero != nil { next.starts.withdrawn[sending.receipt] = why }
+        draft.phase = .writing
+        draft.notice = why + ReplyDraft.notSent
     }
 
     private func applyRead(_ task: String, _ purpose: ReadPurpose, _ read: ThreadRead, at: Date?, to next: inout State) {
@@ -170,42 +219,46 @@ extension TodayApp {
             draft.reading = false
             switch read {
             case let .read(messages, more):
-                let said = Self.since(draft.after, messages)
-                let new = said.filter { message in !draft.shown.contains { $0.ts == message.ts } }
-                draft.shown = said
+                draft.shown = Self.since(draft.after, messages)
                 draft.more = more
                 draft.readAt = at
                 draft.readProblem = nil
-                // Something was said while the ten seconds ran: the owner has not read it.
-                if case .counting = draft.phase, !new.isEmpty {
-                    draft.phase = .writing
-                    draft.notice = Self.withdrawn(by: new)
+                // Whenever this read answers before the post has started, a message newer than the one the
+                // owner had been shown when Send was pressed takes the send back: he pressed without reading it.
+                if let sending = draft.phase.withdrawable {
+                    let newer = Self.since(sending.shown, messages)
+                    if !newer.isEmpty { Self.withdraw(&draft, Self.withdrawn(by: newer), in: &next) }
                 }
             case .unavailable:
                 draft.target = nil
-                if case .counting = draft.phase {
-                    draft.phase = .writing
-                    draft.notice = Self.cannotRead + " Not sent."
-                }
+                if draft.phase.withdrawable != nil { Self.withdraw(&draft, Self.cannotRead, in: &next) }
             case .failed:
                 draft.readProblem = Self.cannotRead
             }
         case let .send(receipt):
-            guard case let .reading(sending) = draft.phase, sending.receipt == receipt else { return }
+            guard case var .reading(sending) = draft.phase, sending.receipt == receipt else { return }
             switch read {
             case let .read(messages, _):
-                let newer = Self.since(draft.newest ?? draft.after, messages)
-                if newer.isEmpty {
-                    draft.phase = .keeping(sending, entries: [])
-                } else {
+                // Held against what the owner had been shown when Send was pressed, and nothing else.
+                let newer = Self.since(sending.shown, messages)
+                if !newer.isEmpty {
                     draft.shown += newer.filter { message in !draft.shown.contains { $0.ts == message.ts } }
                     draft.readAt = at ?? draft.readAt
-                    draft.phase = .writing
-                    draft.notice = Self.withdrawn(by: newer)
+                    Self.withdraw(&draft, Self.withdrawn(by: newer), in: &next)
+                } else if let at, let zero = sending.zero, at.timeIntervalSince(zero) <= Self.runLimit {
+                    if Self.takesReply(task, next) {
+                        // Clean, in time, and the task still wants it: the post is asked for by this same event.
+                        sending.readAt = at
+                        draft.phase = .posting(sending)
+                    } else {
+                        Self.withdraw(&draft, Self.taskClosed, in: &next)
+                    }
+                } else {
+                    // The answer came with no instant, or later than the run may take: the app was left meanwhile.
+                    Self.withdraw(&draft, Self.tookTooLong, in: &next)
                 }
             case .unavailable, .failed:
-                draft.phase = .writing
-                draft.notice = Self.cannotRead + " Not sent."
+                Self.withdraw(&draft, Self.cannotRead, in: &next)
             }
         case let .settle(receipt):
             draft.checking = false
@@ -233,8 +286,8 @@ extension TodayApp {
 
     /// Why a send was withdrawn, by who wrote since.
     static func withdrawn(by messages: [ThreadMessage]) -> String {
-        guard let last = messages.last else { return "Something was said since. Not sent." }
-        return last.mine ? "You wrote there since. Not sent." : "\(last.name) wrote since. Not sent."
+        guard let last = messages.last else { return "Something was said since." }
+        return last.mine ? "You wrote there since." : "\(last.name) wrote since."
     }
 
     /// One receipt as the records hold it now.
@@ -302,13 +355,18 @@ extension TodayApp {
             case let .notQueued(ids, _):
                 for (task, draft) in next.starts.replies {
                     guard case let .keeping(_, entries) = draft.phase, !ids.isDisjoint(with: entries) else { continue }
-                    withdraw(task, "This device could not keep a record of the send. Not sent.", in: &next)
+                    withdraw(task, "This device could not keep a record of the send.", in: &next)
                 }
             case .loaded:
                 next.starts.doubted = true
                 look(&next)
             case let .linked(link):
                 next.starts.placesFailed = []
+                // The session ended or became another: a send made under the one before does not go out under
+                // this one. One already with the provider is past taking back, and its own answer ends it.
+                if Self.sessionEnded(from: previous.linked.link, to: link) {
+                    for (task, draft) in next.starts.replies where draft.phase.withdrawable != nil { withdraw(task, Self.signInChanged, in: &next) }
+                }
                 if link.online == true, previous.linked.link?.online != true { look(&next) }
             case .foregrounded:
                 next.starts.placesFailed = []
@@ -325,6 +383,10 @@ extension TodayApp {
             stale(at, &next)
         default: break
         }
+        // A send taken back is remembered until its record says how it ended.
+        if case .records = event, !next.starts.withdrawn.isEmpty {
+            next.starts.withdrawn = next.starts.withdrawn.filter { id, _ in Self.receipt(id, next).map { $0.state == .sending } ?? true }
+        }
         // Where replies go, a few records at a time and one batch at once, as the pages of the same records are read.
         switch event {
         case .records, .start(.kept), .start(.placesRead):
@@ -335,43 +397,50 @@ extension TodayApp {
         }
     }
 
+    /// Whether the session a send was made under is over: signed out, or
+    /// signed in under another token.
+    static func sessionEnded(from before: LinkSnapshot?, to link: LinkSnapshot) -> Bool {
+        guard let before, before.signedIn else { return false }
+        return !link.signedIn || before.tokenID != link.tokenID || before.generation != link.generation
+    }
+
     /// What the outbox says of a send's receipt. The repository holds it:
-    /// now, and not before, the message goes out. The server refused it:
-    /// nothing goes out, since a message would then have gone with no
-    /// record of it.
+    /// now, and not before, the thread is read for the last time, and the
+    /// message follows that read at once. The server refused it: nothing
+    /// goes out, since a message would then have gone with no record of
+    /// it. The outbox's word carries no instant, so nothing is posted on
+    /// it: the read it starts answers with one, and that is weighed.
     private func kept(queue: [OutboxEntry], landed: Set<UUID>, _ next: inout State) {
         for (task, draft) in next.starts.replies {
             guard case let .keeping(sending, entries) = draft.phase, !entries.isEmpty else { continue }
             if landed.isSuperset(of: entries) {
-                next.starts.replies[task]?.phase = .posting(sending)
+                next.starts.replies[task]?.phase = .reading(sending)
             } else if queue.contains(where: { entries.contains($0.id) && $0.parked }) {
-                withdraw(task, "The server refused to keep a record of the send. Not sent.", in: &next)
+                withdraw(task, "The server refused to keep a record of the send.", in: &next)
             }
         }
     }
 
-    /// How long past the ten seconds a send may stand at each step before
-    /// its answer is given up on: a read, the keeping of its receipt, the
-    /// post. An answer always comes; this is for the one that never did.
-    static let readPatience: TimeInterval = 90
+    /// How long a post may stand with no answer before it is given up on.
+    /// An answer always comes; this is for the one that never did.
     static let postPatience: TimeInterval = 900
 
     /// A send whose next step never answered is not left standing. Before
-    /// the post nothing went, so it is withdrawn with its words; past it
-    /// nobody knows, and the receipt, which no send goes under any more,
-    /// is from then on one that may have gone.
+    /// the post nothing went, so it is withdrawn with its words once the
+    /// run's limit has passed; past it nobody knows, and the receipt,
+    /// which no send goes under any more, is from then on one that may
+    /// have gone. This is the tick's part alone: an answer that does come
+    /// is weighed by its own instant where it arrives.
     private func stale(_ at: Date, _ next: inout State) {
         for (task, draft) in next.starts.replies {
             guard let sending = draft.phase.sending else { continue }
-            let late = at.timeIntervalSince(sending.since) - ReplyDraft.countdown
+            let zero = sending.zero ?? sending.since.addingTimeInterval(ReplyDraft.countdown)
             switch draft.phase {
-            case .counting where late > ReplyDraft.late:
-                withdraw(task, "The app was away when the ten seconds ended. Not sent.", in: &next)
-            case .reading where late > Self.readPatience:
-                withdraw(task, Self.cannotRead + " Not sent.", in: &next)
-            case .keeping where late > Self.readPatience:
-                withdraw(task, "A record of the send could not be kept in time. Not sent.", in: &next)
-            case .posting where late > Self.postPatience:
+            case .counting where at.timeIntervalSince(sending.since) > ReplyDraft.countdown + ReplyDraft.late:
+                withdraw(task, Self.wasAway, in: &next)
+            case .keeping where at.timeIntervalSince(zero) > Self.runLimit, .reading where at.timeIntervalSince(zero) > Self.runLimit:
+                withdraw(task, Self.tookTooLong, in: &next)
+            case .posting where at.timeIntervalSince(sending.readAt ?? zero) > Self.postPatience:
                 next.starts.replies[task]?.phase = .writing
             default: break
             }
@@ -463,6 +532,12 @@ enum StartWrites {
 
     static func unknown(_ receipt: String, _ words: String) -> LocalWrite {
         settle(receipt, ["state": .string(Receipt.State.unknown.rawValue), "error": .string(words)])
+    }
+
+    /// The receipt of a send the app took back before anything went out:
+    /// not sent, in words that say so and why.
+    static func withdrawn(_ receipt: String, why: String) -> LocalWrite {
+        refused(receipt, Receipt.withdrew + " " + why)
     }
 
     /// A write with an id on each entry, as the outbox takes it.

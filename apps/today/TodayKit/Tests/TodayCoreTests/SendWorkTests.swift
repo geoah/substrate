@@ -75,6 +75,8 @@ private final class Rig: @unchecked Sendable {
     private var performed = 0
     /// The ten seconds of each send, running until the clock passes them.
     private var counting: [Task<TodayApp.Event?, Never>] = []
+    /// Run before an effect of this part is performed: where a test leaves the app for a while.
+    var before: (@Sendable (StartEffect) -> Void)?
 
     init(_ at: String = "11:30") throws {
         outbox = Outbox(folder: try RepositoryFolder(root: temporaryFolder("today-send")))
@@ -121,6 +123,7 @@ private final class Rig: @unchecked Sendable {
                 for task in counting { task.cancel() }
                 counting = []
             case .start, .records(.enqueue):
+                if case let .start(own) = effect { before?(own) }
                 switch app.perform(effect, in: environment) {
                 case let .once(body):
                     if let event = await body() { await harness.deliver(event) }
@@ -194,7 +197,7 @@ struct SendWorkTests {
         #expect(rig.server.writes.isEmpty)
         #expect(await rig.card()?.state == .counting)
 
-        // Zero: read once more from the newest message shown, the receipt kept, then one post under its id.
+        // Zero: the receipt kept, the thread read once more from the newest message shown, then one post under its id.
         rig.read("")
         await rig.tenSeconds()
         #expect(rig.reads().count == 2 && rig.posts().count == 1)
@@ -220,7 +223,7 @@ struct SendWorkTests {
             default: nil
             }
         }
-        #expect(order == ["read", "read", "kept", "post", "kept", "kept"], "the thread, the receipt, the post, and only then the settling")
+        #expect(order == ["read", "kept", "read", "post", "kept", "kept"], "the receipt, the thread, the post at once, and only then the settling")
         // Nothing waits in the outbox, and every write it was handed had an id of its own.
         #expect(await rig.outbox.entries.isEmpty)
         let handed = rig.harness.effects.flatMap { effect -> [UUID] in
@@ -252,10 +255,63 @@ struct SendWorkTests {
         rig.read(Rig.message(TodayFixtures.slackTS("11:30", 400), "Lena Fischer", "Never mind, Tomas told me."))
         await rig.tenSeconds()
         #expect(rig.reads().count == 2 && rig.posts().isEmpty)
-        #expect(rig.server.writes.isEmpty, "no receipt is kept for a send that was withdrawn")
+        // The receipt was kept before the read, so it is there, and it says nothing went.
+        let taken = rig.server.writes
+        #expect(taken.map(\.method) == ["PUT", "PATCH"] && taken.allSatisfy { $0.kind == TodayKinds.receipt && $0.posted == 0 })
+        #expect(taken.last?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. Lena Fischer wrote since."])
         let card = try #require(await rig.card())
         #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words)
         #expect(card.since?.lines.last?.text == "Never mind, Tomas told me.")
+        #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "open")
+    }
+
+    /// The reviewer's first blocker, with the real work: the app is left between the read and the post, and
+    /// between the receipt and the read. The clock the work reads has moved an hour each time.
+    @Test func theAppAwayBetweenTheReadAndThePostSendsNothing() async throws {
+        // Away once the read had answered and before the post's work started: the work reads the clock and
+        // makes no call.
+        var rig = try Rig()
+        await rig.load()
+        rig.read("")
+        rig.stub.on("POST", postPath, json: #"{"output":{"channel":"D0LENA","ts":"1795174211.000300"},"effects":0}"#)
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        let clock = rig.clock
+        rig.before = { effect in if case .post = effect { clock.advance(by: 3600) } }
+        await rig.tenSeconds()
+        #expect(rig.reads().count == 2 && rig.posts().isEmpty, "the thread was read, and nothing was posted on it an hour later")
+        var taken = rig.server.writes
+        #expect(taken.map(\.method) == ["PUT", "PATCH"])
+        #expect(taken.last?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. It took too long."])
+        var card = try #require(await rig.card())
+        #expect(card.state == .writing && card.notice == "It took too long. Not sent." && card.field?.text == words && card.send != nil)
+        // Away once the receipt had landed and before the thread was read: the read is made on the way back, its
+        // answer carries the hour, and no post is asked for at all.
+        rig = try Rig()
+        await rig.load()
+        rig.read("")
+        rig.stub.on("POST", postPath, json: #"{"output":{"channel":"D0LENA","ts":"1795174211.000300"},"effects":0}"#)
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        let later = rig.clock
+        rig.before = { effect in if case .readThread(_, .send, _, _) = effect { later.advance(by: 3600) } }
+        await rig.tenSeconds()
+        #expect(rig.posts().isEmpty)
+        #expect(!rig.harness.effects.contains { if case .start(.post) = $0 { true } else { false } })
+        taken = rig.server.writes
+        #expect(taken.last?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. It took too long."])
+        card = try #require(await rig.card())
+        #expect(card.state == .writing && card.notice == "It took too long. Not sent.")
+        // The post's work, asked to start past its instant, answers that it made no call, whatever the session.
+        let target = ReplyTarget(provider: slack, channel: "D0LENA", words: "To Lena, direct message")
+        let overdue = TodayApp.Effect.start(.post(task: pilot, receipt: "r-late", target: target, text: words, by: rig.clock.now.addingTimeInterval(-1)))
+        guard case let .once(body) = rig.app.perform(overdue, in: rig.environment) else { return #expect(Bool(false)) }
+        #expect(await body() == .start(.posted(task: pilot, receipt: "r-late", .withdrawn("It took too long."), at: rig.clock.now)))
+        #expect(rig.posts().isEmpty)
     }
 
     @Test func aPostThatTimesOutIsSettledByTheThread() async throws {

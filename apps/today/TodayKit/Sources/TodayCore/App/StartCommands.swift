@@ -52,7 +52,10 @@ extension TodayApp {
                 out.append(.start(.notSent(task: id, text: text, words: refusal ?? "Not sent.")))
                 break
             }
-            out.append(.start(.counting(task: id, ReplyDraft.Sending(receipt: writes.writes.newID(), target: target, text: words, since: now))))
+            // How far the owner had read when they pressed: the newest message the row had shown, else the ask itself.
+            let shown = ([engine.replyPlace(task)?.ts] + draft.shown.map(\.ts)).compactMap { $0 }.max(by: ReplyDraft.older)
+            out.append(
+                .start(.counting(task: id, ReplyDraft.Sending(receipt: writes.writes.newID(), target: target, text: words, since: now, shown: shown))))
         case let .stop(id):
             out.append(.start(.stopped(task: id)))
         case let .check(id):

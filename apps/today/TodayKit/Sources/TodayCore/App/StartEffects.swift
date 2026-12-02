@@ -12,17 +12,25 @@ import SubstrateScreens
 /// **The order of a send.** Nothing goes out on the press of Send. Ten
 /// seconds pass, which the same button stops. Then, each step only once
 /// the one before it answered:
-/// 1. the thread is read from its provider. Anything newer than what the
-///    owner was shown withdraws the send and keeps the words; so does a
-///    read that fails;
-/// 2. the receipt is handed to the outbox in `sending`, and the message
+/// 1. the receipt is handed to the outbox in `sending`, and the send
 ///    waits until the outbox says the repository holds it. A receipt the
 ///    server refuses withdraws the send: a message never goes out with
 ///    no record of it;
-/// 3. the provider's post function is called once, under the receipt's
-///    id as its idempotency key;
+/// 2. the thread is read from its provider. Anything newer than what the
+///    owner had been shown when Send was pressed withdraws the send and
+///    keeps the words; so does a read that fails;
+/// 3. on a clean read the provider's post function is called at once,
+///    once, under the receipt's id as its idempotency key. Nothing slow
+///    stands between the read and the post;
 /// 4. the receipt is settled: `sent`, `refused` or `unknown`;
 /// 5. on `sent` alone, the task is finished.
+///
+/// A send taken back after step 1 leaves its receipt `refused`, in words
+/// that say nothing went. Two limits hold by the device's clock, weighed
+/// where each answer arrives and again where the post's work starts: the
+/// run from zero to the post starting takes at most `runLimit`, and the
+/// post starts within `postWindow` of its read's answer. So coming back
+/// to the app never starts a post.
 extension TodayApp {
     /// How old a receipt still `sending` is before this device marks it
     /// as in doubt, where it did not find it so at its own start: no send
@@ -51,8 +59,9 @@ extension TodayApp {
             if kept != StartsKept(previous.starts) { out.append(.start(.saveKept(kept))) }
         }
 
-        // What each reply moved to.
-        for (task, draft) in starts.replies.sorted(by: { $0.key < $1.key }) {
+        // What each reply moved to. One that is gone from the state (cleared, signed out) moved to nothing.
+        for task in Set(starts.replies.keys).union(previous.starts.replies.keys).sorted() {
+            let draft = starts.replies[task] ?? ReplyDraft()
             let before = previous.starts.replies[task] ?? ReplyDraft()
             // One that may have gone, found as the records arrived or the owner looked: its thread is read.
             if draft.checking, !before.checking, let read = Self.settleRead(task, state) { out.append(read) }
@@ -60,16 +69,28 @@ extension TodayApp {
             switch draft.phase {
             case let .counting(sending):
                 out.append(.start(.count(task: task, receipt: sending.receipt, until: sending.since.addingTimeInterval(ReplyDraft.countdown))))
-            case let .reading(sending):
-                out.append(
-                    .start(.readThread(task: task, for: .send(receipt: sending.receipt), target: sending.target, after: draft.newest ?? draft.after)))
             case let .keeping(sending, entries):
                 // Asked for once: the phase moves again when the entries are known.
                 if entries.isEmpty { out.append(.start(.write([StartWrites.receipt(sending, task: task)]))) }
+            case let .reading(sending):
+                out.append(.start(.readThread(task: task, for: .send(receipt: sending.receipt), target: sending.target, after: sending.shown)))
             case let .posting(sending):
-                out.append(.start(.post(task: task, receipt: sending.receipt, target: sending.target, text: sending.text)))
+                out.append(
+                    .start(.post(task: task, receipt: sending.receipt, target: sending.target, text: sending.text, by: Self.postBy(sending))))
             case .writing:
-                if case .counting = before.phase { out.append(.start(.stopCounting(task: task))) }
+                switch before.phase {
+                case .counting:
+                    out.append(.start(.stopCounting(task: task)))
+                case let .keeping(sending, _), let .reading(sending):
+                    // Taken back with its receipt kept: the receipt says nothing went, and why. One not handed to
+                    // the outbox yet is settled as it arrives (below); one the device or the server never took is
+                    // no record to settle.
+                    if let why = starts.withdrawn[sending.receipt], Self.receipt(sending.receipt, state) != nil {
+                        out.append(.start(.write([StartWrites.withdrawn(sending.receipt, why: why)])))
+                    }
+                case .posting, .writing:
+                    break
+                }
             }
         }
 
@@ -88,6 +109,15 @@ extension TodayApp {
                 out.append(.start(.write([StartWrites.refused(receipt, words)])))
             case let .unknown(words):
                 out.append(.start(.write([StartWrites.unknown(receipt, words)])))
+            case let .withdrawn(why):
+                out.append(.start(.write([StartWrites.withdrawn(receipt, why: why)])))
+            }
+        case let .records(.wrote(write)):
+            // The receipt of a send taken back between zero and its handing over: it belongs to no send.
+            for entry in write.entries where entry.kind == TodayKinds.receipt && entry.method == .put {
+                if let why = starts.withdrawn[entry.recordID], !starts.replies.values.contains(where: { $0.phase.sending?.receipt == entry.recordID }) {
+                    out.append(.start(.write([StartWrites.withdrawn(entry.recordID, why: why)])))
+                }
             }
         case let .start(.threadRead(task, .settle(receipt), .read(messages, _), at)):
             // His own words are in the thread after the receipt's time: it went, and its task is finished.
@@ -141,7 +171,7 @@ extension TodayApp {
             }
         case let .count(task, _, _), let .stopCounting(task): "starts.count:" + task
         // A post is never cancelled for another: nothing shares its key.
-        case let .post(_, receipt, _, _): "starts.post:" + receipt
+        case let .post(_, receipt, _, _, _): "starts.post:" + receipt
         case .write: nil
         }
     }
@@ -183,11 +213,15 @@ extension TodayApp {
             }
         case .stopCounting:
             return .cancel
-        case let .post(task, receipt, target, text):
+        case let .post(task, receipt, target, text, by):
             return .once {
+                // The clock is read here, where the work starts, and again once the client is in hand: an effect
+                // asked for before the app was left may start an hour later, and its read is then an hour old.
+                guard clock.now <= by else { return .start(.posted(task: task, receipt: receipt, .withdrawn(Self.tookTooLong), at: clock.now)) }
                 guard let client = await source.current() else {
-                    return .start(.posted(task: task, receipt: receipt, .refused("You are signed out."), at: clock.now))
+                    return .start(.posted(task: task, receipt: receipt, .withdrawn("You are signed out."), at: clock.now))
                 }
+                guard clock.now <= by else { return .start(.posted(task: task, receipt: receipt, .withdrawn(Self.tookTooLong), at: clock.now)) }
                 let outcome = await Functions.post(client, target, text: text, key: receipt, app: Self.appName) { seconds in
                     (try? await clock.sleep(until: clock.now.addingTimeInterval(seconds))) != nil
                 }
@@ -207,7 +241,7 @@ extension TodayApp {
     public func ownEnded(bySessionChange effect: Effect) -> Event? {
         guard case let .start(effect) = effect else { return nil }
         switch effect {
-        case let .post(task, receipt, _, _):
+        case let .post(task, receipt, _, _, _):
             return .start(.posted(task: task, receipt: receipt, .unknown("The sign-in changed while this was being sent."), at: nil))
         case let .readThread(task, purpose, _, _):
             return .start(.threadRead(task: task, for: purpose, .failed("The sign-in changed while the thread was being read."), at: nil))

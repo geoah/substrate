@@ -147,6 +147,9 @@ public enum PostOutcome: Codable, Equatable, Sendable {
     case refused(String)
     /// Nobody knows: the message may have gone.
     case unknown(String)
+    /// The call was never made: the app took the send back first, and
+    /// why. Nothing went.
+    case withdrawn(String)
 }
 
 extension Functions {

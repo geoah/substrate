@@ -30,9 +30,10 @@ public struct ThreadMessage: Codable, Equatable, Hashable, Sendable {
 /// its send has come. Nothing here is a record: the receipt is, once Send
 /// has counted down.
 public struct ReplyDraft: Codable, Equatable, Sendable {
-    /// One send, fixed when Send was pressed: what goes, where, and the
-    /// receipt it goes under. The owner read both before the ten seconds
-    /// began, so neither is worked out again on the way.
+    /// One send, fixed when Send was pressed: what goes, where, the
+    /// receipt it goes under, and how far the owner had read. The owner
+    /// read the words and where they go before the ten seconds began, so
+    /// none of it is worked out again on the way.
     public struct Sending: Codable, Equatable, Sendable {
         /// The receipt's id, which the device chose: also the key the
         /// post goes out under.
@@ -41,26 +42,44 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         public var text: String
         /// When Send was pressed.
         public var since: Date
+        /// The newest message the owner had been shown where the reply
+        /// goes when Send was pressed, by its id at the provider: the ask
+        /// itself where nothing was said since. It is what every read
+        /// after the press is held against, and nothing a later read
+        /// shows moves it, so a message the owner never saw before
+        /// pressing always takes the send back.
+        public var shown: String?
+        /// Zero: when the ten seconds ended. The post starts within
+        /// `TodayApp.runLimit` of it or not at all.
+        public var zero: Date?
+        /// When the read at the moment of sending answered. The post
+        /// starts within `TodayApp.postWindow` of it or not at all.
+        public var readAt: Date?
 
-        public init(receipt: String, target: ReplyTarget, text: String, since: Date) {
+        public init(receipt: String, target: ReplyTarget, text: String, since: Date, shown: String? = nil) {
             self.receipt = receipt
             self.target = target
             self.text = text
             self.since = since
+            self.shown = shown
         }
     }
 
+    /// How far a send has come, in the order it goes: ten seconds, the
+    /// receipt kept, the thread read, the message posted. Nothing slow
+    /// stands between the read and the post.
     public enum Phase: Codable, Equatable, Sendable {
         /// The field is the owner's: nothing is on its way.
         case writing
         /// Send was pressed: ten seconds, which the same button stops.
         case counting(Sending)
-        /// Zero: the thread is read once more before anything goes out.
-        case reading(Sending)
-        /// The receipt was handed to the outbox, as these entries once
-        /// they are known, and nothing goes out until the repository
-        /// holds it.
+        /// Zero: the receipt was handed to the outbox, as these entries
+        /// once they are known, and nothing more happens until the
+        /// repository holds it.
         case keeping(Sending, entries: [UUID])
+        /// The repository holds the receipt: the thread is read once
+        /// more, and the message goes at once if nothing is new.
+        case reading(Sending)
         /// The message is with the provider.
         case posting(Sending)
 
@@ -68,7 +87,16 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         public var sending: Sending? {
             switch self {
             case .writing: nil
-            case let .counting(sending), let .reading(sending), let .keeping(sending, _), let .posting(sending): sending
+            case let .counting(sending), let .keeping(sending, _), let .reading(sending), let .posting(sending): sending
+            }
+        }
+
+        /// The send of a phase in which nothing has gone out yet, so it
+        /// can still be taken back.
+        public var withdrawable: Sending? {
+            switch self {
+            case .writing, .posting: nil
+            case let .counting(sending), let .keeping(sending, _), let .reading(sending): sending
             }
         }
     }
@@ -171,6 +199,11 @@ public struct StartsState: Codable, Equatable, Sendable {
     /// The receipts found still `sending` when the app opened were marked
     /// as in doubt.
     public var doubted = false
+    /// The receipts of sends this run took back after zero and before
+    /// anything went, each with why. Their records are settled as not
+    /// sent; until that write is laid over, they are no reply that may
+    /// have gone, since this run knows they did not.
+    public var withdrawn: [String: String] = [:]
 
     public init() {}
 
@@ -185,11 +218,14 @@ public struct StartsState: Codable, Equatable, Sendable {
         opened = try container.decodeIfPresent(Opened.self, forKey: .opened)
         keptRead = try container.decodeIfPresent(Bool.self, forKey: .keptRead) ?? false
         doubted = try container.decodeIfPresent(Bool.self, forKey: .doubted) ?? false
+        withdrawn = try container.decodeIfPresent([String: String].self, forKey: .withdrawn) ?? [:]
     }
 
-    /// The receipts a send of this run goes out under: one of these found
-    /// `sending` is on its way, and no other is.
-    var inFlight: Set<String> { Set(replies.values.compactMap(\.phase.sending?.receipt)) }
+    /// The receipts this run knows the standing of, whatever their record
+    /// says for the moment: a send of this run goes out under it, or this
+    /// run took its send back. One of these found `sending` is not in
+    /// doubt, and no other is known.
+    var inFlight: Set<String> { Set(replies.values.compactMap(\.phase.sending?.receipt)).union(withdrawn.keys) }
 }
 
 /// What the device keeps of it across launches (`today-starts.json` in the
@@ -234,6 +270,8 @@ public struct Starts: Sendable {
     public var marks: [String: String] = [:]
     public var places: [String: ReplyPlace] = [:]
     public var replies: [String: ReplyDraft] = [:]
+    /// The receipts this run knows the standing of (`StartsState.inFlight`).
+    public var inFlight: Set<String> = []
     public var noLiveRead: Set<String> = []
     public var opened: StartsState.Opened?
     /// False while the device says it is offline.
@@ -268,6 +306,7 @@ public struct Starts: Sendable {
     mutating func take(_ state: StartsState, link: LinkSnapshot?) {
         places = state.places
         replies = state.replies
+        inFlight = state.inFlight
         noLiveRead = state.noLiveRead
         opened = state.opened
         online = link?.online != false

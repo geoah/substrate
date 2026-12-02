@@ -16,13 +16,16 @@ import Testing
 private let pilot = "s-pilot"
 private let words = "4.2. It passed the soak test, and the nightly has not."
 
-/// One reply being sent, driven step by step.
+/// One reply being sent, driven step by step. Every instant an answer carries is the test's to say: the root
+/// weighs what it is handed, so a test hands a late one and no clock is moved to make it so.
 private struct Sender {
     let harness: ControllerHarness<TodayApp>
     var clock: String
     /// The entries handed to the outbox that still wait in it, and the ones the server took: what its next look reports.
     var queue: [OutboxEntry] = []
     var landed: Set<UUID> = []
+    /// When the ten seconds of the last send ended.
+    var zero = Date.distantPast
 
     static func make(_ clock: String = "11:30", edit: (inout TodayApp.State) -> Void = { _ in }) async -> Sender {
         // The harness moves the clock the root runs on: an outbox's report is acted on a moment after it comes.
@@ -42,6 +45,12 @@ private struct Sender {
     /// The effects of this part asked for since the trace was last cleared, but for what is kept on the device.
     var asked: [StartEffect] { starts.filter { if case .saveKept = $0 { false } else { true } } }
 
+    /// Whether a post was asked for since the trace was last cleared.
+    var posts: Bool { asked.contains { if case .post = $0 { true } else { false } } }
+
+    /// The writes this part asked for since the trace was last cleared, flat.
+    var writes: [LocalWrite] { asked.flatMap { effect -> [LocalWrite] in if case let .write(writes) = effect { writes } else { [] } } }
+
     func draft(_ task: String = pilot) async -> ReplyDraft? { await harness.state.starts.replies[task] }
 
     func card(_ task: String = pilot) async -> ReplyCard? {
@@ -52,7 +61,7 @@ private struct Sender {
     func record(_ kind: String, _ id: String) async -> Record? { await harness.state.linked.records[RecordFold.key(kind, id)] }
 
     func receipts(of task: String = pilot) async -> [Receipt] {
-        await harness.state.linked.records.values.compactMap(Receipt.init).filter { $0.task == task }.sorted { $0.id < $1.id }
+        await harness.state.linked.records.values.compactMap(Receipt.init).filter { $0.task == task }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
     }
 
     /// Opens the reply and answers its live read.
@@ -62,16 +71,18 @@ private struct Sender {
         harness.clearTrace()
     }
 
-    /// Send, then the ten seconds: answers the receipt's id.
+    /// Send, then the ten seconds, ended on time: answers the receipt's id. The receipt is then asked to be kept.
     mutating func sendAndCount(_ task: String = pilot, text: String? = words) async throws -> String {
         await harness.send(.start(.send(task: task, text: text)))
         guard case let .count(_, receipt, until)? = asked.last else { throw Missing(what: "the ten seconds") }
         #expect(until == now.addingTimeInterval(10))
-        await harness.deliver(.start(.due(task: task, receipt: receipt, at: now.addingTimeInterval(10))))
+        zero = until
+        await harness.deliver(.start(.due(task: task, receipt: receipt, at: zero)))
         return receipt
     }
 
-    /// What the work of a write effect does: each write to the outbox, with ids, laid over at once.
+    /// What the work of a write effect does, and the outbox's answer to it: each write laid over at once with ids
+    /// of its own, then said to be queued on the device.
     mutating func hand(_ writes: [LocalWrite]) async -> [LocalWrite] {
         var minted: [LocalWrite] = []
         for write in writes {
@@ -79,6 +90,7 @@ private struct Sender {
             queue += own.entries
             minted.append(own)
             await harness.deliver(.records(.wrote(own)))
+            await harness.deliver(.records(.enqueued(Set(own.entries.map(\.id)), queue: queue, landed: landed)))
         }
         return minted
     }
@@ -92,23 +104,39 @@ private struct Sender {
         await harness.advance(by: 0.2)
     }
 
-    /// The whole way to the post: Send, ten seconds, a clean read, the receipt kept. Answers the receipt's id.
-    mutating func upToThePost(_ task: String = pilot) async throws -> String {
+    /// Zero, the receipt handed to the outbox and taken by the server: the thread is then read for the last time.
+    mutating func upToTheRead(_ task: String = pilot) async throws -> String {
         let receipt = try await sendAndCount(task)
-        await harness.deliver(.start(.threadRead(task: task, for: .send(receipt: receipt), .read([], more: false), at: now)))
         guard case let .write(writes)? = asked.last else { throw Missing(what: "the receipt") }
         let kept = await hand(writes)
         await keep(kept)
+        guard case .readThread(_, .send(receipt: receipt), _, _)? = asked.last else { throw Missing(what: "the read at the moment of sending") }
+        return receipt
+    }
+
+    /// The whole way to the post: Send, ten seconds, the receipt kept, a clean read a second after zero. Answers
+    /// the receipt's id.
+    mutating func upToThePost(_ task: String = pilot) async throws -> String {
+        let receipt = try await upToTheRead(task)
+        await harness.deliver(.start(.threadRead(task: task, for: .send(receipt: receipt), .read([], more: false), at: zero.addingTimeInterval(1))))
         guard case .post? = asked.last else { throw Missing(what: "the post") }
         return receipt
     }
 
-    /// How the post ended, and the writes that followed handed to the outbox.
+    /// How the post ended, two seconds after zero, and the writes that followed handed to the outbox.
     mutating func end(_ receipt: String, _ outcome: PostOutcome, task: String = pilot) async -> [LocalWrite] {
         harness.clearTrace()
-        await harness.deliver(.start(.posted(task: task, receipt: receipt, outcome, at: now.addingTimeInterval(11))))
+        await harness.deliver(.start(.posted(task: task, receipt: receipt, outcome, at: zero.addingTimeInterval(2))))
         guard case let .write(writes)? = asked.last else { return [] }
         return await hand(writes)
+    }
+
+    /// The server's copy of a task changes: ticked done or dropped, here or on another device.
+    func close(_ task: String = pilot, as status: String) async {
+        guard var record = await record(TodayKinds.task, task) else { return }
+        record.properties["status"] = .string(status)
+        await harness.deliver(.records(.changed(RecordFold.key(TodayKinds.task, task), record)))
+        await harness.advance(by: 0.2)
     }
 }
 
@@ -188,20 +216,13 @@ struct SendTests {
         #expect((await sender.draft())?.phase == .writing)
     }
 
-    @Test func atZeroTheThreadIsReadTheReceiptKeptAndOnlyThenTheMessagePosted() async throws {
+    @Test func atZeroTheReceiptIsKeptThenTheThreadIsReadAndTheMessagePostedAtOnce() async throws {
         var sender = await Sender.make()
         await sender.open()
         let receipt = try await sender.sendAndCount()
-        // 1. The thread, live, from the newest message he was shown.
-        #expect(sender.asked.last == .readThread(task: pilot, for: .send(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02")))
-        #expect(await sender.card()?.state == .sending)
-        #expect((await sender.card())?.sending == "Sending…")
-        sender.harness.clearTrace()
-        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: sender.now)))
-        // 2. The receipt, in `sending`, under the id the device chose, before anything goes out.
-        guard case let .write(writes)? = sender.asked.last, sender.asked.count == 1 else {
-            return #expect(Bool(false), "the receipt is kept and nothing else is asked")
-        }
+        // 1. The receipt, in `sending`, under the id the device chose, before anything is read or goes out.
+        guard case let .write(writes)? = sender.asked.last else { return #expect(Bool(false), "the receipt is kept first") }
+        #expect(!sender.posts && !sender.asked.contains { if case .readThread = $0 { true } else { false } })
         let create = try #require(writes.first?.entries.first)
         #expect(writes.count == 1 && create.kind == TodayKinds.receipt && create.recordID == receipt && create.method == .put && create.baseVersion == 0)
         #expect(
@@ -211,23 +232,32 @@ struct SendTests {
                     "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA"], "state": "sending", "approved": "send",
                     "at": .string(TodayFixtures.stamp(sender.now)),
                 ])
+        #expect(await sender.card()?.state == .sending)
+        #expect((await sender.card())?.sending == "Sending…")
         sender.harness.clearTrace()
         let handed = await sender.hand(writes)
-        // Handed to the outbox, and still nothing is posted.
-        #expect(startWrites(sender.harness) == handed && !sender.asked.contains { if case .post = $0 { true } else { false } })
+        // Handed to the outbox, and still nothing is read or posted.
+        #expect(startWrites(sender.harness) == handed && sender.asked.isEmpty)
         #expect((await sender.receipts()).map(\.state) == [.sending])
         // Kept on the device is not yet kept in the repository, and another write landing is not this one.
         let own = Set(handed.flatMap(\.entries).map(\.id))
         await sender.harness.deliver(.records(.enqueued(own, queue: sender.queue, landed: [])))
         await sender.harness.deliver(.records(.queueReported(sender.queue, landed: [UUID()])))
         await sender.harness.advance(by: 0.2)
-        #expect(!sender.asked.contains { if case .post = $0 { true } else { false } })
+        #expect(sender.asked.isEmpty)
         #expect(await sender.card()?.state == .sending)
-        // 3. The repository holds it: the post, once, under the receipt's id.
+        // 2. The repository holds it: the thread, live, from the newest message he had been shown when he pressed Send.
         await sender.keep(handed)
-        #expect(sender.asked == [.post(task: pilot, receipt: receipt, target: target, text: words)])
+        #expect(sender.asked == [.readThread(task: pilot, for: .send(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02"))])
+        // 3. Nothing is new, a second after zero: the post, at once and once, under the receipt's id. It is not
+        //    made past five seconds from this answer.
+        sender.harness.clearTrace()
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: sender.zero.addingTimeInterval(1))))
+        let post = StartEffect.post(task: pilot, receipt: receipt, target: target, text: words, by: sender.zero.addingTimeInterval(6))
+        #expect(sender.asked == [post], "nothing is asked for between the read and the post")
         // A post shares its key with nothing, so nothing ever cancels one.
-        #expect(TodayFixtures.app.ownKey(of: .start(.post(task: pilot, receipt: receipt, target: target, text: words))) == "starts.post:\(receipt)")
+        #expect(TodayFixtures.app.ownKey(of: .start(post)) == "starts.post:\(receipt)")
         // 4 and 5. It answered that it posted: the receipt says so with the message's address, and the task is done.
         let after = await sender.end(receipt, .sent(ts: "1795174211.000300", url: "https://example.slack.com/archives/D0LENA/p1795174211000300"))
         #expect(after.count == 2)
@@ -236,7 +266,7 @@ struct SendTests {
         #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "done")
         #expect(after[1].entries.map(\.recordID) == [pilot] && after[1].entries[0].properties == ["status": "done"])
         // As a tick finishes one: it is a row of what is done from this moment, and its reply says it went.
-        #expect(await sender.harness.state.notes?.doneAt?[pilot] == sender.now.addingTimeInterval(11))
+        #expect(await sender.harness.state.notes?.doneAt?[pilot] == sender.zero.addingTimeInterval(2))
         #expect(await sender.draft() == nil)
         let card = try #require(await sender.card())
         #expect(card.state == .sent && card.sent == "Sent at 11:30." && card.sentLink?.url == "https://example.slack.com/archives/D0LENA/p1795174211000300")
@@ -249,27 +279,39 @@ struct SendTests {
     @Test func aNewerMessageWithdrawsTheSendAndKeepsTheWords() async throws {
         var sender = await Sender.make()
         await sender.open()
-        let receipt = try await sender.sendAndCount()
+        let receipt = try await sender.upToTheRead()
         sender.harness.clearTrace()
         let newer = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 300), at: sender.now, name: "Lena Fischer", text: "Never mind, Tomas told me: 4.2.")
         // What the read gives back up to what he was shown is not new; what came after is.
         await sender.harness.deliver(
-            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read(TodayFixtures.pilotSince + [newer], more: false), at: sender.now)))
-        #expect(sender.asked.isEmpty, "nothing is kept and nothing goes out")
-        #expect(startWrites(sender.harness).isEmpty)
-        #expect((await sender.receipts()).isEmpty)
+            .start(
+                .threadRead(
+                    task: pilot, for: .send(receipt: receipt), .read(TodayFixtures.pilotSince + [newer], more: false),
+                    at: sender.zero.addingTimeInterval(1))))
+        // Nothing goes out. The receipt, which the repository holds by now, is settled as not sent, in words that
+        // say nothing went.
+        #expect(!sender.posts && sender.asked.count == 1)
+        var settles = sender.writes
+        #expect(settles.count == 1 && settles[0].entries.first?.recordID == receipt)
+        #expect(settles[0].entries.first?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. Lena Fischer wrote since."])
+        _ = await sender.hand(settles)
+        #expect((await sender.receipts()).map(\.state) == [.refused])
+        #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "open")
         let card = try #require(await sender.card())
         #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words && card.send != nil)
         #expect(card.since?.lines.last?.text == "Never mind, Tomas told me: 4.2." && card.since?.lines.count == 3)
         // The owner's own message from another device withdraws it too.
-        let receiptAgain = try await sender.sendAndCount()
+        let receiptAgain = try await sender.upToTheRead()
         guard case let .readThread(_, _, _, after)? = sender.asked.last else { return #expect(Bool(false)) }
-        #expect(after == newer.ts, "held against the newest message he has now been shown")
+        #expect(after == newer.ts, "held against the newest message he had been shown when he pressed Send again")
         let mine = ThreadMessage(ts: TodayFixtures.slackTS("11:31"), at: sender.now, name: "You", mine: true, text: "4.2, sent from my phone.")
-        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receiptAgain), .read([mine], more: false), at: sender.now)))
+        sender.harness.clearTrace()
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receiptAgain), .read([mine], more: false), at: sender.zero.addingTimeInterval(1))))
         #expect(await sender.card()?.notice == "You wrote there since. Not sent.")
-        #expect((await sender.receipts()).isEmpty)
-        // A message that arrives while the ten seconds run stops them: he has not read it.
+        settles = sender.writes
+        #expect(!sender.posts && settles.first?.entries.first?.properties?["error"] == "Withdrawn before anything was sent. You wrote there since.")
+        // A message that arrives while the ten seconds run stops them: he has not read it. No receipt was kept yet.
         var counting = await Sender.make()
         await counting.open()
         await counting.harness.send(.start(.send(task: pilot, text: words)))
@@ -277,21 +319,310 @@ struct SendTests {
         await counting.harness.deliver(.start(.threadRead(task: pilot, for: .open, .read(TodayFixtures.pilotSince + [newer], more: false), at: counting.now)))
         #expect(counting.asked == [.stopCounting(task: pilot)])
         #expect((await counting.card())?.notice == "Lena Fischer wrote since. Not sent.")
+        #expect((await counting.receipts()).isEmpty)
+    }
+
+    /// The reviewer's second blocker. The row's own read may answer at any moment after Send was pressed. What
+    /// it shows then, the owner had not seen when he pressed: it takes the send back in every phase before the
+    /// post, and is never quietly added to what he "was shown".
+    @Test func theOpeningReadAnsweringLateTakesTheSendBackInEveryPhaseBeforeThePost() async throws {
+        for phase in ["counting", "handing", "keeping", "reading"] {
+            var sender = await Sender.make()
+            // Opened, and its read has not answered: he has been shown the ask and nothing said since.
+            await sender.harness.send(.start(.reply(task: pilot)))
+            sender.harness.clearTrace()
+            var receipt: String?
+            var create: [LocalWrite] = []
+            switch phase {
+            case "counting":
+                await sender.harness.send(.start(.send(task: pilot, text: words)))
+            case "handing":
+                receipt = try await sender.sendAndCount()
+                create = sender.writes
+            case "keeping":
+                receipt = try await sender.sendAndCount()
+                _ = await sender.hand(sender.writes)
+            default:
+                receipt = try await sender.upToTheRead()
+                // Held against the ask itself: nothing else had been shown.
+                #expect(
+                    sender.asked.last
+                        == .readThread(task: pilot, for: .send(receipt: receipt ?? ""), target: target, after: TodayFixtures.slackTS("18:55", day: -1)))
+            }
+            sender.harness.clearTrace()
+            await sender.harness.deliver(.start(.threadRead(task: pilot, for: .open, .read(TodayFixtures.pilotSince, more: false), at: sender.now)))
+            #expect(await sender.draft()?.phase == .writing, "\(phase): the send is taken back")
+            let card = try #require(await sender.card())
+            #expect(card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words, "\(phase)")
+            #expect(card.since?.lines.count == 2, "\(phase): and he is shown it now")
+            #expect(!sender.posts)
+            // The receipt handed over a moment later belongs to no send: it is settled as it arrives.
+            if phase == "handing" {
+                #expect(sender.asked.isEmpty)
+                _ = await sender.hand(create)
+            }
+            if let receipt {
+                #expect(sender.writes.count == 1, "\(phase): its receipt says nothing went")
+                #expect(sender.writes.first?.entries.first?.recordID == receipt)
+                #expect(
+                    sender.writes.first?.entries.first?.properties == [
+                        "state": "refused", "error": "Withdrawn before anything was sent. Lena Fischer wrote since.",
+                    ])
+            } else {
+                #expect(sender.asked == [.stopCounting(task: pilot)])
+            }
+            // The read at the moment of sending, where one was on its way, posts nothing when it answers clean.
+            if let receipt {
+                sender.harness.clearTrace()
+                await sender.harness.deliver(
+                    .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: sender.zero.addingTimeInterval(1))))
+                #expect(sender.asked.isEmpty, "\(phase)")
+            }
+        }
+        // What he had been shown before he pressed, read again, takes nothing back.
+        var seen = await Sender.make()
+        await seen.open()
+        let receipt = try await seen.upToTheRead()
+        await seen.harness.send(.start(.reply(task: pilot)))
+        await seen.harness.deliver(.start(.threadRead(task: pilot, for: .open, .read(TodayFixtures.pilotSince, more: false), at: seen.now)))
+        #expect(await seen.draft()?.phase.sending?.receipt == receipt)
+        #expect((await seen.card())?.state == .sending)
+        // Once the message is with the provider nothing takes it back: the new message is shown, and the post stands.
+        await seen.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: seen.zero.addingTimeInterval(1))))
+        let newer = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 300), at: seen.now, name: "Lena Fischer", text: "Never mind.")
+        seen.harness.clearTrace()
+        await seen.harness.deliver(.start(.threadRead(task: pilot, for: .open, .read(TodayFixtures.pilotSince + [newer], more: false), at: seen.now)))
+        guard case .posting? = await seen.draft()?.phase else { return #expect(Bool(false), "with the provider") }
+        #expect(seen.asked.isEmpty)
+        #expect((await seen.draft())?.shown.count == 3)
+        // The read at the moment of sending is held against what he had been shown when he pressed, and against
+        // nothing the row came to show afterwards: a state in which a later message stands among what is shown
+        // still withdraws on it.
+        var sending = ReplyDraft.Sending(
+            receipt: "r-held", target: target, text: words, since: TodayFixtures.at("11:30"), shown: TodayFixtures.slackTS("09:02"))
+        sending.zero = TodayFixtures.at("11:30").addingTimeInterval(10)
+        let held = TodayFixtures.state(at: "11:30") { state in
+            TodayFixtures.starts(&state)
+            var draft = ReplyDraft()
+            draft.target = target
+            draft.after = TodayFixtures.slackTS("18:55", day: -1)
+            draft.shown = TodayFixtures.pilotSince + [newer]
+            draft.text = words
+            draft.phase = .reading(sending)
+            state.starts.replies[pilot] = draft
+        }
+        let answered = try TodayFixtures.app.apply(
+            .start(.threadRead(task: pilot, for: .send(receipt: "r-held"), .read([newer], more: false), at: TodayFixtures.at("11:30").addingTimeInterval(11))),
+            to: held)
+        #expect(answered.starts.replies[pilot]?.phase == .writing && answered.starts.replies[pilot]?.notice == "Lena Fischer wrote since. Not sent.")
+    }
+
+    /// The reviewer's first blocker. Whatever is slow, the post is never made against an old read: each answer
+    /// is weighed by the instant it carries, and coming back to the app starts a read at most.
+    @Test func nothingIsPostedOnAReadTheAppWasAwayFor() async throws {
+        func refusal(_ sender: Sender) -> JSONObject? { sender.writes.first?.entries.first?.properties }
+        let tooLong: JSONObject = ["state": "refused", "error": "Withdrawn before anything was sent. It took too long."]
+        // He left after the ten seconds. The outbox's word that the receipt landed comes with the app, an hour
+        // later, and carries no instant: it starts the read and never the post.
+        var sender = await Sender.make()
+        await sender.open()
+        var receipt = try await sender.upToTheRead()
+        #expect(!sender.posts)
+        // That read answers with the hour in its instant: nothing goes, and the receipt says so.
+        sender.harness.clearTrace()
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: sender.zero.addingTimeInterval(3600))))
+        #expect(!sender.posts && sender.asked.count == 1 && refusal(sender) == tooLong)
+        var card = try #require(await sender.card())
+        #expect(card.state == .writing && card.notice == "It took too long. Not sent." && card.field?.text == words)
+        // To the second: thirty from zero is in time, and the post is then not made past that same second.
+        var edge = await Sender.make()
+        await edge.open()
+        receipt = try await edge.upToTheRead()
+        edge.harness.clearTrace()
+        await edge.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: edge.zero.addingTimeInterval(30))))
+        #expect(edge.asked == [.post(task: pilot, receipt: receipt, target: target, text: words, by: edge.zero.addingTimeInterval(30))])
+        // A moment more is not.
+        var over = await Sender.make()
+        await over.open()
+        receipt = try await over.upToTheRead()
+        over.harness.clearTrace()
+        await over.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: over.zero.addingTimeInterval(30.5))))
+        #expect(!over.posts && refusal(over) == tooLong)
+        // An answer that says no instant cannot be weighed, and is not posted on.
+        var blind = await Sender.make()
+        await blind.open()
+        receipt = try await blind.upToTheRead()
+        blind.harness.clearTrace()
+        await blind.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: nil)))
+        #expect(!blind.posts && refusal(blind) == tooLong)
+        // A receipt that never lands: after thirty seconds the send is given up on, with its words, and the
+        // receipt still waiting in the outbox is followed by what settles it.
+        var slow = await Sender.make()
+        await slow.open()
+        receipt = try await slow.sendAndCount()
+        _ = await slow.hand(slow.writes)
+        slow.harness.clearTrace()
+        await slow.harness.deliver(.ticked(slow.zero.addingTimeInterval(20)))
+        #expect(await slow.card()?.state == .sending)
+        await slow.harness.deliver(.ticked(slow.zero.addingTimeInterval(31)))
+        #expect(!slow.posts && refusal(slow) == tooLong)
+        #expect(await slow.draft()?.notice == "It took too long. Not sent.")
+        // Landing after that starts nothing.
+        slow.harness.clearTrace()
+        await slow.keep([LocalWrite(entries: slow.queue)])
+        #expect(slow.asked.isEmpty)
+        // A read that never answers is given up on the same way.
+        var deaf = await Sender.make()
+        await deaf.open()
+        receipt = try await deaf.upToTheRead()
+        deaf.harness.clearTrace()
+        await deaf.harness.deliver(.ticked(deaf.zero.addingTimeInterval(31)))
+        #expect(!deaf.posts && refusal(deaf) == tooLong)
+        card = try #require(await deaf.card())
+        #expect(card.state == .writing && card.notice == "It took too long. Not sent.")
+        // And its answer, when it does come, clean and with an early instant, posts nothing: the send is over.
+        deaf.harness.clearTrace()
+        await deaf.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: deaf.zero.addingTimeInterval(1))))
+        #expect(deaf.asked.isEmpty)
+        // The post's own work was told the instant past which it makes no call. It says it made none, and the
+        // receipt is settled as not sent.
+        var late = await Sender.make()
+        await late.open()
+        receipt = try await late.upToThePost()
+        let after = await late.end(receipt, .withdrawn("It took too long."))
+        #expect(after.count == 1 && after[0].entries.first?.properties == tooLong)
+        #expect((await late.receipts()).map(\.state) == [.refused])
+        card = try #require(await late.card())
+        #expect(card.state == .writing && card.notice == "It took too long. Not sent." && card.field?.text == words && card.send != nil)
+        #expect(await late.record(TodayKinds.task, pilot)?["status"]?.text == "open")
+    }
+
+    @Test func aTaskClosedWhileItsReplyWasOnTheWayTakesTheSendBack() async throws {
+        // Ticked done during the ten seconds, here or on another device: at zero nothing is kept and nothing goes.
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        guard case let .count(_, counted, until)? = sender.asked.last else { return #expect(Bool(false)) }
+        await sender.close(as: "done")
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.start(.due(task: pilot, receipt: counted, at: until)))
+        #expect(sender.asked == [.stopCounting(task: pilot)], "nothing is kept, read or posted")
+        #expect((await sender.receipts()).isEmpty)
+        #expect(await sender.draft()?.notice == "This task was closed. Not sent.")
+        #expect((await sender.draft())?.text == words)
+        // A suggestion answered "Not mine" between zero and the read's answer: the read is clean and in time, and
+        // still nothing is posted. Its receipt says nothing went.
+        var late = await Sender.make { $0.linked.records[RecordFold.key(TodayKinds.task, pilot)]?.properties["status"] = "proposed" }
+        await late.open()
+        var receipt = try await late.upToTheRead()
+        await late.close(as: "abandoned")
+        late.harness.clearTrace()
+        await late.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: late.zero.addingTimeInterval(1))))
+        #expect(!late.posts && late.asked.count == 1)
+        #expect(
+            late.writes.first?.entries.first?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. This task was closed."])
+        #expect(await late.draft()?.notice == "This task was closed. Not sent.")
+        // A task that is gone altogether takes no reply either.
+        var gone = await Sender.make()
+        await gone.open()
+        receipt = try await gone.upToTheRead()
+        await gone.harness.deliver(.records(.changed(RecordFold.key(TodayKinds.task, pilot), nil)))
+        await gone.harness.advance(by: 0.2)
+        gone.harness.clearTrace()
+        await gone.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: gone.zero.addingTimeInterval(1))))
+        #expect(!gone.posts && gone.writes.first?.entries.first?.properties?["state"] == "refused")
+        // One moved to tomorrow is still open, and its reply goes.
+        var moved = await Sender.make()
+        await moved.open()
+        receipt = try await moved.upToTheRead()
+        await moved.harness.send(.setWhen(task: pilot, option: "tomorrow"))
+        moved.harness.clearTrace()
+        await moved.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: moved.zero.addingTimeInterval(1))))
+        #expect(moved.posts)
+    }
+
+    @Test func aSessionThatEndsStopsEveryCountdownAndTakesBackEverySendNotYetWithTheProvider() async throws {
+        let another = LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, tokenID: "another", online: true)
+        let out = LinkSnapshot(phase: .signedOut, server: TodayFixtures.server, online: true)
+        // Counting: the ten seconds stop, and their end sends nothing.
+        var counting = await Sender.make()
+        await counting.open()
+        await counting.harness.send(.start(.send(task: pilot, text: words)))
+        guard case let .count(_, counted, until)? = counting.asked.last else { return #expect(Bool(false)) }
+        counting.harness.clearTrace()
+        await counting.harness.deliver(.records(.linked(another)))
+        #expect(counting.asked.contains(.stopCounting(task: pilot)))
+        #expect(await counting.draft()?.phase == .writing)
+        #expect((await counting.draft())?.notice == "The sign-in changed. Not sent.")
+        #expect((await counting.draft())?.text == words)
+        counting.harness.clearTrace()
+        await counting.harness.deliver(.start(.due(task: pilot, receipt: counted, at: until)))
+        #expect(counting.asked.isEmpty)
+        #expect((await counting.receipts()).isEmpty)
+        // The receipt kept and the thread being read: taken back, and the receipt says nothing went.
+        for link in [another, out] {
+            var reading = await Sender.make()
+            await reading.open()
+            let receipt = try await reading.upToTheRead()
+            reading.harness.clearTrace()
+            await reading.harness.deliver(.records(.linked(link)))
+            #expect(await reading.draft()?.phase == .writing)
+            #expect(
+                reading.writes.first?.entries.first?.properties
+                    == ["state": "refused", "error": "Withdrawn before anything was sent. The sign-in changed."])
+            // Its read answering under the new session posts nothing.
+            reading.harness.clearTrace()
+            await reading.harness.deliver(
+                .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: reading.zero.addingTimeInterval(1))))
+            #expect(reading.asked.isEmpty)
+        }
+        // With the provider: past taking back. It stands until its own answer, or the session's word for it, which
+        // is that the reply may have gone.
+        var posting = await Sender.make()
+        await posting.open()
+        let receipt = try await posting.upToThePost()
+        posting.harness.clearTrace()
+        await posting.harness.deliver(.records(.linked(another)))
+        guard case .posting? = await posting.draft()?.phase else { return #expect(Bool(false), "a post is not taken back") }
+        #expect(posting.writes.isEmpty)
+        let ended = try #require(
+            TodayFixtures.app.ended(
+                bySessionChange: .start(.post(task: pilot, receipt: receipt, target: target, text: words, by: posting.zero.addingTimeInterval(6)))))
+        await posting.harness.deliver(ended)
+        #expect(posting.writes.first?.entries.first?.properties?["state"] == "unknown")
+        // The network's own reports are no new session: a send is not taken back by going online.
+        var online = await Sender.make()
+        await online.open()
+        _ = try await online.upToTheRead()
+        await online.harness.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
+        guard case .reading? = await online.draft()?.phase else { return #expect(Bool(false)) }
     }
 
     @Test func aReadThatFailsWithdrawsTheSend() async throws {
         var sender = await Sender.make()
         await sender.open()
-        let receipt = try await sender.sendAndCount()
+        let receipt = try await sender.upToTheRead()
         sender.harness.clearTrace()
-        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .failed("Slack did not answer in time."), at: sender.now)))
-        #expect(sender.asked.isEmpty)
-        #expect((await sender.receipts()).isEmpty)
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .failed("Slack did not answer in time."), at: sender.zero.addingTimeInterval(1))))
+        #expect(!sender.posts)
+        #expect(
+            sender.writes.first?.entries.first?.properties
+                == ["state": "refused", "error": "Withdrawn before anything was sent. Could not read the thread just now."])
+        _ = await sender.hand(sender.writes)
+        #expect((await sender.receipts()).map(\.state) == [.refused])
         let card = try #require(await sender.card())
         #expect(card.state == .writing && card.notice == "Could not read the thread just now. Not sent." && card.field?.text == words)
         // A provider that turns out to have no live read withdraws it, and from then on the words are copied.
-        let again = try await sender.sendAndCount()
-        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: again), .unavailable, at: sender.now)))
+        let again = try await sender.upToTheRead()
+        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: again), .unavailable, at: sender.zero.addingTimeInterval(1))))
         let copied = try #require(await sender.card())
         #expect(copied.notice == "Could not read the thread just now. Not sent." && copied.send == nil && copied.goes == nil)
         #expect(
@@ -307,43 +638,34 @@ struct SendTests {
         guard case let .count(_, late, _)? = away.asked.last else { return #expect(Bool(false)) }
         away.harness.clearTrace()
         await away.harness.deliver(.start(.due(task: pilot, receipt: late, at: away.now.addingTimeInterval(600))))
-        #expect(away.asked == [.stopCounting(task: pilot)], "nothing is read, kept or posted")
+        #expect(away.asked == [.stopCounting(task: pilot)], "nothing is kept, read or posted")
         #expect((await away.card())?.notice == "The app was away when the ten seconds ended. Not sent.")
         #expect((await away.card())?.field?.text == words)
+        // So does a tick that finds the ten seconds long over with their end never heard.
+        var unheard = await Sender.make()
+        await unheard.open()
+        await unheard.harness.send(.start(.send(task: pilot, text: words)))
+        unheard.harness.clearTrace()
+        await unheard.harness.deliver(.ticked(unheard.now.addingTimeInterval(60)))
+        #expect(unheard.asked == [.stopCounting(task: pilot)])
+        #expect((await unheard.draft())?.notice == "The app was away when the ten seconds ended. Not sent.")
         // A receipt the server refuses sends nothing: a message never goes out with no record of it.
         var refused = await Sender.make()
         await refused.open()
-        let turned = try await refused.sendAndCount()
-        await refused.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: turned), .read([], more: false), at: refused.now)))
-        guard case let .write(creates)? = refused.asked.last else { return #expect(Bool(false)) }
-        var parked = await refused.hand(creates).flatMap(\.entries)
+        _ = try await refused.sendAndCount()
+        var parked = await refused.hand(refused.writes).flatMap(\.entries)
         for index in parked.indices { parked[index].parked = true }
         refused.harness.clearTrace()
         await refused.harness.deliver(.records(.queueReported(parked, landed: [])))
         await refused.harness.advance(by: 0.2)
-        #expect(refused.asked.isEmpty)
+        #expect(refused.asked.isEmpty, "nothing is read or posted, and there is no record to settle")
         #expect(await refused.card()?.notice == "The server refused to keep a record of the send. Not sent.")
         #expect(await refused.card()?.field?.text == words)
-        // Nor does one that is never heard of: after a minute and a half the send is given up on, with its words.
-        var slow = await Sender.make()
-        await slow.open()
-        let waiting = try await slow.sendAndCount()
-        await slow.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: waiting), .read([], more: false), at: slow.now)))
-        guard case let .write(pending)? = slow.asked.last else { return #expect(Bool(false)) }
-        _ = await slow.hand(pending)
-        slow.harness.clearTrace()
-        await slow.harness.deliver(.ticked(slow.now.addingTimeInterval(60)))
-        #expect(await slow.card()?.state == .sending)
-        await slow.harness.deliver(.ticked(slow.now.addingTimeInterval(120)))
-        #expect(!slow.asked.contains { if case .post = $0 { true } else { false } })
-        #expect(await slow.draft()?.notice == "A record of the send could not be kept in time. Not sent.")
         // A device that cannot keep the receipt sends nothing.
         var unkept = await Sender.make()
         await unkept.open()
-        let lost = try await unkept.sendAndCount()
-        await unkept.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: lost), .read([], more: false), at: unkept.now)))
-        guard case let .write(writes)? = unkept.asked.last else { return #expect(Bool(false)) }
-        let handed = await unkept.hand(writes)
+        _ = try await unkept.sendAndCount()
+        let handed = await unkept.hand(unkept.writes)
         unkept.harness.clearTrace()
         await unkept.harness.deliver(.records(.notQueued(Set(handed.flatMap(\.entries).map(\.id)), "This iPhone could not keep the change.")))
         #expect(unkept.asked.isEmpty)
@@ -648,7 +970,7 @@ struct SendTests {
         let app = TodayFixtures.app
         // A post whose answer was dropped may have gone; a read that never answered did not read.
         #expect(
-            app.ended(bySessionChange: .start(.post(task: pilot, receipt: "r-1", target: target, text: words)))
+            app.ended(bySessionChange: .start(.post(task: pilot, receipt: "r-1", target: target, text: words, by: .distantFuture)))
                 == .start(.posted(task: pilot, receipt: "r-1", .unknown("The sign-in changed while this was being sent."), at: nil)))
         #expect(
             app.ended(bySessionChange: .start(.readThread(task: pilot, for: .send(receipt: "r-1"), target: target, after: nil)))
@@ -662,7 +984,8 @@ struct SendTests {
             StartEffect.readThread(task: pilot, for: .open, target: target, after: nil),
             .readThread(task: pilot, for: .send(receipt: "r-1"), target: target, after: nil),
             .readThread(task: pilot, for: .settle(receipt: "r-1"), target: target, after: nil),
-            .count(task: pilot, receipt: "r-1", until: .distantFuture), .post(task: pilot, receipt: "r-1", target: target, text: words),
+            .count(task: pilot, receipt: "r-1", until: .distantFuture),
+            .post(task: pilot, receipt: "r-1", target: target, text: words, by: .distantFuture),
         ].map { app.ownKey(of: .start($0)) }
         #expect(Set(keys).count == 5 && !keys.contains(nil))
         #expect(app.ownKey(of: .start(.stopCounting(task: pilot))) == app.ownKey(of: .start(.count(task: pilot, receipt: "r-2", until: .distantPast))))
