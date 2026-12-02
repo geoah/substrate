@@ -1021,6 +1021,86 @@ func TestSlackReadMessagesSaysSlacksRefusal(t *testing.T) {
 	}
 }
 
+// TestSlackReadMessagesFailsWholeWhenALaterRequestFails: a read that takes
+// more than one request answers all of what it asked for or fails. A request
+// that fails after others answered is the read's failure, with Slack's own
+// word, and never a list of the part that was read: a caller would take the
+// part for the whole and decide a send on it.
+func TestSlackReadMessagesFailsWholeWhenALaterRequestFails(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	slackSetup(t, ds, f)
+	// failing answers one method's nth request with a failure of its own
+	// and leaves every other to the script already there.
+	failing := func(method string, nth int, fail func(w http.ResponseWriter)) {
+		inner, n := f.script[method], 0
+		f.script[method] = func(w http.ResponseWriter, q url.Values) bool {
+			if n++; n == nth {
+				fail(w)
+				return true
+			}
+			return inner(w, q)
+		}
+	}
+	refusal := func(w http.ResponseWriter) {
+		writeJSON(w, map[string]any{"ok": false, "error": "internal_error"})
+	}
+	outage := func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }
+	limited := func(w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "9")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
+	fails := func(what string, input map[string]any, method string, requests int, words ...string) {
+		t.Helper()
+		before := f.callsTo(method)
+		out, applied, err := ds.CallFunction(context.Background(), substrate.ActorPerson, slackReadFn, input)
+		if err == nil || out != nil || applied != 0 {
+			t.Fatalf("%s: answered %v (err=%v, applied=%d), want the read to fail whole", what, out, err, applied)
+		}
+		for _, w := range words {
+			if !strings.Contains(err.Error(), w) {
+				t.Fatalf("%s: the failure does not say %q:\n%v", what, w, err)
+			}
+		}
+		if n := f.callsTo(method) - before; n != requests {
+			t.Fatalf("%s: %d %s requests, want %d: the ones that answered and the one that failed", what, n, method, requests)
+		}
+	}
+
+	const parent = "1700000000.000100"
+	thread := []map[string]any{slackRoot(parent, "U1")}
+	var msgs []map[string]any
+	for i := 1; i <= 5; i++ {
+		ts := "17000000" + strconv.Itoa(10*i) + ".000100"
+		thread, msgs = append(thread, slackReplyBy(ts, "U1", parent)), append(msgs, slackMessage(ts, "U1"))
+	}
+	for _, cursors := range []bool{true, false} {
+		// A thread two replies a page: the second and the third page fail.
+		for nth, fail := range map[int]func(http.ResponseWriter){2: refusal, 3: outage} {
+			scriptThread(f, "C1", thread, 2, cursors)
+			failing("conversations.replies", nth, fail)
+			fails("a thread's later page", map[string]any{"channel": "C1", "threadTs": parent}, "conversations.replies", nth, "slack conversations.replies")
+		}
+		// A conversation one message a page: the second page is rate limited.
+		scriptHistory(f, "D1", msgs, 1, cursors)
+		failing("conversations.history", 2, limited)
+		fails("a conversation's second page", map[string]any{"channel": "D1", "limit": 3}, "conversations.history", 2, "Try again in 9 seconds.", "rate limited")
+	}
+
+	// The top level answers and the named message's thread does not, and the
+	// other way about, on the second read of the top level.
+	const q, reply = "1700000100.000100", "1700000200.000100"
+	named := map[string]any{"channel": "D2", "after": q, "message": q}
+	scriptConversation(f, "D2", slackMessage(q, "U1"), slackMessage("1700000150.000100", "U1"), slackReplyBy(reply, "U1", q))
+	failing("conversations.replies", 1, refusal)
+	fails("the thread under the named message", named, "conversations.replies", 1, "slack conversations.replies refused: internal_error")
+	scriptConversation(f, "D2", slackMessage(q, "U1"), slackMessage("1700000150.000100", "U1"), slackReplyBy(reply, "U1", q))
+	failing("conversations.history", 2, outage)
+	fails("the top level, read again", named, "conversations.history", 2, "Slack had a problem on its side (HTTP 502)")
+}
+
 // TestSlackPostMessageAnswersThePermalinkTheSyncWrites: `postmessage` answers
 // the posted message's permalink once the workspace's row is mirrored, and it
 // is the link the sync writes on the message when it reads it back. Before
