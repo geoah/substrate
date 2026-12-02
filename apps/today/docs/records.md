@@ -200,9 +200,9 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) and `sessionStart` (string: the address that opens a new session at the owner's agent host, `{prompt}` where the brief goes), which the app reads and does not write                                                                                              | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) and `sessionStart` (string: the address that opens a new session at the owner's agent host, `{prompt}` where the brief goes), which the app reads, and writes from Settings ("Added to every brief", "Where a session starts"): a field left with other words patches its one property, and one emptied clears it                                                                                              | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path, …], chosen: path, several paths joined by "+", or "both", at: datetime, message: text, sentAt: datetime}]`; `events` are the meetings that share time, two or a chain of more where each overlaps the next, and `chosen` the ones the owner goes to; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
-| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step`, `question`, `facts`, `brief`, `asker`, `askedAt`, `holder`, `holderName`, `holderSince`, `holderQuote` and `holderFrom` ([below](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
+| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step`, `question`, `facts`, `asker`, `askedAt`, `holder`, `holderName`, `holderSince`, `holderWhy`, `holderQuote`, `holderFrom` and `checkedAs` ([below](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
 | `today/reviewmark`  | the list's id, or `unfiled` | `project` (reference at `lifecycle`, cascade), `through` (datetime, required)                                                                                                                                                                                                                                                                                                       | the app, on "Got it"              |
 | `today/dossier`     | the occurrence's id         | `event` (reference, any: the event or its series), `slot` (datetime: the occurrence's start), `purpose` (string), `raise` (string, repeated), `tasks` (reference at `lifecycle`, repeated), `sources` (reference, any, repeated), `writtenAt` (datetime); since version 5 `links` (json), `raiseFrom` (json), `invite` (json), `between` and `held` (reference at `lifecycle`, repeated), `heldCount` (int), `external` (bool), `checkedAt`, `checkedThrough` and `validUntil` (datetime); `since` (markdown), `after` (string) and `readFirst` (reference, any, repeated) are no longer written | the `admit` function, for the preparer |
@@ -497,11 +497,11 @@ What the app draws of an advice:
 
 ## Where each thing starts (version 8)
 
-A task says what its first step is, a reply to a chat message is sent from the app, an agent session and a
-person the owner asked can have a task, and what was sent in the owner's name is a record. The app builds on
-four things of version 8, and each is looked for before it is used: the kinds `today/receipt` and
-`today/session` (read where the repository declares them, as every kind is), the correction's `withme`
-reason, and the chat provider's two functions.
+A task says what its first step is, a reply to a chat message is sent from the app, the owner can say they
+are waiting on someone for a task, an agent session can have one, and what was sent in the owner's name is
+a record. The app builds on four things of version 8, and each is looked for before it is used: the kinds
+`today/receipt` and `today/session` (read where the repository declares them, as every kind is), the
+correction's `waiting` and `withme` reasons, and the chat provider's two functions.
 
 ### What an advice says of a task
 
@@ -513,13 +513,23 @@ app reads them as they are:
 | `step`                      | enum `answer check open none`  | The first real step, with where a reply goes ([the first step](#the-first-step))       |
 | `question`                  | string                         | Drawn over the reply's field: the one question the owner is being asked                |
 | `facts`                     | json, at most 3                | `{record, quote}`: each a quotation with where it is from. One whose `record` is no record's path is left out |
-| `brief`                     | text                           | The brief for an agent session, where `step` is `check`                                |
-| `asker`, `askedAt`          | string, datetime               | Who asked and when: said under the quoted ask, and in "To Lena, direct message"        |
-| `holder`                    | enum `owner person`            | Who has the task. Absent reads as `owner`                                              |
-| `holderName`, `holderSince` | string, datetime               | The person the owner is waiting on, and since when. A holder with either missing is nobody |
-| `holderQuote`, `holderFrom` | string, reference              | The owner's asking message: its words, and the record the row links                    |
+| `asker`, `askedAt`          | string, datetime               | Who asked and when: said under the quoted ask, in rule 2's reason, and in "To Lena, direct message" |
+| `holder`                    | enum `owner person`            | A reading of the thread, and only a suggestion: with `person`, who the owner might be waiting on. It never moves a task ([who has a task](#who-has-a-task)) |
+| `holderName`, `holderSince` | string, datetime               | The person suggested, and when the line the reading rests on was written. With either missing nobody is suggested |
+| `holderWhy`                 | enum `asked taken`             | Which of two shapes that line is: the owner asked the person (`asked`: "You wrote Wed 18 Nov 10:12:"), or the person wrote that they are on it (`taken`: "Dana wrote Wed 18 Nov 14:20:") |
+| `holderQuote`, `holderFrom` | string, reference              | That line, word for word, and the record it is in                                       |
+| `quietSince`                | datetime (version 7)           | When something was last said in the task's thread. Later than the owner's word that they are waiting, it brings the task back |
+| `checkedAs`                 | enum `proposed open`           | What the task was when the check read it                                               |
 
-Since version 8 an open task has an advice too, not only a suggested one.
+Since version 8 an open task has an advice too, not only a suggested one. The app reads an open task's
+advice only where it was checked as an open task: `checkedAs` is `open`, or, on a package that does not
+write `checkedAs`, the advice carries no `answer`, which only a suggestion's check writes. Anything else on
+an open task was left by the check of the suggestion it was, and is ignored: who waits, who asked, the
+first step, who is suggested, and that it looks done. A suggestion's advice is its own, as before.
+
+No check writes what an agent is told: the brief of a session is composed by the app
+([starting a session](#starting-a-session)), and an advice's `brief`, where an older package left one, is
+not read.
 
 ### The first step
 
@@ -527,7 +537,8 @@ A task's first step is one of `answer`, `session`, `open` and none (`DayEngine.f
 
 - **answer**: the task was made from a chat message whose provider can post and read a thread now, and the
   checker judged nothing else; or the checker judged `answer` and the task has a place to copy the words to.
-- **session**: the checker judged `check` and wrote a `brief`. A `check` with no brief is not judged.
+- **session**: the checker judged `check`: something must be looked up first. The step stands by itself;
+  what the session is started with is the app's to compose.
 - **open**: anything else with a place. The checker's `open` is this too.
 - **none**: nothing above, a task that is not open, and the checker's own `none`.
 
@@ -785,33 +796,75 @@ which their word about it rests ([above](#the-order-of-a-send)).
 
 One of three (`DayEngine.holder(of:)`), read in this order:
 
-- **A person**: the advice says `holder: person` with a name and a time, unless a `today/correction` with
-  `reason: withme` whose `subject` is the task is newer than `holderSince`. One still on its way to the
-  server is the newest there is.
-- **A session**: a `today/session` in `running` or `waiting` whose `links` hold one of the task's places:
-  the page of what the task was made from, or a pull request its description names. Two addresses are the
-  same place without case in the host, a trailing slash or a fragment; a pull request's is cut after its
-  number, so its page of files is the same place. Of several, the one that did something last.
+- **A person**, by the owner's own word and nothing else. The task's own `today/correction` records whose
+  `reason` is `waiting` or `withme` are read, and the newest of them decides: a `waiting` one says the owner
+  is waiting on the person its `text` names, since its `createdAt`; a `withme` one, or none, says the task
+  is the owner's. One still on its way to the server is the newest there is, and was said now. The advice's
+  `holder*` properties never put a task with anyone.
+- **A session**: a `today/session` in `running` or `waiting`, not put away at its host (no `settledAt`),
+  whose `links` hold one of the task's places: the page of what the task was made from, or a pull request
+  its description names. Two addresses are the same place without case in the host, a trailing slash or a
+  fragment; a pull request's is cut after its number, so its page of files is the same place. Of several,
+  the one that did something last.
 - **The owner**: everything else.
 
-"Give it to me" creates that correction under an id the app mints, with `text` "Give it to me", and the
-task is the owner's from the moment it is written. It is offered only where the repository's correction
-kind takes `withme` as a reason, which discovery looks for.
+**"Waiting on…"** is offered on an open task's opened row and page as one list of people, never the owner:
+who the check suggests (first, with the Suggested mark, who wrote the line it rests on and when, and that
+line), who the owner is waiting on now, who asked (`asker`), and everyone who wrote in the thread the
+reply shows (the live read). Each is named exactly as a record names them, the advice's name before the
+live read's where both name one person, and never a name the owner typed. Nobody is selected: a tap takes
+effect at once. It creates a `today/correction` under an id the app mints, with `subject` the task,
+`reason: waiting` and `text` that name, letter for letter; a name that was not offered is never written.
+From that write the task is not in Next and is on the page of what is not with the owner, where its row
+says who, since when, and who is waiting on the owner for it.
 
-Two things bring a task back by themselves. A person quiet for three days since `holderSince` (rule 8):
-the person still has it, and the row says "No answer from Andrei since Mon 30 Nov". A session that asked
-something (`waiting`), or that is `finished` or `failed` with no `visitedAt` since it last did anything
-(rule 4): its own row says "Asked you something Tue 12:29", "Finished Tue 23:08" or "Failed Tue 23:08",
-by the session's `at`, or its `settledAt` once it ended.
-The app never writes a session.
+**"Give it to me"** creates a `today/correction` with `reason: withme` and `text` "Give it to me", and the
+task is the owner's from the moment it is written.
+
+Both are offered only where the repository's correction kind takes the reason, which discovery looks for
+in the kind's declaration: `withme` for the way back, and `waiting` as well for "Waiting on…". On a
+package that declares neither, neither is offered, and a suggestion is not drawn.
+
+A task the owner is waiting on someone for comes back by itself, and neither way reads the person's name:
+
+- **Something was said in its thread after the owner's word.** The live read of the thread holds a message
+  later than the correction, or the advice's `quietSince` is later than it. The task is in Next again
+  under rule 2, and its reason says who wrote and when where a record says who ("Andrei wrote Thu 19 Nov"
+  from the live read; from the advice only where `holderSince` is that same moment, by `holderWhy`), else
+  "Something new was said Thu 19 Nov". The owner's word still stands: "Give it to me" clears it.
+- **Three days with nothing said since the owner's word** (rule 8): the row says "No answer from Andrei
+  since Mon 30 Nov".
+
+A session that asked something (`waiting`), or that is `finished` or `failed` with no `visitedAt` since it
+last did anything, is a row of Next by rule 4: "Asked you something Tue 12:29", "Finished Tue 23:08" or
+"Failed Tue 23:08", by when it was last active (`at`, else `startedAt`). Its button opens the session's
+`url`. One the owner put away at its host (`settledAt`) is shown nowhere and has no task. The app never
+writes a session.
 
 ### Starting a session
 
-The prompt is the advice's `brief`, then an empty line and `today/preference.recipe` where the owner keeps
-one. Its address is `today/preference.sessionStart` with `{prompt}` replaced by the prompt, every
-character outside RFC 3986's unreserved set percent-encoded; a template with no `{prompt}` takes the
-prompt at its end. With no template there is no address, and the brief is copied. The app starts nothing:
-the address opens a draft at the owner's agent host.
+The brief is made by the app from records, and no model writes it. In order, each part after an empty line:
+
+1. one fixed line: "Someone asked me the thing quoted below. Before I answer, look into it and tell me what
+   you find. Read only: do not change, send, post, merge or apply anything.";
+2. the ask: who asked, when and where, in the words the row says them ("Priya asked Wed 18 Nov 15:20, in
+   Linear:"), or, where no record says who, where it is from and when ("From Gmail, Sat 14 Nov 09:10."),
+   and under it what was asked as a quotation, each line after "> ". The quotation is the
+   advice's `quote` where a check quoted one, word for word. Else it is the task's own words, under "The
+   task as it was written down:": its `description` as written, less the paths of records in brackets and
+   cut at a word past 1,200 letters, or its name where it has no description;
+3. its links, one a line: its page at the source and its record ("Linear: …", "Record: …"), and a pull
+   request its description names where it has no page;
+4. "Task: " and the task's name, unless the quotation is the name already.
+
+`today/preference.recipe` follows where the owner keeps one. The whole is the prompt: what "Copy the brief"
+copies, and what a session starts with. Its address is `today/preference.sessionStart` with `{prompt}`
+replaced by the prompt, every character outside RFC 3986's unreserved set percent-encoded; a template with
+no `{prompt}` takes the prompt at its end. With no template there is no address, and the brief is copied.
+The app starts nothing: the address opens a draft at the owner's agent host.
+
+A brief is offered where the advice's `step` is `check`, where it is the task's first step, and on every
+other open task that has a place, behind one line of its opened row.
 
 ## When a task's words were said: `originAt`
 
@@ -909,7 +962,7 @@ suggested, or what to do instead, in their words.
 
 | Kind               | Id     | Properties                                                                                          |
 | ------------------ | ------ | --------------------------------------------------------------------------------------------------- |
-| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`, and since version 8 `withme`) and `link` (string: a dossier link's `id`) |
+| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`, and since version 8 `withme` and `waiting`) and `link` (string: a dossier link's `id`) |
 
 - **The app writes it**, one per answer of "Other" on a suggestion, with an id it chooses (a UUIDv7, as it
   chooses a task's), `subject` the suggested task's full path and `text` what the owner typed. It is
@@ -921,9 +974,17 @@ suggested, or what to do instead, in their words.
   offered only where the repository's correction kind declares `reason` and `link`, which the app looks
   for when it reads what the repository holds; on an earlier version the record would be refused. Nothing
   is sent to the assistant for either.
-- **The app reads them back for one thing**: a dossier's link named by a `notrelated` correction is not
-  drawn, nor what was to be raised from it (`raiseFrom`), from the moment it is written. A correction with
-  a reason is not the owner's words to the assistant: a suggestion it is about is not "with the assistant".
+- **Three more are the owner's word about an open task**, each with a `reason`, `subject` the task and no
+  words typed. "Waiting on…" writes `waiting`, with `text` the person's name as a record has it; "Give it
+  to me" writes `withme`, with `text` "Give it to me" ([who has a task](#who-has-a-task)). "Still open",
+  on a task offered as done, writes `stillopen` with `text` "Still open"
+  ([Next](#next-what-the-day-reads-to-say-what-to-work-on)). Nothing is sent to the assistant for any.
+- **The app reads them back for three things.** A dossier's link named by a `notrelated` correction is not
+  drawn, nor what was to be raised from it (`raiseFrom`), from the moment it is written. The newest of a
+  task's `waiting` and `withme` corrections says whether the owner is waiting on someone for it. A task's
+  `stillopen` correction newer than its advice's `checkedAt` keeps it from being offered as done. A
+  correction with a reason is not the owner's words to the assistant: a suggestion it is about is not
+  "with the assistant".
 - **The same words go to the assistant** with the task as context, and the instruction `today-correct`
   has it do what they ask: change the task, move it, or mark it abandoned, and say in one sentence what it
   did. It writes no correction itself. Where the assistant cannot be reached the record is still written.
@@ -1001,8 +1062,10 @@ patch request. Save the plan and the wrap (`today/plan`, and the task writes its
 that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, each update on
 the version seen, and finish the task it answered (`today/receipt`). Say of an ask, in place of a reply,
 that it is not for now, not the owner's, or wrong
-([the other answers](#the-other-answers-under-a-replys-field)). Take a task back from whoever has it (a
-`today/correction` with `reason: withme`). Every write goes through the outbox, so it works offline and
+([the other answers](#the-other-answers-under-a-replys-field)). Say they are waiting on someone for a
+task, and take it back (a `today/correction` with `reason: waiting`, and one with `reason: withme`). Say a
+task offered as done is still open (one with `reason: stillopen`). Keep what goes with a session's brief
+(`today/preference.recipe` and `sessionStart`). Every write goes through the outbox, so it works offline and
 is sent when the app reconnects; a reply is the one thing that is not sent later, and its receipt is kept
 before it leaves ([the order of a send](#the-order-of-a-send)).
 
@@ -1073,12 +1136,16 @@ that holds for it:
 | 1    | The task's `dueDay` is today or before, or its `dueAt` is before the end of today                               | "Due today", "Due today at 12:00", "Was due Mon 30 Nov" |
 | 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | Who asked and when, where the advice has `asker` and a time (`askedAt`, else the task's `originAt`): "Lena asked Tue 1 Dec 18:55". Else `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
 | 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
+| 4    | A `today/session` that is `waiting`, or `finished` or `failed` with no `visitedAt` since it last did anything, and has no `settledAt`. The row is the session's own, not a task's | "Asked you something Tue 12:29", "Finished Tue 23:08", "Failed Tue 23:08" |
 | 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12", "Moved to today" |
 | 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | "High"                                      |
 | 7    | Its `deferrals` is 2 or more                                                                                    | "Put off twice"                             |
+| 8    | The owner said they are waiting on someone for it (the newest of its `waiting` and `withme` corrections is a `waiting` one), three days or more ago, and nothing was said in its thread since | "No answer from Andrei since Mon 30 Nov"    |
 
-Rules 4 and 8 of the proposal read what the app does not hold yet (an agent session that asked something;
-someone the owner waited on who has gone quiet), and say nothing.
+Rule 2 reads an open task's advice only where it was checked as an open task
+([what an advice says](#what-an-advice-says-of-a-task)). It also holds for a task the owner was waiting on
+someone for once something is said in its thread after their word, and the reason then says that
+([who has a task](#who-has-a-task)).
 
 - **The order** is the owner's High flag first (rule 6's test), then the rule, then a task on a list whose
   `priority` is not `none` before the rest, then `priority` medium before low before none, then the most
@@ -1088,23 +1155,28 @@ someone the owner waited on who has gone quiet), and say nothing.
   would drop or one the owner answered in words.
 - **A step** (a task whose `parent` is an open task) is in Next as itself only by rules 1 and 5.
 - **Not in Next**: a task whose `priority` is `urgent`, which interrupts above it; one whose `notBefore` is
-  in the future; and one that looks done.
-- **A task looks done** when it is `open` and its `today/advice` has `verdict: settled` and a `checkedAt`
-  no earlier than the task's own `updatedAt`. An advice written while the task was a suggestion, which the
-  owner then made a task, was answered by that and is not read again. Under Next, "3 look done" opens to
-  them: each with the advice's `reason`, its `quote`, and its `evidence` as links to the record. Its tick is
-  empty: finishing it is the owner's, and writes what finishing any task writes.
-- **The first step** of a task is Open, at the page of its `origin`, once that page is read
-  ([its links](#where-a-task-came-from-its-links)). A meeting's is Join, at its link, while it is on or
-  starts within ten minutes.
+  in the future; one that looks done; and one that is not with the owner now (they are waiting on someone
+  for it and neither way back holds yet, or a session has it).
+- **A task looks done** when it is `open` and its `today/advice`, checked as an open task, has
+  `verdict: settled` and a `checkedAt`, and no `today/correction` of the task with `reason: stillopen` is
+  newer than that `checkedAt`. Under Next, "3 look done" opens to them: each with the advice's `reason`,
+  its `quote`, and its `evidence` as links to the record. Each has two answers. Its tick is empty:
+  finishing it is the owner's, and writes what finishing any task writes. "Still open" writes that
+  correction, and from then the task is not offered as done until a later check finds it so; it is
+  offered where the correction kind takes a `reason`.
+- **The first step** of a task is [its own section](#the-first-step). A meeting's is Join, at its link,
+  while it is on or starts within ten minutes. A session's is Open, at its `url`.
+- **A row says its project**: the name of the task's `list`, its own and not the path it is inside, with
+  its tile. Not where the reason names the project already, and not on a task with no list.
 - **Every open task** is each `tasks/task` whose `status` is `open`, but a step of a task that is itself
   open. The page groups them by `list`: lists with a `priority` first, then the others by name, then tasks
   with no list, then lists whose `status` is not `active`. A row's line is when it comes back (`notBefore`
   in the future), else Next's reason, else its due day. The page's filter is the device's while the app is
   open, as every page's is, and is written nowhere.
 
-Today only suggestions are checked, so rule 2 and what looks done hold for a task that was a suggestion
-when it was checked, and for any task once open tasks are checked too.
+While the day's meetings have not been read (the repository holds calendars and no window read covers
+today), the clock says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
+meeting may appear once they arrive.
 
 ## The plan: what yesterday left, and what is on today
 
