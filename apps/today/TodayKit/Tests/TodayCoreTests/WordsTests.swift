@@ -121,7 +121,7 @@ struct MomentTests {
             #expect(page.line == words, "\(id)")
         }
         // Next says the same of the ones it holds, and holds none that is due on a later day.
-        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.map { ($0.task.id, $0.reason) })
+        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.compactMap { entry in entry.reason.map { (entry.task.id, $0) } })
         #expect(next == said.filter { !$0.key.hasPrefix("friday") })
         // A step's line under its task, and a project's most pressing thing.
         #expect(lines["step"]?.line == "Due Fri 20 Nov" && day.stepList(item("no-day"))?.items.first?.line == "Due Fri 20 Nov")
@@ -145,7 +145,7 @@ struct MomentTests {
         #expect(waiting.createdAt == .distantPast)
         #expect(day.addedWords(typed) == "You added it at 09:12" && day.addedWords(waiting) == "You added it today")
         // Next's reason, the page of every open task, a project's page and the task's own line say the same.
-        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.map { ($0.task.id, $0.reason) })
+        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.compactMap { entry in entry.reason.map { (entry.task.id, $0) } })
         #expect(next == ["stamped": "You added it at 09:12", "pending": "You added it today"])
         guard case let .openTasks(open) = day.page(.openTasks), case let .project(project) = day.page(.project("extapi")) else {
             return #expect(Bool(false))
@@ -214,7 +214,7 @@ struct WaitingWordsTests {
         ]
         guard case let .openTasks(open) = day.page(.openTasks), case let .suggested(page) = day.page(.suggested) else { return #expect(Bool(false)) }
         let rows = Dictionary(uniqueKeysWithValues: open.groups.flatMap(\.rows).map { ($0.id, $0) })
-        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.map { ($0.task.id, $0.reason) })
+        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.compactMap { entry in entry.reason.map { (entry.task.id, $0) } })
         for (id, words) in said {
             let item = try #require(day.day.task(id))
             // The one producer; a row of Next; and its row on the page of every open task, a suggested one's too.
@@ -287,5 +287,40 @@ struct WaitingWordsTests {
         #expect(DayEngine.names(in: "Ana Lima and Ben Ortiz") == ["Ana Lima", "Ben Ortiz"] && DayEngine.names(in: "Ana, Ben & Cy") == ["Ana", "Ben", "Cy"])
         #expect(DayEngine.waitingParts("Ana Lima, since Monday 23 November.")?.since == "Monday 23 November")
         #expect(DayEngine.waitingParts("Ana Lima") == nil && DayEngine.waitingParts(", since Monday") == nil)
+    }
+}
+
+@Suite("The flag is not a reason", .timeLimit(.minutes(10)))
+struct FlagReasonTests {
+    @Test func aRowThatIsInNextForItsFlagAloneDrawsNoReasonAndOneWithAnotherReasonSaysIt() throws {
+        let records = [
+            task("flag-only", list: "extapi", flag: "high"),
+            // Flagged High, and due, put off, or asked for: each says its other reason, an earlier rule's or a later one's.
+            task("flag-due", list: "extapi", flag: "high", ["dueDay": "2026-11-19"]),
+            task("flag-put-off", list: "extapi", flag: "high", ["deferrals": 2]),
+            task("flag-waited", list: "extapi", flag: "high"),
+            TodayFixtures.advice(
+                "flag-waited", "task", "It was asked for.", check: ["verdict": "show", "waiting": "Ana Lima, since Monday 16 November"], open: true),
+            task("put-off", list: "extapi", ["deferrals": 2]),
+        ]
+        let day = engine(edit: only(records))
+        let entries = Dictionary(uniqueKeysWithValues: day.nextEntries.map { ($0.task.id, $0) })
+        // The rule that holds first puts it there; the line never says the flag.
+        #expect(entries["flag-only"]?.rule == .flagged && entries["flag-only"]?.reason == nil)
+        #expect(entries["flag-due"]?.rule == .due && entries["flag-due"]?.reason == "Due today")
+        #expect(entries["flag-waited"]?.rule == .waiting && entries["flag-waited"]?.reason == "Ana is waiting since Mon 16 Nov")
+        #expect(entries["flag-put-off"]?.rule == .flagged && entries["flag-put-off"]?.reason == "Put off twice")
+        #expect(entries["put-off"]?.rule == .putOff && entries["put-off"]?.reason == "Put off twice")
+        // His High flag still leads the order, whatever the line says.
+        #expect(Set(day.nextEntries.prefix(4).map(\.task.id)) == ["flag-only", "flag-due", "flag-put-off", "flag-waited"])
+        // The row: its title and its project line, no reason, and the stripe that says the flag, to a screen reader too.
+        let row = try #require(day.pane.next.rows.first { $0.id == "task:flag-only" }?.row)
+        #expect(row.line == nil && row.project?.name == "External API reliability" && row.stripe == Stripe(.high))
+        #expect(day.pane.next.rows.first { $0.id == "task:flag-put-off" }?.row.line == "Put off twice")
+        // The page of every open task says no reason for it either, and no line anywhere is the flag's word.
+        guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
+        let rows = Dictionary(uniqueKeysWithValues: open.groups.flatMap(\.rows).map { ($0.id, $0) })
+        #expect(rows["flag-only"]?.line == nil && rows["flag-only"]?.stripe.flag == .high && rows["flag-put-off"]?.line == "Put off twice")
+        #expect(day.pane.next.rows.allSatisfy { $0.row.line != "High" } && open.groups.flatMap(\.rows).allSatisfy { $0.line != "High" })
     }
 }

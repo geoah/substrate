@@ -26,7 +26,8 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     case session = 4
     /// Picked in today's plan, or put on today: "On today's plan".
     case planned = 5
-    /// The owner flagged it High: "High".
+    /// The owner flagged it High. The row says no reason for it: its
+    /// stripe is the flag, and a screen reader is told "High flag".
     case flagged = 6
     /// Put off twice or more: "Put off twice".
     case putOff = 7

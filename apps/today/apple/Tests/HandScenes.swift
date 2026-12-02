@@ -247,7 +247,7 @@ enum HandScenes {
         return card
     }()
 
-    static func taskRow(_ id: String, _ title: String, _ line: String, flag: Flag?, state: Row.State, chips: Chips = .none, suggested: Bool = false) -> Row {
+    static func taskRow(_ id: String, _ title: String, _ line: String?, flag: Flag?, state: Row.State, chips: Chips = .none, suggested: Bool = false) -> Row {
         // A suggested task is a task's row with the assistant's mark for its glyph: its tick answers it "Already done".
         Row(
             id: id, glyph: suggested ? .moss : .task, title: title, line: line, stripe: Stripe(flag, suggested: suggested), state: state,
@@ -491,7 +491,8 @@ enum HandScenes {
                 .due,
                 taskRow(
                     "t-vendor", "Verify the safety vendor endpoint claims", "Was due Wed 18 Nov", flag: .high, state: .next, chips: Chips(project: security))),
-            next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "High", flag: .high, state: .next)),
+            // Here for its flag alone: its stripe says so, and it has no reason line.
+            next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
         ],
         lines: [openTasksLine],
         clock: [

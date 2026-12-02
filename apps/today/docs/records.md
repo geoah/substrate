@@ -1206,7 +1206,7 @@ that holds for it:
 | 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
 | 4    | A `today/session` that is `waiting`, or `finished` or `failed` with no `visitedAt` since it last did anything, and has no `settledAt`. The row is the session's own, not a task's | "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08", "Failed today 09:08" |
 | 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12" ("You added it today" while its write is still on its way and it has no stamp), "Moved to today" |
-| 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | "High"                                      |
+| 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | Nothing: the flag is the row's stripe and no reason to write out. Where rule 7 or 8 holds for it too, that rule's words ("Put off twice") |
 | 7    | Its `deferrals` is 2 or more                                                                                    | "Put off twice"                             |
 | 8    | The owner said they are waiting on someone for it (the newest of its `waiting` and `withme` corrections is a `waiting` one), three days or more ago, and nothing was said in its thread since | "No answer from Andrei since Mon 30 Nov"    |
 

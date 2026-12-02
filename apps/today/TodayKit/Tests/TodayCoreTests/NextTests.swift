@@ -185,7 +185,8 @@ struct NextTests {
                 task("his", flag: "high"), task("the-assistants", flag: "high", ["prioritySetBy": "assistant"]), task("medium", flag: "medium"),
                 task("once", ["deferrals": 1]), task("twice", ["deferrals": 2]), task("thrice", ["deferrals": 3]), task("often", ["deferrals": 12]),
             ]))
-        #expect(reason(day, "his") == "High")
+        // His flag puts it in Next and is no reason to write out: its stripe says it.
+        #expect(reason(day, "his") == nil && day.nextEntries.contains { $0.task.id == "his" && $0.rule == .flagged })
         // A flag the assistant set is its reading, not his words: it puts nothing in Next.
         #expect(reason(day, "the-assistants") == nil && reason(day, "medium") == nil && reason(day, "once") == nil)
         #expect(reason(day, "twice") == "Put off twice" && reason(day, "thrice") == "Put off three times" && reason(day, "often") == "Put off twelve times")
@@ -350,7 +351,9 @@ struct NextTests {
     @Test func aRowIsTwoLinesItsNameAndWhyItIsHere() throws {
         for fixture in TodayFixtures.all {
             for row in fixture.app.pane.next.rows {
-                #expect(row.row.line?.isEmpty == false, "\(fixture.name) \(row.id) says why it is here")
+                // It says why it is here in words, or it is here for the owner's High flag, which its stripe says.
+                let flagged = row.rule == .flagged && row.row.stripe == Stripe(.high)
+                #expect(row.row.line?.isEmpty == false || (row.row.line == nil && flagged), "\(fixture.name) \(row.id) says why it is here")
                 // Its project and its people are its card's: a third line of chips made a row ninety points tall.
                 #expect(row.row.chips.project == nil && row.row.chips.people.isEmpty && row.row.state == .next, "\(fixture.name) \(row.id)")
                 // A suggestion is led by the assistant's mark and its stripe is hollow; a task by a task's.
@@ -1156,8 +1159,8 @@ struct OpenTasksTests {
         let rows = page.groups.flatMap(\.rows)
         #expect(page.title == "All open tasks" && rows.count == 80 && Set(rows.map(\.id)).count == 80)
         #expect(page.filter.label == "Show" && page.filter.value == "All" && page.filter.options.selected?.count == "80" && page.empty == nil)
-        // Most say nothing: no date, no flag, nobody waiting.
-        #expect(rows.filter { $0.line == nil }.count == 51)
+        // Most say nothing: no date, nobody waiting, and a flag is its stripe and no words.
+        #expect(rows.filter { $0.line == nil }.count == 52)
         // Next still holds seven, and the day's line says how many are open.
         let pane = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.heavy), at: "11:30").pane
         #expect(pane.next.rows.count == 7 && pane.next.lines.last?.title == "All open tasks, 80")
@@ -1190,7 +1193,8 @@ struct OpenTasksTests {
         #expect(rows["h-ingrid"]?.line == "Ingrid asked Mon 16 Nov 17:05" && rows["t-vigil"]?.line == "On today's plan")
         // A task checked before the advice said who asked says the check's own words.
         #expect(rows["p-marcus"]?.line == "Marcus is waiting since Thu 22 Oct")
-        #expect(rows["h-custody"]?.line == "High" && rows["h-badges"]?.line == "Put off four times")
+        // One that is in Next for its flag alone says nothing: its stripe says it.
+        #expect(rows["h-custody"]?.line == nil && rows["h-custody"]?.stripe.flag == .high && rows["h-badges"]?.line == "Put off four times")
         // Else its real date: the day it is due, or the day it comes back.
         #expect(rows["h-dryrun"]?.line == "Due Tue 24 Nov" && rows["h-insurance"]?.line == "Due Mon 30 Nov")
         #expect(rows["h-compost"]?.line == "Comes back Mon 23 Nov" && rows["h-trial"]?.line == "Comes back today at 16:30")
