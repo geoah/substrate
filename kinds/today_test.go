@@ -566,6 +566,8 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"It is prose in sentences: no code, no command line, no backtick, pipe or semicolon.",
 		"Never write a key, a token or a password, whatever the packet shows",
 		"Never your own sentence and never a summary.",
+		"A quoted passage inside a mail belongs to whoever wrote it first.",
+		"A message's `text` is its own words.",
 		"Look at the newest message in `source.messages`, whoever wrote it, and at no earlier one",
 		"`holder` is `person` only in one of these two shapes",
 		"Asked. That newest message is the owner's own", "Taken. That newest message is someone else's",
@@ -655,7 +657,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
 		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayPromptCheck +
-		todayNamesCheck + todayStampsCheck
+		todayNamesCheck + todaySecondReviewCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -3891,8 +3893,9 @@ for id, body in QUOTING.items():
     about[TASK]["o" + id] = task("o" + id, "2026-11-18T22:00:00Z", "Review the tiers change", "open", origin=ref(MAIL, id), originAt="2026-11-18T09:00:00Z")
     got, host = packet_of("o" + id, about)
     assert [p_["path"] for p_ in got["pulls"]] == [PULL + "/pr12"], (id, got["pulls"])
-    # The mail itself is still shown whole: only what it names is its own words'.
-    assert P13 in got["source"]["messages"][0]["text"], (id, got["source"]["messages"])
+    # The mail is still shown whole, in two parts: its own new words, and what it quotes apart from them.
+    shown_ = got["source"]["messages"][0]
+    assert P12 in shown_["text"] and P13 not in shown_["text"] and P13 in shown_["quoted"], (id, shown_)
 # A pull request named only in what a mail quotes is named by nobody here, and nothing of the code host is read.
 about[MAIL]["q6"] = record(MAIL, "q6", "2026-11-18T09:00:00Z", at="2026-11-18T09:00:00Z", subject="Re: Tiers",
                            body="Thanks, will look tomorrow.\n\nOn Tue, 17 Nov 2026 at 09:00, Cleo Vance wrote:\n> Can you review %s?" % P13,
@@ -4317,6 +4320,119 @@ assert len([r for r in host.records.reads if r[0] == (ADDRESS,) and r[1] == {"ad
 bare_mail = {k: v for k, v in named.items() if k != ADDRESS}
 got, host = packet_of("pv", bare_mail)
 assert [m["by"] for m in got["source"]["messages"]][1:3] == ["Ada@example.com", "Rei@example.com"] and host.lines == [] and "readFailed" not in got, got["source"]["messages"]
+`
+
+const todaySecondReviewCheck = `
+# ==== the second review: one case for each thing it found ====
+# Each case runs by itself through the bodies' own entry points and says what
+# failed, so that one run against the bodies as they stood before shows every
+# one of them failing, and a run against these shows none.
+FOUND = []
+
+
+def case(name):
+    def run(body):
+        try:
+            body()
+        except Exception as error:  # noqa: BLE001
+            FOUND.append("%s: %s: %s" % (name, type(error).__name__, str(error)[:300]))
+        return body
+    return run
+
+
+# ---- 5: a mail's quoted history is not that mail's own words --------------------------------------
+letters = copy.deepcopy(gh)
+CLEO_M, DANA_M, ADA_M = {"name": "Cleo Vance", "value": "cleo@example.com"}, {"name": "Dana Reyes", "value": "dana@other.example"}, {"value": "ada@example.com", "self": True}
+DONE_LINE = "Done, sent the deck to finance this morning."
+
+
+def letter(id, at, sender, subject, body):
+    return record(MAIL, id, at, at=at, thread=ref(THREAD, "th-deck"), subject=subject, body=body, **{"from": [sender]})
+
+
+letters[MAIL]["k1"] = letter("k1", "2026-11-17T09:00:00Z", CLEO_M, "Deck for finance", "Ada, can you send the deck to finance by Friday?")
+letters[MAIL]["k2"] = letter("k2", "2026-11-18T11:00:00Z", ADA_M, "Fwd: Deck for finance", (
+    "FYI\n\n---------- Forwarded message ---------\nFrom: Dana Reyes <dana@other.example>\nDate: Wed, 18 Nov 2026 at 10:00\n"
+    "Subject: Deck for finance\nTo: Cleo Vance <cleo@example.com>\n\n" + DONE_LINE + "\n"))
+letters[TASK]["ok"] = task("ok", "2026-11-17T22:00:00Z", "Send the deck to finance", "open", origin=ref(MAIL, "k1"), originAt="2026-11-17T09:00:00Z")
+SENT_IT = dict(verdict="settled", reason="You sent the deck on Wednesday 18 November.", evidence=MAIL + "/k2")
+
+
+def answered_with(subject, body):
+    store = copy.deepcopy(letters)
+    store[MAIL]["k2"] = letter("k2", "2026-11-18T11:00:00Z", ADA_M, subject, body)
+    return store
+
+
+@case("5 the owner forwards FYI over someone else's Done: the open task is not offered as done")
+def _():
+    for quote in (DONE_LINE, "sent the deck to finance", "Deck for finance"):
+        out, host = open_("ok", letters, quote=quote, **SENT_IT)
+        assert list(out) == ["refused"] and "quote the line of that message that answers" in out["refused"] and host.effects.staged == [], (quote, out)
+    got, host = packet_of("ok", letters)
+    forward = got["source"]["messages"][1]
+    # The mail carries its own new text apart from what it quotes, and a forward's subject apart from both.
+    assert (forward["mine"], forward["text"], forward["subject"]) == (True, "FYI", "Fwd: Deck for finance"), forward
+    assert DONE_LINE in forward["quoted"] and DONE_LINE not in forward["text"], forward
+    # The mail the task was made from says its subject itself: it is part of its own words.
+    assert got["source"]["messages"][0]["text"] == "Deck for finance\nAda, can you send the deck to finance by Friday?" and "subject" not in got["source"]["messages"][0]
+    # Nor is the task shown, or a fact quoted, on what that mail only carries.
+    out, host = open_("ok", letters, verdict="show", reason="You said it was done.", quoteFrom=MAIL + "/k2", quote=DONE_LINE)
+    assert list(out) == ["refused"] and "not one contiguous passage" in out["refused"], out
+    out, host = open_("ok", letters, verdict="show", reason="Cleo asked you on Tuesday 17 November.", quoteFrom=MAIL + "/k1", quote="can you send the deck to finance by Friday?",
+                      step="open", facts=[{"record": MAIL + "/k2", "quote": DONE_LINE}, {"record": MAIL + "/k2", "quote": "FYI"}])
+    assert written(host, "ok")["facts"] == [{"record": MAIL + "/k2", "quote": "FYI"}] and [d["what"] for d in out["dropped"]] == ["facts[1]"], out
+
+
+@case("5 every way a mail quotes: a reply, another program's reply, another language, a forward, lines marked one by one")
+def _():
+    ABOVE = "\n\nOn Wed, 18 Nov 2026 at 10:00, Dana Reyes <dana@other.example> wrote:\n> " + DONE_LINE + "\n"
+    for what, subject, body in (
+        ("a reply", "Re: Deck for finance", "Thanks!" + ABOVE),
+        ("a reply whose line of introduction runs over two lines", "Re: Deck for finance", "Thanks!\n\nOn Wed, 18 Nov 2026 at 10:00 Dana Reyes <dana@other.example>\nwrote:\n\n" + DONE_LINE + "\n"),
+        ("another program's reply", "RE: Deck for finance", "Thanks!\n\n________________________________\nFrom: Dana Reyes <dana@other.example>\nSent: Wednesday, November 18, 2026 10:00 AM\n"
+                                                             "To: Cleo Vance\nSubject: Deck for finance\n\n" + DONE_LINE + "\n"),
+        ("the same without its ruler", "RE: Deck for finance", "Thanks!\n\nFrom: Dana Reyes <dana@other.example>\nSent: Wednesday, November 18, 2026 10:00 AM\nSubject: Deck for finance\n\n" + DONE_LINE + "\n"),
+        ("a reply in another language", "AW: Deck for finance", "Danke!\n\nAm Mi., 18. Nov. 2026 um 10:00 Uhr schrieb Dana Reyes <dana@other.example>:\n> " + DONE_LINE + "\n"),
+        ("another program's forward", "Fwd: Deck for finance", "See below.\n\nBegin forwarded message:\n\nFrom: Dana Reyes <dana@other.example>\nSubject: Deck for finance\n\n" + DONE_LINE + "\n"),
+        ("an older program's reply", "Re: Deck for finance", "Thanks!\n\n-----Original Message-----\nFrom: Dana Reyes\n\n" + DONE_LINE + "\n"),
+        ("lines marked one by one", "Re: Deck for finance", "> " + DONE_LINE + "\nThanks!\n"),
+    ):
+        store = answered_with(subject, body)
+        out, host = open_("ok", store, quote=DONE_LINE, **SENT_IT)
+        assert list(out) == ["refused"] and host.effects.staged == [], (what, out)
+        last = packet_of("ok", store)[0]["source"]["messages"][1]
+        assert DONE_LINE not in last["text"] and DONE_LINE in last["quoted"] and last["subject"] == subject, (what, last)
+    # A reply's subject is the thread's: "Re: Done" answers nothing.
+    out, host = open_("ok", answered_with("Re: Done, the deck is with finance", "Thanks!"), quote="Done, the deck is with finance", **SENT_IT)
+    assert list(out) == ["refused"], out
+    # THE OWNER'S OWN NEW WORDS STILL SETTLE IT, above whatever they quote.
+    mine_ = answered_with("Re: Deck for finance", "Sent it to finance myself just now." + ABOVE)
+    out, host = open_("ok", mine_, quote="Sent it to finance myself just now.", **SENT_IT)
+    assert out == {"written": "settled"} and written(host, "ok")["quote"] == "Sent it to finance myself just now.", out
+    # A hold is not suggested by an ask the owner's mail only quotes.
+    asks_ = answered_with("Re: Deck for finance", "See below.\n\nOn Tue, 17 Nov 2026 at 08:00, Cleo Vance <cleo@example.com> wrote:\n> Dana, can you send the deck to finance?\n")
+    out, host = open_("ok", asks_, verdict="show", reason="Cleo asked you on Tuesday 17 November.", quoteFrom=MAIL + "/k1", quote="can you send the deck to finance by Friday?",
+                      holder="person", holderName="Dana", holderFrom=MAIL + "/k2", holderQuote="Dana, can you send the deck to finance?")
+    assert written(host, "ok")["holder"] is None and "not one contiguous passage" in out["dropped"][0]["why"], out
+
+
+@case("5 the lines a chat message quotes are not its own words either")
+def _():
+    quoting = then(("s9", 5, "u-ada", "&gt; Sent the vendor list to finance.\nFYI"))
+    quoting[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
+    out, host = open_("os1", quoting, verdict="settled", reason="You sent it.", evidence=SLACK + "/s9", quote="Sent the vendor list to finance.")
+    assert list(out) == ["refused"] and host.effects.staged == [], out
+    last = [m for m in packet_of("os1", quoting)[0]["source"]["messages"] if m["path"] == SLACK + "/s9"][0]
+    assert (last["text"], last["quoted"]) == ("FYI", "&gt; Sent the vendor list to finance."), last
+    # Three marks quote everything to the end of the message.
+    rest = then(("s9", 5, "u-ada", "FYI\n&gt;&gt;&gt; Sent the vendor list.\nIt went on Tuesday."))
+    rest[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
+    last = [m for m in packet_of("os1", rest)[0]["source"]["messages"] if m["path"] == SLACK + "/s9"][0]
+    assert last["text"] == "FYI" and "It went on Tuesday." in last["quoted"], last
+
+
+assert not FOUND, "\n".join(["%d of the second review's cases failed:" % len(FOUND)] + FOUND)
 `
 
 const todayStampsCheck = `

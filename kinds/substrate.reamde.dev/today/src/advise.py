@@ -11,6 +11,12 @@ name; where the checker's sentence does not, that is added to it here.
 `waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
 never where it names the person the owner is waiting on (`holder`), which says the opposite.
 
+A QUOTED PASSAGE BELONGS TO WHOEVER WROTE IT FIRST. A message's `text` in the packet is its own new
+words; what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
+`quoted`, and a reply's subject line in `subject`. Every check here that asks whether THIS message
+said something (a settling line, a hold's line, the line a show or a drop rests on, a fact) reads
+`text` alone.
+
 EVERY CALL SERVES ONE PREPARATION: `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read and nothing written,
 unless it is there, is a check, is less than a day old, and lists this task among its `subjects`.

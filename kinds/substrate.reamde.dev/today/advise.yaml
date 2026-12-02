@@ -62,6 +62,16 @@
 # packet; what does not stand is left out, the verdict is written all the
 # same, and the answer names what was dropped.
 #
+# A QUOTED PASSAGE BELONGS TO WHOEVER WROTE IT FIRST (today 8, after its
+# second review: the owner forwarded "FYI" over someone else's "Done, sent
+# the deck", and the open task was offered as done on a later message of
+# the owner's own). A message's `text` in the packet is its own new words:
+# what a mail quotes of earlier mails, a reply's subject line and the lines
+# a chat message quotes are apart from it (evidence.yaml). Every check here
+# that asks whether THIS message said something reads `text` alone: the
+# line that settles a task, the line a show or a drop rests on, a fact, and
+# the line a suggested hold rests on.
+#
 # WHAT A PERSON OR AN AGENT READS IS HELD TO WHAT IT MAY NOT HOLD (today 8,
 # after its review: a question, a brief and a fact had a length and nothing
 # else). They are the model's own words, or words it chose; the owner reads
@@ -273,6 +283,12 @@ data:
 
     `waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
     never where it names the person the owner is waiting on (`holder`), which says the opposite.
+
+    A QUOTED PASSAGE BELONGS TO WHOEVER WROTE IT FIRST. A message's `text` in the packet is its own new
+    words; what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
+    `quoted`, and a reply's subject line in `subject`. Every check here that asks whether THIS message
+    said something (a settling line, a hold's line, the line a show or a drop rests on, a fact) reads
+    `text` alone.
 
     EVERY CALL SERVES ONE PREPARATION: `preparation` is the id of the record `prepare` wrote and the agent
     was delivered. It is read first, and the call is refused, with nothing else read and nothing written,
