@@ -497,6 +497,47 @@ struct FunctionCallTests {
         }
     }
 
+    @Test func onlyTheProvidersRefusalAndTheServersBeforeItRanMeanNothingWent() async throws {
+        func answered(_ status: Int, _ body: String) async throws -> PostOutcome {
+            let stub = StubTransport()
+            stub.on("POST", Self.path, status: status, json: body)
+            return await Functions.post(try client(stub), Self.target, text: "hello", key: "r-1", app: "Today") { _ in true }
+        }
+        func dropped(_ code: URLError.Code) async throws -> PostOutcome {
+            let stub = StubTransport()
+            stub.fail("POST", Self.path, with: URLError(code))
+            return await Functions.post(try client(stub), Self.target, text: "hello", key: "r-1", app: "Today") { _ in true }
+        }
+        // Every failure of the connection is in doubt, "not connected" too: none of them proves the request stayed
+        // on the device.
+        for code in [
+            URLError.Code.notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .timedOut,
+            .networkConnectionLost, .badServerResponse,
+        ] {
+            guard case .unknown = try await dropped(code) else { return #expect(Bool(false), "\(code) is not known to have sent nothing") }
+        }
+        // The server refused the call before the function ran: nothing went.
+        for (status, code, words) in [
+            (404, "not_found", "no such function"), (403, "forbidden", "this token may not call it"), (401, "auth", "the token ended"),
+            (400, "bad_request", "the body is no JSON"), (429, "rate_limited", "slow down"),
+            (422, "validation", "validation: input: channel is required"),
+        ] {
+            guard case .refused = try await answered(status, refusal(code, words)) else { return #expect(Bool(false), "\(code) ran nothing") }
+        }
+        // What it may answer once the function has run is in doubt, whatever its code: an answer of another
+        // shape than declared is refused after the message was posted.
+        for (status, code, words) in [
+            (422, "validation", "validation: output: ts is required"), (409, "conflict", "the record moved"), (403, "guard", "an effect was held"),
+            (500, "internal", "internal error"), (503, "unavailable", "try again"),
+        ] {
+            guard case .unknown = try await answered(status, refusal(code, words)) else { return #expect(Bool(false), "\(code) may have run") }
+        }
+        // The provider's own refusal is the other answer that means nothing went.
+        #expect(
+            try await answered(500, refusal("function_failed", "substrate: function body failed: slack chat.postMessage refused: not_in_channel"))
+                == .refused("slack chat.postMessage refused: not_in_channel"))
+    }
+
     @Test func aThreadIsReadLive() async throws {
         let path = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Freadmessages/call"
         let older = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Freadthread/call"

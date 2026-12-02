@@ -37,7 +37,9 @@ enum Functions {
         /// The server refused the call before the function ran: its code
         /// and its words.
         case refused(code: String, String)
-        /// The request never left the device: nothing ran.
+        /// No connection was made, as the device tells it. A read takes
+        /// that as nothing read; a post does not take it as nothing sent
+        /// (`outcome`).
         case unsent(String)
         /// Not known whether it ran: the call timed out, the connection
         /// dropped, or the server answered an error of its own.
@@ -105,9 +107,9 @@ enum Functions {
         return .unknown(words)
     }
 
-    /// The network errors that mean no connection was made, so no request
-    /// was sent. A timeout and a dropped connection are not among them:
-    /// the request may have arrived.
+    /// The network errors that say no connection was made. A timeout and
+    /// a dropped connection are not among them: the request may have
+    /// arrived.
     static let unsent: Set<URLError.Code> = [
         .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed, .internationalRoamingOff,
     ]
@@ -210,14 +212,27 @@ extension Functions {
         }
     }
 
-    /// A failed post as how the send ended. The provider says it refused
-    /// by naming Slack's own code after "refused:"; a function that failed
-    /// any other way may have posted before it did.
+    /// The server's refusals that are made before a function runs: the
+    /// function is not there, the token may not call it or has ended, the
+    /// request is no request, the caller is asked to slow down.
+    static let beforeItRan: Set<String> = ["forbidden", "auth", "bad_request", "rate_limited"]
+
+    /// A failed post as how the send ended. Two answers alone mean nothing
+    /// went: the provider's own refusal, which names Slack's code after
+    /// "refused:", and the server's refusal of the call before the
+    /// function ran. Everything else is in doubt, since the message may
+    /// have gone: a function that failed any other way may have posted
+    /// first; a `validation` that is not of the input, and any refusal
+    /// the server makes of what a function did, come after it ran; and no
+    /// failure of the connection says the request stayed on the device,
+    /// "not connected" included.
     static func outcome(_ failure: Failure) -> PostOutcome {
         switch failure {
         case let .failed(words): words.contains("refused:") ? .refused(said(words)) : .unknown(said(words))
-        case let .missing(words), let .refused(_, words), let .unsent(words): .refused(said(words))
-        case let .running(words), let .landed(words), let .unknown(words): .unknown(said(words))
+        case let .missing(words): .refused(said(words))
+        case let .refused(code, words):
+            beforeItRan.contains(code) || (code == "validation" && words.contains("input:")) ? .refused(said(words)) : .unknown(said(words))
+        case let .running(words), let .landed(words), let .unsent(words), let .unknown(words): .unknown(said(words))
         }
     }
 }
