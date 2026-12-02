@@ -489,6 +489,6 @@ extension DayEngine: PageMaking {
             id: task.id, eyebrow: eyebrow, glyph: task.status == .done ? .done : .task, title: task.name,
             line: task.isOpen ? pageLine(task, moved: false) : reason(task), stripe: stripe(task),
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
-            suggestion: task.isProposed ? told ?? suggestedItem(task, own: true, whole: true) : nil)
+            suggestion: task.isProposed ? told ?? start(suggestedItem(task, own: true, whole: true), task) : nil)
     }
 }

@@ -6,8 +6,8 @@ import SubstrateScreens
 
 /// What each command of this part means, as events. A reply's send writes
 /// nothing here: Send only starts the ten seconds, and what goes out after
-/// them is the effects' (`StartEffects`). Opening a place and "Give it to
-/// me" take effect at once, through the outbox.
+/// them is the effects' (`StartEffects`). Opening a place, "Waiting on…"
+/// and "Give it to me" take effect at once, through the outbox.
 extension TodayApp {
     func events(for command: StartCommand, state: State, day: Day, engine: DayEngine, writes: TodayWrites, now: Date) -> [Event] {
         let signedIn = state.linked.link?.signedIn == true
@@ -86,9 +86,19 @@ extension TodayApp {
             guard let task = day.task(id) else { break }
             out.append(.start(.placeOpened(task: id, at: now)))
             wrote(viewed(task, day: day, writes: writes, now: now))
+        case let .waitOn(id, name):
+            // The owner's own word, at once: the correction's text is the person's name exactly as the thread or
+            // the advice has it, so whoever reads it can tell when that person answers, and its own stamp is since
+            // when. Never a name that was not offered: none is typed.
+            guard let task = day.task(id), task.isOpen, engine.keepsWaiting, engine.waitingPeople(task).contains(name) else { break }
+            wrote(writes.correction(subject: task.path, name, reason: Correction.waiting, id: writes.writes.newID()))
         case let .giveToMe(id):
             guard let task = day.task(id), engine.keepsWithMe, engine.personHold(task) != nil else { break }
             wrote(writes.correction(subject: task.path, DayEngine.withMeWords, reason: Correction.withMe, id: writes.writes.newID()))
+        case let .stillOpen(id):
+            // The owner's word that a task offered as done is not: a correction, and from now it is not offered.
+            guard let task = day.task(id), engine.keepsReasons, engine.looksDone(task) else { break }
+            wrote(writes.correction(subject: task.path, DayEngine.stillOpenWords, reason: Correction.stillOpen, id: writes.writes.newID()))
         case let .answer(id, answer):
             guard let task = day.task(id), task.isOpen || task.isProposed else { break }
             out.append(.start(.answerPicked(task: id, answer.flatMap { engine.replyAnswers(task).contains($0) ? $0 : nil })))

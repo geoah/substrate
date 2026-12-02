@@ -39,10 +39,14 @@ extension DayEngine {
         }
     }
 
-    /// A task's one line on the page: when it comes back, where it was
-    /// moved to later; else why it matters now, in the words Next says it
-    /// in; else the day it is due; else nothing. Always a real date.
+    /// A task's one line on the page: who has it, where that is not the
+    /// owner ("Waiting on Dana since Thu 3 Dec", "In a session: Fix the
+    /// flaky upload test"); else when it comes back, where it was moved to
+    /// later; else why it matters now, in the words Next says it in, which
+    /// for one that came back from someone says so; else the day it is
+    /// due; else nothing. Always a real date.
     func openLine(_ task: TaskItem, with facts: NextFacts) -> String? {
+        if away(task), let holder = holderLine(task) { return holder }
         if let moved = task.notBefore, moved > now { return isToday(moved) ? "From \(clock(moved)) today" : "Comes back \(dated(moved))" }
         if let found = nextReason(task, with: facts) { return found.reason }
         if let at = task.dueAt { return "Due \(dated(at))" }

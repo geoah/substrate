@@ -2024,7 +2024,7 @@ struct SendTests {
                 "It leaves today and is in tomorrow's order.", "Dropped, and kept for whoever suggests tasks: this was never yours to do.",
                 "Say what is wrong, or what to do instead.",
             ])
-        #expect(answers.save == ButtonPresentation("Save", glyph: .done, role: .secondary, enabled: false, command: .start(.saveAnswer(task: pilot))))
+        #expect(answers.save == ButtonPresentation("Save", role: .secondary, enabled: false, command: .start(.saveAnswer(task: pilot))))
         #expect(answers.wrong == nil && answers.options.rows.allSatisfy { !$0.suggested })
         // Save with nothing picked does nothing.
         sender.harness.clearTrace()
@@ -2186,5 +2186,25 @@ struct SendTests {
         #expect(try JSONDecoder().decode(StartsKept.self, from: Data("{}".utf8)) == StartsKept())
         // What an earlier build kept of the state reads with the new part empty.
         #expect(try JSONDecoder().decode(StartsState.self, from: Data("{}".utf8)) == StartsState())
+    }
+    @Test func aCountdownSaysHowMuchIsLeftAndCountsItsSecondsInWords() throws {
+        let began = TodayFixtures.at("11:30")
+        let countdown = ReplyCard.Countdown(began: began, ends: began.addingTimeInterval(10), line: "Sending in 10 seconds", stop: ButtonPresentation("Stop"))
+        // From 1 to 0 between its two instants, and no further either way.
+        #expect(countdown.left(at: began) == 1 && countdown.left(at: began.addingTimeInterval(2.5)) == 0.75)
+        #expect(countdown.left(at: began.addingTimeInterval(10)) == 0 && countdown.left(at: began.addingTimeInterval(40)) == 0)
+        #expect(countdown.left(at: began.addingTimeInterval(-3)) == 1)
+        // The seconds left, rounded up: ten is said until the first second has passed, and one until the end.
+        #expect(countdown.line(at: began) == "Sending in 10 seconds" && countdown.line(at: began.addingTimeInterval(0.4)) == "Sending in 10 seconds")
+        #expect(countdown.line(at: began.addingTimeInterval(3)) == "Sending in 7 seconds")
+        #expect(countdown.line(at: began.addingTimeInterval(9.01)) == "Sending in 1 second")
+        #expect(countdown.line(at: began.addingTimeInterval(10)) == "Sending\u{2026}" && countdown.line(at: began.addingTimeInterval(30)) == "Sending\u{2026}")
+        #expect(countdown.line(at: began.addingTimeInterval(-3)) == "Sending in 10 seconds")
+        // The card the engine makes says the same at the instant Send was pressed, and its Stop takes the send back.
+        let card = try #require(TodayFixtures.reply("reply-counting")?.countdown)
+        #expect(card.line == card.line(at: card.began) && card.ends.timeIntervalSince(card.began) == ReplyDraft.countdown)
+        #expect(card.stop.command == .start(.stop(task: "s-pilot")))
+        // One of no length has nothing left.
+        #expect(ReplyCard.Countdown(began: began, ends: began, line: "", stop: ButtonPresentation("Stop")).left(at: began) == 0)
     }
 }

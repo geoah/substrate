@@ -26,6 +26,11 @@ public enum TodayPresenter {
         // Read from the device, and not in the first read of a repository it kept nothing of: the read with no
         // bookmark to resume the watch from (`LinkedRecordsState.cursor`).
         day.read = state.linked.loaded && !(state.linked.phase == .reading && state.linked.cursor == nil)
+        // A window read covers its own day and the two after: one from further back says nothing of today.
+        if state.discovery?.calendars.isEmpty == false {
+            let covers = state.windows.readAt.map { calendar.date(byAdding: .day, value: 3, to: calendar.startOfDay(for: $0)) ?? $0 }
+            day.meetingsRead = covers.map { $0 > day.startOfToday } ?? false
+        }
         day.server = state.linked.link?.server
         day.sources = state.sources
         day.starts.take(state.starts, link: state.linked.link)
@@ -45,6 +50,7 @@ public enum TodayPresenter {
                 appName: TodayApp.appName, version: build.version, channel: build.channel, offered: state.offered,
                 privacyPolicy: build.privacyPolicy), reminders: reminds ? engine.reminders : [], nextChange: engine.nextChange)
         out.moss = TodaySettings.moss(day)
+        out.briefs = TodaySettings.briefs(day)
         out.writing = state.exchanges.contains { $0.state == .writing }
         return out
     }

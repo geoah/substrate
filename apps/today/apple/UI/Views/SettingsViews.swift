@@ -60,7 +60,8 @@ struct TodaySettingsScreen: View {
         if let screen = shell.settingsScreen {
             let shell = shell
             TodaySettingsForm(
-                screen: screen, moss: shell.presentation.app?.moss, words: shell.presentation.app?.words ?? ControlWords(),
+                screen: screen, moss: shell.presentation.app?.moss, briefs: shell.presentation.app?.briefs,
+                words: shell.presentation.app?.words ?? ControlWords(),
                 perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
                 edit: { editing = $0 }
             ) {
@@ -81,6 +82,9 @@ struct TodaySettingsScreen: View {
 struct TodaySettingsForm<Speech: View>: View {
     var screen: SettingsPresentation
     var moss: MossSettings?
+    /// What goes with a session's brief: two fields, under the rows about
+    /// preparing the day.
+    var briefs: BriefSettings?
     var words: ControlWords
     var perform: (SettingsCommand) -> Void
     var send: (TodayCommand) -> Void
@@ -102,8 +106,15 @@ struct TodaySettingsForm<Speech: View>: View {
         case .status, .repository, .storage, .about:
             kit(screen.sections.filter { part.sections.contains($0.id) })
         case .preparing:
-            // Every section the app adds of its own, as the kit's rows.
-            kit(screen.sections.filter { if case .app = $0.id { true } else { false } })
+            // Every section the app adds of its own, as the kit's rows, with the fields about a session's brief
+            // under the rows about preparing the day.
+            ForEach(screen.sections.filter { if case .app = $0.id { true } else { false } }) { section in
+                SettingsSectionView(section, send: perform) {
+                    if section.id == .app(TodaySettings.prepareSection), let briefs {
+                        ForEach(briefs.fields) { BriefFieldRow(field: $0, send: send) }
+                    }
+                }
+            }
         case .moss:
             if let moss, !moss.rows.isEmpty || moss.empty != nil {
                 MossSettingsSection(moss: moss, opened: opened, send: send, edit: edit)
@@ -119,6 +130,57 @@ struct TodaySettingsForm<Speech: View>: View {
 
     private func kit(_ sections: [SettingsSection]) -> some View {
         ForEach(sections) { SettingsSectionView($0, send: perform) }
+    }
+}
+
+/// One field about a session's brief, as a row of Settings: its name, the
+/// field, and one line that says what it is for. What is typed is the
+/// row's until the field is left, or its one line is entered; it is then
+/// written to the preference. Emptied, the preference holds nothing.
+struct BriefFieldRow: View {
+    var field: BriefSettings.Field
+    var send: (TodayCommand) -> Void
+
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(field: BriefSettings.Field, send: @escaping (TodayCommand) -> Void) {
+        self.field = field
+        self.send = send
+        _text = State(initialValue: field.text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(field.label)
+            TextField(field.label, text: $text, prompt: Text(field.placeholder), axis: field.long ? .vertical : .horizontal)
+                .labelsHidden()
+                .lineLimit(field.long ? 3 ... 8 : 1 ... 1)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(keep)
+                #if os(iOS)
+            .textInputAutocapitalization(field.long ? .sentences : .never)
+            .keyboardType(field.long ? .default : .URL)
+            .autocorrectionDisabled(!field.long)
+                #endif
+            Text(field.hint).font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 2)
+        .onChange(of: focused) { _, now in
+            if !now { keep() }
+        }
+        // The preference changed elsewhere: the field follows, unless it is being typed in.
+        .onChange(of: field.text) { _, kept in
+            if !focused { text = kept }
+        }
+        .onDisappear(perform: keep)
+    }
+
+    private func keep() {
+        guard text.trimmingCharacters(in: .whitespacesAndNewlines) != field.text else { return }
+        send(.setBrief(field.id, text))
     }
 }
 

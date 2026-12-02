@@ -33,13 +33,15 @@ func outline(_ pane: PanePresentation) -> String {
             let ends =
                 switch row.trailing {
                 case .tick: "tick"
-                case let .step(step): "[\(step.title)]"
                 case .page: ">"
                 case .opens: "v"
                 case .waits: "-"
                 }
+            // Its first step is a button beside what ends it, on its reason's line; its project stands before that reason.
+            let step = row.step.map { " [\($0.title)]" } ?? ""
+            let project = row.project.map { "{\($0.name)} " } ?? ""
             return
-                "row[\(row.state.rawValue)] \(row.id): \(row.title) | \(row.line ?? "") | \(row.stripe.flag?.rawValue ?? "-")\(row.stripe.suggested ? "?" : "") | pills=\(row.chips.pills.map(\.word)) | \(ends)"
+                "row[\(row.state.rawValue)] \(row.id): \(row.title) | \(project)\(row.line ?? "") | \(row.stripe.flag?.rawValue ?? "-")\(row.stripe.suggested ? "?" : "") | pills=\(row.chips.pills.map(\.word)) | \(ends)\(step)"
         case let .meeting(m):
             let tie = m.tie.map { " tied\($0.second ? "+" : "")\($0.last ? "." : "")\($0.toChoose ? "?" : "")" } ?? ""
             return

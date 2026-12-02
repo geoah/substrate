@@ -218,12 +218,13 @@ public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable
 
 // MARK: Rows
 
-/// One row of the day. Closed it is a line of two: its glyph and its title,
-/// cut at two lines of its own, one line under it, and what ends it
-/// (`trailing`). Its chips are drawn under them only where they mark it (a
-/// suggestion's pill): its project and its people are in its card. Open,
-/// the same head with `body` under it. A row whose `state` is `.now` is
-/// drawn open and larger, with no close button.
+/// One row of the day. Closed it is its glyph and its title, cut at two
+/// lines of its own, one line under it, and what ends it (`trailing`). A
+/// thing of Next says its project before that line (`project`) and has
+/// its first step as a button at the line's end (`step`). Its people and
+/// its state words are in its card. Open, the same head with `body` under
+/// it. A row whose `state` is `.now` is drawn open and larger, with no
+/// close button.
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// Drawn in full without being asked: what cannot wait.
@@ -242,9 +243,6 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         /// that is done, it takes that back at once. A task's flag is not
         /// here: it is changed from the opened row.
         case tick(ButtonPresentation)
-        /// A thing of Next: its first step, as a button with a word. The
-        /// rest of the line still opens the row in place, where its tick is.
-        case step(FirstStep)
         /// It opens a page: a right chevron, and a tap on the row opens it.
         case page(TodayRoute)
         /// Everything else opens in place: a down chevron.
@@ -268,10 +266,19 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var chips: Chips
     public var trailing: Trailing
     public var body: RowBody
+    /// The project a thing of Next is on, said on its closed row before
+    /// its reason: its tile and its own name, never its path. Nil on no
+    /// project, and where the reason names the project already.
+    public var project: ProjectChip?
+    /// The first step of a thing of Next, as a button with a word at the
+    /// trailing edge of its reason's line. It is there beside what ends the
+    /// row and never in its place: a task's row keeps its tick on its
+    /// first line, so it can always be marked done.
+    public var step: FirstStep?
 
     public init(
         id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
-        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody
+        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil
     ) {
         self.id = id
         self.glyph = glyph
@@ -283,6 +290,8 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.chips = chips
         self.trailing = trailing
         self.body = body
+        self.project = project
+        self.step = step
     }
 }
 
@@ -310,6 +319,9 @@ public enum RowBody: Codable, Equatable, Sendable {
     case task(TaskCard)
     /// The end of the day: a save card.
     case wrap(WrapCard)
+    /// An agent session that asked the owner something, or ended with
+    /// nobody looking: a row of Next (rule 4).
+    case session(SessionRow)
 }
 
 // MARK: The field

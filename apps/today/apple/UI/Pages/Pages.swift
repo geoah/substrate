@@ -47,10 +47,11 @@ struct PageView<Bottom: View>: View {
                 case let .meeting(meeting): MeetingPageView(page: meeting)
                 case let .task(task): TaskPageView(page: task)
                 case let .openTasks(open): OpenTasksPageView(page: open)
+                case let .notWithYou(away): NotWithYouPageView(page: away)
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .project, .suggested, .notWithYou: EmptyView()
+                case .plan, .projects, .project, .suggested: EmptyView()
                 }
             } bottom: {
                 field()
@@ -246,12 +247,205 @@ struct TaskPageView: View {
                 ChipsView(chips: suggestion.chips)
                 SuggestedToldView(told: told)
             } else {
+                SuggestedStartView(item: suggestion)
                 SuggestedAnswersView(item: suggestion)
             }
             if let moss = page.card.moss { MossBoxView(box: moss) }
         } else {
             TaskCardView(card: page.card, scope: "page:" + page.id)
         }
+    }
+}
+
+// MARK: Not with you now
+
+/// "Not with you now", as a page: where a thing is while nobody needs the
+/// owner, in two groups. What they are waiting on someone for, by their
+/// own word, each with who, since when, who is waiting on them for it and
+/// "Give it to me"; and what an agent session has. Not a list to work
+/// through: each comes back by itself, and the page says how. Its lines
+/// stand on the grid of every list on a card (`PaneSizes.CardList`).
+struct NotWithYouPageView: View {
+    var page: NotWithYouPage
+
+    var body: some View {
+        PageTitle(icon: .glyph(.away), title: page.title)
+        PageText(page.note, quiet: true)
+        if let empty = page.empty { PageText(empty, quiet: true) }
+        if !page.waiting.isEmpty {
+            PageSection(label: page.waitingLabel) {
+                VStack(spacing: 0) {
+                    ForEach(Array(page.waiting.enumerated()), id: \.element.id) { index, row in
+                        WaitingRowView(row: row, first: index == 0)
+                    }
+                }
+            }
+        }
+        if !page.sessions.isEmpty {
+            PageSection(label: page.sessionsLabel) {
+                VStack(spacing: 0) {
+                    ForEach(Array(page.sessions.enumerated()), id: \.element.id) { index, row in
+                        SessionLineView(row: row, first: index == 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A button with a word that ends a line of a list on a card, as the
+/// first step ends a row of Next: low, at the trailing edge of the line
+/// under the title, its edge where a tick's box ends.
+struct LineEndButton: View {
+    @Environment(\.sizes) private var sizes
+    var button: ButtonPresentation
+
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        FirstLineControl(font: sizes.text.second) {
+            Button {
+                pane.perform(button)
+            } label: {
+                ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil).lineLimit(1)
+            }
+            .buttonStyle(.today(.step))
+        }
+    }
+}
+
+/// What stands under the title of a line that ends with a button: its
+/// words, and the room of the button at the end of their first line where
+/// both fit on it. Where they do not, the words have their lines whole and
+/// the button a line of its own under them, at the trailing edge. Nothing
+/// is cut for the button.
+struct LineWithButton<Control: View>: View {
+    @Environment(\.sizes) private var sizes
+    /// Who, and since when; how it stands.
+    var line: String
+    /// One more line under it, quieter.
+    var note: String?
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: sizes.row.textGap) {
+                HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                    words(limit: 1)
+                    Spacer(minLength: 0)
+                    control()
+                }
+                more
+            }
+            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                VStack(alignment: .leading, spacing: sizes.row.textGap) {
+                    words(limit: nil)
+                    more
+                }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    control()
+                }
+            }
+        }
+    }
+
+    private func words(limit: Int?) -> some View {
+        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond)
+            .multilineTextAlignment(.leading)
+            .lineLimit(limit)
+            .fixedSize(horizontal: false, vertical: limit == nil)
+    }
+
+    @ViewBuilder private var more: some View {
+        if let note {
+            Text(note).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A task the owner is waiting on someone for, on the page of what is not
+/// with them: its name; who, and since when they said so, with "Give it to
+/// me" at that line's end; and who is waiting on the owner for it. A tap
+/// on its words opens the task's page, and it draws no arrow for that, as
+/// no line of a list of things does: its end is its own control's.
+struct WaitingRowView: View {
+    @Environment(\.sizes) private var sizes
+    var row: WaitingRow
+    var first = true
+
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        Button {
+            pane.open(row.page)
+        } label: {
+            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
+                    FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .task) }
+                    Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                LineWithButton(line: row.line, note: row.waiting) {
+                    // Its room alone: the button is laid over it, outside this line's own button.
+                    if let give = row.give { LineEndButton(button: give).keepsRoom() }
+                }
+                .padding(.leading, sizes.leadBox + sizes.list.gap)
+            }
+            .padding(.vertical, sizes.gap)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(row.stripe.spoken)
+        .accessibilityHint("Opens its page")
+        .overRoom {
+            if let give = row.give { LineEndButton(button: give) }
+        }
+        // The flag's stripe runs the height of the line, at the card's own edge; a line with no flag keeps its room.
+        .stripe(row.stripe, inset: 8, room: sizes.list.stripeRoom)
+        .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
+        .rowLine(!first)
+    }
+}
+
+/// An agent session, on the page of what is not with the owner: its name;
+/// how it stands, with the button that opens it at its host at that line's
+/// end; where it runs; and the tasks it works on. It has no page here: its
+/// place is its host's.
+struct SessionLineView: View {
+    @Environment(\.sizes) private var sizes
+    var row: SessionRow
+    var first = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
+                FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .session) }
+                Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 4) {
+                LineWithButton(line: row.line, note: row.place) {
+                    if let step = row.step { FirstLineControl(font: sizes.text.second) { StepButton(step: step) {} } }
+                }
+                if !row.tasks.isEmpty { HeldTasksView(label: row.tasksLabel, tasks: row.tasks) }
+            }
+            .padding(.leading, sizes.leadBox + sizes.list.gap)
+        }
+        .padding(.vertical, sizes.gap)
+        .padding(.leading, sizes.list.stripeRoom)
+        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+        .rowLine(!first)
     }
 }
 

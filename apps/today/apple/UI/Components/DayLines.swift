@@ -14,6 +14,9 @@ import TodayCore
 struct StepButton: View {
     @Environment(\.sizes) private var sizes
     var step: FirstStep
+    /// It stands under a tick: its target hangs below it and leaves the
+    /// room over it to the tick.
+    var below = false
     /// Opens the row the button ends, for a step that is taken inside it.
     var open: () -> Void
 
@@ -28,7 +31,7 @@ struct StepButton: View {
                 }
             }
         }
-        .buttonStyle(.today(step.kind == .join ? .stepPrimary : .step))
+        .buttonStyle(TodayButtonStyle(kind: step.kind == .join ? .stepPrimary : .step, hangs: below))
         .accessibilityLabel(step.label)
         .accessibilityHint(step.opensRow ? "Opens it in place" : "")
     }
@@ -130,9 +133,11 @@ struct DayLineView: View {
 
 /// An open task that looks done, under the line that counts them: its
 /// head as a row of the day has it, why it looks done as its line, the
-/// line the check quotes, what the check rests on, and an empty tick where
-/// a row's is. A tap on its words opens the task; the tick finishes it,
-/// after the countdown every tick has.
+/// line the check quotes, what the check rests on, and its two answers.
+/// The empty tick, where a row's is, finishes it, after the countdown
+/// every tick has; "Still open", a button under what the check rests on,
+/// says it is not done, and it is then offered as done no more. A tap on
+/// its words opens the task.
 struct LooksDoneRowView: View {
     @Environment(\.sizes) private var sizes
     var row: LooksDone
@@ -160,6 +165,7 @@ struct LooksDoneRowView: View {
                 .accessibilityHint("Opens its page")
                 if let quote = row.quote { QuotationView(quote).padding(.leading, textStart) }
                 if let evidence = row.evidence { SuggestedEvidenceView(evidence: evidence).padding(.leading, textStart) }
+                if let still = row.still { PaneButton(still, small: true).padding(.leading, textStart) }
             }
             Text(verbatim: "H")
                 .font(sizes.text.rowTitle)

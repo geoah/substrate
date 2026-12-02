@@ -32,6 +32,18 @@ struct RowHead: View {
     /// control that ends a closed row, which is laid over that room. The
     /// lines under the title run under it, the row's whole width.
     var end: AnyView?
+    /// The project a closed row of Next is on, said before its reason: its
+    /// tile and its own name. On one line with the reason where both fit,
+    /// else on a line of its own with the reason under it.
+    var project: ProjectChip?
+    /// What the first line under the title keeps room for at its end,
+    /// unseen: the button of a first step, which the row lays over that
+    /// room. The title keeps its width, and its tick its place.
+    var stepRoom: AnyView?
+    /// The least room the title takes down the row, where a tick ends its
+    /// first line and a button ends the line under it: under a title of
+    /// one line the button keeps clear of the tick's box.
+    var titleRoom: CGFloat = 0
     @Environment(\.sizes) private var sizes
 
     var body: some View {
@@ -42,7 +54,7 @@ struct RowHead: View {
             }
             // Where a control ends the first line, what stands under the title may run under it: a little more
             // room keeps the words clear of the control's lower edge.
-            VStack(alignment: .leading, spacing: size == .lead ? 4 : end == nil ? sizes.row.textGap : sizes(3)) {
+            VStack(alignment: .leading, spacing: size == .lead ? 4 : stepRoom != nil ? sizes.row.stepGap : end == nil ? sizes.row.textGap : sizes(3)) {
                 HStack(alignment: .top, spacing: sizes.row.controlGap) {
                     Text(title)
                         .font(titleFont)
@@ -57,6 +69,7 @@ struct RowHead: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let end { end.hidden().accessibilityHidden(true) }
                 }
+                .frame(minHeight: titleRoom, alignment: .top)
                 if let context {
                     // In a list, where the title is cut, what it is inside is one line: the open row says all of it.
                     Text(context)
@@ -66,15 +79,10 @@ struct RowHead: View {
                         .lineLimit(titleLimit == nil ? nil : 1)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let line {
-                    Text(line)
-                        .font(size == .line ? sizes.text.second : sizes.text.body)
-                        .foregroundStyle(.inkSecond)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(lineLimit)
-                        .fixedSize(horizontal: false, vertical: true)
-                        // An open row is narrower: its line breaks elsewhere, at once, and no word is seen crossing another.
-                        .contentTransition(.identity)
+                if project != nil || stepRoom != nil {
+                    reason
+                } else if let line {
+                    words(line, limit: lineLimit)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,6 +91,96 @@ struct RowHead: View {
         .padding(.leading, stripe.flag != nil && size == .lead ? -12 : 0)
         .accessibilityElement(children: .combine)
         .accessibilityValue(stripe.spoken)
+    }
+
+    private func words(_ line: String, limit: Int?) -> some View {
+        Text(line)
+            .font(size == .line ? sizes.text.second : sizes.text.body)
+            .foregroundStyle(.inkSecond)
+            .multilineTextAlignment(.leading)
+            .lineLimit(limit)
+            .fixedSize(horizontal: false, vertical: true)
+            // An open row is narrower: its line breaks elsewhere, at once, and no word is seen crossing another.
+            .contentTransition(.identity)
+    }
+
+    /// Under the title of a closed row of Next: its project, the reason it
+    /// is here, and the room of its first step's button, which ends the
+    /// first line under the title. One line where all of it fits. Where it
+    /// does not, the project has that line, with the button at its end,
+    /// and the reason stands under it with the row's whole width; with no
+    /// project the reason runs on beside the button. Nothing is cut for
+    /// the button: a name or a reason too long for its line runs on to the
+    /// next, and where not even its longest word has room beside the
+    /// button (the narrowest phone, the widest button), the button has a
+    /// line of its own.
+    private var reason: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                if let project { ProjectMark(project: project) }
+                // Uncut: this arrangement is taken only where every word of the reason has room.
+                if let line { Text(line).font(sizes.text.second).foregroundStyle(.inkSecond).lineLimit(1) }
+                Spacer(minLength: 0)
+                room
+            }
+            beside
+            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                if let project { ProjectMark(project: project, limit: 2) }
+                if let line { words(line, limit: nil) }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    room
+                }
+            }
+        }
+    }
+
+    /// The button at the end of the first line under the title, and what
+    /// that line says running on beside it. It asks for no more room
+    /// across than its longest word and the button take: an unseen line of
+    /// just those says so, and the words themselves take what they are
+    /// given.
+    private var beside: some View {
+        ZStack(alignment: .topLeading) {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                if let project {
+                    ProjectMark(project: ProjectChip(id: project.id, name: Self.longestWord(project.name), tile: project.tile))
+                } else if let line {
+                    Text(Self.longestWord(line)).font(sizes.text.second).lineLimit(1)
+                }
+                if let stepRoom { stepRoom }
+            }
+            .fixedSize()
+            .hidden()
+            .accessibilityHidden(true)
+            Group {
+                if let project {
+                    VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                        HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                            ProjectMark(project: project, limit: 3).frame(maxWidth: .infinity, alignment: .leading)
+                            room
+                        }
+                        if let line { words(line, limit: nil) }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                        if let line { words(line, limit: nil).frame(maxWidth: .infinity, alignment: .leading) }
+                        room
+                    }
+                }
+            }
+            .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The longest word of a line: what must have room on one line of it.
+    static func longestWord(_ text: String) -> String {
+        let words = text.split(separator: " ")
+        return words.max { $0.count < $1.count }.map(String.init) ?? text
+    }
+
+    @ViewBuilder private var room: some View {
+        if let stepRoom { stepRoom.keepsRoom() }
     }
 
     private var titleFont: Font {
@@ -97,6 +195,60 @@ struct RowHead: View {
     private var iconBox: CGFloat {
         if case .glyph = icon, size == .lead { return MarkSize.lead.glyphBox(sizes) }
         return sizes.leadBox
+    }
+}
+
+/// Where a closed row keeps room for its first step's button: the row lays
+/// the button over it.
+struct StepRoom: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension View {
+    /// Drawn unseen, to keep the room a control is laid over (`overRoom`):
+    /// the words around it are a button of their own, and a button inside a
+    /// button is neither to a screen reader.
+    func keepsRoom() -> some View {
+        hidden().accessibilityHidden(true).anchorPreference(key: StepRoom.self, value: .bounds) { $0 }
+    }
+
+    /// Lays a control over the room kept for it inside this view, exactly
+    /// where that room is, however the words around it were arranged.
+    func overRoom(@ViewBuilder _ control: @escaping () -> some View) -> some View {
+        overlayPreferenceValue(StepRoom.self) { room in
+            GeometryReader { proxy in
+                if let room {
+                    let frame = proxy[room]
+                    control().frame(width: frame.width, height: frame.height).position(x: frame.midX, y: frame.midY)
+                }
+            }
+        }
+    }
+}
+
+/// A project named on a line of words: its tile, at a chip's size, and its
+/// own name. It says where a thing is and is not a control: the opened
+/// row's chip is what opens the project.
+struct ProjectMark: View {
+    @Environment(\.sizes) private var sizes
+    var project: ProjectChip
+    /// The most lines its name runs to: one where it shares its line with
+    /// what follows it, two where the line is its own.
+    var limit = 1
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes(6)) {
+            FirstLineMark(width: MarkSize.chip.points(sizes), font: sizes.text.second) { TileView(tile: project.tile, size: .chip) }
+            Text(project.name).font(sizes.text.second).foregroundStyle(.ink)
+                .multilineTextAlignment(.leading)
+                .lineLimit(limit)
+                .fixedSize(horizontal: false, vertical: limit > 1)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -141,10 +293,20 @@ struct RowView: View {
     private var lineLimit: Int? {
         if isCard { return nil }
         switch row.body {
-        case .task, .heard: return 1
+        case .task, .heard, .session: return 1
         default: return nil
         }
     }
+
+    /// The first step's button stands on a closed row of the day and never
+    /// on one that is done.
+    private var step: FirstStep? { isCard || row.state == .done ? nil : row.step }
+
+    /// A row with a first step ends its title's line with its mark laid
+    /// over the room the title keeps, a chevron as a tick is: what stands
+    /// under the title then has the row's whole width, and the button ends
+    /// where a tick's box does.
+    private var endsOverTitle: Bool { step != nil || row.project != nil }
 
     /// A row with no flag keeps the stripe's room while it is a line, so
     /// every row's icon stands on one line down the list.
@@ -169,6 +331,12 @@ struct RowView: View {
             .overlay(alignment: .topTrailing) {
                 if !isCard { ending(seen: true).transition(.face) }
             }
+            // The first step is a button of its own, laid over the room the first line under the title keeps
+            // for it at its end and not inside the head's button: the two are told apart by a screen reader,
+            // and by a tap. The head says where that room is.
+            .overRoom {
+                if let step { stepControl(step).transition(.face) }
+            }
             if isCard { RowBodyView(row: row).transition(.unfold) }
         }
         .padding(insets)
@@ -176,6 +344,17 @@ struct RowView: View {
         .frame(minHeight: isCard ? nil : sizes.row.minimumHeight)
         .rowLine(!isCard && joins.above)
         .panel(isCard ? .card(urgent: isUrgent) : .line(joins))
+        // Back from its place: the row stands opened, once for each time the owner went.
+        .onChange(of: returned, initial: true) { _, mark in
+            if let mark { state.cameBack(to: openID, mark: mark) }
+        }
+    }
+
+    /// When the owner last went to this task's place from here, where it
+    /// is the place they went to last (`OpenedMark.returned`).
+    private var returned: Date? {
+        guard case let .task(card) = row.body, let opened = card.opened, opened.returned, row.state == .next else { return nil }
+        return opened.at
     }
 
     // MARK: Its head
@@ -193,15 +372,16 @@ struct RowView: View {
                 RowHead(
                     icon: .glyph(row.glyph), title: row.title, context: row.context, line: isCard && isUrgent ? nil : row.line,
                     stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, titleLimit: isCard ? nil : 2,
-                    lineLimit: lineLimit, end: isCard ? nil : AnyView(ending(seen: false))
+                    lineLimit: lineLimit, end: isCard ? nil : AnyView(ending(seen: false)),
+                    // The opened row's chip names the project, and opens it: the closed row's mark steps aside.
+                    project: isCard ? nil : row.project, stepRoom: step.map { AnyView(stepControl($0)) },
+                    titleRoom: step != nil && ticks ? sizes.tick + sizes(2) : 0
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // The chevron is part of what it opens: a tap on it opens the row as a tap on its words does. It
                 // stands at the middle of the title's first line, and ends where a tick's box does on another row.
-                if !isCard, let turn = chevronTurn {
-                    FirstLineMark(width: sizes.row.chevron) { RowChevron(turn: turn) }
-                        .padding(.trailing, sizes.row.chevronInset)
-                        .transition(.face)
+                if !isCard, !endsOverTitle, let turn = chevronTurn {
+                    chevron(turn).transition(.face)
                 }
             }
             .contentShape(Rectangle())
@@ -226,17 +406,35 @@ struct RowView: View {
                 .hidden()
                 .frame(width: sizes.target)
                 .overlay { if seen { PaneButton(button, small: true) } }
-        } else if case let .step(step) = row.trailing {
-            FirstLineControl { StepButton(step: step) { state.toggle(openID) } }
+        } else if endsOverTitle, let turn = chevronTurn {
+            // The arrow is part of what the row's own button opens: a tap on it falls through to the row.
+            chevron(turn).padding(.leading, sizes.row.controlGap).allowsHitTesting(false)
         }
     }
 
+    private func chevron(_ turn: RowChevron.Turn) -> some View {
+        FirstLineMark(width: sizes.row.chevron) { RowChevron(turn: turn) }.padding(.trailing, sizes.row.chevronInset)
+    }
+
+    /// The button of a row's first step, at the middle of the first line
+    /// under the title and no taller than it: the row is as tall with it
+    /// as without. Under a tick its target hangs below it, so a touch on
+    /// the tick's box is never the button's.
+    private func stepControl(_ step: FirstStep) -> some View {
+        FirstLineControl(font: sizes.text.second) { StepButton(step: step, below: ticks) { state.toggle(openID) } }
+    }
+
+    /// The row ends with a tick: a task's.
+    private var ticks: Bool {
+        if case .tick = row.trailing { true } else { false }
+    }
+
     /// The arrow a closed row ends with: down where it opens in place,
-    /// right where it opens a page. A row that ends with a tick or with a
-    /// button has none, and nor has one that waits to be read.
+    /// right where it opens a page. A row that ends with a tick has none,
+    /// and nor has one that waits to be read.
     private var chevronTurn: RowChevron.Turn? {
         switch row.trailing {
-        case .tick, .step, .waits: nil
+        case .tick, .waits: nil
         case .page: .page
         case .opens: .closed
         }
@@ -276,6 +474,7 @@ struct RowBodyView: View {
             // column the row's own tick has while it is closed.
             TaskCardView(card: card, chips: row.chips, scope: row.id).environment(\.tickOutset, sizes.inset - sizes.row.trailing)
         case let .wrap(card): WrapCardView(card: card)
+        case let .session(card): SessionCardView(card: card)
         }
     }
 }

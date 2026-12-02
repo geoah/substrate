@@ -172,7 +172,7 @@ public struct DayEngine: Sendable {
 
     /// Whether the assistant would drop a suggestion: its check found it a
     /// task already, done, or not the owner's (`Advice.drops`).
-    func drops(_ task: TaskItem) -> Bool { day.advice[task.id]?.drops ?? false }
+    func drops(_ task: TaskItem) -> Bool { advice(task)?.drops ?? false }
 
     /// The suggestions to answer: the ones waiting that the assistant
     /// would not drop.

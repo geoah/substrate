@@ -81,8 +81,12 @@ extension DayEngine {
             guard let due = task.dueDay, due <= day.today else { return nil }
             return due == day.today ? "Due today" : "Was due \(dated(due.start(in: calendar, hour: 12)))"
         case .waiting:
-            // By the checked advice: a check that read the source found someone waiting, and found the task the owner's.
-            guard let advice = day.advice[task.id], advice.checkedAt != nil, advice.verdict == .show, let waiting = advice.waiting else { return nil }
+            // A task the owner is waiting on someone for, in whose thread something was said since: it is the
+            // owner's move again, and its row says who wrote ("Dana wrote Thu 3 Dec").
+            if let news = news(task) { return news }
+            // By the checked advice: a check that read the source found someone waiting, and found the task the
+            // owner's. An open task's is the check that read it as an open task (`advice(_:)`).
+            guard let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show, let waiting = advice.waiting else { return nil }
             // Who asked and when are a name and a time that code wrote (today 8): said where the advice has both,
             // before the check's own sentence.
             if let asking = asking(task), let at = asking.at { return "\(asking.who) asked \(Words.stamp(at, now: now, calendar))" }
@@ -100,10 +104,12 @@ extension DayEngine {
         case .putOff:
             guard task.deferrals >= DayEngine.putOffFrom else { return nil }
             return task.deferrals == 2 ? "Put off twice" : "Put off \(Words.low(Words.num(task.deferrals))) times"
-        // Rule 4, a session that asked something or finished unseen, and rule 8, someone waited on who has
-        // been quiet for three days: what they read (sessions, who holds a task) is not in the day yet.
-        case .session, .quiet:
+        // Rule 4 is a session's own: it asked the owner something, or ended unseen. No task stands under it.
+        case .session:
             return nil
+        // Rule 8: the owner is waiting on someone for it, and three days passed with nothing said.
+        case .quiet:
+            return quiet(task)
         }
     }
 
@@ -131,18 +137,28 @@ extension DayEngine {
     /// The rule a task stands under and what it says: the first, in the
     /// rules' order, that holds for it. Nil: nothing says why it would be
     /// in Next, so it is not.
+    ///
+    /// A task the owner is waiting on someone for, once it is back, says
+    /// why it is back whatever rule it stands under ("Dana wrote Thu 3
+    /// Dec", "No answer from Dana since Mon 30 Nov"): the owner put it
+    /// away by their own word, and that is what changed since. One that
+    /// is back because something was said stands where someone waiting
+    /// does (rule 2): the thread waits on the owner. One that is back
+    /// after three quiet days stands under rule 8.
     func nextReason(_ task: TaskItem, with facts: NextFacts) -> (rule: NextRule, reason: String)? {
+        let back = back(task)
         for rule in nextRules(for: task) {
-            if let reason = says(rule, of: task, with: facts) { return (rule, reason) }
+            if let reason = says(rule, of: task, with: facts) { return (rule, back ?? reason) }
         }
         return nil
     }
 
     /// Whether a task the owner took on is with someone else now: a person
-    /// he asked and waits on, or a running session. Such a task is not in
-    /// Next until rule 4 or 8 brings it back. Nothing says so yet: who
-    /// holds a task is another part of the build, and its test goes here.
-    func heldElsewhere(_ task: TaskItem) -> Bool { false }
+    /// the owner said they are waiting on, or a session that works on it.
+    /// Such a task is not in Next until rule 8 brings it back, or, for a
+    /// session's, until the session hands it back; a session that needs
+    /// the owner is its own row, by rule 4.
+    func heldElsewhere(_ task: TaskItem) -> Bool { away(task) }
 
     /// Whether a thing may be in Next at all, whatever its rule: an open
     /// task that is the owner's to act on now, or a suggestion still to
@@ -180,64 +196,136 @@ extension DayEngine {
         return entries.sorted { nextOrder($0, with: facts) < nextOrder($1, with: facts) }
     }
 
+    /// One thing of Next: a task, open or suggested, or a session that
+    /// needs the owner (rule 4).
+    enum NextThing: Equatable {
+        case task(NextEntry)
+        case session(AgentSession)
+    }
+
+    /// Where a session stands in Next, as a task's `nextOrder`: it carries
+    /// no flag of the owner's and is on no project, so it stands by its
+    /// rule, the one that did something last first.
+    func nextOrder(_ session: AgentSession) -> (Int, Int, Int, Int, Double, String) {
+        (1, NextRule.session.rawValue, 1, 3, -(session.lastActive ?? .distantPast).timeIntervalSince1970, session.id)
+    }
+
     /// Next: at most seven, at most three of them suggestions, each thing
-    /// once. It may hold fewer, and may be empty.
-    var nextEntries: [NextEntry] {
-        var out: [NextEntry] = []
+    /// once, tasks and the sessions that need the owner in one order. It
+    /// may hold fewer, and may be empty.
+    var nextThings: [NextThing] {
+        let facts = nextFacts
+        var ordered: [(key: (Int, Int, Int, Int, Double, String), thing: NextThing)] = nextCandidates(with: facts).map {
+            (nextOrder($0, with: facts), .task($0))
+        }
+        ordered += sessionsNeeding.map { (nextOrder($0), .session($0)) }
+        ordered.sort { $0.key < $1.key }
+        var out: [NextThing] = []
         var suggestions = 0
-        for entry in nextCandidates(with: nextFacts) {
-            if entry.task.isProposed {
+        for (_, thing) in ordered {
+            if case let .task(entry) = thing, entry.task.isProposed {
                 guard suggestions < DayEngine.nextSuggestions else { continue }
                 suggestions += 1
             }
-            out.append(entry)
+            out.append(thing)
             if out.count == DayEngine.nextLimit { break }
         }
         return out
     }
 
+    /// The tasks of Next, in its order: what a project's "needs you" and
+    /// the assistant's question about something flagged High read.
+    var nextEntries: [NextEntry] { DayEngine.tasks(of: nextThings) }
+
+    static func tasks(of things: [NextThing]) -> [NextEntry] {
+        things.compactMap { if case let .task(entry) = $0 { entry } else { nil } }
+    }
+
     // MARK: A row
 
-    /// A thing of Next as its row: its title, the reason it is here as its
-    /// one line, and what ends it: its first step, else an open task's
-    /// tick, else the arrow of what opens in place. It opens to the task
-    /// as a row of the day does, and a suggestion to its answers.
+    /// The project a row of Next says before its reason: the task's own,
+    /// by its own name. None where the reason names it already, so nothing
+    /// is said twice.
+    func rowProject(_ task: TaskItem, reason: String) -> ProjectChip? {
+        guard let chip = chip(task.list), !reason.lowercased().contains(chip.name.lowercased()) else { return nil }
+        return chip
+    }
+
+    /// A thing of Next as its row: its title, its project and the reason
+    /// it is here, its first step as a button on that line, and what ends
+    /// it: an open task's tick, always, or on a suggestion the arrow of
+    /// what opens in place. It opens to the task as a row of the day does,
+    /// and a suggestion to its answers.
     func nextRow(_ entry: NextEntry) -> NextRow {
         let task = entry.task
-        let step = firstStep(task)
+        // Where the reason already says who asked and when, the quoted ask under it does not say it a second time.
+        let asked = entry.rule == .waiting && asking(task).map { $0.at != nil && entry.reason.hasPrefix($0.who + " asked ") } ?? false
+        var row: Row
         if task.isProposed {
-            var row = heardRow(task, state: .next)
-            row.line = entry.reason
-            // What the assistant suggests is led by its mark, and its stripe is hollow. Its project, its people and its
-            // pill are its card's: a closed row is two lines.
+            row = heardRow(task, state: .next)
+            // What the assistant suggests is led by its mark, and its stripe is hollow. Its people and its pill
+            // are its card's.
             row.glyph = .moss
             row.chips = .none
-            if let step { row.trailing = .step(step) }
-            return NextRow(rule: entry.rule, row: row)
+            if asked, case var .heard(item) = row.body {
+                item.reply?.ask.line = nil
+                row.body = .heard(item)
+            }
+        } else {
+            row = taskRow(task, state: .next)
+            if case var .task(card) = row.body {
+                // Why it matters, where its record says so, is said first on the opened row: the closed one says why it is here.
+                if let why = task.reason { card.why = why }
+                if asked { card.reply?.ask.line = nil }
+                row.body = .task(card)
+            }
         }
-        var row = taskRow(task, state: .next)
         row.line = entry.reason
-        // Why it matters, where its record says so, is said first on the opened row: the closed one says why it is here.
-        if case var .task(card) = row.body, let why = task.reason {
-            card.why = why
-            row.body = .task(card)
-        }
-        if let step { row.trailing = .step(step) }
+        row.project = rowProject(task, reason: entry.reason)
+        row.step = firstStep(task)
         return NextRow(rule: entry.rule, row: row)
+    }
+
+    /// A session that needs the owner, as a row of Next: its name, why it
+    /// is here ("Asked you something Tue 12:29", "Finished Tue 23:08"),
+    /// and the button that opens its own page at its host. It is no task
+    /// and has no tick: it opens in place to what it asked, the end of its
+    /// last answer and the tasks it has.
+    func nextRow(_ session: AgentSession) -> NextRow {
+        let card = sessionRow(session)
+        return NextRow(
+            rule: .session,
+            row: Row(
+                id: "session:" + session.id, glyph: .session, title: session.name, line: card.line, state: .next, trailing: .opens,
+                body: .session(card), step: card.step))
+    }
+
+    func nextRow(_ thing: NextThing) -> NextRow {
+        switch thing {
+        case let .task(entry): nextRow(entry)
+        case let .session(session): nextRow(session)
+        }
     }
 
     // MARK: What looks done
 
-    /// Whether an open task looks done: a check of it against its source
-    /// found a record that settles it. The check must be no older than the
-    /// task's last change: advice written while it was still a suggestion,
-    /// which the owner then made a task, was answered by that.
+    /// Whether an open task looks done: a check that read it as an open
+    /// task found a record that settles it. Advice written while it was
+    /// still a suggestion, which the owner then made a task, was answered
+    /// by that and is not read (`advice(_:)`): a suggestion is settled on
+    /// grounds a task the owner took on is not (someone else's message, a
+    /// meeting booked since).
+    ///
+    /// Nor while the owner said it is still open after that check
+    /// (`Correction.stillOpen`): only a later check offers it again.
     func looksDone(_ task: TaskItem) -> Bool {
-        guard task.isOpen, !task.urgent, let advice = day.advice[task.id], advice.verdict == .settled, let checked = advice.checkedAt else {
-            return false
-        }
-        return checked >= task.updatedAt
+        guard task.isOpen, !task.urgent, let advice = advice(task), advice.verdict == .settled, let checked = advice.checkedAt else { return false }
+        if let said = day.starts.stillOpen[task.path], said > checked { return false }
+        return true
     }
+
+    /// What "Still open" writes as the correction's words.
+    static let stillOpenWords = "Still open"
 
     /// The open tasks that look done, the most recent first.
     var lookDone: [TaskItem] {
@@ -248,11 +336,12 @@ extension DayEngine {
     /// the check quotes, what the check rests on, and an empty tick. It is
     /// offered: nothing is ticked for the owner.
     func looksDoneRow(_ task: TaskItem) -> LooksDone {
-        let advice = day.advice[task.id]
+        let advice = advice(task)
         return LooksDone(
             id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.dot), quote: advice?.quote,
             evidence: advice.flatMap(evidence),
-            tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)))
+            tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
+            still: keepsReasons ? ButtonPresentation(DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id))) : nil)
     }
 
     /// "3 look done": one line under Next, which opens in place to them.

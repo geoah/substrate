@@ -455,6 +455,8 @@ public extension TodayApp {
             wrote(writes.instruction(instruction, ["text": .string(words)]))
         case let .settings(row):
             if let change = TodaySettings.change(row) { wrote(writes.preference(change)) }
+        case let .setBrief(setting, text):
+            if let change = TodaySettings.change(setting, text, in: day) { wrote(writes.preference(change)) }
 
         // MARK: The app
         case .looked, .foreground:

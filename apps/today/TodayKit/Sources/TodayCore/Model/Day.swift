@@ -247,6 +247,11 @@ public struct Day: Sendable {
     /// then a thing with no log is not known to be open, and is not drawn
     /// as if it were.
     public var read = true
+    /// Whether the day's meetings were read: false where the repository
+    /// holds a calendar and no read of it that covers today has answered,
+    /// from the server or from what the device kept. Until then the clock
+    /// is not known to be empty, and says it is being read.
+    public var meetingsRead = true
     /// The records' versions, for the writes: by `kind/id`.
     public var versions: [String: Int] = [:]
     /// Whether the repository holds each part: a part it lacks stays empty.

@@ -163,6 +163,8 @@ extension DayEngine {
     /// the meeting cuts short; and the wrap at the close.
     func clock(meetings: [(at: Date, row: MeetingRow)], next: [NextEntry], interrupted: Bool) -> [PaneItem] {
         var timed: [(at: Date, order: Int, item: PaneItem)] = meetings.enumerated().map { ($1.at, $0, .meeting($1.row)) }
+        // Until the day's meetings are read the clock says so, first: an empty clock would say there are none.
+        if !day.meetingsRead { timed.append((.distantPast, -2, .note(NoteLine(id: DayEngine.calendarNote, text: DayEngine.readingCalendar)))) }
         // A routine stands at the time it is due, until it is logged: none is out of reach before or after its time.
         for routine in todaysRoutines where doneAt(routine) == nil {
             timed.append((routine.slot, -1, .row(row(routine, state: .next))))
@@ -200,12 +202,16 @@ extension DayEngine {
 
     public var pane: PanePresentation {
         let urgent = interrupting
-        let next = nextEntries
+        let things = nextThings
+        let next = DayEngine.tasks(of: things)
         let lines = meetingLines
         var above: [PaneItem] = []
 
         // 2. The night: one closed line, only while it holds something unread.
         if nightWaits { above.append(.night(night(leads: false))) }
+        // What is done today and the meetings that ended, closed: the day's first line under the bar, where it is
+        // found without scrolling past the clock.
+        if let earlier { above.append(.earlier(earlier)) }
         // 3. What cannot wait, above everything else of the day.
         above += urgent.map { .row(urgentRow($0)) }
         // 4. The priorities: one line a flagged project.
@@ -221,17 +227,16 @@ extension DayEngine {
         if let happening { above.append(.happening(happening)) }
 
         // 8 and 9. Next, and one line for each thing that stands for more.
-        let rows = next.map(nextRow)
+        let rows = things.map(nextRow)
         let nextPart = NextPresentation(
             rows: rows, empty: rows.isEmpty ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
-            lines: [looksDoneLine, openTasksLine].compactMap { $0 })
+            lines: [looksDoneLine, notWithYouLine, openTasksLine].compactMap { $0 })
 
         // 10. The clock.
         let clock = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
 
-        // 11 and 12. What is done, closed, and the suggested tasks as one line.
+        // 12. The suggested tasks as one line.
         var below: [PaneItem] = []
-        if let earlier { below.append(.earlier(earlier)) }
         if let suggested = suggestedLine { below.append(.line(suggested)) }
 
         // What the moment is, and what leads it, which a widget says first: what cannot wait, a meeting that is on or
@@ -274,6 +279,11 @@ extension DayEngine {
 
     /// Said in place of Next's rows when nothing is in it.
     static let nothingNeedsYou = "Nothing needs you now"
+
+    /// The clock's one quiet line while the day's meetings are not read
+    /// yet, as a routine says "Reading…" until its logs are.
+    static let readingCalendar = "Reading the calendar\u{2026}"
+    static let calendarNote = "calendar"
 
     /// "Suggested tasks, 4": one line at the end of the day, which opens
     /// their page. It counts the ones to answer. What the assistant would

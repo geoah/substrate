@@ -458,20 +458,23 @@ struct HappeningItemView: View {
 }
 
 /// One quiet line of the day, with a way back to what it names where it
-/// has one.
+/// has one: what is still being read ("Reading the calendar…"). It stands
+/// on the day's own grid, where what Next says in its rows' place does.
 struct NoteLineView: View {
     @Environment(\.sizes) private var sizes
     var note: NoteLine
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(note.text).font(sizes.text.second).foregroundStyle(.inkSecond)
+            Text(note.text).font(sizes.text.body).foregroundStyle(.inkSecond)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let button = note.button { PaneButton(button, small: true) }
         }
-        .padding(.horizontal, 6)
+        .padding(.leading, sizes.row.leading)
+        .padding(.trailing, sizes.row.trailing)
+        .padding(.vertical, note.button == nil ? sizes.gap : 0)
         .frame(minHeight: note.button == nil ? 0 : sizes.target)
     }
 }

@@ -250,7 +250,7 @@ extension DayEngine {
         var tomorrow: [String] = []
         if let meeting = meetingsTomorrow.first { tomorrow.append("\(meeting.title) at \(clock(meeting.start))") }
         tomorrow += first.prefix(3).map(\.name)
-        return WrapCard(
+        var card = WrapCard(
             done: high.map { task in
                 WrapCard.Done(
                     id: task.id, title: task.name, time: task.completedAt.map(clock) ?? "open", done: task.status == .done, stripe: Stripe(task.shownFlag))
@@ -265,6 +265,9 @@ extension DayEngine {
                         carry.isEmpty ? "Close the day" : "Save and close the day", role: .primary, wide: true, command: .saveWrap)
                     : nil,
                 saved: saved.map { "Day closed at \(clock($0))." }))
+        // What was sent from Today in the owner's name today, each with how it was approved and how it stands.
+        card.sent = sentToday
+        return card
     }
 
     /// How the day stands as it closes: what carries over. What is done

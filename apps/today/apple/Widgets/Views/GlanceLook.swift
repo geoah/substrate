@@ -137,6 +137,7 @@ extension GlanceGlyph {
         case .moss: "sparkles"
         case .urgent: "flame"
         case .plan: "checklist"
+        case .session: "terminal"
         }
     }
 }

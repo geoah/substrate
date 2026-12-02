@@ -2,23 +2,47 @@ import Foundation
 import SubstrateCore
 
 // Who has a task (proposal 111), as pure functions of the day: the owner, a
-// person the owner asked, or an agent session; the two ways a thing comes
-// back to the owner; and the page of what is not with them now.
+// person the owner said they are waiting on, or an agent session; the ways
+// a thing comes back to the owner; and the page of what is not with them
+// now.
+//
+// A task is with a person by the owner's own word and never by a reading:
+// the newest of the task's corrections that say "waiting on someone" or
+// "give it to me" (`OwnWord`). What a check reads of the thread, that the
+// owner asked someone or that someone took it, is a suggestion the owner
+// may take, and moves nothing by itself: no check over free text is safe
+// to take a task the owner owes off their list.
 
-/// The person the owner is waiting on for a task.
+/// The person the owner is waiting on for a task, by the owner's own word.
 public struct PersonHold: Equatable, Sendable {
-    /// As the thread names them.
+    /// As the owner chose them: the name the word was written with.
     public var name: String
-    /// When the owner asked them.
+    /// Since when: when the owner said so.
     public var since: Date
-    /// The owner's asking message, word for word, and its record's path.
-    public var quote: String?
-    public var from: String?
 
-    public init(name: String, since: Date, quote: String? = nil, from: String? = nil) {
+    public init(name: String, since: Date) {
         self.name = name
         self.since = since
+    }
+}
+
+/// Who a check reads the owner as waiting on for a task: a suggestion, and
+/// never a state.
+public struct HoldSuggestion: Equatable, Sendable {
+    public var name: String
+    /// The line the reading rests on, word for word, who wrote it (the
+    /// owner, asking; or the person, taking it) and when.
+    public var quote: String?
+    public var why: Advice.HolderWhy?
+    public var at: Date?
+    /// The path of the record that line is from.
+    public var from: String?
+
+    public init(name: String, quote: String? = nil, why: Advice.HolderWhy? = nil, at: Date? = nil, from: String? = nil) {
+        self.name = name
         self.quote = quote
+        self.why = why
+        self.at = at
         self.from = from
     }
 }
@@ -26,7 +50,7 @@ public struct PersonHold: Equatable, Sendable {
 /// Who has a task.
 public enum TaskHolder: Equatable, Sendable {
     case owner
-    /// The owner asked a named person for it, who has not answered.
+    /// The owner said they are waiting on this person for it.
     case person(PersonHold)
     /// An agent session works on its place, or waits on the owner about it.
     case session(AgentSession)
@@ -35,7 +59,7 @@ public enum TaskHolder: Equatable, Sendable {
 }
 
 public extension DayEngine {
-    /// After this long with no answer, a task the owner is waiting on
+    /// After this long with nothing said, a task the owner is waiting on
     /// someone for is theirs to chase: it is back in Next (rule 8).
     static let quietAfter: TimeInterval = 3 * 86400
 
@@ -46,24 +70,47 @@ public extension DayEngine {
     /// take `withme` as a reason.
     var keepsWithMe: Bool { keepsCorrections && day.discovery.correctionWithMe == true }
 
+    /// Whether the repository can keep "Waiting on…": its corrections take
+    /// `waiting` as a reason, and `withme`, so what is put with someone
+    /// can always be taken back.
+    var keepsWaiting: Bool { keepsWithMe && day.discovery.correctionWaiting == true }
+
+    // MARK: What a check says of a task
+
+    /// The advice that holds for a task as it stands. A suggestion's is
+    /// its advice. An open task's is the advice of a check that read it as
+    /// an open task (`Advice.checkedOpen`): what a check left while it was
+    /// a suggestion rests on grounds an open task does not take, and is
+    /// not read again, whatever it says.
+    func advice(_ task: TaskItem) -> Advice? {
+        guard let advice = day.advice[task.id] else { return nil }
+        return task.isProposed || advice.checkedOpen ? advice : nil
+    }
+
     // MARK: Who has a task
 
-    /// The person the owner is waiting on for a task: what the checked
-    /// advice holds, unless the owner took the task back after they asked.
-    /// An asking dated after now is no hold: it would never be three days
-    /// quiet, and no "Give it to me" would ever be later than it, so the
-    /// task would be with someone else for good.
+    /// The person the owner is waiting on for an open task: the newest of
+    /// the owner's own words about it, where that says so. Since when is
+    /// when the owner said it; one still on its way to the server was said
+    /// now.
     func personHold(_ task: TaskItem) -> PersonHold? {
-        guard let advice = day.advice[task.id], advice.holder == .person, let name = advice.holderName, let since = advice.holderSince else { return nil }
-        guard since <= now else { return nil }
-        if let took = day.starts.withMe[task.path], took > min(since, now) { return nil }
-        return PersonHold(name: name, since: since, quote: advice.holderQuote, from: advice.holderFrom)
+        guard task.isOpen, let word = day.starts.words[task.path], let name = word.waitingOn else { return nil }
+        return PersonHold(name: name, since: min(word.at, now))
+    }
+
+    /// Who the check reads the owner as waiting on for an open task, where
+    /// it reads anyone: offered first where the owner chooses, and nothing
+    /// more.
+    func holdSuggestion(_ task: TaskItem) -> HoldSuggestion? {
+        guard task.isOpen, let advice = advice(task), advice.holder == .person, let name = advice.holderName else { return nil }
+        return HoldSuggestion(name: name, quote: advice.holderQuote, why: advice.holderWhy, at: advice.holderSince, from: advice.holderFrom)
     }
 
     /// The session that has a task: one that runs or waits on the owner
     /// and names the task's place among its links, the page of what the
     /// task was made from or a pull request its description names. The
-    /// one that did something last, where several do.
+    /// one that did something last, where several do. Never one the owner
+    /// put away.
     func session(holding task: TaskItem) -> AgentSession? {
         let keys = placeKeys(task)
         guard !keys.isEmpty else { return nil }
@@ -71,8 +118,8 @@ public extension DayEngine {
             .max { ($0.lastActive ?? .distantPast, $0.id) < ($1.lastActive ?? .distantPast, $1.id) }
     }
 
-    /// Who has a task: a person the owner asked, else a session that works
-    /// on it, else the owner.
+    /// Who has a task: a person the owner said they are waiting on, else a
+    /// session that works on it, else the owner.
     func holder(of task: TaskItem) -> TaskHolder {
         if let hold = personHold(task) { return .person(hold) }
         if let session = session(holding: task) { return .session(session) }
@@ -80,51 +127,96 @@ public extension DayEngine {
     }
 
     /// Who has a task, as its row says it where that is not the owner:
-    /// "With Andrei since Mon 30 Nov", "In a session: Fix the flaky test".
+    /// "Waiting on Dana since Thu 3 Dec", "In a session: Fix the flaky test".
     func holderLine(_ task: TaskItem) -> String? {
         switch holder(of: task) {
         case .owner: nil
-        case let .person(hold): "With \(DayEngine.short(hold.name)) since \(Words.shortDate(hold.since, calendar))"
+        case let .person(hold): "Waiting on \(DayEngine.short(hold.name)) since \(dated(hold.since))"
         case let .session(session): "In a session: \(session.name)"
         }
     }
 
-    // MARK: The two ways back
+    // MARK: The ways back
 
-    /// Rule 8: the person the owner is waiting on has been quiet for three
-    /// days since they were asked. "No answer from Andrei since Mon 30 Nov".
-    func quiet(_ task: TaskItem) -> String? {
-        guard let hold = personHold(task), now.timeIntervalSince(hold.since) >= DayEngine.quietAfter else { return nil }
-        return "No answer from \(DayEngine.short(hold.name)) since \(Words.shortDate(hold.since, calendar))"
+    /// What was said where a task was made after the owner said they are
+    /// waiting on someone for it, as its row says it: who wrote and when
+    /// where a record says who ("Dana wrote Thu 3 Dec"), else that
+    /// something was ("Something new was said Thu 3 Dec"). Nil while
+    /// nothing was.
+    ///
+    /// Who wrote is said only where code read it off a message: the newest
+    /// message of the thread as the row's own live read showed it, else
+    /// the last message of the thread as the check found it (`holderName`
+    /// with `holderSince`, which `advise` reads off that message, for one
+    /// who wrote that they are on it; the owner's own, for one that asks).
+    /// A check's sentence (`reason`) is a model's words and names nobody
+    /// here.
+    func news(_ task: TaskItem) -> String? {
+        guard let hold = personHold(task) else { return nil }
+        let advice = advice(task)
+        // The thread as it was read live for this row, where it was: each message with who wrote it.
+        if let last = day.starts.replies[task.id]?.shown.last(where: { $0.at > hold.since }) {
+            return "\(last.mine ? "You" : DayEngine.short(last.name)) wrote \(dated(last.at))"
+        }
+        guard let said = advice?.quietSince, said > hold.since, said <= now else { return nil }
+        if advice?.holder == .person, let at = advice?.holderSince, at > hold.since, at == said || advice?.quietSince == nil {
+            if advice?.holderWhy == .taken, let name = advice?.holderName { return "\(DayEngine.short(name)) wrote \(dated(at))" }
+            if advice?.holderWhy == .asked { return "You wrote \(dated(at))" }
+        }
+        return "Something new was said \(dated(said))"
     }
 
+    /// Rule 8: the person the owner is waiting on has said nothing for
+    /// three days since the owner said so. "No answer from Dana since Mon
+    /// 30 Nov".
+    func quiet(_ task: TaskItem) -> String? {
+        guard let hold = personHold(task), news(task) == nil, now.timeIntervalSince(hold.since) >= DayEngine.quietAfter else { return nil }
+        return "No answer from \(DayEngine.short(hold.name)) since \(dated(hold.since))"
+    }
+
+    /// Why a task the owner is waiting on someone for is back with them,
+    /// as its row of Next says it: something was said in its thread since,
+    /// or three quiet days passed. Nil while it is away, and for a task
+    /// the owner is waiting on nobody for.
+    func back(_ task: TaskItem) -> String? { news(task) ?? quiet(task) }
+
     /// Whether a task is not with the owner now: someone else has it, and
-    /// nothing has brought it back. A task a quiet person holds is back by
-    /// rule 8; one a session holds comes back as the session's own row
-    /// (rule 4), so the task stays away while the session has it.
+    /// nothing has brought it back. A task the owner is waiting on someone
+    /// for is back once anything was said in its thread or three quiet
+    /// days passed; one a session holds comes back as the session's own
+    /// row (rule 4), so the task stays away while the session has it.
     func away(_ task: TaskItem) -> Bool {
         switch holder(of: task) {
         case .owner: false
-        case .person: quiet(task) == nil
+        case .person: back(task) == nil
         case .session: true
         }
     }
 
+    // MARK: Sessions
+
+    /// The sessions the app shows: every one the owner did not put away
+    /// at its host.
+    internal var sessions: [AgentSession] { day.starts.sessions.filter { !$0.putAway } }
+
     /// Rule 4: the sessions that asked the owner something, or ended with
-    /// nobody looking since, the one that did something last first. Each
-    /// says why it is back: "Asked you something Tue 12:29", "Finished Tue
-    /// 23:08".
-    var sessionsBack: [SessionRow] {
-        day.starts.sessions.filter(\.needsOwner).sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }.map(sessionRow)
+    /// nobody looking since, the one that did something last first.
+    internal var sessionsNeeding: [AgentSession] {
+        sessions.filter(\.needsOwner).sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
     }
 
-    /// What a session's row says first: why it is here.
+    /// The same as rows, each saying why it is back: "Asked you something
+    /// Tue 12:29", "Finished Tue 23:08".
+    var sessionsBack: [SessionRow] { sessionsNeeding.map(sessionRow) }
+
+    /// What a session's row says first: why it is here. A session that
+    /// ended says when it last did anything, which is when it ended.
     func sessionLine(_ session: AgentSession) -> String {
         func at(_ date: Date?) -> String { date.map { " " + dayTime($0) } ?? "" }
         return switch session.state {
-        case .waiting: "Asked you something" + at(session.activeAt)
-        case .finished: "Finished" + at(session.settledAt ?? session.activeAt)
-        case .failed: "Failed" + at(session.settledAt ?? session.activeAt)
+        case .waiting: "Asked you something" + at(session.lastActive)
+        case .finished: "Finished" + at(session.lastActive)
+        case .failed: "Failed" + at(session.lastActive)
         case .running: session.startedAt.map { "Running since " + dayTime($0) } ?? "Running"
         }
     }
@@ -132,7 +224,7 @@ public extension DayEngine {
     /// The open tasks a session has, in the day's order of tasks.
     func tasks(of session: AgentSession) -> [TaskItem] {
         let keys = Set(session.links.compactMap(DayEngine.placeKey))
-        guard !keys.isEmpty else { return [] }
+        guard !keys.isEmpty, session.holds else { return [] }
         return day.tasks.filter { $0.isOpen && !placeKeys($0).isDisjoint(with: keys) }
     }
 
@@ -142,8 +234,95 @@ public extension DayEngine {
         return SessionRow(
             id: session.id, title: session.name, line: sessionLine(session), place: place.isEmpty ? nil : place,
             question: session.state == .waiting ? session.question : nil, last: session.lastLine, needsYou: session.needsOwner,
-            tasks: tasks(of: session).map { SessionRow.Held(id: $0.id, title: $0.name) },
-            open: session.url.map { ButtonPresentation("Open the session", role: session.needsOwner ? .primary : .secondary, url: $0) })
+            // A task named as the session is, is the session's own row: it is not said under it a second time.
+            tasks: tasks(of: session).filter { $0.name != session.name }.map { SessionRow.Held(id: $0.id, title: $0.name) },
+            open: session.url.map { ButtonPresentation("Open the session", glyph: .link, role: session.needsOwner ? .primary : .secondary, url: $0) },
+            step: session.url.map(FirstStep.open(session:)))
+    }
+
+    // MARK: Waiting on…
+
+    /// The people a task may be waiting on, each by name, never the owner:
+    /// who the check suggests, first; who the owner is waiting on now; who
+    /// asked; and everyone who wrote in the thread its reply shows. Each
+    /// name is exactly as a record has it: the advice's, which the server
+    /// wrote and will know again, before the live read's, and never one
+    /// the owner typed. A person is named once, by the first of them.
+    internal func waitingPeople(_ task: TaskItem) -> [String] {
+        var names: [String] = []
+        func add(_ name: String?) {
+            guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            if !names.contains(where: { DayEngine.sameName($0, name) }) { names.append(name) }
+        }
+        add(holdSuggestion(task)?.name)
+        add(personHold(task)?.name)
+        add(advice(task)?.asker)
+        for message in day.starts.replies[task.id]?.shown ?? [] where !message.mine { add(message.name) }
+        return names
+    }
+
+    /// Whether two written names are one person's: the same without case,
+    /// or one the first word of the other.
+    internal static func sameName(_ a: String, _ b: String) -> Bool {
+        let (x, y) = (a.lowercased(), b.lowercased())
+        return x == y || x == short(y).lowercased() || y == short(x).lowercased()
+    }
+
+    /// Who has an open task and the way to change it, as its opened row
+    /// and its page draw it:
+    /// - while the owner is waiting on someone, the line that says so
+    ///   ("Waiting on Dana since Thu 3 Dec") and "Give it to me";
+    /// - while a session has it, the line that says so;
+    /// - "Waiting on…", one list of people, where there is anyone to
+    ///   offer and the repository keeps the word. Who the check suggests
+    ///   is first, with the Suggested pill and the line the reading rests
+    ///   on. A tap takes effect at once, so nobody is chosen for the
+    ///   owner: the one row drawn filled is who the owner chose.
+    /// Nil where none of them is.
+    func holding(_ task: TaskItem) -> Holding? {
+        guard task.isOpen else { return nil }
+        let hold = personHold(task)
+        let line: String? = holderLine(task)
+        let give =
+            hold != nil && keepsWithMe ? ButtonPresentation(DayEngine.withMeWords, role: .quiet, command: .start(.giveToMe(task: task.id))) : nil
+        var door: Door?
+        let people = waitingPeople(task)
+        if keepsWaiting, !people.isEmpty {
+            let suggestion = holdSuggestion(task)
+            let rows = people.map { name -> OptionRow in
+                let chosen = hold.map { DayEngine.sameName($0.name, name) } ?? false
+                let suggested = !chosen && (suggestion.map { DayEngine.sameName($0.name, name) } ?? false)
+                var said: String?
+                if suggested, let suggestion {
+                    // Who wrote the line the suggestion rests on, and when.
+                    let who: String? =
+                        switch suggestion.why {
+                        case .asked?: "You wrote"
+                        case .taken?: "\(DayEngine.short(suggestion.name)) wrote"
+                        case nil: suggestion.at == nil ? nil : "Said"
+                        }
+                    said = [who, suggestion.at.map(dateTime)].compactMap { $0 }.joined(separator: " ")
+                    if said?.isEmpty == true { said = nil }
+                    if said != nil, suggestion.quote != nil { said? += ":" }
+                }
+                return OptionRow(
+                    id: name, name: name, line: said, selected: chosen, suggested: suggested, quote: suggested ? suggestion?.quote.map(DayEngine.quoted) : nil,
+                    command: .start(.waitOn(task: task.id, name: name)))
+            }
+            // The closed line says who is suggested, with the pill, as a project's does: nothing claims it is so.
+            let offered = hold == nil ? suggestion.flatMap { suggestion in people.first { DayEngine.sameName($0, suggestion.name) } } : nil
+            door = Door(
+                id: "waiting", label: "Waiting on\u{2026}", value: offered.map(DayEngine.short) ?? "", pills: offered == nil ? [] : [.suggested],
+                options: OptionList(.round, rows),
+                notes: ["It leaves Next, and comes back when anything is said in its thread or after three quiet days."])
+        }
+        guard line != nil || door != nil else { return nil }
+        return Holding(line: line, give: give, door: door)
+    }
+
+    /// A passage in quotation marks of its own.
+    internal static func quoted(_ text: String) -> String {
+        "\u{201C}" + text.trimmingCharacters(in: CharacterSet(charactersIn: "\"\u{201C}\u{201D}").union(.whitespacesAndNewlines)) + "\u{201D}"
     }
 
     // MARK: Not with you now
@@ -152,42 +331,42 @@ public extension DayEngine {
     /// not come back: the longest wait first.
     internal var waitingOnSomeone: [(task: TaskItem, hold: PersonHold)] {
         day.tasks.compactMap { task -> (task: TaskItem, hold: PersonHold)? in
-            guard task.isOpen, let hold = personHold(task), quiet(task) == nil else { return nil }
+            guard task.isOpen, let hold = personHold(task), back(task) == nil else { return nil }
             return (task, hold)
         }.sorted { ($0.hold.since, $0.task.id) < ($1.hold.since, $1.task.id) }
     }
 
     func waitingRow(_ task: TaskItem, _ hold: PersonHold) -> WaitingRow {
-        let advice = day.advice[task.id]
-        // Who is waiting on the owner for it, where that is another person than the one asked.
+        // Who is waiting on the owner for it, where that is another person than the one waited on.
         var waiting: String?
-        if let asker = advice?.asker, asker.caseInsensitiveCompare(hold.name) != .orderedSame {
-            waiting = "\(DayEngine.short(asker)) is waiting on you for it."
-        } else if advice?.asker == nil, let said = advice?.waiting {
+        if let asking = asking(task) {
+            if !DayEngine.sameName(asking.who, DayEngine.short(hold.name)) { waiting = "\(asking.who) is waiting on you for it." }
+        } else if let said = advice(task)?.waiting {
             waiting = "Waiting on you: \(Words.dot(said))"
         }
         return WaitingRow(
-            id: task.id, title: task.name, stripe: stripe(task),
-            line: "\(DayEngine.short(hold.name)), since \(Words.shortDate(hold.since, calendar))", quote: hold.quote,
-            links: day.links(for: hold.from ?? task.origin, placeSaid: false), waiting: waiting,
-            give: keepsWithMe ? ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: task.id))) : nil)
+            id: task.id, title: task.name, stripe: stripe(task), line: "\(DayEngine.short(hold.name)), since \(dated(hold.since))", waiting: waiting,
+            give: keepsWithMe ? ButtonPresentation(DayEngine.withMeWords, role: .quiet, command: .start(.giveToMe(task: task.id))) : nil)
     }
 
     /// The page behind "Not with you now": what the owner is waiting on
     /// someone for, and what a running session has. A session that asked
-    /// something or ended is in Next, not here.
+    /// something or ended is in Next, not here, and one the owner put
+    /// away is nowhere.
     var notWithYou: NotWithYouPage {
         let waiting = waitingOnSomeone.map { waitingRow($0.task, $0.hold) }
-        let sessions = day.starts.sessions.filter { $0.state == .running }
+        let running = sessions.filter { $0.state == .running }
             .sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }.map(sessionRow)
         return NotWithYouPage(
-            note: "Each comes back by itself: a session when it asks you something or finishes, a person after three quiet days.",
-            waiting: waiting, sessions: sessions, empty: waiting.isEmpty && sessions.isEmpty ? "Nothing is with anyone else." : nil)
+            note:
+                "Each comes back by itself: a session when it asks you something or finishes, a task you are waiting on someone for when anything is said in its thread, or after three quiet days.",
+            waiting: waiting, sessions: running, empty: waiting.isEmpty && running.isEmpty ? "Nothing is with anyone else." : nil)
     }
 
-    /// The one line under Next: "Not with you now, 6". Nil with nothing there.
-    var notWithYouLine: String? {
+    /// The one line under Next, "Not with you now, 6", which opens that
+    /// page. Nil with nothing there.
+    var notWithYouLine: DayLine? {
         let count = notWithYou.count
-        return count == 0 ? nil : "Not with you now, \(count)"
+        return count == 0 ? nil : DayLine(id: "notwithyou", glyph: .away, title: "Not with you now, \(count)", opens: .page(.notWithYou))
     }
 }

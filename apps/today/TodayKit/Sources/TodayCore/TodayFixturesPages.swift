@@ -86,14 +86,14 @@ public extension TodayFixtures {
                 check: [
                     "verdict": "show", "quote": "Can you send me the budget line before Friday's close?", "quoteFrom": .string(said("m-r-budget")),
                     "waiting": "Andrei Popescu, since Monday 16 November", "asker": "Andrei Popescu", "askedAt": ts("16:42", day: -3),
-                ]), into: &state)
+                ], open: true), into: &state)
         put(
             advice(
                 "cc-agenda", "task", "Priya needs it to book the room.",
                 check: [
                     "verdict": "show", "quote": "I need the agenda to book the right room.", "quoteFrom": .string(said("m-cc-agenda")),
                     "waiting": "Priya Nair, since Wednesday 18 November", "asker": "Priya Nair", "askedAt": ts("09:15", day: -1),
-                ]), into: &state)
+                ], open: true), into: &state)
         // A suggestion on a closed project: it is reachable through "Closed with open work".
         put(
             task(

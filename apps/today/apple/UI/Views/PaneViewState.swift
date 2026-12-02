@@ -14,8 +14,19 @@ import TodayCore
 final class PaneViewState {
     var opened: Set<String> = []
     var ticked: Set<String> = []
-    /// What is typed under "Other", by the suggested task's id.
+    /// What is typed under "Other", by the suggested task's id; and, under
+    /// keys of their own (`replyKey`, `wrongKey`), what is typed into a
+    /// reply's field and under "Wrong, and why".
     var words: [String: String] = [:]
+    /// The mark of having gone to a task's place that each row was last
+    /// opened for (`OpenedMark.at`), by the row's id: a row the owner came
+    /// back to stands opened once for each time they went, and stays
+    /// closed once they close it. The device keeps the last of them across
+    /// launches, as the core keeps the place opened last: the system may
+    /// end the app while the owner is at the place, and the row stands
+    /// opened when they are back, once.
+    private(set) var returnedTo: [String: Date] = [:]
+    static let returnedKey = "today.returnedTo"
     /// A field of a card or a page holds the keyboard: the day's own field,
     /// fixed at the bottom, steps aside so it does not cover what is typed.
     var writing = false
@@ -47,6 +58,9 @@ final class PaneViewState {
         self.showsDone = showsDone ?? (UserDefaults.standard.object(forKey: Self.showsDoneKey) as? Bool ?? false)
         keepsFolds = folded == nil
         self.folded = folded ?? Set(UserDefaults.standard.stringArray(forKey: Self.foldedKey) ?? [])
+        if keeps, let kept = UserDefaults.standard.dictionary(forKey: Self.returnedKey) as? [String: Double] {
+            returnedTo = kept.mapValues { Date(timeIntervalSince1970: $0) }
+        }
     }
 
     func show(done: Bool) {
@@ -214,6 +228,59 @@ final class PaneViewState {
             default: "Marked done"
             }
         AccessibilityNotification.Announcement("\(what) in three seconds. The same button undoes it.").post()
+    }
+
+    // MARK: A reply, typed
+
+    /// Where a task's reply is kept while it is typed.
+    static func replyKey(_ task: String) -> String { "reply:" + task }
+    /// Where what is typed under "Wrong, and why" is kept until its Save.
+    static func wrongKey(_ task: String) -> String { "wrong:" + task }
+
+    /// What stands in a task's reply field: what was typed here, else what
+    /// the core kept of it (`ReplyCard.Field.text`).
+    func reply(_ task: String, kept: String) -> String { words[Self.replyKey(task)] ?? kept }
+
+    /// The reply field of a task, for a text field to write in.
+    func replyField(_ task: String, kept: String) -> Binding<String> {
+        Binding(get: { self.reply(task, kept: kept) }, set: { self.words[Self.replyKey(task)] = $0 })
+    }
+
+    /// Whether a reply has anything to send: Send is never drawn ready
+    /// over an empty field, nor over spaces alone.
+    static func sendable(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    // MARK: A send's countdown
+
+    /// How much of a send's ten seconds is left, from 1 to 0
+    /// (`ReplyCard.Countdown`). The wait is the core's, which sends when
+    /// it ends and takes the send back on a tap: the screen only draws how
+    /// far it has run, by its own clock or, in a drawing, at the fixed
+    /// instant.
+    func left(of countdown: ReplyCard.Countdown, at instant: Date? = nil) -> Double { countdown.left(at: instant ?? now) }
+
+    /// How long a send's countdown still runs: what its drain is animated over.
+    func remains(of countdown: ReplyCard.Countdown, at instant: Date? = nil) -> TimeInterval {
+        max(0, countdown.ends.timeIntervalSince(instant ?? now))
+    }
+
+    /// The line a send's countdown says now: "Sending in 7 seconds".
+    func line(of countdown: ReplyCard.Countdown, at instant: Date? = nil) -> String { countdown.line(at: instant ?? now) }
+
+    // MARK: Coming back
+
+    /// A row whose task's place the owner went to stands opened when they
+    /// are back: once for each time they went. True the first time a mark
+    /// is seen for a row, which is then opened; a row closed by hand after
+    /// that stays closed.
+    @discardableResult
+    func cameBack(to row: String, mark: Date) -> Bool {
+        guard returnedTo[row] != mark else { return false }
+        returnedTo[row] = mark
+        // One place is the one opened last: the device keeps that one mark.
+        if keeps { UserDefaults.standard.set([row: mark.timeIntervalSince1970], forKey: Self.returnedKey) }
+        if !opened.contains(row) { withAnimation(motion) { _ = opened.insert(row) } }
+        return true
     }
 
     func isOpen(_ id: String) -> Bool { opened.contains(id) }

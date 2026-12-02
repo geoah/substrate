@@ -137,23 +137,23 @@ public extension DayEngine {
     ///   where the checker judged it an answer and it has a place to copy
     ///   the words to;
     /// - **Start a session** where the checker judged that something must
-    ///   be looked up or run first, and wrote the brief;
+    ///   be looked up or run first;
     /// - **Open** for anything else with a place, which opens it and
     ///   remembers the owner went;
     /// - none otherwise, and where the checker judged there is none: the
     ///   row then ends with its tick.
     func firstStep(_ task: TaskItem) -> FirstStep? {
         guard task.isOpen || task.isProposed else { return nil }
-        let advice = day.advice[task.id]
+        let advice = advice(task)
         let sends = sendTarget(task) != nil
         let open = place(of: task).map { FirstStep.open($0, task: task.id) }
         switch advice?.step {
-        case .check? where advice?.brief != nil: return .session
+        case .check?: return .session
         case Advice.Step.none?: return nil
         case .open?: return open
         case .answer?: return sends || open != nil ? .answer : nil
-        // Not judged, or judged a check with no brief to start from.
-        default: return sends ? .answer : open
+        // Not judged.
+        case nil: return sends ? .answer : open
         }
     }
 
@@ -219,7 +219,7 @@ public extension DayEngine {
     /// the words to. A finished task has one where it was answered from
     /// here, which says so.
     func reply(_ task: TaskItem) -> ReplyCard? {
-        let advice = day.advice[task.id]
+        let advice = advice(task)
         let receipts = day.starts.receipts(of: task.id)
         let ask = replyAsk(task, advice)
         guard task.isOpen || task.isProposed else {
@@ -271,12 +271,12 @@ public extension DayEngine {
     }
 
     internal func replyAsk(_ task: TaskItem, _ advice: Advice?) -> ReplyCard.Ask {
-        // The sentence that makes it the owner's is the ask; a quote that settles it is a later message.
+        // The sentence that makes it the owner's is the ask; a quote that settles it is a later message. Only what a
+        // check quoted word for word is drawn as what was said: the task's description is whoever made the task's.
         let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
-        let quote = quoted ?? task.details.map { Words.excerpt(Words.plain($0), limit: Words.excerptWholeLimit) } ?? task.name
         // Who asked and when, as a suggestion's row says it: "Lena, Tue 1 Dec 18:55".
         let line = [asker(task), askedAt(task).map(dateTime)].compactMap { $0 }.joined(separator: ", ")
-        return ReplyCard.Ask(quote: quote, line: line.isEmpty ? nil : line, links: day.links(for: task.origin))
+        return ReplyCard.Ask(quote: quoted, line: line.isEmpty ? nil : line, links: day.links(for: task.origin))
     }
 
     internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
@@ -345,14 +345,16 @@ public extension DayEngine {
                 ? ReplyCard.Answers.Wrong(
                     placeholder: "What is wrong, or what to do instead", note: "Kept for whoever suggests tasks, and sent to Moss with this one.")
                 : nil,
-            save: ButtonPresentation("Save", glyph: .done, role: .secondary, enabled: picked != nil, command: .start(.saveAnswer(task: task.id))))
+            // No tick before its word: a button that showed one read as a thing already done.
+            save: ButtonPresentation("Save", role: .secondary, enabled: picked != nil, command: .start(.saveAnswer(task: task.id))))
     }
 
     internal func replyCopy(_ task: TaskItem, text: String) -> ReplyCard.CopyAndOpen {
         let place = place(of: task)
         return ReplyCard.CopyAndOpen(
             button: ButtonPresentation(
-                place == nil ? "Copy" : "Copy and open", glyph: .link, role: .primary, command: place == nil ? nil : .start(.open(task: task.id)),
+                place == nil ? "Copy" : "Copy and open", glyph: place == nil ? nil : .link, role: .primary,
+                command: place == nil ? nil : .start(.open(task: task.id)),
                 url: place?.url),
             text: text,
             note: place.map { "This cannot be sent from here. Your words are copied, and \($0.name) opens." }
@@ -452,18 +454,93 @@ public extension DayEngine {
 
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 
-    /// The brief for an agent session on a task, where the checker wrote
-    /// one: its words, then the owner's recipe where they keep one. The
-    /// session is the owner's to start: the button opens a draft at the
-    /// host, and nothing runs until they send it there.
+    /// The one fixed line every brief opens with.
+    static let briefOpening =
+        "Someone asked me the thing quoted below. Before I answer, look into it and tell me what you find. Read only: do not change, send, post, merge or apply anything."
+
+    /// The most of a task's own words a brief carries: its address must
+    /// hold all of it.
+    static let briefLimit = 1200
+
+    /// A text as a quotation in plain text: each line after "> ".
+    internal static func quotation(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
+    }
+
+    /// A task's own words for a brief: its description as it was written,
+    /// since an agent reads Markdown and a link's target is what it needs,
+    /// less the paths of records in brackets, and cut at a word where it
+    /// is longer than an address carries well.
+    internal static func briefWords(_ text: String) -> String? {
+        let prose = Words.prose(text)
+        guard !prose.isEmpty else { return nil }
+        guard prose.count > briefLimit else { return prose }
+        var cut = String(prose.prefix(briefLimit))
+        if let space = cut.lastIndex(where: \.isWhitespace) { cut = String(cut[..<space]) }
+        return Words.closed(cut) + "\u{2026}"
+    }
+
+    /// The brief for an agent session on a task, composed here from
+    /// records alone: no model writes what an agent is told. In order:
+    /// 1. one fixed opening line, which says to look and to change nothing;
+    /// 2. the ask: who asked, when and where, in the words its row says
+    ///    them ("Priya asked Wed 18 Nov 15:20, in Linear"), or where no
+    ///    record says who, where it is from and when ("From Gmail, Sat 14
+    ///    Nov 09:10"); and what was asked as a quotation, which is the
+    ///    line a check quoted word for word, else the task's own words
+    ///    (its description, else its name), said to be the task's;
+    /// 3. its links: its page at the source and its record, and the place
+    ///    its description names where it has no page;
+    /// 4. the task's name, where the quotation is not the name already;
+    /// then, apart, what the owner adds to every brief.
+    ///
+    /// It is offered on a task whose check judged that something must be
+    /// looked up first, where it is the first step and drawn in full, and
+    /// on any task that has a place, behind its one line. The session is
+    /// the owner's to start: the button opens a draft at the host, and
+    /// nothing runs until they send it there.
     func sessionBrief(_ task: TaskItem) -> SessionBrief? {
-        guard task.isOpen || task.isProposed, let brief = day.advice[task.id]?.brief else { return nil }
+        guard task.isOpen || task.isProposed else { return nil }
+        let advice = advice(task)
+        let first = advice?.step == .check
+        let place = place(of: task)
+        guard first || place != nil else { return nil }
+
+        var parts = [DayEngine.briefOpening]
+        // Who asked, when and where. Where no record says who, only where it is from and when: nobody is said
+        // to have asked.
+        let when = askedAt(task).map(dateTime)
+        let source = day.source(of: task.origin)
+        let said: String =
+            if let asked = asking(task) {
+                (["\(asked.who) asked"] + [when].compactMap { $0 }).joined(separator: " ") + (source.map { ", in \($0)" } ?? "")
+            } else if let source {
+                (["From \(source)"] + [when].compactMap { $0 }).joined(separator: ", ")
+            } else {
+                when.map { "Said \($0)" } ?? ""
+            }
+        // What was asked: only what a check quoted is said to be the ask's own words.
+        let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
+        let own = task.details.flatMap(DayEngine.briefWords)
+        if let quoted {
+            parts.append([(said.isEmpty ? "What was asked" : said) + ":", DayEngine.quotation(quoted)].joined(separator: "\n"))
+        } else {
+            let written = ["The task as it was written down:", DayEngine.quotation(own ?? task.name)]
+            parts.append(((said.isEmpty ? [] : [said + "."]) + written).joined(separator: "\n"))
+        }
+        var links = day.links(for: task.origin).map { "\($0.title): \($0.url)" }
+        if let place, !links.contains(where: { $0.hasSuffix(": " + place.url) }) { links.append("\(place.name): \(place.url)") }
+        if !links.isEmpty { parts.append(links.joined(separator: "\n")) }
+        // The name once: not again under a quotation that is the name.
+        if quoted != nil || own != nil { parts.append("Task: \(task.name)") }
+        let brief = parts.joined(separator: "\n\n")
+
         let recipe = day.preference.recipe
         let prompt = recipe.isEmpty ? brief : brief + "\n\n" + recipe
         let address = DayEngine.sessionAddress(day.preference.sessionStart, prompt: prompt)
         return SessionBrief(
-            id: task.id, brief: brief, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe), prompt: prompt,
-            start: address.map { ButtonPresentation("Start a session", role: .primary, url: $0) },
+            id: task.id, first: first, brief: brief, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe), prompt: prompt,
+            start: address.map { ButtonPresentation("Start a session", glyph: .link, role: first ? .primary : .secondary, url: $0) },
             note: address == nil ? "Copy it into a new session at your agent host." : "Nothing runs until you send it there.")
     }
 

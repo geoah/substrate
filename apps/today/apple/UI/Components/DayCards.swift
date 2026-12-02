@@ -185,6 +185,7 @@ struct SuggestedItemView: View {
             if let told = item.told {
                 SuggestedToldView(told: told)
             } else {
+                SuggestedStartView(item: item)
                 SuggestedAnswersView(item: item)
             }
         }
@@ -200,6 +201,25 @@ struct SuggestedItemView: View {
         case 2: 0.64
         case 3...: 0.5
         default: 1
+        }
+    }
+}
+
+/// Where a suggestion starts, where it is drawn alone: the reply to what
+/// it was made from, and the brief for a session, in full where it is the
+/// first step and behind its one line where it is not. Both stand over the
+/// suggestion's own answers.
+struct SuggestedStartView: View {
+    var item: SuggestedItem
+
+    var body: some View {
+        if let reply = item.reply { ReplyCardView(card: reply) }
+        if let session = item.session {
+            if session.first {
+                SessionBriefView(brief: session)
+            } else {
+                SessionBriefDoor(brief: session, id: "door:suggested:\(item.id):brief")
+            }
         }
     }
 }
@@ -570,6 +590,9 @@ struct TaskCardView: View {
                 Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
             ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
+            // Where it stands now: that the owner went to its place, and who has it.
+            if let opened = card.opened { OpenedMarkView(mark: opened) }
+            if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
             if let details = card.details { DetailsText(details) }
             if let left = card.left {
                 VStack(alignment: .leading, spacing: 3) {
@@ -582,17 +605,23 @@ struct TaskCardView: View {
                 Text(deferred).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
             }
             if let marked = card.marked { MarkedBlockView(block: marked, title: card.markedTitle) }
+            // Where it starts: the reply to what it was made from, or the brief where a session is its first step.
+            if let reply = card.reply { ReplyCardView(card: reply) }
+            if let brief = card.brief, brief.first { SessionBriefView(brief: brief) }
             if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
             if let field = card.addStep {
                 // Where it has no steps yet, the field is where they begin, under the same label.
                 if card.steps == nil { SectionLabel(card.stepsLabel) }
                 StepFieldView(field: field)
             }
-            if !card.doors.isEmpty {
+            if !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false {
                 VStack(spacing: 0) {
                     ForEach(card.doors) { door in
                         DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
                     }
+                    // "Waiting on…": a tap takes effect at once, so its list closes over what it left.
+                    if let door = card.holding?.door { FilterDoor(door: door, id: "door:\(scope):\(door.id)") }
+                    if let brief = card.brief, !brief.first { SessionBriefDoor(brief: brief, id: "door:\(scope):brief") }
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
             }
@@ -694,6 +723,8 @@ struct WrapCardView: View {
                     Text(tomorrow).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // What went out from here in the owner's name today: said before the day is closed.
+            if let sent = card.sent { SentSectionView(section: sent) }
             SaveRowView(row: card.save)
         }
     }

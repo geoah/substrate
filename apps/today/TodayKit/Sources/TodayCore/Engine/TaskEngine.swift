@@ -261,7 +261,39 @@ extension DayEngine {
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)
+        // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
+        if !task.isProposed { start(&card, task) }
         return card
+    }
+
+    /// Whether two texts say the same words, whatever their marks and case.
+    static func sameWords(_ a: String, _ b: String) -> Bool {
+        func flat(_ text: String) -> String { text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") }
+        return flat(a) == flat(b)
+    }
+
+    /// Where an open task starts, laid into its card: that the owner went
+    /// to its place, the reply to what it was made from, the brief for a
+    /// session, and who has it. A finished task keeps the reply it was
+    /// answered with, which says it was sent.
+    func start(_ card: inout TaskCard, _ task: TaskItem) {
+        card.reply = reply(task)
+        // The quoted ask carries the way to where it was said: the card's one action does not say it again, on an
+        // open task or on one answered from here. Nor are the same words drawn twice, as the task's description
+        // and as the ask.
+        if let reply = card.reply {
+            card.links = []
+            if let quote = reply.ask.quote, let details = task.details, DayEngine.sameWords(details, quote) { card.details = nil }
+        }
+        guard task.isOpen else { return }
+        card.opened = opened(task)
+        card.brief = sessionBrief(task)
+        card.holding = holding(task)
+        // One filled button on a card: where the card's first step is one (Send, Copy and open, Start a
+        // session), Done stands beside it tinted.
+        if card.reply?.leads == true || (card.brief?.first == true && card.brief?.start != nil) { card.done?.role = .secondary }
+        // One filled button: the reply's. A brief that is not the first step is tinted already.
+        if card.reply?.leads == true, card.brief?.start?.role == .primary { card.brief?.start?.role = .secondary }
     }
 
     /// A task as a row: two lines, its name and one line, and its tick.

@@ -5,13 +5,14 @@ import SubstrateRuntime
 
 /// The invented day with where each thing starts (proposal 111) laid over
 /// it: tasks made from chat messages, with what their check found; one the
-/// owner is waiting on someone for and one whose person has been quiet;
-/// agent sessions that run, wait and ended; a brief; and what was sent in
-/// the owner's name. Every person and word is made up, as in the day
-/// itself.
+/// owner said they are waiting on someone for, one whose person has been
+/// quiet since, and one where the check only suggests someone; agent
+/// sessions that run, wait, ended and were put away; a brief; and what was
+/// sent in the owner's name. Every person and word is made up, as in the
+/// day itself.
 public extension TodayFixtures {
     /// A message id of the invented workspace, a little after an instant.
-    static func slackTS(_ clock: String, day offset: Int = 0, _ serial: Int = 100) -> String {
+    public static func slackTS(_ clock: String, day offset: Int = 0, _ serial: Int = 100) -> String {
         "\(Int(at(clock, day: offset).timeIntervalSince1970)).\(String(format: "%06d", serial))"
     }
 
@@ -26,21 +27,32 @@ public extension TodayFixtures {
                 provider: slack, conversation: "C0LAUNCH", ts: slackTS("16:40", day: -1), thread: slackTS("16:02", day: -1), kind: .channel,
                 name: "#launch"),
             said("m-s-capacity"): ReplyPlace(provider: slack, conversation: "D0LENA", ts: slackTS("09:48", day: -1), kind: .direct),
+            said("m-s-latency"): ReplyPlace(
+                provider: slack, conversation: "C0LAUNCH", ts: slackTS("13:05", day: -1), thread: slackTS("13:05", day: -1), kind: .channel,
+                name: "#launch"),
             said("m-s-thanks"): ReplyPlace(provider: slack, conversation: "D0LENA", ts: slackTS("11:31"), kind: .direct),
         ]
     }
 
     /// The records proposal 111 adds to the invented day, as they stand
     /// late in it: `starts` lays them over a moment of the day.
-    static var startRecords: [Record] {
+    public static var startRecords: [Record] {
         func open(_ id: String, _ name: String, list: String? = nil, origin: String? = nil, said: Date? = nil, quote: String? = nil) -> Record {
             var extra: [String: JSONValue] = [:]
             if let origin { extra["origin"] = .string(origin) }
             if let said { extra["originAt"] = .string(stamp(said)) }
             return task(id, name, list: list, created: said ?? at("09:00", day: -3), quote: quote, extra: extra)
         }
+        // Each is the check of an open task: it writes no `answer`, and says what the task was when it read it.
         func checked(_ task: String, _ reason: String, _ more: [String: JSONValue]) -> Record {
-            advice(task, "task", reason, check: ["verdict": "show"].merging(more) { _, new in new })
+            advice(task, "task", reason, check: ["verdict": "show"].merging(more) { _, new in new }, open: true)
+        }
+        // The owner's own word that they are waiting on someone for a task: a correction, said at an instant.
+        func waiting(_ id: String, _ task: String, on name: String, at said: Date) -> Record {
+            Record(
+                id: id, kind: TodayKinds.correction,
+                properties: ["subject": ["ref": .string("\(taskKind)/\(task)")], "text": .string(name), "reason": .string(Correction.waiting)],
+                version: 1, createdAt: stamp(said))
         }
         func session(_ id: String, _ name: String, _ state: String, _ more: [String: JSONValue]) -> Record {
             let properties: [String: JSONValue] = ["name": .string(name), "tool": "Claude Code", "host": "studio", "state": .string(state)]
@@ -65,31 +77,49 @@ public extension TodayFixtures {
                 ]),
             open("s-checklist", "Confirm who owns the launch checklist", list: "lantern", origin: said("m-s-checklist"), said: at("16:40", day: -1)),
             checked("s-checklist", "Ines asked in the thread.", ["asker": "Ines Duarte", "askedAt": ts("16:40", day: -1)]),
-            // Waiting on someone: the owner asked Andrei, who has not written since.
+            // Waiting on someone, by the owner's own word: the check read that the owner asked Andrei, and the
+            // owner said so at 10:14 the day before.
             open("s-capacity", "Get the capacity numbers to Lena", list: "lantern", origin: said("m-s-capacity"), said: at("09:48", day: -1)),
             checked(
                 "s-capacity", "You asked Andrei for them.",
                 [
-                    "asker": "Lena Fischer", "askedAt": ts("09:48", day: -1), "holder": "person", "holderName": "Andrei Popa",
+                    "asker": "Lena Fischer", "askedAt": ts("09:48", day: -1), "holder": "person", "holderName": "Andrei Popa", "holderWhy": "asked",
                     "holderSince": ts("10:12", day: -1), "holderQuote": "Andrei, can you send me the capacity numbers for the pilot by Thursday?",
-                    "holderFrom": .string(said("m-s-capacity-ask")),
+                    "holderFrom": .string(said("m-s-capacity-ask")), "quietSince": ts("10:12", day: -1),
                 ]),
-            // Quiet for three days: back in Next by rule 8.
+            waiting("c-s-capacity", "s-capacity", on: "Andrei Popa", at: at("10:14", day: -1)),
+            // Quiet for three days since the owner said so: back in Next by rule 8.
             open("s-contract", "Agree the contract wording with Ines", list: "admin", origin: mail("m-s-contract"), said: at("09:10", day: -5)),
             checked(
                 "s-contract", "You asked Ines for her wording.",
                 [
-                    "holder": "person", "holderName": "Ines Duarte", "holderSince": ts("09:30", day: -4),
+                    "holder": "person", "holderName": "Ines Duarte", "holderWhy": "asked", "holderSince": ts("09:30", day: -4),
                     "holderQuote": "Ines, could you send your wording for clause four?", "holderFrom": .string(mail("m-s-contract-ask")),
+                    "quietSince": ts("09:30", day: -4),
                 ]),
-            // Something to look up first: the checker wrote the brief.
+            waiting("c-s-contract", "s-contract", on: "Ines Duarte", at: at("09:32", day: -4)),
+            // Only a suggestion: Dana wrote that she is on it, and the owner has said nothing. It stays in Next,
+            // where Lena is waiting, and "Waiting on…" offers Dana first.
+            open(
+                "s-latency", "Send Lena the latency numbers", list: "lantern", origin: said("m-s-latency"), said: at("13:05", day: -1),
+                quote: "Lena asked in the launch channel for the p95 latency of the last two builds."),
+            checked(
+                "s-latency", "Lena is waiting, and Dana wrote that she is pulling them.",
+                [
+                    "asker": "Lena Fischer", "askedAt": ts("13:05", day: -1), "waiting": "Lena Fischer, since Wednesday 18 November",
+                    "quote": "Can someone send me the p95 latency of the last two builds before Friday?", "quoteFrom": .string(said("m-s-latency")),
+                    "holder": "person", "holderName": "Dana Whitfield", "holderWhy": "taken", "holderSince": ts("14:20", day: -1),
+                    "holderQuote": "I am pulling the latency numbers now. You will have them Thursday.",
+                    "holderFrom": .string(said("m-s-latency-dana")), "quietSince": ts("14:20", day: -1),
+                ]),
+            // Something to look up first: the check judged so, and the brief is composed from the records.
             open("s-export", "Find out why the export job slowed down", list: "extapi", origin: issue("m-s-export"), said: at("15:20", day: -1)),
             checked(
                 "s-export", "It needs the job's runs read before anyone can answer.",
                 [
-                    "step": "check",
-                    "brief":
-                        "Read the export job's last ten runs and the two pull requests merged since Monday. Say which change slowed it and by how much. Change nothing.",
+                    "step": "check", "asker": "Priya Nair", "askedAt": ts("15:20", day: -1),
+                    "quote": "The nightly export took 41 minutes on Tuesday, up from 12. Can someone find out why?",
+                    "quoteFrom": .string(issue("m-s-export")),
                 ]),
             // A session has it: its description names the pull request the session works on.
             open(
@@ -127,20 +157,25 @@ public extension TodayFixtures {
             session(
                 "studio-c3", "Audit the export job's permissions", "finished",
                 [
-                    "startedAt": ts("21:15", day: -2), "at": ts("23:08", day: -2), "settledAt": ts("23:08", day: -2),
-                    "visitedAt": ts("21:20", day: -2), "url": "https://agents.example.com/s/c3", "lastLine": "Three roles hold write access they do not use.",
+                    "startedAt": ts("21:15", day: -2), "at": ts("23:08", day: -2), "visitedAt": ts("21:20", day: -2),
+                    "url": "https://agents.example.com/s/c3", "lastLine": "Three roles hold write access they do not use.",
                 ]),
             // Finished and looked at since: it brings nothing back.
+            session("studio-d4", "Rename the staging buckets", "finished", ["at": ts("17:02", day: -1), "visitedAt": ts("17:30", day: -1)]),
+            // Put away at its host while it still asked something: it is shown nowhere.
             session(
-                "studio-d4", "Rename the staging buckets", "finished",
-                ["at": ts("17:02", day: -1), "settledAt": ts("17:02", day: -1), "visitedAt": ts("17:30", day: -1)]),
+                "studio-z9", "Compare the two queue libraries", "waiting",
+                [
+                    "startedAt": ts("10:02", day: -1), "at": ts("10:40", day: -1), "settledAt": ts("11:05", day: -1),
+                    "url": "https://agents.example.com/s/z9", "question": "Shall I benchmark both, or only the one you use now?",
+                ]),
         ]
     }
 
     /// The invented day with proposal 111's records, on a repository that
     /// holds everything they need: the provider's two functions, receipts,
-    /// and corrections that take "Give it to me".
-    static func starts(_ state: inout TodayApp.State) {
+    /// and corrections that take "Waiting on…" and "Give it to me".
+    public static func starts(_ state: inout TodayApp.State) {
         for record in startRecords { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         // Before 11:43 the reply to Lena about Friday has not been sent: its task is open and there is no receipt.
         if (state.notes?.lastLook ?? at("11:30")) < at("11:43") {
@@ -153,6 +188,7 @@ public extension TodayFixtures {
         var discovery = state.discovery ?? discovery
         discovery.functions = ReplyPlaces.functions
         discovery.correctionWithMe = true
+        discovery.correctionWaiting = true
         state.discovery = discovery
         state.starts.places = places
         state.starts.keptRead = true
@@ -165,6 +201,10 @@ public extension TodayFixtures {
                 said("m-s-capacity"): SourcePage(name: "Slack", url: "https://example.slack.com/archives/D0LENA/p1795081680000100", group: "Direct message"),
                 said("m-s-capacity-ask"): SourcePage(
                     name: "Slack", url: "https://example.slack.com/archives/D0ANDREI/p1795083120000100", group: "Direct message"),
+                said("m-s-latency"): SourcePage(
+                    name: "Slack", url: "https://example.slack.com/archives/C0LAUNCH/p1795093500000100?thread_ts=1795093500.000100", group: "#launch"),
+                said("m-s-latency-dana"): SourcePage(
+                    name: "Slack", url: "https://example.slack.com/archives/C0LAUNCH/p1795098000000100?thread_ts=1795093500.000100", group: "#launch"),
                 mail("m-s-contract"): SourcePage(name: "Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c30044"),
                 issue("m-s-export"): SourcePage(name: "Linear", url: "https://linear.app/example/issue/OPS-431"),
                 mail("m-s-auditor"): SourcePage(name: "Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c30051"),
@@ -179,7 +219,7 @@ public extension TodayFixtures {
     }
 
     /// What was said in the pilot thread since the ask, as a live read gave it.
-    static var pilotSince: [ThreadMessage] {
+    public static var pilotSince: [ThreadMessage] {
         [
             ThreadMessage(ts: slackTS("19:20", day: -1), at: at("19:20", day: -1), name: "Lena Fischer", text: "No rush tonight. Tomorrow morning is fine."),
             ThreadMessage(ts: slackTS("09:02"), at: at("09:02"), name: "Lena Fischer", text: "The pilot group asked again. Do you know yet?"),
@@ -195,7 +235,7 @@ public extension TodayFixtures {
     /// owner may settle by their own word, having opened the thread; and
     /// a mail's reply, whose words are copied. Each is the state the root
     /// would hold, so a gallery draws the engine's own card.
-    static var replyStates: [(name: String, task: String, edit: @Sendable (inout TodayApp.State) -> Void)] {
+    public static var replyStates: [(name: String, task: String, edit: @Sendable (inout TodayApp.State) -> Void)] {
         let words = "4.2. It passed the soak test, and the nightly has not."
         let target = ReplyTarget(places[said("m-s-pilot")]!, person: "Lena")
         // Sent after the newest message the row had shown, which is where the thread ended before it went.
@@ -294,7 +334,7 @@ public extension TodayFixtures {
     }
 
     /// The reply of one of `replyStates` as the engine draws it at 11:30.
-    static func reply(_ name: String) -> ReplyCard? {
+    public static func reply(_ name: String) -> ReplyCard? {
         guard let scene = replyStates.first(where: { $0.name == name }) else { return nil }
         let day = TodayPresenter.day(state(at: "11:30", edit: scene.edit), now: at("11:30"), calendar: calendar)
         return day.task(scene.task).flatMap(DayEngine(day).reply)

@@ -24,7 +24,7 @@ extension DayEngine {
     /// and the end of the day it is for.
     func quietSince(_ task: TaskItem) -> Date {
         var at = heard(task)
-        if let last = day.advice[task.id]?.quietSince, last > at, last <= now { at = last }
+        if let last = advice(task)?.quietSince, last > at, last <= now { at = last }
         if let due = task.dueDay {
             let end = due.adding(days: 1, in: calendar).start(in: calendar)
             if end > at { at = end }
@@ -166,7 +166,7 @@ extension DayEngine {
     /// where it would make the task (`Advice.preselects`). What it would
     /// drop, and what it is not sure of, start with none.
     func preselected(_ task: TaskItem) -> SuggestedAnswer? {
-        day.advice[task.id].flatMap { $0.preselects ? $0.answer : nil }
+        advice(task).flatMap { $0.preselects ? $0.answer : nil }
     }
 
     /// What Save would apply to one suggestion: the owner's pick, else the
@@ -176,7 +176,7 @@ extension DayEngine {
     /// The answer the assistant's advice marks for a suggestion. Where it
     /// is not sure, and where it has not looked, it advises nothing.
     func advised(_ task: TaskItem) -> SuggestedAnswer? {
-        day.advice[task.id].flatMap { $0.unsure ? nil : $0.answer }
+        advice(task).flatMap { $0.unsure ? nil : $0.answer }
     }
 
     static let answerNames: [SuggestedAnswer: String] = [
@@ -186,7 +186,7 @@ extension DayEngine {
     /// What the assistant would do with a suggestion, in words: "Moss:
     /// make it a task". Nil where it has not looked.
     func advisedWords(_ task: TaskItem) -> String? {
-        guard let advice = day.advice[task.id] else { return nil }
+        guard let advice = advice(task) else { return nil }
         if advice.unsure { return "Moss is not sure" }
         return DayEngine.answerNames[advice.answer].map { "Moss: \(Words.low($0))" }
     }
@@ -207,7 +207,7 @@ extension DayEngine {
     ///   - named: its project is said in its chips, where nothing over it
     ///     names the project.
     func suggestedItem(_ task: TaskItem, own: Bool, whole: Bool = false, named: Bool? = nil) -> SuggestedItem {
-        let advice = day.advice[task.id]
+        let advice = advice(task)
         let pick = pick(task)
         // Above its own Save the assistant's answer starts selected. As a row of the page, under one Save
         // for every row, nothing is selected until the owner chooses.
@@ -295,8 +295,35 @@ extension DayEngine {
 
     // MARK: In the day
 
+    /// Where a suggestion starts, laid into its item where it is drawn
+    /// alone, in the day or on its own page: the reply to what it was made
+    /// from, and the brief for a session. The reply's other answers are
+    /// the suggestion's own options, so it carries none; the quoted ask
+    /// is what makes it the owner's and carries the way to where it was
+    /// said, so neither is drawn a second time.
+    func start(_ item: SuggestedItem, _ task: TaskItem) -> SuggestedItem {
+        var item = item
+        guard item.told == nil else { return item }
+        if var reply = reply(task) {
+            reply.answers = nil
+            item.reply = reply
+            item.links = []
+            if let quote = reply.ask.quote {
+                item.proof = nil
+                // The same words are not drawn twice, as what the suggestion says and as the ask.
+                if let details = task.details, DayEngine.sameWords(details, quote) { (item.quote, item.brief) = (nil, nil) }
+            }
+            // One filled button: the reply's. The suggestion's own Save stands under its options, tinted.
+            if reply.leads { item.save?.button?.role = .secondary }
+        }
+        item.session = sessionBrief(task)
+        if item.session?.first == true, item.session?.start != nil { item.save?.button?.role = .secondary }
+        if item.reply?.leads == true, item.session?.start?.role == .primary { item.session?.start?.role = .secondary }
+        return item
+    }
+
     func heardRow(_ task: TaskItem, state: Row.State) -> Row {
-        let item = toldItem(task) ?? suggestedItem(task, own: true)
+        let item = toldItem(task) ?? start(suggestedItem(task, own: true), task)
         return Row(
             id: "heard:" + task.id, glyph: .task, title: task.name, line: item.origin, stripe: item.stripe, state: state, chips: item.chips,
             body: .heard(item))

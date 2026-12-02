@@ -30,7 +30,9 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public var activeAt: Date?
     /// When the owner last opened it at its host.
     public var visitedAt: Date?
-    /// When it finished or failed.
+    /// When the owner put it away at its host. A session that has one is
+    /// never shown: not in Next, not on the page of what is not with the
+    /// owner, and it holds no task.
     public var settledAt: Date?
     /// The end of its last answer.
     public var lastLine: String?
@@ -70,11 +72,15 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     }
 
     /// When it last did anything, as far as its record says.
-    public var lastActive: Date? { activeAt ?? settledAt ?? startedAt }
+    public var lastActive: Date? { activeAt ?? startedAt }
+
+    /// Whether the owner put it away at its host: it is then shown nowhere.
+    public var putAway: Bool { settledAt != nil }
 
     /// Whether it still has what it works on: it runs, or it waits on the
-    /// owner. One that finished or failed has handed it back.
-    public var holds: Bool { state == .running || state == .waiting }
+    /// owner. One that finished or failed has handed it back, and so has
+    /// one the owner put away.
+    public var holds: Bool { !putAway && (state == .running || state == .waiting) }
 
     /// Whether the owner has not looked at it since it last did anything.
     public var unseen: Bool {
@@ -83,9 +89,10 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     }
 
     /// Whether it needs the owner: it asked something, or it ended and
-    /// nobody looked since.
+    /// nobody looked since. Never one the owner put away.
     public var needsOwner: Bool {
-        switch state {
+        guard !putAway else { return false }
+        return switch state {
         case .running: false
         case .waiting: true
         case .finished, .failed: unseen

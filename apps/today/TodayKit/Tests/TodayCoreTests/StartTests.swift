@@ -51,13 +51,17 @@ struct StartRecordTests {
             advice.facts == [
                 Advice.Fact(record: TodayFixtures.said("m-s-pilot-soak"), quote: "4.2 passed the soak test on Tuesday. The nightly has not been through it.")
             ])
-        #expect(advice.holder == nil && advice.brief == nil)
+        #expect(advice.holder == nil)
         let held = try #require(engine().day.advice["s-capacity"])
         #expect(held.holder == .person && held.holderName == "Andrei Popa" && held.holderSince == TodayFixtures.at("10:12", day: -1))
         #expect(held.holderFrom == TodayFixtures.said("m-s-capacity-ask") && held.holderQuote?.hasPrefix("Andrei, can you send") == true)
-        // An advice of today 7 holds none of it, and reads as it did.
-        let old = try #require(engine().day.advice["p-kenji"])
+        // Which of two shapes the line is, and what the task was when it was checked.
+        #expect(held.holderWhy == .asked && engine().day.advice["s-latency"]?.holderWhy == .taken)
+        #expect(held.checkedAs == .open && !held.answered && held.checkedOpen)
+        // An advice of today 7 holds none of it, and reads as it did: a suggestion's, with its answer.
+        let old = try #require(engine("08:20").day.advice["p-kenji"])
         #expect(old.step == nil && old.facts.isEmpty && old.holder == nil && old.asker == nil && old.verdict == .show)
+        #expect(old.checkedAs == nil && old.answered && !old.checkedOpen)
     }
 
     @Test func whatIsOfAnotherShapeReadsAsAbsent() throws {
@@ -69,7 +73,7 @@ struct StartRecordTests {
                 "askedAt": "yesterday", "holderSince": true,
             ])
         let advice = try #require(Advice(record))
-        #expect(advice.step == nil && advice.question == nil && advice.brief == nil && advice.holder == nil && advice.facts.isEmpty)
+        #expect(advice.step == nil && advice.question == nil && advice.holder == nil && advice.facts.isEmpty)
         #expect(advice.askedAt == nil && advice.holderSince == nil)
         // Never more than three facts.
         let many = Record(
@@ -90,6 +94,10 @@ struct StartRecordTests {
         #expect(waiting.state == .waiting && waiting.needsOwner && waiting.holds && waiting.question?.hasPrefix("Should the old table") == true)
         // Ended with no look since it last did anything: it needs the owner. Looked at since: it does not.
         #expect(sessions.first { $0.id == "studio-c3" }?.needsOwner == true && sessions.first { $0.id == "studio-d4" }?.needsOwner == false)
+        // Put away at its host (`settledAt`): it needs nobody and holds nothing, though it asked something.
+        let away = try #require(sessions.first { $0.id == "studio-z9" })
+        #expect(away.state == .waiting && away.putAway && !away.needsOwner && !away.holds && away.settledAt == TodayFixtures.at("11:05", day: -1))
+        #expect(!running.putAway && running.settledAt == nil)
         // A state this build does not know runs; an address that is no web address is none; one link where several are meant is one.
         let odd = try #require(
             AgentSession(
@@ -186,11 +194,11 @@ struct StartRecordTests {
     }
 
     @Test func aServerWithoutTheNewKindsDrawsTheDayAsBefore() async throws {
-        // Today 7: no receipts, no sessions, no functions found, corrections that take no "withme".
+        // Today 7: no receipts, no sessions, no functions found, corrections that take neither "waiting" nor "withme".
         var discovery = TodayFixtures.discovery
         discovery.present.removeAll { $0 == TodayKinds.receipt || $0 == TodayKinds.session }
         #expect(!discovery.linked.contains(TodayKinds.receipt) && !discovery.linked.contains(TodayKinds.session))
-        #expect(discovery.functions == nil && discovery.correctionWithMe == nil)
+        #expect(discovery.functions == nil && discovery.correctionWithMe == nil && discovery.correctionWaiting == nil)
         let old: (inout TodayApp.State) -> Void = { state in
             state.discovery = discovery
             for (key, record) in state.linked.records where record.kind == TodayKinds.receipt || record.kind == TodayKinds.session {
@@ -205,13 +213,18 @@ struct StartRecordTests {
         #expect(card.send == nil && card.goes == nil && card.since == nil && card.copy?.button.title == "Copy and open")
         #expect(engine.firstStep(pilot)?.kind == .answer && engine.firstStep(task(engine, "s-checklist"))?.kind == .open)
         #expect(engine.sentToday == nil && engine.sessionsBack.isEmpty && engine.notWithYou.sessions.isEmpty)
-        // Someone has a task by its advice alone, and it cannot be taken back where the answer cannot be kept.
+        // The owner's word is read where a record holds it, whatever the kind declares now. It cannot be taken
+        // back where the answer cannot be kept, and "Waiting on…" is offered nowhere.
         #expect(engine.notWithYou.waiting.map(\.id) == ["s-capacity"] && engine.notWithYou.waiting[0].give == nil)
-        // Send is refused in words and nothing is asked of the device; "Give it to me" writes nothing.
+        #expect(!engine.keepsWaiting && !engine.keepsWithMe)
+        #expect(engine.holding(task(engine, "s-capacity")) == Holding(line: "Waiting on Andrei since Wed 18 Nov"))
+        #expect(engine.holding(task(engine, "s-latency")) == nil && engine.holding(pilot) == nil)
+        // Send is refused in words and nothing is asked of the device; "Give it to me" and "Waiting on…" write nothing.
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
         await startLoad(harness, "11:30", edit: old)
         await harness.send(.start(.send(task: "s-pilot", text: "4.2.")))
         await harness.send(.start(.giveToMe(task: "s-capacity")))
+        await harness.send(.start(.waitOn(task: "s-latency", name: "Dana Whitfield")))
         #expect(await harness.state.starts.replies["s-pilot"]?.notice == "This cannot be sent from here. Copy it and open the place.")
         #expect(harness.effects.allSatisfy { if case .start(.saveKept) = $0 { true } else { false } })
         // The day itself still draws.
@@ -690,12 +703,12 @@ struct FirstStepTests {
         #expect(step("s-contract") == .open && step("s-upload") == .open && step("t-pharmacy") == .none)
         #expect(engine.place(of: task(engine, "s-upload")) == TaskPlace(name: "GitHub", url: "https://github.com/example/app/pull/212"))
         #expect(engine.place(of: task(engine, "s-contract"))?.name == "Gmail" && engine.place(of: task(engine, "t-pharmacy")) == nil)
-        // The checker's own judgement stands: none is none, open opens, and a check with no brief is not a session.
-        func judged(_ step: String, brief: JSONValue = .null) -> FirstStep.Kind? {
-            let engine = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-pilot", ["step": .string(step), "brief": brief]) }
+        // The checker's own judgement stands: none is none, open opens, and a check is a session by itself.
+        func judged(_ step: String) -> FirstStep.Kind? {
+            let engine = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-pilot", ["step": .string(step)]) }
             return engine.firstStep(task(engine, "s-pilot"))?.kind
         }
-        #expect(judged("none") == .none && judged("open") == .open && judged("check") == .answer && judged("check", brief: "Read the thread.") == .session)
+        #expect(judged("none") == .none && judged("open") == .open && judged("check") == .session && judged("answer") == .answer)
         // A finished task has no first step.
         let later = TodayCoreTests.engine("12:00")
         #expect(later.firstStep(task(later, "s-thanks")) == nil && step("s-thanks") == .answer)
@@ -724,19 +737,34 @@ struct FirstStepTests {
             DayEngine.placeKey("https://example.com/a/") == DayEngine.placeKey("https://example.com/a") && DayEngine.placeKey("mailto:a@example.com") == nil)
     }
 
-    @Test func theBriefIsTheCheckersThenTheOwnersRecipeAndItsAddressCarriesBoth() throws {
+    @Test func theBriefIsMadeByCodeFromRecordsAndItsAddressCarriesAllOfIt() throws {
         let engine = engine()
+        let opening =
+            "Someone asked me the thing quoted below. Before I answer, look into it and tell me what you find. Read only: do not change, send, post, merge or apply anything."
+        let recipe = "Work in a new worktree. Open a pull request, and do not merge it."
+        // A check judged that something must be looked up: the brief is the first step, and every word of it
+        // is a record's or the one fixed line. Who asked, when and where are the words the row says them in.
         let brief = try #require(engine.sessionBrief(task(engine, "s-export")))
-        #expect(brief.brief.hasPrefix("Read the export job's last ten runs") && brief.brief.hasSuffix("Change nothing."))
-        #expect(brief.recipe == SessionBrief.Recipe(label: "Added to every brief", text: "Work in a new worktree. Open a pull request, and do not merge it."))
-        #expect(brief.prompt == brief.brief + "\n\n" + "Work in a new worktree. Open a pull request, and do not merge it.")
+        #expect(brief.first && engine.firstStep(task(engine, "s-export"))?.kind == .session)
+        #expect(
+            brief.brief
+                == [
+                    opening,
+                    "Priya asked Wed 18 Nov 15:20, in Linear:\n> The nightly export took 41 minutes on Tuesday, up from 12. Can someone find out why?",
+                    "Linear: https://linear.app/example/issue/OPS-431\n"
+                        + "Record: https://substrate.example.com/data/providers.substrate.reamde.dev/linear/issue/m-s-export",
+                    "Task: Find out why the export job slowed down",
+                ].joined(separator: "\n\n"))
+        #expect(brief.recipe == SessionBrief.Recipe(label: "Added to every brief", text: recipe))
+        #expect(brief.prompt == brief.brief + "\n\n" + recipe)
         // The address is the template with the prompt in it, every character of it encoded.
         let address = try #require(brief.start?.url)
-        #expect(address.hasPrefix("https://agents.example.com/new?prompt=Read%20the%20export%20job%27s%20last%20ten%20runs"))
+        #expect(address.hasPrefix("https://agents.example.com/new?prompt=Someone%20asked%20me%20the%20thing%20quoted%20below."))
         #expect(!address.contains(" ") && !address.contains("\n") && address.contains("%0A%0AWork%20in%20a%20new%20worktree."))
+        #expect(address.contains("%0A%3E%20The%20nightly%20export"))
         #expect(URLComponents(string: address)?.queryItems?.first { $0.name == "prompt" }?.value == brief.prompt)
-        #expect(brief.start?.title == "Start a session" && brief.start?.command == nil && brief.copy.title == "Copy the brief")
-        #expect(brief.note == "Nothing runs until you send it there.")
+        #expect(brief.start?.title == "Start a session" && brief.start?.command == nil && brief.start?.role == .primary)
+        #expect(brief.copy.title == "Copy the brief" && brief.note == "Nothing runs until you send it there.")
         // A template that names no place for it takes the prompt at its end; what would break an address cannot.
         #expect(DayEngine.sessionAddress("agent://new?q=", prompt: "a&b=c d") == "agent://new?q=a%26b%3Dc%20d")
         #expect(DayEngine.sessionAddress("https://h.example/{prompt}/go", prompt: "a/b?c#d") == "https://h.example/a%2Fb%3Fc%23d/go")
@@ -745,8 +773,54 @@ struct FirstStepTests {
         let plain = try #require(bare.sessionBrief(task(bare, "s-export")))
         #expect(plain.start == nil && plain.recipe == nil && plain.prompt == plain.brief && plain.note == "Copy it into a new session at your agent host.")
         #expect(DayEngine.sessionAddress(nil, prompt: "x") == nil && DayEngine.sessionAddress("  ", prompt: "x") == nil)
-        // A task with no brief has none.
-        #expect(engine.sessionBrief(task(engine, "s-pilot")) == nil)
+    }
+
+    @Test func aBriefIsOfferedOnAnyTaskWithAPlaceAndQuotesOnlyWhatARecordSays() throws {
+        let engine = engine()
+        // Any task with a place has one, behind its one line: it is not the first step, and its button is not filled.
+        let pilot = try #require(engine.sessionBrief(task(engine, "s-pilot")))
+        #expect(!pilot.first && pilot.title == "Brief for a session" && pilot.start?.role == .secondary)
+        #expect(pilot.brief.contains("Lena asked Wed 18 Nov 18:55, in Slack, direct message:\n> Which build should we give the pilot group on Monday?"))
+        #expect(pilot.brief.hasSuffix("Task: Tell Lena which build goes to the pilot"))
+        // The reply is the card's filled button, and the tick is tinted: one filled button on a card.
+        let card = try #require(engine.taskCard(task(engine, "s-pilot")))
+        #expect(card.reply?.send?.role == .primary && card.brief?.start?.role == .secondary && card.done?.role == .secondary)
+        // A check quoted nothing: the task's own words are quoted, and said to be the task's. Its description,
+        // as it was written and less the paths of records; where it has none, its name, which is then not said twice.
+        let upload = try #require(engine.sessionBrief(task(engine, "s-upload")))
+        #expect(
+            upload.brief.contains(
+                "\n\nThe task as it was written down:\n> The fix is in https://github.com/example/app/pull/212 and still retries twice.\n\n"
+                    + "GitHub: https://github.com/example/app/pull/212\n\nTask: Fix the flaky upload test"))
+        let auditor = try #require(engine.sessionBrief(task(engine, "s-auditor")))
+        #expect(
+            auditor.brief.contains(
+                "\n\nMaya asked Thu 19 Nov 08:05, in Gmail.\nThe task as it was written down:\n> Answer the auditor about the access review\n\nGmail: "))
+        #expect(!auditor.brief.contains("Task: "))
+        // No record says who asked: the brief says where it is from and when, and that nobody asked is not said.
+        let contract = try #require(engine.sessionBrief(task(engine, "s-contract")))
+        #expect(contract.brief.contains("\n\nFrom Gmail, Sat 14 Nov 09:10.\nThe task as it was written down:\n> Agree the contract wording with Ines\n\n"))
+        #expect(contract.brief.hasPrefix(DayEngine.briefOpening) && !contract.brief.dropFirst(DayEngine.briefOpening.count).contains(" asked "))
+        // What a model wrote about the task is never in it: not the check's reason, its question or its facts.
+        let advice = try #require(engine.day.advice["s-pilot"])
+        #expect(advice.question != nil && !advice.facts.isEmpty && advice.reason?.isEmpty == false)
+        #expect(!pilot.prompt.contains(advice.question ?? "?") && !pilot.prompt.contains(advice.facts[0].quote))
+        #expect(!pilot.prompt.contains(advice.reason ?? "?"))
+        // A task with no place and no check that asks for one has none: there is nothing for a session to open.
+        #expect(engine.sessionBrief(task(engine, "t-pharmacy")) == nil && engine.place(of: task(engine, "t-pharmacy")) == nil)
+        // A finished task has none. One answered from here keeps the reply that says it was sent, and the way
+        // to where it was asked stands under that ask alone, not a second time beside the card's own action.
+        let later = TodayCoreTests.engine("12:00")
+        #expect(later.sessionBrief(task(later, "s-thanks")) == nil)
+        let answered = try #require(later.taskCard(task(later, "s-thanks")))
+        #expect(answered.reply?.state == .sent && answered.reply?.sent == "Sent at 11:43." && answered.brief == nil && answered.holding == nil)
+        #expect(answered.reply?.ask.links.map(\.title) == ["Slack", "Record"] && answered.links.isEmpty)
+        // A description of several lines is quoted line by line, and one longer than an address carries is cut at a word.
+        #expect(DayEngine.quotation("One.\n\nTwo (source: \(TodayFixtures.said("m1"))).") == "> One.\n>\n> Two (source: \(TodayFixtures.said("m1"))).")
+        #expect(DayEngine.briefWords("One.\n\nTwo (source: \(TodayFixtures.said("m1"))).") == "One.\n\nTwo.")
+        let long = Array(repeating: "word", count: 400).joined(separator: " ")
+        let cut = try #require(DayEngine.briefWords(long))
+        #expect(cut.count <= DayEngine.briefLimit + 1 && cut.hasSuffix("word\u{2026}") && DayEngine.briefWords("  ") == nil)
     }
 
     @Test func openingAPlaceKeepsAReturnPointAndNeverWritesOverANote() async throws {
@@ -796,12 +870,24 @@ struct FirstStepTests {
 
 @Suite("Who has a task")
 struct HolderTests {
+    /// The owner's own word about a task, as a record: waiting on someone, or back with the owner.
+    private static func word(_ id: String, _ task: String, waitingOn name: String?, at said: Date?) -> Record {
+        Record(
+            id: id, kind: TodayKinds.correction,
+            properties: [
+                "subject": ["ref": .string("\(TodayKinds.task)/\(task)")], "text": .string(name ?? "Give it to me"),
+                "reason": .string(name == nil ? "withme" : "waiting"),
+            ], version: 1, createdAt: said.map(TodayFixtures.stamp) ?? "")
+    }
+
+    private static func put(_ record: Record, into state: inout TodayApp.State) { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+
     @Test func aTaskIsWithTheOwnerAPersonOrASession() throws {
         let engine = engine()
-        // A person: what the checked advice holds.
+        // A person: the owner said so. Since when is when they said it, never when the thread was read.
         guard case let .person(hold) = engine.holder(of: task(engine, "s-capacity")) else { return #expect(Bool(false)) }
-        #expect(hold.name == "Andrei Popa" && hold.since == TodayFixtures.at("10:12", day: -1) && hold.from == TodayFixtures.said("m-s-capacity-ask"))
-        #expect(engine.holderLine(task(engine, "s-capacity")) == "With Andrei since Wed 18 Nov" && engine.away(task(engine, "s-capacity")))
+        #expect(hold == PersonHold(name: "Andrei Popa", since: TodayFixtures.at("10:14", day: -1)))
+        #expect(engine.holderLine(task(engine, "s-capacity")) == "Waiting on Andrei since Wed 18 Nov" && engine.away(task(engine, "s-capacity")))
         // A session: one that runs and names the pull request the task's description names.
         guard case let .session(session) = engine.holder(of: task(engine, "s-upload")) else { return #expect(Bool(false)) }
         #expect(session.id == "studio-a1" && engine.holderLine(task(engine, "s-upload")) == "In a session: Fix the flaky upload test")
@@ -811,16 +897,95 @@ struct HolderTests {
         #expect(!engine.away(task(engine, "s-pilot")))
     }
 
+    @Test func aTaskIsWithAPersonOnlyByTheOwnersOwnWord() throws {
+        // The check reads Andrei as asked and Dana as having taken it. Neither is a hold: only the owner's word is.
+        let engine = engine()
+        let latency = task(engine, "s-latency")
+        #expect(engine.holdSuggestion(latency)?.name == "Dana Whitfield" && engine.personHold(latency) == nil)
+        #expect(engine.holder(of: latency) == .owner && !engine.away(latency) && engine.holderLine(latency) == nil)
+        // With the owner's word taken away, the task the check reads as asked of Andrei is the owner's too.
+        let unsaid = TodayCoreTests.engine { $0.linked.records[RecordFold.key(TodayKinds.correction, "c-s-capacity")] = nil }
+        let capacity = task(unsaid, "s-capacity")
+        #expect(unsaid.holdSuggestion(capacity)?.name == "Andrei Popa" && unsaid.holder(of: capacity) == .owner && !unsaid.away(capacity))
+        #expect(unsaid.notWithYou.waiting.isEmpty)
+        // The newest of the owner's words stands: waiting, then back, then waiting on another.
+        func held(_ words: [Record]) -> PersonHold? {
+            let engine = TodayCoreTests.engine { state in
+                state.linked.records[RecordFold.key(TodayKinds.correction, "c-s-capacity")] = nil
+                for word in words { Self.put(word, into: &state) }
+            }
+            return engine.personHold(task(engine, "s-capacity"))
+        }
+        let first = Self.word("w1", "s-capacity", waitingOn: "Andrei Popa", at: TodayFixtures.at("09:00"))
+        let back = Self.word("w2", "s-capacity", waitingOn: nil, at: TodayFixtures.at("10:00"))
+        let second = Self.word("w3", "s-capacity", waitingOn: "Lena Fischer", at: TodayFixtures.at("11:00"))
+        #expect(held([first]) == PersonHold(name: "Andrei Popa", since: TodayFixtures.at("09:00")))
+        #expect(held([first, back]) == nil && held([back, first]) == nil)
+        #expect(held([first, back, second]) == PersonHold(name: "Lena Fischer", since: TodayFixtures.at("11:00")))
+        // A word about another task, a correction of another reason, and a waiting word that names nobody say nothing.
+        #expect(held([Self.word("w4", "s-pilot", waitingOn: "Andrei Popa", at: TodayFixtures.at("09:00"))]) == nil)
+        #expect(held([Self.word("w5", "s-capacity", waitingOn: "  ", at: TodayFixtures.at("09:00"))]) == nil)
+        var other = first
+        other.properties["reason"] = "notmine"
+        #expect(held([other]) == nil)
+        // Only an open task is with anyone: finished, it is nobody's.
+        let done = TodayCoreTests.engine { set(&$0, TodayKinds.task, "s-capacity", ["status": "done"]) }
+        #expect(done.personHold(task(done, "s-capacity")) == nil && done.notWithYou.waiting.isEmpty)
+    }
+
+    @Test func aSuggestionNeverHidesATask() throws {
+        // What the check reads of the thread leaves the task in Next, where its rule put it, with its reason.
+        let engine = engine()
+        let entry = try #require(engine.nextEntries.first { $0.task.id == "s-latency" })
+        #expect(entry.rule == .waiting && entry.reason == "Lena asked Wed 18 Nov 13:05")
+        #expect(!engine.notWithYou.waiting.contains { $0.id == "s-latency" })
+        // The opened task offers the people of its thread, the suggested one first with the pill and the quoted
+        // line under who wrote it and when. Nobody is chosen: a tap here takes effect at once.
+        let holding = try #require(engine.holding(task(engine, "s-latency")))
+        #expect(holding.line == nil && holding.give == nil)
+        let door = try #require(holding.door)
+        #expect(door.label == "Waiting on\u{2026}" && door.value == "Dana" && door.pills == [.suggested])
+        #expect(door.options.mark == .round && door.options.selected == nil && door.options.rows.map(\.name) == ["Dana Whitfield", "Lena Fischer"])
+        let dana = door.options.rows[0]
+        #expect(dana.suggested && !dana.selected && dana.line == "Dana wrote Wed 18 Nov 14:20:")
+        #expect(dana.quote == "\u{201C}I am pulling the latency numbers now. You will have them Thursday.\u{201D}")
+        #expect(dana.command == .start(.waitOn(task: "s-latency", name: "Dana Whitfield")))
+        #expect(!door.options.rows[1].suggested && door.options.rows[1].line == nil && door.options.rows[1].quote == nil)
+        // One the check reads as asked by the owner says the owner wrote the line.
+        let asked = TodayCoreTests.engine { $0.linked.records[RecordFold.key(TodayKinds.correction, "c-s-capacity")] = nil }
+        let andrei = try #require(asked.holding(task(asked, "s-capacity"))?.door?.options.rows.first)
+        #expect(andrei.name == "Andrei Popa" && andrei.suggested && andrei.line == "You wrote Wed 18 Nov 10:12:")
+        // With nobody suggested the list is the asker and who wrote in the thread the reply shows, never the owner.
+        let thread = TodayCoreTests.engine { state in
+            var draft = ReplyDraft()
+            draft.shown =
+                TodayFixtures.pilotSince + [
+                    ThreadMessage(ts: TodayFixtures.slackTS("09:30"), at: TodayFixtures.at("09:30"), name: "Tomas Varga", text: "I can ask the pilot group."),
+                    ThreadMessage(ts: TodayFixtures.slackTS("09:40"), at: TodayFixtures.at("09:40"), name: "You", mine: true, text: "Thanks."),
+                ]
+            state.starts.replies["s-pilot"] = draft
+        }
+        let pilot = try #require(thread.holding(task(thread, "s-pilot"))?.door)
+        #expect(pilot.value.isEmpty && pilot.pills.isEmpty && pilot.options.rows.map(\.name) == ["Lena Fischer", "Tomas Varga"])
+        #expect(pilot.options.rows.allSatisfy { !$0.suggested && !$0.selected })
+        // A task nobody asked for and nobody wrote about offers nobody.
+        #expect(engine.holding(task(engine, "t-pharmacy")) == nil)
+    }
+
     @Test func aSessionHasATaskByThePageOfWhatItWasMadeFromAndOnlyWhileItHasNotEnded() throws {
         let export = "https://linear.app/example/issue/OPS-431"
-        func holder(_ state: String) -> TaskHolder {
+        func holder(_ state: String, settled: JSONValue = .null) -> TaskHolder {
             let engine = engine {
-                set(&$0, TodayKinds.session, "studio-e5", ["name": "Read the export runs", "state": .string(state), "links": [.string(export)]])
+                set(
+                    &$0, TodayKinds.session, "studio-e5",
+                    ["name": "Read the export runs", "state": .string(state), "links": [.string(export)], "settledAt": settled])
             }
             return engine.holder(of: task(engine, "s-export"))
         }
         guard case .session = holder("running"), case .session = holder("waiting") else { return #expect(Bool(false)) }
         #expect(holder("finished") == .owner && holder("failed") == .owner)
+        // One the owner put away at its host has nothing, whatever it says of itself.
+        #expect(holder("running", settled: TodayFixtures.ts("11:00")) == .owner && holder("waiting", settled: TodayFixtures.ts("11:00")) == .owner)
         // Of two that name it, the one that did something last.
         let two = engine {
             set(&$0, TodayKinds.session, "studio-e5", ["name": "First", "state": "running", "links": [.string(export)], "at": TodayFixtures.ts("09:00")])
@@ -831,103 +996,301 @@ struct HolderTests {
         #expect(latest.name == "Second")
     }
 
-    @Test func givingItToMePutsItBackAtOnceAndHoldsUntilTheOwnerAsksAgain() async throws {
+    @Test func waitingOnSomeoneAndGivingItToMeAreWrittenAtOnce() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
         await startLoad(harness, "11:30")
-        await harness.send(.start(.giveToMe(task: "s-capacity")))
-        let written = startWrites(harness)
-        let entry = try #require(written.first?.entries.first)
+        func engine(at clock: String = "11:30") async -> DayEngine {
+            DayEngine(TodayPresenter.day(await harness.state, now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
+        }
+        // "Waiting on…": the owner's word, a correction whose text is the person's name.
+        await harness.send(.start(.waitOn(task: "s-latency", name: "Dana Whitfield")))
+        var written = startWrites(harness)
+        var entry = try #require(written.first?.entries.first)
         #expect(written.count == 1 && entry.kind == TodayKinds.correction && entry.method == .put)
         #expect(
             entry.properties
-                == ["subject": ["ref": .string("\(TodayKinds.task)/s-capacity")], "text": "Give it to me", "reason": "withme"])
-        // At once on the device, before the write is sent: it is the owner's, and off the page.
-        var state = await harness.state
-        var engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
-        #expect(engine.holder(of: task(engine, "s-capacity")) == .owner && !engine.notWithYou.waiting.contains { $0.id == "s-capacity" })
-        // Pressed again it writes nothing: nobody has it.
+                == ["subject": ["ref": .string("\(TodayKinds.task)/s-latency")], "text": "Dana Whitfield", "reason": "waiting"])
+        // At once on the device, before the write is sent: it is with Dana since now, off Next and on the page.
+        var now = await engine()
+        #expect(now.personHold(task(now, "s-latency")) == PersonHold(name: "Dana Whitfield", since: TodayFixtures.at("11:30")))
+        #expect(now.away(task(now, "s-latency")) && !now.nextEntries.contains { $0.task.id == "s-latency" })
+        #expect(now.notWithYou.waiting.map(\.id) == ["s-capacity", "s-latency"])
+        // The opened task then says so, with "Give it to me", and the one chosen is the row drawn filled.
+        let holding = try #require(now.holding(task(now, "s-latency")))
+        #expect(holding.line == "Waiting on Dana since Thu 19 Nov")
+        #expect(holding.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-latency"))))
+        #expect(holding.door?.options.selected?.name == "Dana Whitfield" && holding.door?.options.rows.contains { $0.suggested } == false)
+        #expect(holding.door?.value == "" && holding.door?.pills == [])
+        // "Give it to me": the owner has it back, at once.
         harness.clearTrace()
-        await harness.send(.start(.giveToMe(task: "s-capacity")))
+        await harness.send(.start(.giveToMe(task: "s-latency")))
+        written = startWrites(harness)
+        entry = try #require(written.first?.entries.first)
+        #expect(
+            written.count == 1
+                && entry.properties == ["subject": ["ref": .string("\(TodayKinds.task)/s-latency")], "text": "Give it to me", "reason": "withme"])
+        now = await engine()
+        #expect(now.holder(of: task(now, "s-latency")) == .owner && now.nextEntries.contains { $0.task.id == "s-latency" })
+        #expect(now.holding(task(now, "s-latency"))?.line == nil && now.holding(task(now, "s-latency"))?.door?.value == "Dana")
+        // Pressed again it writes nothing: nobody has it. Nor does a name of nothing, or a task that is not open.
+        harness.clearTrace()
+        await harness.send(.start(.giveToMe(task: "s-latency")))
+        await harness.send(.start(.waitOn(task: "s-latency", name: "  ")))
+        await harness.send(.start(.waitOn(task: "s-thanks-done", name: "Lena Fischer")))
         #expect(startWrites(harness).isEmpty)
-        // Once the write has landed it holds against the same asking, and gives way to a later one.
-        let key = RecordFold.key(TodayKinds.correction, entry.recordID)
-        state.linked.records[key]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("11:30"))
-        engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("12:00"), calendar: TodayFixtures.calendar))
-        #expect(engine.holder(of: task(engine, "s-capacity")) == .owner)
-        set(&state, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("11:45")])
-        engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("12:00"), calendar: TodayFixtures.calendar))
-        guard case .person = engine.holder(of: task(engine, "s-capacity")) else { return #expect(Bool(false), "asked again after it was taken back") }
-        // A correction older than the asking changes nothing.
-        state.linked.records[key]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("09:00", day: -2))
-        set(&state, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("10:12", day: -1)])
-        engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("12:00"), calendar: TodayFixtures.calendar))
-        guard case .person = engine.holder(of: task(engine, "s-capacity")) else { return #expect(Bool(false)) }
+        // Said again, it is with them again from then: the newest word stands, whichever landed.
+        await harness.send(.start(.waitOn(task: "s-latency", name: "Dana Whitfield")))
+        now = await engine()
+        guard case .person = now.holder(of: task(now, "s-latency")) else { return #expect(Bool(false), "said again after it was taken back") }
     }
 
-    @Test func aHoldDatedInTheFutureIsNoHoldSoGivingItToMeHolds() async throws {
-        // An asking dated tomorrow: it is never three days quiet, and no "Give it to me" is ever later than it.
-        let ahead: (inout TodayApp.State) -> Void = { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("10:12", day: 1)]) }
-        let engine = engine(edit: ahead)
-        let capacity = task(engine, "s-capacity")
-        #expect(engine.personHold(capacity) == nil && engine.holder(of: capacity) == .owner && !engine.away(capacity))
-        #expect(engine.holderLine(capacity) == nil && engine.quiet(capacity) == nil && !engine.notWithYou.waiting.contains { $0.id == "s-capacity" })
-        // The owner's taking it back holds against one too: the task was said to be with Andrei until a time not come.
+    @Test func waitingOnWritesTheNameExactlyAsARecordHasItAndNeverOneThatWasTyped() async throws {
+        // The live read of the thread names a writer its own way, a handle here; the advice names the asker.
+        let handle = "tomas.varga (Ops)"
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
         await startLoad(harness, "11:30")
-        await harness.send(.start(.giveToMe(task: "s-capacity")))
-        var state = await harness.state
-        let key = try #require(state.linked.records.values.first { $0.kind == TodayKinds.correction && $0["reason"]?.text == "withme" }).id
-        state.linked.records[RecordFold.key(TodayKinds.correction, key)]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("11:30"))
-        ahead(&state)
-        let later = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("12:00"), calendar: TodayFixtures.calendar))
-        #expect(later.holder(of: task(later, "s-capacity")) == .owner)
-        // The moment it was asked, to the second, is a hold: only a time after now is none.
-        let now = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("11:30")]) }
-        guard case .person = now.holder(of: task(now, "s-capacity")) else { return #expect(Bool(false), "asked this minute") }
+        let thread =
+            TodayFixtures.pilotSince + [
+                ThreadMessage(ts: TodayFixtures.slackTS("09:30"), at: TodayFixtures.at("09:30"), name: handle, text: "I can ask the pilot group."),
+                // The asker again, as the thread writes her: one person, named once, by the first record that names her.
+                ThreadMessage(ts: TodayFixtures.slackTS("09:35"), at: TodayFixtures.at("09:35"), name: "Lena", text: "Thanks, Tomas."),
+            ]
+        // The reply is opened, which reads its thread live, and the read lands.
+        await harness.send(.start(.reply(task: "s-pilot")))
+        await harness.deliver(.start(.threadRead(task: "s-pilot", for: .open, .read(thread, more: false), at: TodayFixtures.at("11:30"))))
+        harness.clearTrace()
+        func engine() async -> DayEngine {
+            DayEngine(TodayPresenter.day(await harness.state, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        }
+        var now = await engine()
+        #expect(now.waitingPeople(task(now, "s-pilot")) == ["Lena Fischer", handle])
+        let rows = try #require(now.holding(task(now, "s-pilot"))?.door?.options.rows)
+        #expect(rows.map(\.command) == [.start(.waitOn(task: "s-pilot", name: "Lena Fischer")), .start(.waitOn(task: "s-pilot", name: handle))])
+        // A name that was not offered is never written, however near: none is typed, and none is tidied.
+        for typed in ["Tomas Varga", "tomas.varga", "TOMAS.VARGA (OPS)", " \(handle) ", "Lena", "Somebody Else", ""] {
+            await harness.send(.start(.waitOn(task: "s-pilot", name: typed)))
+        }
+        #expect(startWrites(harness).isEmpty)
+        // The one offered is written letter for letter.
+        await harness.send(.start(.waitOn(task: "s-pilot", name: handle)))
+        let entry = try #require(startWrites(harness).first?.entries.first)
+        #expect(entry.properties == ["subject": ["ref": .string("\(TodayKinds.task)/s-pilot")], "text": .string(handle), "reason": "waiting"])
+        now = await engine()
+        #expect(now.personHold(task(now, "s-pilot"))?.name == handle && now.holding(task(now, "s-pilot"))?.door?.options.selected?.name == handle)
+        // The way back does not read the name: anything said in the thread after his word brings it back,
+        // whoever wrote it and however they are named there.
+        #expect(now.away(task(now, "s-pilot")))
+        let later = TodayCoreTests.engine("11:45") { state in
+            Self.put(Self.word("w-pilot", "s-pilot", waitingOn: handle, at: TodayFixtures.at("11:30")), into: &state)
+            var draft = ReplyDraft()
+            draft.shown =
+                thread + [
+                    ThreadMessage(ts: TodayFixtures.slackTS("11:40"), at: TodayFixtures.at("11:40"), name: "T. Varga", text: "They can take it Monday.")
+                ]
+            state.starts.replies["s-pilot"] = draft
+        }
+        #expect(later.personHold(task(later, "s-pilot"))?.name == handle)
+        #expect(!later.away(task(later, "s-pilot")) && later.back(task(later, "s-pilot")) == "T. wrote Thu 19 Nov")
     }
 
-    @Test func aQuietPersonAndASessionThatNeedsTheOwnerComeBack() throws {
+    @Test func aWordStillOnItsWayIsTheNewestAndIsSaidNow() throws {
+        // A word the server has not stamped yet is newer than every one it has, and was said now.
+        let landed = Self.word("w1", "s-latency", waitingOn: "Dana Whitfield", at: TodayFixtures.at("10:00"))
+        let onItsWay = Self.word("w2", "s-latency", waitingOn: nil, at: nil)
+        let back = TodayCoreTests.engine { state in
+            Self.put(landed, into: &state)
+            Self.put(onItsWay, into: &state)
+        }
+        #expect(back.holder(of: task(back, "s-latency")) == .owner)
+        let waiting = TodayCoreTests.engine { Self.put(Self.word("w3", "s-latency", waitingOn: "Dana Whitfield", at: nil), into: &$0) }
+        #expect(waiting.personHold(task(waiting, "s-latency")) == PersonHold(name: "Dana Whitfield", since: TodayFixtures.at("11:30")))
+        // A stamp ahead of this device's clock is no later than now here: the task is never quiet-proof.
+        let ahead = TodayCoreTests.engine { Self.put(Self.word("w4", "s-latency", waitingOn: "Dana Whitfield", at: TodayFixtures.at("11:45")), into: &$0) }
+        #expect(ahead.personHold(task(ahead, "s-latency"))?.since == TodayFixtures.at("11:30"))
+    }
+
+    @Test func aTaskWaitedOnComesBackWhenSomethingIsSaidOrAfterThreeQuietDays() throws {
         let engine = engine()
-        // Rule 8: three days with no answer. The person still has it, and it is back.
+        // Rule 8: three days with nothing said since the owner's word. The word still stands, and the task is back.
         let contract = task(engine, "s-contract")
-        #expect(engine.quiet(contract) == "No answer from Ines since Sun 15 Nov" && !engine.away(contract))
+        #expect(engine.quiet(contract) == "No answer from Ines since Sun 15 Nov" && engine.back(contract) == engine.quiet(contract))
+        #expect(!engine.away(contract) && engine.holderLine(contract) == "Waiting on Ines since Sun 15 Nov")
         guard case .person = engine.holder(of: contract) else { return #expect(Bool(false)) }
-        #expect(engine.quiet(task(engine, "s-capacity")) == nil)
-        // To the hour: quiet at three days, not a minute before.
-        let edge = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("11:31", day: -3)]) }
-        #expect(edge.quiet(task(edge, "s-capacity")) == nil)
-        let over = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("11:30", day: -3)]) }
-        #expect(over.quiet(task(over, "s-capacity")) == "No answer from Andrei since Mon 16 Nov")
+        // Before the limit of seven, which a rule this late may not pass on a full day: every thing a rule names.
+        func named(_ engine: DayEngine, _ id: String) -> DayEngine.NextEntry? {
+            engine.nextCandidates(with: engine.nextFacts).first { $0.task.id == id }
+        }
+        let row = try #require(named(engine, "s-contract"))
+        #expect(row.rule == .quiet && row.reason == "No answer from Ines since Sun 15 Nov")
+        #expect(engine.quiet(task(engine, "s-capacity")) == nil && engine.back(task(engine, "s-capacity")) == nil)
+        #expect(named(engine, "s-capacity") == nil)
+        // To the minute: quiet at three days from the owner's word, not a minute before.
+        func said(_ clock: String, day: Int, also: @escaping (inout TodayApp.State) -> Void = { _ in }) -> DayEngine {
+            TodayCoreTests.engine { state in
+                Self.put(Self.word("c-s-capacity", "s-capacity", waitingOn: "Andrei Popa", at: TodayFixtures.at(clock, day: day)), into: &state)
+                // Nothing was said in the thread since: the check read no message later than the owner's word.
+                set(&state, TodayKinds.advice, "s-capacity", ["holderSince": .null, "quietSince": .null])
+                also(&state)
+            }
+        }
+        let edge = said("11:31", day: -3)
+        #expect(edge.quiet(task(edge, "s-capacity")) == nil && edge.away(task(edge, "s-capacity")))
+        let over = said("11:30", day: -3)
+        #expect(over.quiet(task(over, "s-capacity")) == "No answer from Andrei since Mon 16 Nov" && !over.away(task(over, "s-capacity")))
+
+        // Something said in its thread after the owner's word brings it back at once, and its row says what.
+        func back(_ edit: @escaping (inout TodayApp.State) -> Void) -> (line: String?, entry: DayEngine.NextEntry?) {
+            let engine = TodayCoreTests.engine(edit: edit)
+            let capacity = task(engine, "s-capacity")
+            #expect((engine.back(capacity) != nil) == !engine.away(capacity))
+            return (engine.back(capacity), named(engine, "s-capacity"))
+        }
+        // Who wrote, where the row's own live read of the thread shows the message.
+        let live = back { state in
+            var draft = ReplyDraft()
+            draft.shown = [
+                ThreadMessage(ts: TodayFixtures.slackTS("10:00", day: -1), at: TodayFixtures.at("10:00", day: -1), name: "Lena Fischer", text: "Earlier."),
+                ThreadMessage(ts: TodayFixtures.slackTS("09:05"), at: TodayFixtures.at("09:05"), name: "Andrei Popa", text: "Here they are."),
+            ]
+            state.starts.replies["s-capacity"] = draft
+        }
+        // It stands where someone waiting does: the thread waits on the owner again.
+        #expect(live.line == "Andrei wrote Thu 19 Nov" && live.entry?.rule == .waiting && live.entry?.reason == "Andrei wrote Thu 19 Nov")
+        let mine = back { state in
+            var draft = ReplyDraft()
+            draft.shown = [ThreadMessage(ts: TodayFixtures.slackTS("09:05"), at: TodayFixtures.at("09:05"), name: "You", mine: true, text: "Any news?")]
+            state.starts.replies["s-capacity"] = draft
+        }
+        #expect(mine.line == "You wrote Thu 19 Nov")
+        // What was said before the owner's word brings nothing back.
+        let before = back { state in
+            var draft = ReplyDraft()
+            draft.shown = [
+                ThreadMessage(ts: TodayFixtures.slackTS("10:00", day: -1), at: TodayFixtures.at("10:00", day: -1), name: "Lena Fischer", text: "Earlier.")
+            ]
+            state.starts.replies["s-capacity"] = draft
+        }
+        #expect(before.line == nil && before.entry == nil)
+        // Who wrote, where the check read it off the thread's last message: the one who took it, or the owner's own asking.
+        let taken = back {
+            set(
+                &$0, TodayKinds.advice, "s-capacity",
+                ["holderWhy": "taken", "holderSince": TodayFixtures.ts("09:05"), "quietSince": TodayFixtures.ts("09:05")])
+        }
+        #expect(taken.line == "Andrei wrote Thu 19 Nov")
+        let asked = back {
+            set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("09:05"), "quietSince": TodayFixtures.ts("09:05")])
+        }
+        #expect(asked.line == "You wrote Thu 19 Nov")
+        // Else that something was: a check's sentence is a model's words, and names nobody here.
+        let something = back {
+            set(
+                &$0, TodayKinds.advice, "s-capacity",
+                ["holder": .null, "holderName": .null, "reason": "Andrei answered with the numbers.", "quietSince": TodayFixtures.ts("09:05")])
+        }
+        #expect(something.line == "Something new was said Thu 19 Nov")
+        // A message dated after now is not believed.
+        #expect(back { set(&$0, TodayKinds.advice, "s-capacity", ["quietSince": TodayFixtures.ts("09:05", day: 1)]) }.line == nil)
+        // Where an earlier rule holds for it too, it stands under that rule and still says why it is back.
+        let ruled = back {
+            set(&$0, TodayKinds.advice, "s-capacity", ["holder": .null, "quietSince": TodayFixtures.ts("09:05")])
+            set(&$0, TodayKinds.task, "s-capacity", ["dueDay": "2026-11-19"])
+        }
+        #expect(ruled.entry?.rule == .due && ruled.entry?.reason == "Something new was said Thu 19 Nov")
+        let waited = said("11:30", day: -3) {
+            set(&$0, TodayKinds.advice, "s-capacity", ["waiting": "Lena Fischer, since Wednesday 18 November"])
+        }
+        #expect(named(waited, "s-capacity")?.rule == .waiting && named(waited, "s-capacity")?.reason == "No answer from Andrei since Mon 16 Nov")
+        // Said again after what was said, it is away again.
+        let again = TodayCoreTests.engine { state in
+            set(&state, TodayKinds.advice, "s-capacity", ["quietSince": TodayFixtures.ts("09:05")])
+            Self.put(Self.word("c-again", "s-capacity", waitingOn: "Andrei Popa", at: TodayFixtures.at("09:30")), into: &state)
+        }
+        #expect(again.back(task(again, "s-capacity")) == nil && again.away(task(again, "s-capacity")))
+    }
+
+    @Test func aSessionThatNeedsTheOwnerIsARowOfNextAndOnePutAwayIsNeverShown() throws {
+        let engine = engine()
         // Rule 4: a session that asked something, and one that ended unseen, the latest first. One looked at since is not back.
         let back = engine.sessionsBack
         #expect(back.map(\.id) == ["studio-c3", "studio-b2"])
         #expect(back.map(\.line) == ["Finished Tue 23:08", "Asked you something Tue 12:29"])
         #expect(back[1].question == "Should the old table be kept for one release, or dropped in the same change?" && back.allSatisfy(\.needsYou))
-        #expect(back[1].open == ButtonPresentation("Open the session", role: .primary, url: "https://agents.example.com/s/b2"))
+        #expect(back[1].open == ButtonPresentation("Open the session", glyph: .link, role: .primary, url: "https://agents.example.com/s/b2"))
         #expect(back[0].last == "Three roles hold write access they do not use." && back[0].place == "Claude Code on studio")
         // One that failed unseen is back as one that finished is.
         let failed = TodayCoreTests.engine { set(&$0, TodayKinds.session, "studio-c3", ["state": "failed"]) }
         #expect(failed.sessionsBack.first?.line == "Failed Tue 23:08")
+        // Each is a row of Next under rule 4, and its button opens the session's own address. On a day that holds
+        // no task, so the limit of seven cuts none.
+        let alone: (inout TodayApp.State) -> Void = { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.task { state.linked.records[key] = nil }
+        }
+        let pane = TodayCoreTests.engine(edit: alone).pane
+        let rows = pane.next.rows.filter { $0.rule == .session }
+        #expect(rows.map(\.id) == ["session:studio-c3", "session:studio-b2"])
+        #expect(rows.map(\.row.title) == ["Audit the export job's permissions", "Draft the migration plan"])
+        #expect(rows.map(\.row.line) == ["Finished Tue 23:08", "Asked you something Tue 12:29"] && rows.allSatisfy { $0.row.glyph == .session })
+        #expect(rows[1].step == FirstStep(.open, title: "Open", label: "Open the session", url: "https://agents.example.com/s/b2"))
+        guard case let .session(card) = rows[1].row.body else { return #expect(Bool(false)) }
+        #expect(card == back[1] && rows[1].step?.leaves == true && rows[1].step?.command == nil)
+        // They stand where rule 4 does, in Next's one order: after what is due, who is waiting and what a meeting
+        // is owed, and before what the plan picked, what is flagged and what was put off.
+        let mixed = TodayCoreTests.engine { state in
+            alone(&state)
+            for (id, extra) in [("m-due", ["dueDay": "2026-11-19"] as [String: JSONValue]), ("m-off", ["deferrals": 2])] {
+                let record = TodayFixtures.task(id, "A task", created: TodayFixtures.at("09:00", day: -3), extra: extra)
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+        }
+        #expect(mixed.pane.next.rows.map(\.id) == ["task:m-due", "session:studio-c3", "session:studio-b2", "task:m-off"])
+        #expect(mixed.nextEntries.map(\.task.id) == ["m-due", "m-off"], "the tasks of Next, for what reads only them")
+        // With no address of its own the row opens in place, and has no button.
+        let bare = TodayCoreTests.engine { state in
+            alone(&state)
+            set(&state, TodayKinds.session, "studio-b2", ["url": .null])
+        }
+        #expect(bare.pane.next.rows.first { $0.id == "session:studio-b2" }?.row.trailing == .opens)
+        // One the owner put away at its host is never shown: not in Next, not on the page, though it asked something.
+        #expect(!engine.sessionsBack.contains { $0.id == "studio-z9" } && !pane.next.rows.contains { $0.id == "session:studio-z9" })
+        #expect(!engine.notWithYou.sessions.contains { $0.id == "studio-z9" })
+        let settled = TodayCoreTests.engine {
+            set(&$0, TodayKinds.session, "studio-b2", ["settledAt": TodayFixtures.ts("09:00")])
+            set(&$0, TodayKinds.session, "studio-a1", ["settledAt": TodayFixtures.ts("09:00")])
+        }
+        #expect(settled.sessionsBack.map(\.id) == ["studio-c3"] && settled.notWithYou.sessions.isEmpty)
+        #expect(settled.holder(of: task(settled, "s-upload")) == .owner, "a session put away holds no task")
+        // A session counts toward the seven like any row: on the invented day, which is full, Next is seven.
+        #expect(engine.pane.next.rows.count == DayEngine.nextLimit)
     }
 
     @Test func thePageOfWhatIsNotWithTheOwnerHasItsTwoGroups() throws {
         let page = engine().notWithYou
         #expect(page.title == "Not with you now" && page.waitingLabel == "Waiting on someone" && page.sessionsLabel == "In a session" && page.empty == nil)
-        // Waiting on someone: who, since when, the owner's asking line, and who is waiting on the owner for it.
+        // Waiting on someone: who, since when the owner said so, and who is waiting on the owner for it.
         #expect(page.waiting.map(\.id) == ["s-capacity"], "the one whose person has been quiet is in Next, not here")
         let row = page.waiting[0]
         #expect(row.title == "Get the capacity numbers to Lena" && row.line == "Andrei, since Wed 18 Nov" && row.page == .task("s-capacity"))
-        #expect(row.quote == "Andrei, can you send me the capacity numbers for the pilot by Thursday?" && row.waiting == "Lena is waiting on you for it.")
-        #expect(row.links.map(\.title) == ["Slack", "Record"])
+        #expect(row.waiting == "Lena is waiting on you for it.")
         #expect(row.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-capacity"))))
-        // In a session: the ones that run, each with the tasks it has. One that asked or ended is in Next.
+        // In a session: the ones that run. One that asked or ended is in Next. A task named as its session is not said twice.
         #expect(page.sessions.map(\.id) == ["studio-a1"])
         let session = page.sessions[0]
         #expect(session.title == "Fix the flaky upload test" && session.line == "Running since Thu 11:20" && !session.needsYou)
         #expect(session.place == "Claude Code on studio, in app" && session.last == "Removing the second retry and running the upload suite again.")
-        #expect(session.tasks == [SessionRow.Held(id: "s-upload", title: "Fix the flaky upload test")])
-        #expect(session.open == ButtonPresentation("Open the session", role: .secondary, url: "https://agents.example.com/s/a1"))
-        #expect(page.count == 2 && engine().notWithYouLine == "Not with you now, 2")
+        #expect(session.tasks.isEmpty)
+        #expect(session.open == ButtonPresentation("Open the session", glyph: .link, role: .secondary, url: "https://agents.example.com/s/a1"))
+        let renamed = engine { set(&$0, TodayKinds.task, "s-upload", ["name": "Stop the upload test failing"]) }.notWithYou.sessions[0]
+        #expect(renamed.tasks == [SessionRow.Held(id: "s-upload", title: "Stop the upload test failing")])
+        // The one line under Next says how many, and opens the page.
+        let line = try #require(engine().notWithYouLine)
+        #expect(page.count == 2 && line.title == "Not with you now, 2" && line.opens == .page(.notWithYou) && line.glyph == .away)
+        #expect(engine().pane.next.lines.map(\.id) == ["notwithyou", "opentasks"])
+        // The page of every open task says who has a task on its row.
+        guard case let .openTasks(open) = engine().page(.openTasks) else { return #expect(Bool(false)) }
+        let rows = Dictionary(open.everything.flatMap(\.rows).map { ($0.id, $0.line) }, uniquingKeysWith: { first, _ in first })
+        #expect(rows["s-capacity"] == "Waiting on Andrei since Wed 18 Nov" && rows["s-upload"] == "In a session: Fix the flaky upload test")
+        #expect(rows["s-contract"] == "No answer from Ines since Sun 15 Nov" && rows["s-latency"] == "Lena asked Wed 18 Nov 13:05")
         // With nothing there the line is gone and the page says so.
         let none = TodayFixtures.state(at: "11:30")
         let bare = DayEngine(TodayPresenter.day(none, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))

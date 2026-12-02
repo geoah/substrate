@@ -176,6 +176,7 @@ public struct Advice: Equatable, Sendable {
         task = record["task"]?.referenceID ?? record.id
         self.answer = answer
         self.verdict = verdict
+        answered = record["answer"]?.text.map { !$0.isEmpty } ?? false
         reason = record["reason"]?.text
         objection = record["objection"]?.text
         objectedAt = record["objectedAt"]?.text.flatMap(Timestamp.parse)
@@ -227,20 +228,40 @@ public struct Advice: Equatable, Sendable {
     public var question: String?
     /// Up to three passages the checker found, each with its record.
     public var facts: [Fact] = []
-    /// For `check`: the brief for an agent session.
-    public var brief: String?
     /// Who asked, as the message the task was made from names them, and
     /// when that message was said. Written by code.
     public var asker: String?
     public var askedAt: Date?
-    /// Who has it. Absent reads as the owner.
+    /// Who the check reads the owner as waiting on (`holder`, `holderName`,
+    /// `holderWhy`, `holderSince`, `holderQuote`, `holderFrom`): only ever
+    /// a suggestion. No task leaves Next because of them: a task is with
+    /// someone by the owner's own word alone (`DayEngine.personHold`).
     public var holder: Holder?
-    /// The person the owner is waiting on, since when, and the owner's
-    /// asking message: its words and its record's path.
+    /// The person, since when, and the line the reading rests on: its
+    /// words and its record's path.
     public var holderName: String?
     public var holderSince: Date?
     public var holderQuote: String?
     public var holderFrom: String?
+    /// Which of two shapes that line is: the owner's own, asking the
+    /// person, or the person's, saying they are on it.
+    public var holderWhy: HolderWhy?
+    /// What the task was when it was checked (`checkedAs`). Absent on an
+    /// advice written before the package said so.
+    public var checkedAs: CheckedAs?
+    /// Whether its record carries an `answer`, which is a suggestion's: a
+    /// check of an open task writes none.
+    public var answered = false
+
+    /// Whether it is a check of the task as an open one: it says so
+    /// (`checkedAs: open`), or, written before the package said, it
+    /// carries no `answer`. Anything else on an open task is advice from
+    /// when it was a suggestion, on grounds an open task does not take
+    /// (someone else's message, a meeting made since), and is not read.
+    public var checkedOpen: Bool {
+        if let checkedAs { return checkedAs == .open }
+        return !answered
+    }
 }
 
 /// What the owner said was wrong with something suggested, or what to do
@@ -251,6 +272,12 @@ public struct Correction: Equatable, Sendable {
     /// What a correction says without words (`reason`, today 5).
     public static let notRelated = "notrelated"
     public static let notMine = "notmine"
+    /// The owner is waiting on someone for a task (`reason`, today 8):
+    /// `text` is the person's name and `createdAt` since when.
+    public static let waiting = "waiting"
+    /// A task offered as done is still open, by the owner's word (`reason`,
+    /// today 5): the check that found it done is not believed again.
+    public static let stillOpen = "stillopen"
 
     public var id: String
     /// The path of the record corrected.

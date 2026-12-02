@@ -381,7 +381,7 @@ enum HandScenes {
     /// A thing of Next: a task's row whose line is why it is there.
     static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil) -> NextRow {
         var row = row
-        if let step { row.trailing = .step(step) }
+        if let step { row.step = step }
         return NextRow(rule: rule, row: row)
     }
 

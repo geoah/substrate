@@ -49,6 +49,10 @@ public struct Stripe: Codable, Hashable, Sendable {
 public enum Glyph: String, Codable, Hashable, Sendable, CaseIterable {
     // Kinds.
     case task, meeting, routine, night, moss, urgent, plan
+    /// An agent session the owner opened.
+    case session
+    /// What is not with the owner now: waiting on someone, or in a session.
+    case away
     // States and controls a presentation may ask for.
     case done, edit, add, dictate, send, join, document, link, clock
 }

@@ -566,6 +566,15 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// done.
     public var evidence: Evidence?
 
+    /// The reply to what it was made from, where it is drawn alone in the
+    /// day or on its own page and was made from a chat message: the quoted
+    /// ask, what was said since, and one field. Its other answers are the
+    /// suggestion's own options, so the reply carries none.
+    public var reply: ReplyCard?
+    /// The brief for an agent session, where its check asks for one or it
+    /// has a place: composed by the app from records.
+    public var session: SessionBrief?
+
     /// What an advice to drop a suggestion rests on, under a label that
     /// says which: the task the suggestion repeats, as a line that opens
     /// it, or the record that settles it, as buttons that leave the app.
@@ -963,6 +972,17 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// "Add a step", on its own page while it is open and the repository's
     /// tasks can hold steps.
     public var addStep: StepField?
+    /// "You opened this at 11:42": the owner went to its place from the app.
+    public var opened: OpenedMark?
+    /// The reply to what it was made from, where it was made from a chat
+    /// message or judged an answer: the quoted ask, what was said since,
+    /// one field, and how its send stands (proposal 111).
+    public var reply: ReplyCard?
+    /// The brief for an agent session, where its check asks for one or it
+    /// has a place: composed by the app from records.
+    public var brief: SessionBrief?
+    /// Who has it, and "Waiting on…".
+    public var holding: Holding?
 
     public init(
         id: String, chips: Chips = .none, why: String? = nil, details: String? = nil, left: Left? = nil, deferred: String? = nil,
@@ -1140,6 +1160,10 @@ public struct WrapCard: Codable, Equatable, Sendable {
     public var dismissed: [Titled]
     /// "Tomorrow": what is first.
     public var tomorrow: String?
+    /// "Sent from Today in your name, 2": every receipt of the day, each
+    /// with its words, where it went, how it was approved and how it
+    /// stands. Nil on a day with none.
+    public var sent: SentSection?
     public var save: SaveRow
     /// The label over each part.
     public var labels = WrapLabels()

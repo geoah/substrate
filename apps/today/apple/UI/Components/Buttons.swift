@@ -42,6 +42,10 @@ struct TodayButtonStyle: ButtonStyle {
     /// with a darker one draining out of it, so its word reads on both.
     /// Nil for a button that is not counting.
     var left: Double?
+    /// The button stands under another control (a row's tick): its target
+    /// is a whole one still, hung below its shape, so a touch on the
+    /// control over it is never this button's.
+    var hangs = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
     @Environment(\.sizes) private var sizes
@@ -58,7 +62,7 @@ struct TodayButtonStyle: ButtonStyle {
                 if let left { drain(left) } else { fill }
             }
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
-            .touchTarget()
+            .contentShape(HangingTarget(hangs: hangs))
     }
 
     /// The countdown: the quiet fill, and over it a darker one whose
@@ -108,6 +112,22 @@ struct TodayButtonStyle: ButtonStyle {
     }
 }
 
+/// A button's target: a whole one around its shape (`TouchTarget`), or,
+/// where it hangs under another control, a whole one that begins a little
+/// over its shape and reaches down.
+struct HangingTarget: Shape {
+    var hangs: Bool
+    /// How far over its shape a hanging target reaches.
+    static let over: CGFloat = 2
+
+    func path(in rect: CGRect) -> Path {
+        guard hangs else { return TouchTarget().path(in: rect) }
+        let least = DesignTokens.touchTarget
+        let wide = rect.insetBy(dx: min(0, (rect.width - least) / 2), dy: 0)
+        return Path(CGRect(x: wide.minX, y: rect.minY - Self.over, width: wide.width, height: max(rect.height + Self.over, least)))
+    }
+}
+
 /// A capsule drawn as a path of its own: an outlined button's shape. The
 /// system's capsule, stroked, is drawn with stray marks at its ends where a
 /// view is cached offscreen (a gallery's picture), and a path is not.
@@ -140,7 +160,9 @@ extension ButtonStyle where Self == TodayButtonStyle {
 }
 
 /// A button's word with the glyph of what it does before it, or the right
-/// chevron after it when it opens a page.
+/// chevron after it when it opens a page. The arrow of a link that opens
+/// elsewhere stands after the word, as it does on every other button that
+/// leaves the app ("Open", a source's name).
 struct ButtonWord: View {
     @Environment(\.sizes) private var sizes
     var text: String
@@ -149,8 +171,9 @@ struct ButtonWord: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if let glyph { Image(systemName: glyph.systemName).font(sizes.font(.footnote, weight: .bold)) }
+            if let glyph, glyph != .link { Image(systemName: glyph.systemName).font(sizes.font(.footnote, weight: .bold)) }
             Text(text)
+            if glyph == .link { Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold)).accessibilityHidden(true) }
             if opensPage { Image(systemName: Symbol.page.systemName).font(sizes.font(.caption, weight: .bold)) }
         }
     }

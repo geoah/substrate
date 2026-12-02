@@ -61,11 +61,9 @@ public enum GlancePresenter {
                     if out.next == nil, !row.live { out.next = glance }
                     out.upcoming.append(self.item(row, meeting))
                 }
-            case let .note(note):
-                if out.quiet == nil { out.quiet = note.text }
-            // The night's line, the priorities, what is happening, what the assistant asks, and the lines that stand
-            // for more are the app's to open: none is a thing of the day's order.
-            case .night, .priorities, .happening, .unfinished, .line:
+            // The night's line, the priorities, what is happening, what the assistant asks, the lines that stand
+            // for more and what is still being read are the app's to say: none is a thing of the day's order.
+            case .night, .priorities, .happening, .unfinished, .line, .note:
                 continue
             }
         }
@@ -108,7 +106,8 @@ public enum GlancePresenter {
         case let .heard(suggested):
             route = .task(suggested.id)
             project = project ?? suggested.chips.project
-        case .plan, .wrap:
+        // A session's row opens the day: its own page is at its host.
+        case .plan, .wrap, .session:
             break
         }
         if case let .page(page) = row.trailing { route = page }

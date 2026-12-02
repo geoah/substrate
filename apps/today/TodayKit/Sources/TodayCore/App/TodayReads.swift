@@ -44,6 +44,7 @@ enum TodayReads {
         var found = Discovery()
         found.known = TodayKinds.linkable
         found.at = now
+        found.correctionWaiting = false
         try await withThrowingTaskGroup(of: (String, Record?).self) { group in
             for kind in TodayKinds.linkable {
                 group.addTask { (kind, try await declaration(client, kind)) }
@@ -59,7 +60,9 @@ enum TodayReads {
                 if kind == TodayKinds.list { found.listPriority = properties["priority"] != nil }
                 if kind == TodayKinds.correction {
                     found.correctionReason = properties["reason"] != nil && properties["link"] != nil
-                    found.correctionWithMe = Discovery.values(of: properties["reason"]).contains(Correction.withMe)
+                    let reasons = Discovery.values(of: properties["reason"])
+                    found.correctionWithMe = reasons.contains(Correction.withMe)
+                    found.correctionWaiting = reasons.contains(Correction.waiting)
                 }
             }
         }

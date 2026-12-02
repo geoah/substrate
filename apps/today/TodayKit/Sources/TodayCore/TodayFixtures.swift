@@ -36,7 +36,7 @@ public enum TodayFixtures {
             ?? .distantPast
     }
 
-    static func stamp(_ date: Date) -> String { Timestamp.format(date, precision: .seconds) }
+    public static func stamp(_ date: Date) -> String { Timestamp.format(date, precision: .seconds) }
     static func ts(_ clock: String, day offset: Int = 0) -> JSONValue { .string(stamp(at(clock, day: offset))) }
 
     // MARK: The records
@@ -106,15 +106,25 @@ public enum TodayFixtures {
         return Record(id: id, kind: taskKind, properties: properties, version: 1, createdAt: stamp(created), updatedAt: stamp(created))
     }
 
-    /// - Parameter check: what the check of the suggestion against its
-    ///   source added (today 5): `verdict`, and with it `quote`,
-    ///   `quoteFrom`, `waiting`, `evidence` or `mergeInto`. Empty is an
-    ///   advice written before that, which says only its answer.
-    static func advice(_ task: String, _ answer: String, _ reason: String, objection: String? = nil, check: [String: JSONValue] = [:]) -> Record {
+    /// - Parameters:
+    ///   - check: what the check of the task against its source added
+    ///     (today 5): `verdict`, and with it `quote`, `quoteFrom`,
+    ///     `waiting`, `evidence` or `mergeInto`. Empty is an advice written
+    ///     before that, which says only its answer.
+    ///   - open: the check read the task as an open one (today 8): it
+    ///     writes no `answer`, which is a suggestion's, and says what the
+    ///     task was (`checkedAs`).
+    static func advice(
+        _ task: String, _ answer: String, _ reason: String, objection: String? = nil, check: [String: JSONValue] = [:], open: Bool = false
+    ) -> Record {
         var properties: [String: JSONValue] = ["task": .string("\(taskKind)/\(task)"), "answer": .string(answer), "reason": .string(reason)]
         if let objection { properties["objection"] = .string(objection) }
         for (key, value) in check { properties[key] = value }
         if !check.isEmpty { properties["checkedAt"] = ts("06:40") }
+        if open {
+            properties["answer"] = nil
+            properties["checkedAs"] = "open"
+        }
         return Record(id: task, kind: TodayKinds.advice, properties: properties, version: 1)
     }
 
@@ -908,6 +918,14 @@ public enum TodayFixtures {
         if past("08:38") {
             for id in ["p-kenji", "p-tomas", "p-marcus", "p-dataplatform", "p-ticket", "t-stefan", "t-wei", "p-marco", "p-origin", "o-ben"] {
                 change(id, ["status": "open", "prioritySetBy": "owner"])
+                // Taken on, each was checked again as an open task (today 8): what a check left on a suggestion
+                // is not read on a task. That check writes no `answer`, and says what the task was.
+                guard var checked = byKey["\(TodayKinds.advice)/\(id)"] else { continue }
+                checked.properties["answer"] = nil
+                checked.properties["checkedAs"] = "open"
+                checked.properties["checkedAt"] = ts("08:50")
+                checked.version += 1
+                set(checked)
             }
             // What Moss would drop was saved as it advised: one already done, two dismissed.
             change("p-casey", ["status": "done", "completedAt": ts("08:38")])

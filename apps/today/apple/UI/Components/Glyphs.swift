@@ -53,6 +53,8 @@ extension Glyph {
         case .document: "doc.text"
         case .link: "arrow.up.right"
         case .clock: "clock"
+        case .session: "terminal"
+        case .away: "hourglass"
         }
     }
 }

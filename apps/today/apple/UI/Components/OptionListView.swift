@@ -155,23 +155,7 @@ struct DoorView: View {
             Button {
                 open.toggle()
             } label: {
-                HStack(spacing: 9) {
-                    Text(door.label)
-                        .font(sizes.text.sectionLabel)
-                        .foregroundStyle(.inkSecond)
-                        .frame(minWidth: 54, alignment: .leading)
-                    if let stripe = door.stripe { FlagSwatch(stripe: stripe) }
-                    if let icon = door.icon { IconView(icon: icon, size: .chip) }
-                    Text(door.value)
-                        .font(sizes.text.bodyStrong)
-                        .foregroundStyle(.ink)
-                        .multilineTextAlignment(.leading)
-                    ForEach(door.pills, id: \.self) { PillView($0) }
-                    Spacer(minLength: 4)
-                    RowChevron(turn: open ? .open : .closed)
-                }
-                .frame(minHeight: sizes.target)
-                .contentShape(Rectangle())
+                DoorHead(label: door.label, value: door.value, stripe: door.stripe, icon: door.icon, pills: door.pills, open: open)
             }
             .buttonStyle(.plain)
             .accessibilityValue(door.value)
@@ -187,6 +171,42 @@ struct DoorView: View {
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
+    }
+}
+
+/// The head of a line that opens in place on a card: what it is, what it
+/// holds now, and the arrow of what opens in place, down while closed and
+/// up while open. A door's, and that of any other line of a card that
+/// opens to more than a list of options.
+struct DoorHead: View {
+    @Environment(\.sizes) private var sizes
+    var label: String
+    var value = ""
+    var stripe: Stripe?
+    var icon: Icon?
+    var pills: [Pill] = []
+    var open: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(label)
+                .font(sizes.text.sectionLabel)
+                .foregroundStyle(.inkSecond)
+                .frame(minWidth: 54, alignment: .leading)
+            if let stripe { FlagSwatch(stripe: stripe) }
+            if let icon { IconView(icon: icon, size: .chip) }
+            if !value.isEmpty {
+                Text(value)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+            }
+            ForEach(pills, id: \.self) { PillView($0) }
+            Spacer(minLength: 4)
+            RowChevron(turn: open ? .open : .closed)
+        }
+        .frame(minHeight: sizes.target)
+        .contentShape(Rectangle())
     }
 }
 

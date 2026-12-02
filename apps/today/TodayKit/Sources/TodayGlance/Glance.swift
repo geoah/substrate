@@ -8,7 +8,7 @@ import Foundation
 
 /// What a line of the day is: the app's kinds, each drawn as its glyph.
 public enum GlanceGlyph: String, Codable, Hashable, Sendable, CaseIterable {
-    case task, meeting, routine, night, moss, urgent, plan
+    case task, meeting, routine, night, moss, urgent, plan, session
 }
 
 /// A flag, drawn as a stripe in its colour and never as a word. The word is

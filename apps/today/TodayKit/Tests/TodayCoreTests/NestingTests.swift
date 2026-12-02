@@ -600,6 +600,9 @@ struct StepWriteTests {
         // What a correction can say (today 5) was not looked for either.
         #expect(fresh.stale(at: Date()) && fresh.correctionReason == nil && !fresh.reasons)
         fresh.correctionReason = true
+        // Nor whether one can say the owner is waiting on someone (today 8).
+        #expect(fresh.stale(at: Date()) && fresh.correctionWaiting == nil)
+        fresh.correctionWaiting = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

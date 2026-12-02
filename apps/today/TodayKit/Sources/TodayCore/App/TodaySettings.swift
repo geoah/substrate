@@ -4,8 +4,12 @@ import SubstrateLocal
 import SubstrateScreens
 
 /// The app's part of Settings: how the assistant behaves (its standing
-/// instructions) and when it prepares, from the one `today/preference`.
+/// instructions), when it prepares, and what goes with a session's brief,
+/// from the one `today/preference`.
 public enum TodaySettings {
+    /// The section about preparing the day, which the fields about a
+    /// session's brief are drawn in.
+    public static let prepareSection = "prepare"
     static let prepares = "assistantPrepares"
     static let prepareAt = "prepareAt"
     static let urgentWait = "urgentWait"
@@ -53,11 +57,40 @@ public enum TodaySettings {
                 )))
         return [
             SettingsSection(
-                id: .app("prepare"), title: "Preparing the day", rows: rows,
+                id: .app(prepareSection), title: "Preparing the day", rows: rows,
                 footer: preference.assistantPrepares
                     ? "Each morning Moss writes its advice on your suggested tasks and what to know before the day's meetings, and suggests flags. It changes nothing you chose."
                     : "Moss prepares nothing: no advice on suggested tasks, nothing before meetings, and no check of an urgent mark.")
         ]
+    }
+
+    /// The two fields about a session's brief, where the repository holds
+    /// the preference they are written to.
+    static func briefs(_ day: Day) -> BriefSettings? {
+        guard day.discovery.present.contains(TodayKinds.preference) else { return nil }
+        return BriefSettings(
+            recipe: BriefSettings.Field(
+                id: .recipe, label: "Added to every brief", text: day.preference.recipe,
+                placeholder: "Work in a new worktree. Open a pull request, and do not merge it.",
+                hint: "Your own words, added under the brief of every agent session you start from Today.", long: true),
+            sessionStart: BriefSettings.Field(
+                id: .sessionStart, label: "Where a session starts", text: day.preference.sessionStart ?? "",
+                placeholder: "https://agents.example.com/new?prompt={prompt}",
+                hint: "The address that opens a new session at your agent host. It holds {prompt}, where the brief goes."))
+    }
+
+    /// What a field about a session's brief writes to the preference, or
+    /// nil where it holds what the preference already does. Empty clears
+    /// the property.
+    static func change(_ setting: BriefSetting, _ text: String, in day: Day) -> JSONObject? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let held =
+            switch setting {
+            case .recipe: day.preference.recipe
+            case .sessionStart: day.preference.sessionStart ?? ""
+            }
+        guard words != held else { return nil }
+        return [setting.rawValue: words.isEmpty ? .null : .string(words)]
     }
 
     /// The kit's storage section, with what waits to be sent said as what

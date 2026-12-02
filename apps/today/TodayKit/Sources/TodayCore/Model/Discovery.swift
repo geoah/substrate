@@ -39,6 +39,11 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// does not, "Give it to me" is not offered. Absent in what an earlier
     /// build kept.
     public var correctionWithMe: Bool?
+    /// The correction kind's `reason` takes `waiting` (today 8): where it
+    /// does not, "Waiting on…" is not offered, since the owner's word
+    /// could not be written. Absent in what an earlier build kept, which
+    /// is then asked again.
+    public var correctionWaiting: Bool?
     /// Of the provider functions the app answers through
     /// (`ReplyPlaces.functions`), the ones the repository holds. Absent in
     /// what an earlier build kept.
@@ -78,7 +83,8 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// answer is more than six hours old (a package may have been added
     /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil
+            || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
     }
 
     /// The values an enum property of a kind's declaration takes, however

@@ -9,10 +9,10 @@ import SubstrateLocal
 public extension TodayFixtures {
     // MARK: What looks done
 
-    /// Three open tasks a check found finished: one a message in a chat
-    /// settles, with the line it quotes; one a mail settles; and one with
-    /// the checker's sentence alone.
-    static func settled(_ state: inout TodayApp.State) {
+    /// Three open tasks a check of them as open tasks found finished: one a
+    /// message in a chat settles, with the line it quotes; one a mail
+    /// settles; and one with the checker's sentence alone.
+    public static func settled(_ state: inout TodayApp.State) {
         let records = [
             task(
                 "d-quota", "Raise the build cache quota", list: "extapi", flag: "medium", created: at("10:00", day: -6),
@@ -21,11 +21,12 @@ public extension TodayFixtures {
             task("d-rota", "Swap Friday's on-call shift with Dmitri", list: "security", created: at("09:40", day: -3)),
             advice(
                 "d-quota", "done", "Petra raised the quota on Tue 17 Nov and said so in the channel",
-                check: ["verdict": "settled", "quote": "Quota is up to 2 TB as of this morning.", "evidence": .string(said("m-quota-raised"))]),
+                check: ["verdict": "settled", "quote": "Quota is up to 2 TB as of this morning.", "evidence": .string(said("m-quota-raised"))],
+                open: true),
             advice(
                 "d-invite", "done", "The invitation went out from your account on Mon 16 Nov",
-                check: ["verdict": "settled", "evidence": .string(mail("m-offsite"))]),
-            advice("d-rota", "done", "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov", check: ["verdict": "settled"]),
+                check: ["verdict": "settled", "evidence": .string(mail("m-offsite"))], open: true),
+            advice("d-rota", "done", "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov", check: ["verdict": "settled"], open: true),
         ]
         for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         state.sources[said("m-quota-raised")] = SourcePage(name: "Slack", url: "https://example.slack.com/archives/C0EXAMPLE/p1700000001")
@@ -132,7 +133,7 @@ public extension TodayFixtures {
                 "verdict": "show", "quote": "Can you look at the wording before it goes out? I would rather not guess.",
                 "quoteFrom": .string(origin("h-ingrid")),
                 "waiting": "Ingrid Solheim, since Monday 16 November", "asker": "Ingrid Solheim", "askedAt": ts("17:05", day: -3),
-            ])
+            ], open: true)
         state.linked.records[RecordFold.key(waiting.kind, waiting.id)] = waiting
         for (path, page) in sources(["h-ingrid"]) { state.sources[path] = page }
     }

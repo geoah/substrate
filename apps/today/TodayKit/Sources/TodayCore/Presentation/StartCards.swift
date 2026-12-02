@@ -43,9 +43,19 @@ public enum StartCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Not with you now
 
-    /// "Give it to me": a task someone else has is the owner's again, at
-    /// once, and the checker is told.
+    /// "Waiting on…": the owner says they are waiting on this person for
+    /// the task. It takes effect at once: the task leaves Next until
+    /// something is said in its thread, or three quiet days pass.
+    case waitOn(task: String, name: String)
+    /// "Give it to me": a task the owner is waiting on someone for is the
+    /// owner's again, at once.
     case giveToMe(task: String)
+
+    // MARK: Looks done
+
+    /// "Still open": a task offered as done is not, by the owner's word.
+    /// It is offered as done no more, until a later check finds it so.
+    case stillOpen(task: String)
 
     // MARK: The other answers under a reply's field
 
@@ -102,12 +112,17 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
 
     /// The ask, quoted, with who said it, when, and the way to it.
     public struct Ask: Codable, Equatable, Hashable, Sendable {
-        public var quote: String
-        /// "Lena, Tue 1 Dec 18:55".
+        /// The sentence that makes it the owner's, word for word, as a
+        /// check found it in the message. Nil where no check quoted one: a
+        /// task's own description is its maker's words and is never drawn
+        /// as what someone said.
+        public var quote: String?
+        /// "Lena, Tue 1 Dec 18:55". Nil where the row's own line says so
+        /// already.
         public var line: String?
         public var links: [SourceLink]
 
-        public init(quote: String, line: String? = nil, links: [SourceLink] = []) {
+        public init(quote: String? = nil, line: String? = nil, links: [SourceLink] = []) {
             self.quote = quote
             self.line = line
             self.links = links
@@ -197,6 +212,20 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
             self.ends = ends
             self.line = line
             self.stop = stop
+        }
+
+        /// How much of the wait is left at an instant, from 1 to 0.
+        public func left(at now: Date) -> Double {
+            let whole = ends.timeIntervalSince(began)
+            guard whole > 0 else { return 0 }
+            return max(0, min(1, ends.timeIntervalSince(now) / whole))
+        }
+
+        /// The line at an instant, counting down by the second: "Sending
+        /// in 7 seconds", "Sending in 1 second", and at zero "Sending…".
+        public func line(at now: Date) -> String {
+            let seconds = Int(max(0, min(ends.timeIntervalSince(began), ends.timeIntervalSince(now))).rounded(.up))
+            return seconds == 0 ? "Sending\u{2026}" : "Sending in \(seconds) \(seconds == 1 ? "second" : "seconds")"
         }
     }
 
@@ -313,6 +342,8 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Nil where the thread cannot be read from its provider.
     public var since: Since?
     public var facts: [Fact]
+    /// Said over the facts where no question stands over them: "Moss found".
+    public var factsLabel: String
     /// Nil while a reply may have gone.
     public var field: Field?
     /// "To Lena, direct message". Nil where it cannot be sent from here.
@@ -335,7 +366,8 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     public init(
         id: String, state: State = .writing, ask: Ask, question: String? = nil, since: Since? = nil, facts: [Fact] = [], field: Field? = nil,
         goes: String? = nil, send: ButtonPresentation? = nil, countdown: Countdown? = nil, sending: String? = nil, copy: CopyAndOpen? = nil,
-        notice: String? = nil, doubt: Doubt? = nil, sent: String? = nil, sentLink: SourceLink? = nil, answers: Answers? = nil
+        notice: String? = nil, doubt: Doubt? = nil, sent: String? = nil, sentLink: SourceLink? = nil, answers: Answers? = nil,
+        factsLabel: String = "Moss found"
     ) {
         self.id = id
         self.state = state
@@ -343,6 +375,7 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.question = question
         self.since = since
         self.facts = facts
+        self.factsLabel = factsLabel
         self.field = field
         self.goes = goes
         self.send = send
@@ -355,10 +388,18 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.sentLink = sentLink
         self.answers = answers
     }
+
+    /// Whether the card's one filled button is the reply's: Send, the
+    /// countdown that stands in its place, or "Copy and open".
+    public var leads: Bool { send != nil || countdown != nil || copy != nil }
 }
 
-/// The brief for an agent session, opened: what the checker wrote, what
-/// the owner adds to every brief, and the two ways to use it. Nothing runs
+/// The brief for an agent session on a task: what the session is started
+/// with, composed by the app from records and never written by a model.
+/// One fixed opening line that says to look and change nothing; who asked,
+/// when and where, with the ask as a quotation; the links to its source
+/// and its record; the task's name; then what the owner adds to every
+/// brief. A view shows all of it before anything is started. Nothing runs
 /// until the owner sends it at the host.
 public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The owner's own words added to every brief.
@@ -374,7 +415,15 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
 
     /// The task's id.
     public var id: String
+    /// "Brief for a session": the one line it stands behind where it is
+    /// not the task's first step, which opens in place to the rest.
+    public var title: String
+    /// It is the task's first step (the check judged that something must
+    /// be looked up first): drawn in full in the opened row. Else it
+    /// stands behind `title`, closed until it is opened.
+    public var first: Bool
     public var label: String
+    /// The composed text, without the recipe.
     public var brief: String
     public var recipe: Recipe?
     /// The brief and the recipe as one text: what "Copy the brief" copies,
@@ -385,19 +434,25 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
     public var start: ButtonPresentation?
     /// "Copy the brief": the view copies `prompt`.
     public var copy: ButtonPresentation
+    /// Said once it was copied: "Copied."
+    public var copied: String
     public var note: String
 
     public init(
-        id: String, label: String = "Brief", brief: String, recipe: Recipe? = nil, prompt: String, start: ButtonPresentation? = nil,
-        copy: ButtonPresentation = ButtonPresentation("Copy the brief", role: .quiet), note: String
+        id: String, title: String = "Brief for a session", first: Bool = false, label: String = "Brief", brief: String, recipe: Recipe? = nil,
+        prompt: String, start: ButtonPresentation? = nil, copy: ButtonPresentation = ButtonPresentation("Copy the brief", role: .quiet),
+        copied: String = "Copied.", note: String
     ) {
         self.id = id
+        self.title = title
+        self.first = first
         self.label = label
         self.brief = brief
         self.recipe = recipe
         self.prompt = prompt
         self.start = start
         self.copy = copy
+        self.copied = copied
         self.note = note
     }
 }
@@ -448,13 +503,18 @@ public struct SessionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var last: String?
     /// It asked something, or it ended and nobody looked.
     public var needsYou: Bool
+    /// Said over the tasks it works on: "Tasks".
+    public var tasksLabel: String
     public var tasks: [Held]
     /// "Open the session": its own page at the host.
     public var open: ButtonPresentation?
+    /// The same as the button a line ends with, where the line is the
+    /// session's own and its name is said already: "Open".
+    public var step: FirstStep?
 
     public init(
         id: String, title: String, line: String, place: String? = nil, question: String? = nil, last: String? = nil, needsYou: Bool = false,
-        tasks: [Held] = [], open: ButtonPresentation? = nil
+        tasksLabel: String = "Tasks", tasks: [Held] = [], open: ButtonPresentation? = nil, step: FirstStep? = nil
     ) {
         self.id = id
         self.title = title
@@ -463,39 +523,62 @@ public struct SessionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.question = question
         self.last = last
         self.needsYou = needsYou
+        self.tasksLabel = tasksLabel
         self.tasks = tasks
         self.open = open
+        self.step = step
     }
 }
 
-/// A task the owner is waiting on someone for.
+/// Who has an open task, and the way to change it, as its opened row and
+/// its page draw it. A task is with a person by the owner's own word
+/// alone: a tap on a row of `door` says it, at once, and `give` takes it
+/// back, at once.
+public struct Holding: Codable, Equatable, Hashable, Sendable {
+    /// "Waiting on Dana since Thu 3 Dec", while the owner's word stands;
+    /// "In a session: Fix the flaky upload test", while a session has it.
+    /// Nil while the task is the owner's.
+    public var line: String?
+    /// "Give it to me", beside `line`, where the owner is waiting on
+    /// someone and the repository can keep the answer.
+    public var give: ButtonPresentation?
+    /// "Waiting on…": one list of round rows, the people of the task's
+    /// thread and who asked, each by name, never the owner. Who the check
+    /// suggests is first, with the Suggested pill, who wrote the line the
+    /// reading rests on and when (`OptionRow.line`), and that line
+    /// (`quote`). Nobody is selected for the owner: the row drawn filled is
+    /// who the owner chose. Nil where there is nobody to offer, and where
+    /// the repository cannot keep the word.
+    public var door: Door?
+
+    public init(line: String? = nil, give: ButtonPresentation? = nil, door: Door? = nil) {
+        self.line = line
+        self.give = give
+        self.door = door
+    }
+}
+
+/// A task the owner is waiting on someone for, as a row of the page of
+/// what is not with them.
 public struct WaitingRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
     public var title: String
     public var page: TodayRoute
     public var stripe: Stripe
-    /// "Andrei, since Mon 30 Nov".
+    /// Who, and since when the owner said so: "Dana, since Thu 3 Dec".
     public var line: String
-    /// The owner's asking line, word for word, and the way to it.
-    public var quote: String?
-    public var links: [SourceLink]
-    /// "Lena is waiting on you for it."
+    /// Who is waiting on the owner for it: "Lena is waiting on you for it."
     public var waiting: String?
     /// "Give it to me". Nil where the repository cannot keep the answer.
     public var give: ButtonPresentation?
 
-    public init(
-        id: String, title: String, stripe: Stripe = .none, line: String, quote: String? = nil, links: [SourceLink] = [], waiting: String? = nil,
-        give: ButtonPresentation? = nil
-    ) {
+    public init(id: String, title: String, stripe: Stripe = .none, line: String, waiting: String? = nil, give: ButtonPresentation? = nil) {
         self.id = id
         self.title = title
         page = .task(id)
         self.stripe = stripe
         self.line = line
-        self.quote = quote
-        self.links = links
         self.waiting = waiting
         self.give = give
     }

@@ -406,9 +406,13 @@ public struct StartsKept: Codable, Equatable, Sendable {
 public struct Starts: Sendable {
     public var sessions: [AgentSession] = []
     public var receipts: [Receipt] = []
-    /// When the owner last took each task back ("Give it to me"), by the
-    /// task's path; `.distantFuture` while the write is on its way.
-    public var withMe: [String: Date] = [:]
+    /// The owner's own word on who each task is with, by the task's path:
+    /// the newest of the task's corrections that say "waiting on someone"
+    /// or "give it to me" (`OwnWord`).
+    public var words: [String: OwnWord] = [:]
+    /// When the owner last said a task offered as done is still open, by
+    /// the task's path; `.distantFuture` while the write is on its way.
+    public var stillOpen: [String: Date] = [:]
     /// When the owner last opened each record's place, by the record's path.
     public var viewed: [String: Date] = [:]
     /// The mark of each return point the device holds, by the return
@@ -434,10 +438,15 @@ public struct Starts: Sendable {
         case TodayKinds.receipt:
             if let item = Receipt(record) { receipts.append(item) }
         case TodayKinds.correction:
-            guard record["reason"]?.text == Correction.withMe, let subject = record["subject"]?.referencePath else { break }
-            // One still on its way has no stamp, and is the newest there is.
-            let at = record.createdDate == .distantPast ? Date.distantFuture : record.createdDate
-            withMe[subject] = max(withMe[subject] ?? .distantPast, at)
+            guard let subject = record["subject"]?.referencePath else { break }
+            if record["reason"]?.text == Correction.stillOpen {
+                // One still on its way has no stamp, and is the newest there is.
+                let at = record.createdDate == .distantPast ? Date.distantFuture : record.createdDate
+                stillOpen[subject] = max(stillOpen[subject] ?? .distantPast, at)
+            }
+            guard let word = OwnWord(record) else { break }
+            // The newest stands, and nothing older is read.
+            if words[subject].map({ ($0.at, $0.id) < (word.at, word.id) }) ?? true { words[subject] = word }
         case TodayKinds.returnpoint:
             let mark = record["mark"]?.text ?? "note"
             marks[record.id] = mark
@@ -465,4 +474,44 @@ public struct Starts: Sendable {
 public extension Correction {
     /// The owner took a task back from whoever had it (`reason`, today 8).
     static let withMe = "withme"
+}
+
+/// The owner's own word on who a task is with: one `today/correction`
+/// whose reason is `waiting` (the owner is waiting on the person its
+/// `text` names, since it was written) or `withme` (the owner has it
+/// back). Of a task's such corrections the newest stands. It is the only
+/// thing that puts a task with a person: what a check reads of the thread
+/// is a suggestion (`Advice.holder`).
+public struct OwnWord: Equatable, Sendable {
+    /// The correction's id.
+    public var id: String
+    /// The person the owner is waiting on, as the owner chose them; nil
+    /// where the word is "give it to me".
+    public var waitingOn: String?
+    /// When it was said: the record's own stamp. `.distantFuture` while
+    /// the write is on its way, which is the newest there is.
+    public var at: Date
+
+    public init(id: String, waitingOn: String?, at: Date) {
+        self.id = id
+        self.waitingOn = waitingOn
+        self.at = at
+    }
+
+    /// Nil for a correction that says neither, and for a `waiting` one
+    /// that names nobody.
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.correction else { return nil }
+        switch record["reason"]?.text {
+        case Correction.waiting?:
+            guard let name = record["text"]?.text.flatMap(Advice.kept) else { return nil }
+            waitingOn = name
+        case Correction.withMe?:
+            waitingOn = nil
+        default:
+            return nil
+        }
+        id = record.id
+        at = record.createdDate == .distantPast ? .distantFuture : record.createdDate
+    }
 }

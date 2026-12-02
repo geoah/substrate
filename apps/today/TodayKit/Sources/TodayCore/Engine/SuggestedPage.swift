@@ -38,7 +38,7 @@ extension DayEngine {
 
     /// The group a suggestion stands in.
     func suggestedGroup(_ task: TaskItem) -> SuggestedGroup {
-        guard let advice = day.advice[task.id] else { return .unchecked }
+        guard let advice = advice(task) else { return .unchecked }
         if advice.drops { return .dropped }
         if advice.waiting != nil { return .waiting }
         return advice.unsure ? .unsure : .task
@@ -59,12 +59,12 @@ extension DayEngine {
     /// Who asked, as the task's advice names them (`asker`, today 8, which
     /// code wrote from the message the task was made from), and nobody
     /// where it does not say: a row never guesses who asked.
-    func askedBy(_ task: TaskItem) -> String? { day.advice[task.id]?.asker }
+    func askedBy(_ task: TaskItem) -> String? { advice(task)?.asker }
 
     /// When a task was asked for: when its advice says the message it was
     /// made from was said (`askedAt`, today 8), else when its own record
     /// says its words were.
-    func askedAt(_ task: TaskItem) -> Date? { day.advice[task.id]?.askedAt ?? task.originAt }
+    func askedAt(_ task: TaskItem) -> Date? { advice(task)?.askedAt ?? task.originAt }
 
     /// Who asked for a task and when, as every line that says so reads it:
     /// a suggestion's row ("Lena, Tue 1 Dec 18:55"), the reason of a row of
@@ -107,7 +107,7 @@ extension DayEngine {
     /// names them, else the name its check's sentence starts with ("Ana
     /// Lima, since Monday 23 November"). Nil where nobody is said to wait.
     func waiter(_ task: TaskItem) -> String? {
-        guard let waiting = day.advice[task.id]?.waiting else { return nil }
+        guard let waiting = advice(task)?.waiting else { return nil }
         if let asking = asking(task) { return asking.who }
         let people = task.people.compactMap(day.person)
         let name = waiting.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)
@@ -125,7 +125,7 @@ extension DayEngine {
     /// record says no more.
     func askedLine(_ task: TaskItem) -> AskedLine {
         let people = task.people.compactMap(day.person)
-        let waiting = day.advice[task.id]?.waiting
+        let waiting = advice(task)?.waiting
         if let asking = asking(task) {
             let who = asking.who
             // The check's sentence says the same person waits: said once, by the line.

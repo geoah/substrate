@@ -106,7 +106,8 @@ struct OrderTests {
     @Test func theMorningIsTheNightsLineThenThePrioritiesAndThePlansRow() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
-        #expect(pane.above.map(\.id) == ["night", "priorities", "row:plan"])
+        // What is done today is the first line under the night's, closed.
+        #expect(pane.above.map(\.id) == ["night", "earlier", "priorities", "row:plan"])
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false), "the suggested tasks are the day's last line") }
@@ -134,10 +135,10 @@ struct OrderTests {
         guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
         // It stands above Next, after the priorities and before what is happening, and what leads is the first of Next.
-        #expect(pane.above.map(\.id) == ["priorities", "row:plan", "happening"])
+        #expect(pane.above.map(\.id) == ["earlier", "priorities", "row:plan", "happening"])
         #expect(pane.lead == "row:task:p-vendor")
-        // "Earlier today" keeps its line, and what yesterday left is named there with its answer.
-        guard case let .earlier(earlier)? = pane.below.first else { return #expect(Bool(false)) }
+        // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
+        guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
         #expect(earlier.lines.contains { $0.text == "Plan saved." && $0.button == nil })
         #expect(earlier.lines.contains { $0.text == "From yesterday: verify the safety vendor endpoint claims, moved to today." })
         // The page says it is saved, and has nothing to save until something changes.
@@ -515,9 +516,14 @@ struct SaveCardTests {
         // Where they do, it is not said twice.
         let kenji = try #require(items.first { $0.id == "p-kenji" })
         #expect(kenji.quote == "I will catch Kenji in the morning, we are in the same office" && kenji.proof == nil && kenji.waiting == nil)
-        // On the task's own page, which has no such line, who waits is a sentence.
+        // On the task's own page, which has no such line, who waits is a sentence. Made from a chat message, the
+        // sentence is the quoted ask of its reply there, and is drawn once.
         guard case let .task(own) = page("08:30", .task("t-stefan")) else { return #expect(Bool(false)) }
-        #expect(own.suggestion?.proof == stefan.proof && own.suggestion?.waiting == "Waiting on you: Stefan Kovac, since Tuesday 17 November.")
+        #expect(own.suggestion?.reply?.ask.quote == stefan.proof && own.suggestion?.proof == nil)
+        #expect(own.suggestion?.waiting == "Waiting on you: Stefan Kovac, since Tuesday 17 November.")
+        // Where the suggestion's own words are that sentence, they are the ask and nothing more.
+        guard case let .task(same) = page("08:30", .task("p-kenji")) else { return #expect(Bool(false)) }
+        #expect(same.suggestion?.reply?.ask.quote == kenji.quote && same.suggestion?.quote == nil && same.suggestion?.proof == nil)
     }
 
     @Test func savingWhatMossWouldDropWritesOnlyWhatTheOwnerChose() async throws {
@@ -1192,7 +1198,7 @@ struct UrgentTests {
         #expect(card.voices == [.init(who: "Moss", says: "agrees it cannot wait.")])
         #expect(card.unchecked == nil)
         // It stands above the day and takes nothing's place: Next is under it, as it was.
-        #expect(pane.above.first?.id == "row:urgent:inc-2" && pane.next.rows.first?.id == "task:p-vendor")
+        #expect(pane.above.map(\.id).prefix(2) == ["earlier", "row:urgent:inc-2"] && pane.next.rows.first?.id == "task:p-vendor")
         // No option is selected in advance, and the owner can only take urgent off.
         #expect(card.options.selected == nil && card.options.rows.map(\.name) == ["Not now", "Not urgent"])
         // What is happening never repeats the thing that leads.
@@ -2262,6 +2268,47 @@ struct ReadTests {
         #expect(entries[3].properties == ["assistantPrepares": false])
     }
 
+    @Test func settingsHoldWhatGoesWithASessionsBriefAndWriteItToThePreference() async throws {
+        // The two fields, from the one preference: what is added to every brief, several lines, and where a
+        // session starts, one line that says it holds the place the brief goes.
+        let kept: (inout TodayApp.State) -> Void = { TodayFixtures.starts(&$0) }
+        let shown = try #require(TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: kept), at: "11:30").briefs)
+        #expect(shown.fields.map(\.id) == [.recipe, .sessionStart])
+        #expect(shown.recipe.label == "Added to every brief" && shown.recipe.long)
+        #expect(shown.recipe.text == "Work in a new worktree. Open a pull request, and do not merge it.")
+        #expect(shown.sessionStart.label == "Where a session starts" && !shown.sessionStart.long)
+        #expect(shown.sessionStart.text == "https://agents.example.com/new?prompt={prompt}" && shown.sessionStart.hint.contains("{prompt}"))
+        // No model writes a brief: the recipe's line does not say one does.
+        #expect(!shown.recipe.hint.contains("Moss"))
+        // With nothing kept both are empty, and say what would go there.
+        let none = try #require(TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30").briefs)
+        #expect(none.recipe.text.isEmpty && none.sessionStart.text.isEmpty && !none.recipe.placeholder.isEmpty)
+        #expect(none.sessionStart.placeholder.contains("{prompt}"))
+        // A repository without the preference has nowhere to keep them: they are not drawn.
+        let without = TodayFixtures.state(at: "11:30") { $0.discovery?.present.removeAll { $0 == TodayKinds.preference } }
+        #expect(TodayFixtures.present(without, at: "11:30").briefs == nil)
+
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30", edit: kept)
+        // A field left with other words patches its one property, trimmed; emptied, it clears it.
+        await harness.send(.setBrief(.recipe, "  Work in a new worktree.\nSay what you changed.  "))
+        await harness.send(.setBrief(.sessionStart, "   "))
+        let entries = writes(harness).flatMap(\.entries)
+        #expect(entries.count == 2 && entries.allSatisfy { $0.method == .patch && $0.kind == TodayKinds.preference })
+        #expect(entries[0].properties == ["recipe": "Work in a new worktree.\nSay what you changed."])
+        #expect(entries[1].properties == ["sessionStart": .null])
+        // At once on the device: the brief of a task is made with the new words, and has no address to start at.
+        let now = await harness.presentation
+        #expect(now.briefs?.recipe.text == "Work in a new worktree.\nSay what you changed." && now.briefs?.sessionStart.text == "")
+        guard case let .task(page) = now.page(.task("s-export")) else { return #expect(Bool(false), "the task's page") }
+        #expect(page.card.brief?.recipe?.text == "Work in a new worktree.\nSay what you changed." && page.card.brief?.start == nil)
+        // Left with the words it holds already, a field writes nothing.
+        harness.clearTrace()
+        await harness.send(.setBrief(.recipe, "Work in a new worktree.\nSay what you changed."))
+        await harness.send(.setBrief(.sessionStart, ""))
+        #expect(writes(harness).isEmpty)
+    }
+
     @Test func theManifestIsTheRequestAppJSONRecords() throws {
         struct Recorded: Decodable {
             struct Ask: Decodable, Equatable {
@@ -2460,13 +2507,15 @@ struct SourceTests {
     }
 
     @Test func aTaskMadeFromARecordHasItsLinks() {
-        // On its page a suggestion has its page at the source, then the record itself.
+        // On its page a suggestion has its page at the source, then the record itself. One made from a chat message
+        // has them once, under the quoted ask of its reply, and not a second time among its own.
         guard case let .task(heard) = page("08:30", .task("p-kenji")), let item = heard.suggestion else { return #expect(Bool(false)) }
-        #expect(item.links.map(\.title) == ["Slack", "Record"] && item.links.map(\.label) == ["Open in Slack", "Open the record in Substrate"])
-        #expect(item.links[1].url == "https://substrate.example.com/data/\(TodayFixtures.origin("p-kenji"))")
+        let links = item.reply?.ask.links ?? []
+        #expect(links.map(\.title) == ["Slack", "Record"] && links.map(\.label) == ["Open in Slack", "Open the record in Substrate"])
+        #expect(links.count == 2 && links.last?.url == "https://substrate.example.com/data/\(TodayFixtures.origin("p-kenji"))" && item.links.isEmpty)
         // One whose record names no page has the record alone, and one made from nothing has no link.
         guard case let .task(bare) = page("08:30", .task("p-marco")) else { return #expect(Bool(false)) }
-        #expect(bare.suggestion?.links.map(\.title) == ["Record"])
+        #expect(bare.suggestion?.reply?.ask.links.map(\.title) == ["Record"] && bare.suggestion?.links.isEmpty == true)
         guard case let .task(typed) = page("11:30", .task("t-pharmacy")) else { return #expect(Bool(false)) }
         #expect(typed.card.links.isEmpty)
         // Made a task, it keeps them: beside its Done.

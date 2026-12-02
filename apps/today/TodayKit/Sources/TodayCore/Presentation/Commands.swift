@@ -266,6 +266,10 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A row of the app's own settings: when the assistant prepares, and
     /// how long an urgent mark nobody checked waits.
     case settings(SettingsCommand)
+    /// One of the two fields about a session's brief was left with other
+    /// words in it: what is added to every brief, or where a session
+    /// starts. Written to the preference; empty clears it.
+    case setBrief(BriefSetting, String)
 
     // MARK: A page's filter (a choice, at once)
 

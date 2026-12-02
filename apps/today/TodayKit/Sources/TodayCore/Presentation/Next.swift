@@ -14,12 +14,15 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     case due = 1
     /// Someone is waiting, by the checked advice: "Lena asked Tue 1 Dec
     /// 18:55" where the advice says who asked and when, else the check's
-    /// own words, "Lena Brandt, since Tue 1 Dec".
+    /// own words, "Lena Brandt, since Tue 1 Dec". And a task the owner is
+    /// waiting on someone for, once something was said in its thread: it
+    /// is the owner's move again, "Dana wrote Thu 3 Dec".
     case waiting = 2
     /// Owed at a meeting today, by its dossier: "For your 15:00 with Tomas".
     case owed = 3
-    /// A session asked the owner something, or finished unseen. Not read
-    /// yet: sessions are another part of the build.
+    /// A session asked the owner something, or ended unseen: "Asked you
+    /// something Tue 12:29", "Finished Tue 23:08". The row is the
+    /// session's own, and its button opens the session.
     case session = 4
     /// Picked in today's plan, or put on today: "On today's plan".
     case planned = 5
@@ -27,8 +30,8 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     case flagged = 6
     /// Put off twice or more: "Put off twice".
     case putOff = 7
-    /// Someone the owner waited on has been quiet for three days. Not read
-    /// yet: who holds a task is another part of the build.
+    /// A task the owner is waiting on someone for is back after three
+    /// quiet days: "No answer from Andrei since Mon 30 Nov".
     case quiet = 8
 
     public static func < (lhs: NextRule, rhs: NextRule) -> Bool { lhs.rawValue < rhs.rawValue }
@@ -109,9 +112,8 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// Said in place of the rows: "Nothing needs you now", or "Reading…"
     /// while the records are not read.
     public var empty: String?
-    /// One line each, only where it has something: what looks done, and
-    /// every open task. A line another part of the build adds ("Not with
-    /// you now") stands between the two.
+    /// One line each, only where it has something: what looks done, what
+    /// is not with the owner now, and every open task.
     public var lines: [DayLine]
 
     public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = []) {
@@ -125,21 +127,20 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
 }
 
-/// One thing in Next: an open task or a suggested one. Its row is a row of
-/// the day: its title, the reason it is here as its one line, what its
-/// closed line ends with (its first step as a button, else its tick), and
-/// what it opens to in place. A suggestion is led by the assistant's mark
-/// and its stripe is hollow.
+/// One thing in Next: an open task, a suggested one, or an agent session
+/// that needs the owner. Its row is a row of the day: its title, its
+/// project and the reason it is here, its first step as a button on that
+/// line, and what ends it: a task's tick, always, so it can be marked
+/// done; the arrow of what opens in place on a suggestion and a session.
+/// A suggestion is led by the assistant's mark and its stripe is hollow.
 public struct NextRow: Codable, Equatable, Sendable, Identifiable {
     /// The rule that put it here.
     public var rule: NextRule
     public var row: Row
 
     public var id: String { row.id }
-    /// The first step its closed line ends with, where it has one.
-    public var step: FirstStep? {
-        if case let .step(step) = row.trailing { step } else { nil }
-    }
+    /// Its first step, where it has one: a button on its reason's line.
+    public var step: FirstStep? { row.step }
 
     public init(rule: NextRule, row: Row) {
         self.rule = rule
@@ -183,7 +184,8 @@ public struct DayLine: Codable, Equatable, Sendable, Identifiable {
 
 /// An open task that looks done: a record shows it finished after it was
 /// said. It is offered and never ticked for the owner: its tick is empty,
-/// and runs the countdown every tick does.
+/// and runs the countdown every tick does. Its other answer is "Still
+/// open", a button.
 public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
@@ -197,12 +199,16 @@ public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     public var evidence: SuggestedItem.Evidence?
     /// Empty: it finishes the task, after the countdown.
     public var tick: ButtonPresentation
+    /// "Still open": the owner's word that it is not done. It is then
+    /// offered as done no more. Nil where the repository cannot keep the
+    /// word.
+    public var still: ButtonPresentation?
     /// The task's page.
     public var opens: TodayRoute
 
     public init(
         id: String, title: String, stripe: Stripe = .none, reason: String? = nil, quote: String? = nil, evidence: SuggestedItem.Evidence? = nil,
-        tick: ButtonPresentation
+        tick: ButtonPresentation, still: ButtonPresentation? = nil
     ) {
         self.id = id
         self.title = title
@@ -211,6 +217,7 @@ public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
         self.quote = quote
         self.evidence = evidence
         self.tick = tick
+        self.still = still
         opens = .task(id)
     }
 }

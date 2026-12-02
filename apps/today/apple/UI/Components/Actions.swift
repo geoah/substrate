@@ -16,6 +16,23 @@ struct PaneActions: Sendable {
     var chat: (@MainActor @Sendable (ChatDoor, String?) -> Void)?
     /// The assistant is asked about one thing, from its box.
     @MainActor func ask(_ subject: MossSubject, _ text: String) { send(.ask(subject, text)) }
+
+    /// Does what a button says, all of it: sends its command, opens its
+    /// page, opens its address. One button may say two: "Open the thread",
+    /// on a reply that may have gone, opens the thread and tells the core
+    /// the owner went, which their own word about the reply then rests on.
+    @MainActor func perform(_ button: ButtonPresentation) {
+        if let command = button.command { send(command) }
+        if let route = button.opens { open(route) }
+        if let url = button.url { openURL(url) }
+    }
+
+    /// "Copy and open", and "Copy the brief": the words go to the
+    /// clipboard first, then the button does what it says.
+    @MainActor func copy(_ text: String, then button: ButtonPresentation, to clipboard: @MainActor (String) -> Void) {
+        clipboard(text)
+        perform(button)
+    }
 }
 
 /// What draws a conversation with the assistant: the chat's own screen,
@@ -133,9 +150,7 @@ struct PaneButton: View {
 
     private func act() {
         if let instead { return instead() }
-        if let command = button.command { pane.send(command) }
-        if let route = button.opens { pane.open(route) }
-        if let url = button.url { pane.openURL(url) }
+        pane.perform(button)
     }
 }
 
