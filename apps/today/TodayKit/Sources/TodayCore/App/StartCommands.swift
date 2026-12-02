@@ -78,6 +78,41 @@ extension TodayApp {
         case let .giveToMe(id):
             guard let task = day.task(id), engine.keepsWithMe, engine.personHold(task) != nil else { break }
             wrote(writes.correction(subject: task.path, DayEngine.withMeWords, reason: Correction.withMe, id: writes.writes.newID()))
+        case let .answer(id, answer):
+            guard let task = day.task(id), task.isOpen || task.isProposed else { break }
+            out.append(.start(.answerPicked(task: id, answer.flatMap { engine.replyAnswers(task).contains($0) ? $0 : nil })))
+        case let .saveAnswer(id, words):
+            let draft = state.starts.replies[id] ?? ReplyDraft()
+            // Only while the field is the owner's: with a send on its way, or a reply that may have gone, the list is not there.
+            guard let task = day.task(id), task.isOpen || task.isProposed, draft.phase == .writing, engine.doubt(task) == nil else { break }
+            guard let answer = draft.answer, engine.replyAnswers(task).contains(answer) else { break }
+            switch answer {
+            case .notNow:
+                // As "When" moves it to tomorrow, with one more deferral.
+                guard let tomorrow = engine.whenOptions.first(where: { $0.id == "tomorrow" }) else { break }
+                wrote(writes.move(task, to: tomorrow.notBefore))
+            case .notMine:
+                if task.isProposed {
+                    // As "Not mine" on the suggested tasks' page: dismissed, its open steps with it.
+                    let steps = engine.openSteps(task).map { writes.status($0, .abandoned) }
+                    wrote(steps.isEmpty ? writes.answer(task, .notMine) : writes.together(task, steps: steps, then: writes.answer(task, .notMine)))
+                } else {
+                    wrote(writes.close(task, .abandoned, steps: engine.openSteps(task)))
+                }
+                if engine.keepsReasons {
+                    wrote(writes.correction(subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
+                }
+            case .wrong:
+                // As "Other" on a suggestion: the words are a record of their own, and go to the assistant about
+                // this task. With no words nothing is written, and the pick stays.
+                let said = (words ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !said.isEmpty else { return out }
+                wrote(writes.correction(subject: task.path, said, id: writes.writes.newID()))
+                let subject = MossSubject.task(id)
+                let exchange = Exchange(id: writes.writes.newID(), subject: subject, scope: subject.scope(on: day.today), question: said, at: now)
+                out.append(.asked(exchange, message: Assistant.message(subject, said, day: day), context: Assistant.context(subject, day: day)))
+            }
+            out.append(.start(.answerPicked(task: id, nil)))
         }
         return out
     }

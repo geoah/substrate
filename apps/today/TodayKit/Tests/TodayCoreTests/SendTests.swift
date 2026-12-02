@@ -1338,6 +1338,119 @@ struct SendTests {
         #expect(after.first?.entries.first?.properties?["state"] == "sent")
     }
 
+    /// The list under the reply's field: Not now, Not mine, Wrong and why. One list of round rows, nothing
+    /// selected until the owner picks, and nothing written before its Save.
+    @Test func theOtherAnswersUnderTheFieldArePickedAndThenSaved() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        var answers = try #require(await sender.card()?.answers)
+        #expect(answers.label == "Instead of a reply" && answers.options.mark == .round)
+        #expect(answers.options.rows.map(\.name) == ["Not now", "Not mine", "Wrong, and why"] && answers.options.selected == nil)
+        #expect(
+            answers.options.rows.map(\.line) == [
+                "It leaves today and is in tomorrow's order.", "Dropped, and kept for whoever suggests tasks: this was never yours to do.",
+                "Say what is wrong, or what to do instead.",
+            ])
+        #expect(answers.save == ButtonPresentation("Save", glyph: .done, role: .secondary, enabled: false, command: .start(.saveAnswer(task: pilot))))
+        #expect(answers.wrong == nil && answers.options.rows.allSatisfy { !$0.suggested })
+        // Save with nothing picked does nothing.
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.saveAnswer(task: pilot)))
+        #expect(startWrites(sender.harness).isEmpty)
+        // Not now. A pick writes nothing; its Save moves the task to tomorrow, as "When" does, and the pick is gone.
+        await sender.harness.send(try #require(answers.options.rows.first?.command))
+        answers = try #require(await sender.card()?.answers)
+        #expect(answers.options.selected?.id == "notNow" && answers.save.enabled && startWrites(sender.harness).isEmpty)
+        await sender.harness.send(try #require(answers.save.command))
+        var written = startWrites(sender.harness)
+        #expect(written.count == 1 && written[0].entries.map(\.recordID) == [pilot])
+        #expect(
+            written[0].entries.first?.properties
+                == ["notBefore": .string(TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1))), "deferrals": 1])
+        #expect(await sender.card()?.answers?.options.selected == nil)
+        // Wrong, and why. The row opens a field of its own; a Save with no words writes nothing and keeps the pick.
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.answer(task: pilot, .wrong)))
+        answers = try #require(await sender.card()?.answers)
+        #expect(answers.wrong?.placeholder == "What is wrong, or what to do instead")
+        #expect(answers.wrong?.note == "Kept for whoever suggests tasks, and sent to Moss with this one.")
+        await sender.harness.send(.start(.saveAnswer(task: pilot, words: "  ")))
+        #expect(startWrites(sender.harness).isEmpty)
+        #expect(await sender.card()?.answers?.options.selected?.id == "wrong")
+        // With words: kept as a correction on the task, and sent to the assistant about it, as "Other" is.
+        await sender.harness.send(.start(.saveAnswer(task: pilot, words: "Tomas owns the pilot now. ")))
+        written = startWrites(sender.harness)
+        #expect(written.count == 1 && written[0].entries.first?.kind == TodayKinds.correction)
+        #expect(
+            written[0].entries.first?.properties == ["subject": ["ref": .string("\(TodayKinds.task)/\(pilot)")], "text": "Tomas owns the pilot now."])
+        let asked = sender.harness.effects.compactMap { effect -> (Exchange, [String])? in
+            if case let .ask(exchange, _, context, _, _) = effect { (exchange, context) } else { nil }
+        }
+        #expect(asked.count == 1 && asked.first?.0.subject == .task(pilot) && asked.first?.0.question == "Tomas owns the pilot now.")
+        #expect(asked.first?.1 == ["\(TodayKinds.task)/\(pilot)"])
+        #expect(await sender.card()?.answers?.options.selected == nil)
+        // Not mine, on an open task with a step: dropped with its step in one write, and a correction says why.
+        var mine = await Sender.make { state in
+            let step = TodayFixtures.task(
+                "s-pilot-step", "Check the soak results", created: TodayFixtures.at("09:00"), extra: ["parent": .string("\(TodayKinds.task)/\(pilot)")])
+            state.linked.records[RecordFold.key(step.kind, step.id)] = step
+        }
+        await mine.open()
+        await mine.harness.send(.start(.answer(task: pilot, .notMine)))
+        await mine.harness.send(.start(.saveAnswer(task: pilot)))
+        written = startWrites(mine.harness)
+        #expect(written.count == 2 && written[0].entries.map(\.recordID) == ["s-pilot-step", pilot])
+        #expect(written[0].entries.allSatisfy { $0.properties == ["status": "abandoned"] })
+        #expect(
+            written[1].entries.first?.properties
+                == ["subject": ["ref": .string("\(TodayKinds.task)/\(pilot)")], "text": "Not mine", "reason": "notmine"])
+        #expect(await mine.record(TodayKinds.task, pilot)?["status"]?.text == "abandoned")
+        // A suggestion takes the two it takes on its own page, by the same writes: "Not now" is no answer to one.
+        var suggested = await Sender.make { $0.linked.records[RecordFold.key(TodayKinds.task, pilot)]?.properties["status"] = "proposed" }
+        await suggested.open()
+        answers = try #require(await suggested.card()?.answers)
+        #expect(answers.options.rows.map(\.name) == ["Not mine", "Wrong, and why"])
+        #expect(answers.options.rows.first?.line == "Dismissed, and kept for whoever suggests tasks: this was never yours to do.")
+        await suggested.harness.send(.start(.answer(task: pilot, .notNow)))
+        #expect(await suggested.card()?.answers?.options.selected == nil)
+        await suggested.harness.send(.start(.answer(task: pilot, .notMine)))
+        await suggested.harness.send(.start(.saveAnswer(task: pilot)))
+        written = startWrites(suggested.harness)
+        #expect(written.count == 2 && written[0].entries.first?.properties == ["status": "abandoned"])
+        #expect(written[1].entries.first?.properties?["reason"] == "notmine")
+        // While a send is on its way the list is not there, and its Save does nothing: one thing at a time.
+        var counting = await Sender.make()
+        await counting.open()
+        await counting.harness.send(.start(.answer(task: pilot, .notMine)))
+        await counting.harness.send(.start(.send(task: pilot, text: words)))
+        #expect(await counting.card()?.answers == nil)
+        counting.harness.clearTrace()
+        await counting.harness.send(.start(.saveAnswer(task: pilot)))
+        #expect(startWrites(counting.harness).isEmpty)
+        // Nor while a reply may have gone.
+        var doubted = await Sender.make()
+        await doubted.open()
+        let receipt = try await doubted.upToThePost()
+        _ = await doubted.end(receipt, .unknown("Slack did not answer in time."))
+        #expect(await doubted.card()?.answers == nil)
+        // A repository whose corrections say no reason offers no "Not mine", and one that keeps none offers neither.
+        let plain = TodayFixtures.state(at: "11:30") { state in
+            TodayFixtures.starts(&state)
+            state.discovery?.correctionReason = false
+        }
+        let engine = DayEngine(TodayPresenter.day(plain, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        let offered = engine.replyAnswers(try #require(engine.day.task(pilot)))
+        #expect(!engine.keepsReasons && offered == [.notNow, .wrong])
+        let bare = TodayFixtures.state(at: "11:30") { state in
+            TodayFixtures.starts(&state)
+            state.discovery?.present.removeAll { $0 == TodayKinds.correction }
+            state.discovery?.taskMoves = false
+        }
+        let none = DayEngine(TodayPresenter.day(bare, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        let unkept = try #require(none.day.task(pilot))
+        #expect(none.replyAnswers(unkept).isEmpty && none.reply(unkept)?.answers == nil)
+    }
+
     @Test func whatWasTypedIsThereAfterARelaunchAndASendThatWasCountingIsNot() async throws {
         // What the device kept: where replies go and one draft. The countdown it was in is not kept: it never went.
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)

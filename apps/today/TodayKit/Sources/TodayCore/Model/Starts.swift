@@ -139,6 +139,9 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// The last look was whole and did not find it, and came before
     /// `settlesFrom`: it is no miss, and the thread is read again later.
     public var early = false
+    /// Which of the other answers under the field is picked, above their
+    /// Save. Nothing is written by a pick.
+    public var answer: ReplyAnswer?
 
     public init() {}
 
@@ -160,6 +163,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         checkFor = try container.decodeIfPresent(String.self, forKey: .checkFor)
         settlesFrom = try container.decodeIfPresent(Date.self, forKey: .settlesFrom)
         early = try container.decodeIfPresent(Bool.self, forKey: .early) ?? false
+        answer = try container.decodeIfPresent(ReplyAnswer.self, forKey: .answer)
     }
 
     /// The look is for this receipt from here on: what a look for another

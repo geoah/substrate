@@ -246,6 +246,7 @@ public extension DayEngine {
             } else {
                 card.copy = replyCopy(task, text: card.field?.text ?? "")
             }
+            card.answers = replyAnswers(task, picked: draft.answer)
         case let .counting(sending):
             card.state = .counting
             card.field = ReplyCard.Field(text: sending.text, locked: true)
@@ -293,6 +294,47 @@ public extension DayEngine {
                 nil
             }
         return ReplyCard.Since(lines: lines, note: note, reading: draft.reading)
+    }
+
+    /// The other answers a task takes in place of a reply, in the order
+    /// they are drawn. "Not now" is an open task's alone, where a task can
+    /// be moved: a suggestion left unanswered is one already. "Not mine"
+    /// is there where a correction can say why, and "Wrong, and why" where
+    /// the owner's words are kept, as on a suggestion.
+    func replyAnswers(_ task: TaskItem) -> [ReplyAnswer] {
+        ReplyAnswer.allCases.filter { answer in
+            switch answer {
+            case .notNow: task.isOpen && day.discovery.taskMoves
+            case .notMine: keepsReasons
+            case .wrong: keepsCorrections
+            }
+        }
+    }
+
+    internal func replyAnswers(_ task: TaskItem, picked: ReplyAnswer?) -> ReplyCard.Answers? {
+        let offered = replyAnswers(task)
+        guard !offered.isEmpty else { return nil }
+        let picked = picked.flatMap { offered.contains($0) ? $0 : nil }
+        let names: [ReplyAnswer: String] = [.notNow: "Not now", .notMine: DayEngine.notMineWords, .wrong: "Wrong, and why"]
+        let lines: [ReplyAnswer: String] = [
+            .notNow: "It leaves today and is in tomorrow's order.",
+            .notMine: task.isProposed
+                ? "Dismissed, and kept for whoever suggests tasks: this was never yours to do."
+                : "Dropped, and kept for whoever suggests tasks: this was never yours to do.",
+            .wrong: "Say what is wrong, or what to do instead.",
+        ]
+        let rows = offered.map { answer in
+            OptionRow(
+                id: answer.rawValue, name: names[answer] ?? answer.rawValue, line: lines[answer], selected: picked == answer,
+                command: .start(.answer(task: task.id, answer)))
+        }
+        return ReplyCard.Answers(
+            options: OptionList(.round, rows),
+            wrong: picked == .wrong
+                ? ReplyCard.Answers.Wrong(
+                    placeholder: "What is wrong, or what to do instead", note: "Kept for whoever suggests tasks, and sent to Moss with this one.")
+                : nil,
+            save: ButtonPresentation("Save", glyph: .done, role: .secondary, enabled: picked != nil, command: .start(.saveAnswer(task: task.id))))
     }
 
     internal func replyCopy(_ task: TaskItem, text: String) -> ReplyCard.CopyAndOpen {

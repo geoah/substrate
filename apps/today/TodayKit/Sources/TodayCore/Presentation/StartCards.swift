@@ -39,6 +39,29 @@ public enum StartCommand: Codable, Equatable, Hashable, Sendable {
     /// "Give it to me": a task someone else has is the owner's again, at
     /// once, and the checker is told.
     case giveToMe(task: String)
+
+    // MARK: The other answers under a reply's field
+
+    /// One of the other answers was picked, or with nil none is: a pick
+    /// writes nothing until its Save.
+    case answer(task: String, ReplyAnswer?)
+    /// Save, under the other answers: what was picked is done. `words` is
+    /// what was typed under "Wrong, and why", which is the view's until
+    /// then.
+    case saveAnswer(task: String, words: String? = nil)
+}
+
+/// What the owner can say of an ask in place of a reply, under the
+/// reply's field.
+public enum ReplyAnswer: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Not now: an open task moves to tomorrow, as "When" moves it.
+    case notNow
+    /// Not mine: a suggestion is dismissed and an open task dropped, and a
+    /// correction says so for whoever suggests tasks.
+    case notMine
+    /// Wrong, and why: the owner's words, kept as a correction on the task
+    /// and sent to the assistant with it, as "Other" on a suggestion is.
+    case wrong
 }
 
 /// The first real step of a task, by the design's table: what the button
@@ -199,6 +222,41 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         }
     }
 
+    /// The other answers, under the field: one list of round rows with
+    /// nothing selected until the owner picks, and one Save. A row's
+    /// command picks it; nothing is written before the Save.
+    public struct Answers: Codable, Equatable, Hashable, Sendable {
+        /// The field "Wrong, and why" shows while it is the pick: what is
+        /// typed there is the view's until the Save, which sends it as
+        /// `.start(.saveAnswer(task:words:))`.
+        public struct Wrong: Codable, Equatable, Hashable, Sendable {
+            /// "What is wrong, or what to do instead".
+            public var placeholder: String
+            /// "Kept for whoever suggests tasks, and sent to Moss with this one."
+            public var note: String
+
+            public init(placeholder: String, note: String) {
+                self.placeholder = placeholder
+                self.note = note
+            }
+        }
+
+        /// "Instead of a reply".
+        public var label: String
+        public var options: OptionList
+        /// Set while "Wrong, and why" is the pick.
+        public var wrong: Wrong?
+        /// "Save": enabled once something is picked.
+        public var save: ButtonPresentation
+
+        public init(label: String = "Instead of a reply", options: OptionList, wrong: Wrong? = nil, save: ButtonPresentation) {
+            self.label = label
+            self.options = options
+            self.wrong = wrong
+            self.save = save
+        }
+    }
+
     /// A reply that may have gone.
     public struct Doubt: Codable, Equatable, Hashable, Sendable {
         /// "This may have gone."
@@ -252,11 +310,14 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// "Sent at 11:43.", and the way to the message.
     public var sent: String?
     public var sentLink: SourceLink?
+    /// Not now, Not mine, Wrong and why: there while the field is the
+    /// owner's, and nil where the repository can keep none of them.
+    public var answers: Answers?
 
     public init(
         id: String, state: State = .writing, ask: Ask, question: String? = nil, since: Since? = nil, facts: [Fact] = [], field: Field? = nil,
         goes: String? = nil, send: ButtonPresentation? = nil, countdown: Countdown? = nil, sending: String? = nil, copy: CopyAndOpen? = nil,
-        notice: String? = nil, doubt: Doubt? = nil, sent: String? = nil, sentLink: SourceLink? = nil
+        notice: String? = nil, doubt: Doubt? = nil, sent: String? = nil, sentLink: SourceLink? = nil, answers: Answers? = nil
     ) {
         self.id = id
         self.state = state
@@ -274,6 +335,7 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.doubt = doubt
         self.sent = sent
         self.sentLink = sentLink
+        self.answers = answers
     }
 }
 

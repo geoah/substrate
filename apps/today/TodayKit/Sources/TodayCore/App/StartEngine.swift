@@ -50,6 +50,9 @@ public enum StartEvent: Codable, Equatable, Sendable {
     case notGone(task: String, receipt: String, text: String)
     /// The owner went to a task's place.
     case placeOpened(task: String, at: Date)
+    /// One of the other answers under a reply's field was picked, or none
+    /// is any more.
+    case answerPicked(task: String, ReplyAnswer?)
 }
 
 /// What an applied event asks the device or the server for
@@ -214,6 +217,9 @@ extension TodayApp {
             next.starts.replies[task] = draft
         case let .placeOpened(task, at):
             next.starts.opened = StartsState.Opened(task: task, at: at)
+        case let .answerPicked(task, answer):
+            // A pick alone is not worth a row in the state: one taken back from nothing leaves none.
+            if answer != nil || next.starts.replies[task] != nil { next.starts.replies[task, default: ReplyDraft()].answer = answer }
         }
     }
 
