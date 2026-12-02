@@ -1,0 +1,135 @@
+{
+ "ok": true,
+ "messages": [
+  {
+   "user": "U0ADA0WNER1",
+   "type": "message",
+   "ts": "1747761721.371859",
+   "client_msg_id": "2b9de7a6-5660-680d-cd28-c359c226656e",
+   "text": "The migration rolls up into the agreed cutoff, assuming the counts hold.",
+   "team": "T0ADATEAM01",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "Vq4bx",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "The rollback plan rolls up into a smaller slice, after the handover."
+        },
+        {
+         "type": "emoji",
+         "name": "Gus Orrington",
+         "unicode": "1f602"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "language": {
+    "locale": "en",
+    "is_reliable": true
+   },
+   "reactions": [
+    {
+     "name": "flint_desk",
+     "users": [
+      "UZYSGS7CBM8"
+     ],
+     "count": 1
+    }
+   ]
+  },
+  {
+   "user": "UZYSGS7CBM8",
+   "type": "message",
+   "ts": "1747761681.142669",
+   "client_msg_id": "0871f3d9-c454-dc2c-4bd3-3d1306f0b970",
+   "text": "The schedule was split out of next week's window.",
+   "team": "T0ADATEAM01",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "DzaKT",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "The dashboard depends on one more round of checks."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "user": "U0ADA0WNER1",
+   "type": "message",
+   "ts": "1747761269.688149",
+   "client_msg_id": "0fecbdae-7e58-b148-a8c9-a43a73d497b8",
+   "text": "The estimate will be folded into the shared doc.",
+   "team": "T0ADATEAM01",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "13LX0",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "The draft needs a second look from the agreed cutoff."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "user": "U0ADA0WNER1",
+   "type": "message",
+   "ts": "1747761150.926129",
+   "client_msg_id": "b4dd38de-661d-b7fe-5cf7-6f3ea84ccbf2",
+   "text": "The rollout landed ahead of next week's window.",
+   "team": "T0ADATEAM01",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "C2fy1",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "The estimate should unblock the numbers from Friday."
+        },
+        {
+         "type": "emoji",
+         "name": "Gus Orrington",
+         "unicode": "1f602"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "has_more": true,
+ "pin_count": 0,
+ "channel_actions_ts": null,
+ "channel_actions_count": 0,
+ "response_metadata": {
+  "next_cursor": ""
+ }
+}

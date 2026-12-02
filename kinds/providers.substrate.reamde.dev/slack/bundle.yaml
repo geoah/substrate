@@ -6,7 +6,9 @@
 # relation the API states is a REFERENCE at the kind that holds the other end;
 # no payload is kept twice. The sync reads; it never posts, never reacts,
 # never joins. The one write is `postmessage`, a callable nothing fires on its
-# own (decision record 0125).
+# own (decision record 0125). `readmessages` is the other callable: it reads
+# one conversation or thread from Slack at the moment it is called and
+# writes nothing, for a caller that cannot wait for the next walk.
 #
 # WRITTEN TO docs/kind-design.md (v2). What that costs, spelled out, because
 # every one of these is a change from the first cut of this bundle:
@@ -190,7 +192,12 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 27
+  # 28: the `readmessages` function, a read of one conversation or thread
+  #    from Slack at the moment of the call, which writes no record.
+  #    `postmessage` also answers the posted message's `permalink`, composed
+  #    as the sync composes one, where the workspace's row is mirrored; for
+  #    that it gains a read of `slack/team`.
+  version: 28
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -223,6 +230,7 @@ data:
     - providers.substrate.reamde.dev/slack/conversationsync
     - providers.substrate.reamde.dev/slack/slacksync
     - providers.substrate.reamde.dev/slack/postmessage
+    - providers.substrate.reamde.dev/slack/readmessages
 ---
 # ---- the config type: the `connector` input's kind -------------------------
 # NOT oauth2, and it deliberately carries NO client id or secret: a kind
@@ -6311,6 +6319,13 @@ data:
 # it back (decision record 0125). The next sync reads a first reply in a
 # thread that had no replies when its parent is within a day of the
 # conversation's newest message, and misses it otherwise.
+#
+# THE PERMALINK IS COMPOSED, as the sync composes a mirrored message's: from
+# the workspace's address, the conversation and the ts. The address is read
+# off the mirrored `slack/team` row the account points at, BEFORE the post,
+# so nothing that can fail runs after Slack has answered. A repository whose
+# workspace is not mirrored yet gets no `permalink`, and the post goes out
+# all the same.
 kind: substrate.reamde.dev/core/function
 metadata:
   id: providers.substrate.reamde.dev/slack/postmessage
@@ -6319,8 +6334,9 @@ data:
   package: slack
   description: >-
     Post a message to one Slack conversation as the connected user, or reply
-    in a thread when threadTs is given. Returns the conversation id and the
-    new message's ts. The token needs Slack's chat:write user scope.
+    in a thread when threadTs is given. Returns the conversation id, the new
+    message's ts and, once the workspace has been synced, its permalink. The
+    token needs Slack's chat:write user scope.
   runtime: python
   timeout: PT30S
   arguments:
@@ -6348,7 +6364,15 @@ data:
       type: string
       required: true
       description: the new message's ts, its id within the conversation
+    - name: permalink
+      type: string
+      description: >-
+        the link to the new message in Slack, the one the sync writes on its
+        mirror row; absent until the workspace's own row has been synced
   permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/slack/team
     network:
       - slack.com
       - 127.0.0.1
@@ -6365,6 +6389,10 @@ data:
     `missing_scope` or `not_in_channel` reaches the caller, and a
     `missing_scope` names the `needed` and `provided` scopes Slack sends
     beside it.
+
+    The answer carries the message's permalink where the workspace's address
+    is known: the mirrored team row of the account that syncs, read before
+    the post.
     """
     import errno
     import ssl
@@ -6373,6 +6401,8 @@ data:
     import urllib.error
     import urllib.parse
     import urllib.request
+
+    TEAM_TYPE = "providers.substrate.reamde.dev/slack/team"
 
     DEFAULT_API = "https://slack.com"
     SEALED_PREFIX = "substrate:sealsecret:v1:"
@@ -6466,6 +6496,46 @@ data:
             return None
 
 
+    def _domain(host, cfg):
+        """The workspace's host, off the mirrored team row of the account
+        that syncs (the first live one by id, as the sync picks it); "" where
+        no walk has mirrored it yet. The sync takes the same host from
+        auth.test's `url`, which team.info repeats on the row. A failed read
+        is no address, never a failed post."""
+        accounts = [a for a in (cfg.get("accounts") or [])
+                    if isinstance(a, dict) and a.get("id")]
+        live = [a for a in accounts
+                if (a.get("properties") or {}).get("enabledMessages")]
+        pick = sorted(live or accounts, key=lambda a: str(a.get("id")))
+        if not pick:
+            return ""
+        ref = (pick[0].get("properties") or {}).get("team")
+        path = ref.get("ref") if isinstance(ref, dict) else ref
+        prefix = TEAM_TYPE + "/"
+        if not (isinstance(path, str) and path.startswith(prefix)):
+            return ""
+        try:
+            row = host.records.get(TEAM_TYPE, path[len(prefix):]) or {}
+        except Exception:  # noqa: BLE001 - the link is optional
+            return ""
+        props = row.get("properties") or {}
+        name = urllib.parse.urlsplit(str(props.get("url") or "")).hostname
+        if not name and props.get("domain"):
+            name = "%s.slack.com" % props["domain"]
+        return name or ""
+
+
+    def _permalink(domain, channel, ts, thread_ts):
+        # The sync's own composition, so the link answered here is the one
+        # the mirror row carries once a walk reads the message back.
+        if not (domain and channel and ts):
+            return None
+        link = "https://%s/archives/%s/p%s" % (domain, channel, ts.replace(".", "", 1))
+        if thread_ts and thread_ts != ts:
+            link += "?thread_ts=" + thread_ts
+        return link
+
+
     def main(input, host):
         args = input.get("args") or {}
         channel = str(args.get("channel") or "").strip()
@@ -6502,6 +6572,10 @@ data:
                 "settings.\nslack: apiBase %r is not a pinned origin (https on "
                 "a slack.com host, or loopback); refusing to send the user "
                 "token" % base)
+
+        # Read before the post: once Slack has answered, nothing that can
+        # fail stands between its answer and the caller.
+        domain = _domain(host, cfg)
 
         form = {"channel": channel, "text": text}
         if thread:
@@ -6544,5 +6618,721 @@ data:
             raise _fail("Slack said the message was posted but returned no "
                         "message id, so it cannot be linked.",
                         "slack chat.postMessage answered ok with no ts")
-        return {"output": {"channel": body.get("channel") or channel,
-                           "ts": str(body.get("ts") or "")}}
+        out = {"channel": str(body.get("channel") or channel),
+               "ts": str(body.get("ts") or "")}
+        posted = body.get("message") if isinstance(body.get("message"), dict) else {}
+        link = _permalink(domain, out["channel"], out["ts"],
+                          str(posted.get("thread_ts") or thread))
+        if link:
+            out["permalink"] = link
+        return {"output": out}
+---
+# ---- function: readmessages ------------------------------------------------
+# A read of Slack at the moment of the call, and a CALLABLE only: no trigger
+# fires it. It asks for one conversation's newest messages, or one thread's,
+# with the pasted user token `postmessage` spends, sent to the same pinned
+# origin, and writes no record: the sync stays the only hand that shapes a
+# mirror row (decision record 0125).
+#
+# WHY IT EXISTS BESIDE THE MIRROR. A caller about to post in a person's name
+# has to know what the thread holds NOW. The mirror is as old as the last
+# walk, and a first reply to a parent more than a day behind its
+# conversation's newest message never reaches it at all (#711).
+#
+# THE MIRROR IS READ FOR NAMES ONLY, and for who the token's user is: the
+# account's `user`, which every walk stamps from auth.test. Where the account
+# does not say yet, auth.test is asked here, so `mine` is never a guess. A
+# name the mirror lacks is the one Slack inlines on the message, else the id.
+#
+# NOT `readthread`: the Google bundle ships a callable of that name, and no
+# two shipped callables share one (kinds_test.go,
+# TestShippedCallableActorsAreDistinct).
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/slack/readmessages
+data:
+  authority: providers.substrate.reamde.dev
+  package: slack
+  description: >-
+    Read one Slack conversation from Slack now, as the connected user, or
+    one thread of it when threadTs is given. Returns the newest messages later
+    than an optional time, oldest first, each with who wrote it and whether
+    that is the connected user, and the instant it read through. It writes
+    no record. The token needs Slack's history scope for the kind of conversation.
+  runtime: python
+  timeout: PT30S
+  effect: read
+  arguments:
+    - name: channel
+      type: string
+      required: true
+      description: >-
+        the conversation id to read (C…, G… or D…), the conversationId of
+        a mirrored slack/conversation
+    - name: threadTs
+      type: string
+      description: >-
+        the ts of the thread's first message, to read that thread; leave it
+        out to read the conversation's own messages. A reply's ts reads the
+        thread the reply is in
+    - name: after
+      type: string
+      description: >-
+        read only messages strictly later than this: a Slack ts (1747674390.000100)
+        or an instant with its offset (2026-12-02T11:42:07Z). A ts, or an
+        answered `through`, misses nothing
+    - name: limit
+      type: int
+      description: how many messages to answer, the newest ones (default 30,
+        at most 100)
+  returns:
+    - name: messages
+      type: json
+      repeated: true
+      required: true
+      description: >-
+        the messages, oldest first, each {ts, at, user: {id, name}, mine,
+        text}: mine is true where the connected user wrote it, and text reads
+        Slack's tags and links as their names
+    - name: through
+      type: string
+      required: true
+      description: >-
+        the instant read through: the newest message's, or the read's own
+        when there was none
+    - name: more
+      type: bool
+      required: true
+      description: older messages later than `after` were left out to keep
+        to the limit
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/slack/user
+        - providers.substrate.reamde.dev/slack/conversation
+      budgets:
+        calls: 8
+        rows: 1000
+    network:
+      - slack.com
+      - 127.0.0.1
+      - localhost
+  source: |
+    """Read one Slack conversation, or one thread of it, from Slack now.
+
+    The token arrives on the connector input
+    (config.inputs.connector.properties.userToken) and leaves this body only
+    toward https on a slack.com host, or loopback (the test seam). Every call
+    is a GET with the token in the Authorization header:
+    `conversations.replies` for a thread, `conversations.history` otherwise,
+    and `auth.test` only where the account does not yet say whose token it
+    is. A Slack refusal (`ok: false`) fails the read with a sentence saying
+    what to do, and the error still carries Slack's own code, as a
+    `missing_scope` carries the `needed` and `provided` scopes.
+
+    WHAT IS ANSWERED is the newest `limit` messages strictly later than
+    `after`, oldest first, so the answer ends at the newest message there is
+    and `through` is that message's instant. `more` says older ones in the
+    window were left out. Nothing is written.
+
+    TIMES ARE NEVER FLOATS. A ts is ten digits and six places, more than a
+    float holds, and "strictly later" is what a caller decides a send on, so
+    every comparison is on (seconds, microseconds) integers.
+    """
+    import datetime
+    import email.utils
+    import errno
+    import json
+    import re
+    import socket
+    import ssl
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    ACCOUNT_TYPE = "providers.substrate.reamde.dev/slack/account"
+    USER_TYPE = "providers.substrate.reamde.dev/slack/user"
+    CONV_TYPE = "providers.substrate.reamde.dev/slack/conversation"
+
+    DEFAULT_API = "https://slack.com"
+    SEALED_PREFIX = "substrate:sealsecret:v1:"
+    # One call's bound, and the point past which no further call starts: a
+    # read is one call, a long thread a few, and a call started at the bound
+    # still ends inside the function's own timeout.
+    HTTP_TIMEOUT = 10
+    READ_SECONDS = 18
+    LIMIT = 30
+    LIMIT_MAX = 100
+    # The page the sync asks Slack for, and how many of them one read walks
+    # before it refuses, since part of a thread is not an answer.
+    PAGE_LIMIT = 200
+    PAGES_MAX = 10
+    EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+
+
+    def _pinned(base):
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if u.password or u.username:
+            return False
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return True
+        return u.scheme == "https" and (
+            host == "slack.com" or host.endswith(".slack.com"))
+
+
+    def _refusal(body):
+        """Slack's error code, and on `missing_scope` the `needed` and
+        `provided` scopes Slack sends beside it: the code alone does not say
+        which scope to grant. Either field may be absent."""
+        err = str(body.get("error") or "unknown")
+        if err != "missing_scope":
+            return err
+        scopes = ["%s %s" % (k, body[k]) for k in ("needed", "provided")
+                  if body.get(k)]
+        return "%s (%s)" % (err, ", ".join(scopes)) if scopes else err
+
+
+    FIX_TOKEN = "Paste a new Slack user token (xoxp-…) in this provider's settings."
+
+    # What a refusal of a read means, as the caller reads it.
+    READ_WORDS = {
+        "channel_not_found": "Slack cannot find this conversation, or the "
+                             "token's user cannot see it.",
+        "not_in_channel": "The token's user is not a member of this "
+                          "conversation, so Slack will not show it. Join it "
+                          "in Slack first.",
+        "thread_not_found": "The thread no longer exists in Slack.",
+        "invalid_ts_oldest": "Slack did not accept the time to read from.",
+        "no_permission": "This workspace's settings do not let the token's "
+                         "user read this.",
+        "restricted_action": "This workspace's settings do not let the "
+                             "token's user read this.",
+        "method_not_supported_for_channel_type": "Slack does not offer this "
+                                                 "kind of conversation's "
+                                                 "messages to a token.",
+        "invalid_auth": "Slack no longer accepts the pasted token. " + FIX_TOKEN,
+        "not_authed": "Slack received no token. " + FIX_TOKEN,
+        "token_revoked": "The Slack token was revoked. " + FIX_TOKEN,
+        "token_expired": "The Slack token expired. " + FIX_TOKEN,
+        "account_inactive": "The Slack user this token belongs to was "
+                            "deactivated. " + FIX_TOKEN,
+        "ratelimited": "Slack asked to slow down. Try again in a minute.",
+    }
+
+
+    def _fail(line, technical):
+        """The error a refused read raises: the sentence first, Slack's own
+        words on the next line."""
+        return RuntimeError("%s\n%s" % (line, technical))
+
+
+    def _read_words(body):
+        err = str(body.get("error") or "unknown")
+        if err == "missing_scope":
+            return ("The Slack token is missing a permission reading this "
+                    "needs. Add it to the Slack app, reinstall the app, and "
+                    "paste the new token in this provider's settings.")
+        return READ_WORDS.get(err) or "Slack refused to show the conversation."
+
+
+    def _unreachable_words(err):
+        for e in (err, getattr(err, "reason", None), err.__cause__,
+                  err.__context__):
+            if isinstance(e, OSError) and not isinstance(e, ssl.SSLError) and e.errno in (errno.EACCES, errno.EPERM):
+                return ("This server's sandbox blocked the connection to Slack. "
+                        "The server's operator can allow it with "
+                        "SUBSTRATE_SANDBOX_EGRESS_ALLOW.")
+            if isinstance(e, socket.gaierror):
+                return ("This server could not look up Slack's address. Check "
+                        "its DNS and network connection, then try again.")
+            if isinstance(e, (socket.timeout, TimeoutError)):
+                return "Slack did not answer in time. Try again."
+        return "This server could not connect to Slack. Try again."
+
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        # urllib would follow a redirect to any host and carry the
+        # Authorization header along; refuse it so the token stays pinned.
+        def redirect_request(self, *a, **k):
+            return None
+
+
+    def _call(base, token, method, params, started):
+        """One read of the Slack Web API: the answer's body, and the `Date`
+        Slack stamped the answer with."""
+        if time.monotonic() - started > READ_SECONDS:
+            raise _fail("Slack took too long to answer, so the conversation "
+                        "was not read. Try again.",
+                        "slack %s: not asked, the read had passed %d seconds"
+                        % (method, READ_SECONDS))
+        url = base + "/api/" + method
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(url, method="GET", headers={
+            "Authorization": "Bearer " + token, "Accept": "application/json"})
+        opener = urllib.request.build_opener(_NoRedirect)
+        try:
+            with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
+                raw = resp.read().decode("utf-8")
+                served = resp.headers.get("Date")
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                after = e.headers.get("Retry-After") or "?"
+                raise _fail("Slack asked to slow down. Try again in %s seconds."
+                            % after,
+                            "slack %s: rate limited; retry after %ss"
+                            % (method, after)) from e
+            technical = ("slack %s: HTTP %d %s"
+                         % (method, e.code, e.read()[:200].decode("utf-8", "replace")))
+            if e.code >= 500:
+                line = ("Slack had a problem on its side (HTTP %d), so the "
+                        "conversation was not read. Try again." % e.code)
+            elif e.code in (401, 403):
+                line = "Slack refused the token (HTTP %d). %s" % (e.code, FIX_TOKEN)
+            else:
+                line = "Slack refused to show the conversation (HTTP %d)." % e.code
+            raise _fail(line, " ".join(technical.split())) from e
+        except (urllib.error.URLError, OSError) as e:
+            raise _fail(_unreachable_words(e),
+                        "slack %s: %s: %s" % (method, type(e).__name__, e)) from e
+        try:
+            body = json.loads(raw or "{}")
+        except ValueError as e:
+            raise _fail("Slack answered with something that is not JSON, so "
+                        "the conversation was not read. Try again.",
+                        "slack %s: %s" % (method, e)) from e
+        if not isinstance(body, dict):
+            body = {}
+        if not body.get("ok"):
+            raise _fail(_read_words(body),
+                        "slack %s refused: %s" % (method, _refusal(body)))
+        return body, served
+
+
+    # ------------------------------------------------------------- the clock
+
+    _TS_RE = re.compile(r"^(\d{9,12})(?:\.(\d{1,6}))?$")
+    _INSTANT_RE = re.compile(
+        r"^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?"
+        r"(?:([Zz])|([+-])(\d{2}):?(\d{2}))$")
+
+
+    def _ts_parts(ts):
+        """A Slack ts as (seconds, microseconds), or None."""
+        m = _TS_RE.match(str(ts if ts is not None else "").strip())
+        if not m:
+            return None
+        return int(m.group(1)), int((m.group(2) or "").ljust(6, "0"))
+
+
+    def _instant_parts(text):
+        """An RFC 3339 instant as (seconds, microseconds) since the epoch, or
+        None. Read by hand: the interpreter's own parser takes a fraction of
+        any length only from Python 3.11, and the engine prints an instant
+        with its trailing zeros cut."""
+        m = _INSTANT_RE.match(text)
+        if not m:
+            return None
+        try:
+            at = datetime.datetime(*(int(m.group(i)) for i in range(1, 7)),
+                                   tzinfo=datetime.timezone.utc)
+        except ValueError:
+            return None
+        if m.group(9):
+            shift = datetime.timedelta(hours=int(m.group(10)),
+                                       minutes=int(m.group(11)))
+            at = at - shift if m.group(9) == "+" else at + shift
+        delta = at - EPOCH
+        if delta.days < 0:
+            return None
+        return (delta.days * 86400 + delta.seconds,
+                int((m.group(7) or "")[:6].ljust(6, "0")))
+
+
+    def _after(value):
+        text = str(value if value is not None else "").strip()
+        if not text:
+            return None
+        parts = _ts_parts(text) or _instant_parts(text)
+        if parts is None:
+            raise ValueError(
+                "`after` is neither a Slack ts (such as 1747674390.000100) "
+                "nor an instant with its offset (such as "
+                "2026-12-02T11:42:07Z).")
+        return parts
+
+
+    def _stamp(parts):
+        return "%d.%06d" % parts
+
+
+    def _iso(parts):
+        """(seconds, microseconds) as the RFC 3339 UTC text the engine prints
+        for an instant, so a mirrored message's `at` and the `at` answered
+        here for the same message are one string."""
+        text = (EPOCH + datetime.timedelta(seconds=parts[0])).strftime(
+            "%Y-%m-%dT%H:%M:%S")
+        if parts[1]:
+            text += "." + ("%06d" % parts[1]).rstrip("0")
+        return text + "Z"
+
+
+    def _read_at(served):
+        """When the read happened, by SLACK's clock where its answer carried
+        a `Date` (whole seconds): a caller holds this against message times,
+        which are Slack's, and this machine's clock may run ahead of them."""
+        try:
+            at = email.utils.parsedate_to_datetime(served) if served else None
+        except (TypeError, ValueError):
+            at = None
+        if at is not None:
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=datetime.timezone.utc)
+            delta = at - EPOCH
+            if delta.days >= 0:
+                return delta.days * 86400 + delta.seconds, 0
+        now = time.time()
+        return int(now), int((now - int(now)) * 1000000)
+
+
+    # ------------------------------------------------------------- the reads
+
+    def _cursor_of(body):
+        return ((body.get("response_metadata") or {}).get("next_cursor") or "")
+
+
+    def _messages(body):
+        """A page's messages by their time; one with no ts is not a message."""
+        out = {}
+        for msg in body.get("messages") or []:
+            at = _ts_parts(msg.get("ts")) if isinstance(msg, dict) else None
+            if at is not None:
+                out[at] = msg
+        return out
+
+
+    def _read_thread(call, channel, thread, after, follow=True):
+        """Every message of one thread later than `after`, and the `Date` of
+        Slack's first answer. Slack answers a thread oldest first with its
+        first message at the head, so the newest are reached only by walking
+        to the end, and a walk that cannot reach it refuses."""
+        params = {"channel": channel, "ts": thread, "limit": PAGE_LIMIT}
+        if after:
+            params["oldest"] = _stamp(after)
+        found, served = {}, None
+        for turn in range(PAGES_MAX):
+            body, date = call("conversations.replies", params)
+            served = served or date
+            page = _messages(body)
+            if turn == 0 and follow:
+                # Asked with a REPLY's ts, Slack answers that one message.
+                # Reading it as the whole thread would say nothing was said
+                # since, so the thread it names is read instead, once. Where
+                # the window left the asked message itself out, one call
+                # without the window says which of the two it is.
+                asked = page.get(_ts_parts(thread))
+                if asked is None and after:
+                    probe, _ = call("conversations.replies",
+                                    {"channel": channel, "ts": thread, "limit": 1})
+                    asked = _messages(probe).get(_ts_parts(thread))
+                root = str((asked or {}).get("thread_ts") or "")
+                if _ts_parts(root) and _ts_parts(root) != _ts_parts(thread):
+                    return _read_thread(call, channel, root, after, follow=False)
+            found.update(page)
+            cursor = _cursor_of(body)
+            if cursor:
+                params = dict(params, cursor=cursor)
+                continue
+            newest = max(page) if page else None
+            if body.get("has_more") and newest and _stamp(newest) != params.get("oldest"):
+                # `has_more` with no cursor: Slack's other continuation is
+                # the window, from the newest reply this page carried.
+                params = {"channel": channel, "ts": thread,
+                          "limit": PAGE_LIMIT, "oldest": _stamp(newest)}
+                continue
+            return found, served
+        raise _fail("This thread has more messages after that time than one "
+                    "read takes. Ask again with a later `after`.",
+                    "slack conversations.replies: %d pages of %d read and "
+                    "Slack still has more" % (PAGES_MAX, PAGE_LIMIT))
+
+
+    def _read_history(call, channel, after, limit):
+        """A conversation's newest messages later than `after`: the messages,
+        whether more were left behind, and the `Date` of Slack's first
+        answer. Asked newest first and WITHOUT `oldest`: that is the order
+        Slack documents, so one page holds the newest `limit` however many
+        the window holds, and one message past the limit says there is
+        more."""
+        base = {"channel": channel, "limit": min(limit + 1, PAGE_LIMIT)}
+        params, found, served = dict(base), {}, None
+        for _ in range(PAGES_MAX):
+            body, date = call("conversations.history", params)
+            served = served or date
+            page = _messages(body)
+            for at, msg in page.items():
+                if after is None or at > after:
+                    found[at] = msg
+            if after is not None and any(at <= after for at in page):
+                return found, False, served
+            if len(found) > limit:
+                return found, True, served
+            cursor = _cursor_of(body)
+            if cursor:
+                params = dict(params, cursor=cursor)
+                continue
+            oldest = min(page) if page else None
+            if body.get("has_more") and oldest and _stamp(oldest) != params.get("latest"):
+                # `has_more` with no cursor continues by window, before the
+                # oldest message this page carried.
+                params = dict(base, latest=_stamp(oldest))
+                continue
+            return found, False, served
+        # Short pages all the way: what is behind them is not known, and
+        # saying "no more" would be a guess.
+        return found, True, served
+
+
+    # ---------------------------------------------------- who, and the words
+
+    MENTION_RE = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
+    # A channel tag Slack sent without the channel's name.
+    ROOM_RE = re.compile(r"<#([CDG][A-Z0-9]+)\|?>")
+    TOKEN_RE = re.compile(r"<([^<>]+)>")
+
+
+    def _ref_id(value, kind):
+        path = value.get("ref") if isinstance(value, dict) else value
+        prefix = kind + "/"
+        if isinstance(path, str) and path.startswith(prefix):
+            return path[len(prefix):]
+        return ""
+
+
+    def _account(cfg):
+        """The account that syncs: the first live one by id, as the sync
+        picks it, else the first there is."""
+        accounts = [a for a in (cfg.get("accounts") or [])
+                    if isinstance(a, dict) and a.get("id")]
+        live = [a for a in accounts
+                if (a.get("properties") or {}).get("enabledMessages")]
+        pick = sorted(live or accounts, key=lambda a: str(a.get("id")))
+        return pick[0] if pick else {}
+
+
+    def _owner(host, account, call):
+        """The Slack id of the token's user: off the mirrored user the
+        account points at, which every walk stamps from auth.test, and from
+        auth.test itself where the account does not say yet. Never assumed:
+        a caller decides from `mine` whether its own message went out."""
+        ref = _ref_id((account.get("properties") or {}).get("user"), USER_TYPE)
+        if ref:
+            try:
+                row = host.records.get(USER_TYPE, ref) or {}
+            except Exception:  # noqa: BLE001 - auth.test answers instead
+                row = {}
+            uid = str((row.get("properties") or {}).get("userId") or "")
+            if uid:
+                return uid
+        body, _ = call("auth.test", {})
+        uid = str(body.get("user_id") or "")
+        if not uid:
+            raise _fail("Slack accepted the token but did not say whose it "
+                        "is, so the conversation was not read. Try again.",
+                        "slack auth.test returned no user_id")
+        return uid
+
+
+    def _listed(host, kind, key, ids, account):
+        """The mirrored rows of one kind whose `key` is among ids, as
+        {id: properties}; a row synced through the connected account wins
+        over another's. A read that fails names nobody, and the ids stand
+        in."""
+        out = {}
+        if not ids:
+            return out
+        try:
+            page = host.records.list([kind], where={key: {"in": sorted(ids)}},
+                                     first=500)
+        except Exception as e:  # noqa: BLE001 - names are not worth a failed read
+            host.log("slack readmessages: the mirror was not read for %s names, "
+                     "so ids stand in: %s" % (kind.rsplit("/", 1)[-1], e))
+            return out
+        aid = account.get("id")
+        for row in page.get("records") or []:
+            props = row.get("properties") or {}
+            ident = props.get(key)
+            own = bool(aid) and _ref_id(props.get("account"), ACCOUNT_TYPE) == aid
+            if ident and (own or ident not in out):
+                out[ident] = props
+        return out
+
+
+    def _row_name(props):
+        """A mirrored user's name by the kind's own rule: the display name,
+        else the real name, else the handle."""
+        prof = props.get("profile") if isinstance(props.get("profile"), dict) else {}
+        for value in (prof.get("displayName"), props.get("realName"),
+                      prof.get("realName"), props.get("name")):
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+
+
+    def _names(host, account, msgs):
+        """The names the messages need: of who wrote them and who they tag,
+        and of a channel tagged without its name."""
+        uids, cids = set(), set()
+        for msg in msgs:
+            uid = str(msg.get("user") or "")
+            if uid[:1] in ("U", "W"):
+                uids.add(uid)
+            text = _words(msg)
+            uids.update(MENTION_RE.findall(text))
+            cids.update(ROOM_RE.findall(text))
+        users = {uid: _row_name(props) for uid, props in
+                 _listed(host, USER_TYPE, "userId", uids, account).items()}
+        rooms = {cid: str(props.get("name") or "") for cid, props in
+                 _listed(host, CONV_TYPE, "conversationId", cids, account).items()}
+        return users, rooms
+
+
+    def _author(msg, users):
+        uid = str(msg.get("user") or "")
+        if uid:
+            prof = msg.get("user_profile")
+            prof = prof if isinstance(prof, dict) else {}
+            inline = ""
+            for key in ("display_name", "real_name", "name"):
+                if str(prof.get(key) or "").strip():
+                    inline = str(prof[key]).strip()
+                    break
+            return {"id": uid, "name": users.get(uid) or inline or uid}
+        # A bot or a webhook post names no user: the bot's id, and the name
+        # the post itself carried.
+        prof = msg.get("bot_profile")
+        prof = prof if isinstance(prof, dict) else {}
+        bot = str(msg.get("bot_id") or "")
+        name = str(msg.get("username") or prof.get("name") or "").strip()
+        return {"id": bot, "name": name or bot}
+
+
+    def _words(msg):
+        """What a message says, as Slack wrote it. One with no text of its
+        own (a shared message, an upload) says what it carries: the first
+        attachment's plain summary, else the names of its files."""
+        text = str(msg.get("text") or "")
+        if text.strip():
+            return text
+        for att in msg.get("attachments") or []:
+            if isinstance(att, dict):
+                for key in ("fallback", "text", "title"):
+                    if str(att.get(key) or "").strip():
+                        return str(att[key])
+        names = [str(f.get("title") or f.get("name") or "").strip()
+                 for f in msg.get("files") or [] if isinstance(f, dict)]
+        return ", ".join(n for n in names if n)
+
+
+    def _plain(text, users, rooms):
+        """Slack's mrkdwn with its tags and links read as their names: a
+        person as "@Name", a channel as "#name", a link as its label or else
+        its address, then the three entities Slack escapes. What a person
+        typed comes back as they typed it, which is what lets a caller find
+        its own message again."""
+        def one(m):
+            target, _, label = m.group(1).partition("|")
+            if target.startswith("@"):
+                return "@" + (users.get(target[1:]) or label or target[1:])
+            if target.startswith("#"):
+                return "#" + (label or rooms.get(target[1:]) or target[1:])
+            if target.startswith("!"):
+                # <!here>, a user group as <!subteam^S…|@name>, a date as
+                # <!date^…|its words>: the label where Slack sent one.
+                if label:
+                    return label
+                word, _, rest = target[1:].partition("^")
+                return "@" + (rest.split("^", 1)[0] if word == "subteam" and rest else word)
+            return label or target
+        out = TOKEN_RE.sub(one, text)
+        return out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        channel = str(args.get("channel") or "").strip()
+        thread = str(args.get("threadTs") or "").strip()
+        if not channel:
+            raise ValueError("Say which Slack conversation to read: the "
+                             "channel argument is required.")
+        after = _after(args.get("after"))
+        try:
+            limit = int(args.get("limit") or LIMIT)
+        except (TypeError, ValueError):
+            raise ValueError("`limit` is a whole number.") from None
+        limit = max(1, min(limit, LIMIT_MAX))
+
+        cfg = input.get("config") or {}
+        conf = (((cfg.get("inputs") or {}).get("connector") or {})
+                .get("properties")) or {}
+        token = conf.get("userToken") or ""
+        base = (conf.get("apiBase") or DEFAULT_API).rstrip("/")
+        if not token:
+            raise _fail("No Slack user token is set. Paste one (xoxp-…) in this "
+                        "provider's settings.",
+                        "slack: the config record carries no userToken")
+        if token.startswith(SEALED_PREFIX):
+            raise _fail("The Slack token was pasted on the account instead of the "
+                        "provider's settings. Paste it in this provider's "
+                        "settings.",
+                        "slack: userToken arrived sealed; paste it on the config, "
+                        "not the account")
+        if not _pinned(base):
+            raise RuntimeError(
+                "The Slack settings' API base is not a Slack address, so the "
+                "token was not sent. Clear the API base in this provider's "
+                "settings.\nslack: apiBase %r is not a pinned origin (https on "
+                "a slack.com host, or loopback); refusing to send the user "
+                "token" % base)
+
+        started = time.monotonic()
+
+        def call(method, params):
+            return _call(base, token, method, params, started)
+
+        if thread:
+            found, served = _read_thread(call, channel, thread, after)
+            cut = False
+        else:
+            found, cut, served = _read_history(call, channel, after, limit)
+        # In a thread this is also what leaves its first message out when
+        # `after` is given and that message is not later than it.
+        times = sorted(at for at in found if after is None or at > after)
+        more = cut or len(times) > limit
+        times = times[-limit:]
+
+        account = _account(cfg)
+        owner = _owner(host, account, call)
+        users, rooms = _names(host, account, [found[at] for at in times])
+        out = []
+        for at in times:
+            msg = found[at]
+            one = {"ts": str(msg.get("ts")), "at": _iso(at),
+                   "user": _author(msg, users),
+                   "mine": bool(msg.get("user")) and str(msg.get("user")) == owner,
+                   "text": _plain(_words(msg), users, rooms)}
+            if msg.get("thread_ts"):
+                one["threadTs"] = str(msg["thread_ts"])
+            if msg.get("subtype"):
+                one["subtype"] = str(msg["subtype"])
+            out.append(one)
+        if times:
+            through = times[-1]
+        else:
+            through = _read_at(served)
+            if after and after > through:
+                through = after
+        return {"output": {"messages": out, "through": _iso(through),
+                           "more": bool(more)}}
