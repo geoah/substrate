@@ -1469,7 +1469,9 @@ struct ReceiptLineTests {
         #expect(sent.text == "Friday works. I will send the agenda tomorrow." && sent.goes == "To Lena, direct message" && sent.approved == "Your Send, 11:43")
         #expect(sent.state == .sent && sent.status == "Sent." && sent.page == .task("s-thanks"))
         #expect(
-            sent.link == SourceLink(id: "message", title: "Open", label: "Open the message", url: "https://example.slack.com/archives/D0LENA/p1795175000000200")
+            sent.link
+                == SourceLink(
+                    id: "message", title: "Slack", label: "Open the message in Slack", url: "https://example.slack.com/archives/D0LENA/p1795175000000200")
         )
         // One that may have gone says so and links its thread; one that did not go says why.
         #expect(section.lines[1].state == .doubt && section.lines[1].status == "This may have gone." && section.lines[1].link?.id == "source")

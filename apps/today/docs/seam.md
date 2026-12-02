@@ -215,7 +215,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction as one line, which opens in place to all of its words, its switch (`on`) and its text to edit, and ends with the arrow of what opens in place; one that is off says `off` on its closed line |
 | `TaskPlace`                                                  | A task's place outside the app, which its first step Open opens ([below](#where-each-thing-starts)) |
 | `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation (its `line`, "Lena, Tue 1 Dec 18:55", is set where a quotation is drawn, and where none is and the task's description does not name who asked; a description that says only the quoted ask is not drawn beside it, `DayEngine.saysOnlyTheAsk`), `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes`, and how its send stands (`state`) |
-| `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Check the thread", "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
+| `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
 | `SendLine`                                                   | A reply on its way, or one that did not go, for wherever the owner is (`PanePresentation.sends`, in the order the sends began): the task's id and name, where it goes (`goes`), and by `state` the reply's own `countdown` with its Stop (`counting`), `sending` ("Sending…"), or the `notice` with `open` ("Open the reply", the task's page) and `close` (`notSent`). `said` names it to a screen reader |
 | `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`), the owner's `recipe` under "Added to every brief", "Start a session", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
@@ -292,9 +292,10 @@ beside "Done"; on a suggestion under the line that says when it was heard.
 
 - `source`: the record's page where it came from, titled by the place ("Slack", "Gmail", "Linear",
   "GitHub", "Google Docs", else the host). Present once the root has read that page
-  ([records](records.md#where-a-task-came-from-its-links)). Where the place is said in words right above
-  the buttons (a line's "Gmail."), the title is "Open" and the place is not said a second time; the `label`
-  is "Open in Slack" either way.
+  ([records](records.md#where-a-task-came-from-its-links)). It is titled by the place everywhere, also
+  where the place is said in words right above the buttons (a line's "Gmail."): a link says where a tap
+  leads, and "Open" is the word of a row's first step alone. The `label` is "Open in Slack". The way to a
+  message that went (`ReceiptLine.link`, `ReplyCard.sentLink`) is titled the same way.
 - `record`: the record itself in the server's console, which a browser opens. Present whenever the thing
   names what it was made from and the server is known.
 

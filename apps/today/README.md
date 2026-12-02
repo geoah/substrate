@@ -434,7 +434,10 @@ The rules are the engine's, and a test pins each:
   happening, of the night or of a project's timeline is written from a
   record (a message, a mail, an issue, an invitation). Under its words are
   the links out: its page at the source ("Slack", "Gmail") once that is
-  read, and the record itself. It says its source in words, the channel
+  read, and the record itself. A link is named for where it goes wherever
+  one is drawn ("Slack", "Gmail", "Linear", "GitHub", "Record"), also under
+  a passage the assistant quoted and on a reply that went; "Open" is the
+  word of a row's first step alone. It says its source in words, the channel
   included: "Slack, #api-reliability".
 
 ### The pages

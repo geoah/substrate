@@ -2790,7 +2790,7 @@ struct DigestSourceTests {
         let items = Dictionary(uniqueKeysWithValues: happening.groups.flatMap(\.items).map { ($0.text, $0) })
         let kenji = try #require(items["Kenji replied: the VMs can stay stopped until Monday."])
         // The line says its place in words, so the button under it does not say it again.
-        #expect(kenji.source == "Slack, direct message." && kenji.links.map(\.title) == ["Open", "Record"])
+        #expect(kenji.source == "Slack, direct message." && kenji.links.map(\.title) == ["Slack", "Record"])
         #expect(kenji.links.first?.label == "Open in Slack")
         #expect(items["Ned closed nine of the 26 noisy alert tickets."]?.source == "Linear.")
         #expect(items["Ned closed nine of the 26 noisy alert tickets."]?.links.first?.url == "https://linear.app/example/issue/OPS-2038")
