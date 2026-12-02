@@ -35,6 +35,16 @@ export SUBSTRATE_INSECURE_AUTHORITY_DOCS="substrate.reamde.dev=$PWD/.dev/authori
 # A function body reaches this machine only where the sandbox is told it
 # may, and the stand-in chat workspace is on the loopback. macOS confines
 # nothing, so this is for a Linux box.
+#
+# IT OPENS EVERY PORT ON 127.0.0.1, NOT THE STAND-IN'S ALONE, to every
+# function body on this server that declares a network permission: the
+# setting is a list of addresses and CIDRs and takes no port
+# (internal/egress ParseAllow drops `127.0.0.1:8197` as no address at all,
+# and the boot warns). So a body here can also reach whatever else listens
+# on this machine's loopback: other trees' dev servers, a database published
+# there. That is why this is a dev box's setting and never a deployment's.
+# Set SUBSTRATE_SANDBOX_EGRESS_ALLOW to something else to keep it shut, and
+# the chat stand-in then goes unmirrored on Linux.
 export SUBSTRATE_SANDBOX_EGRESS_ALLOW="${SUBSTRATE_SANDBOX_EGRESS_ALLOW:-127.0.0.1}"
 export TODAY_DEV_CHAT_PORT="${TODAY_DEV_CHAT_PORT:-8197}"
 
@@ -46,6 +56,8 @@ readonly CHAT="http://127.0.0.1:${TODAY_DEV_CHAT_PORT}"
 readonly CHAT_PROVIDER="providers.substrate.reamde.dev/slack"
 readonly CHAT_PID=".dev/today-chat.pid"
 readonly CHAT_LOG=".dev/today-chat.log"
+# By its full path, so the running stand-in's command line says whose it is.
+readonly CHAT_SCRIPT="$PWD/apps/today/dev/chat.py"
 
 # The Slack provider's sync declares Python 3.11 in its body, and the server
 # builds a body's environment on the python3 its PATH finds. Where that one
@@ -105,8 +117,25 @@ assistant_off() {
 
 # The stand-in is a process of this script's own, beside the server: started
 # before it, so the provider's scheduled sync finds it, and stopped with it.
+#
+# chat_pid prints the pid of THIS TREE'S running stand-in and fails if there
+# is none. A pid is not an identity: the file outlives a reboot or a crash,
+# and the kernel hands the number to whatever starts next, which a bare
+# `kill` of it would then stop. The process is the stand-in only where its
+# command line is this tree's chat.py serving, which is how chat_start
+# starts it (dev.sh holds the server's own pid file the same way).
+chat_pid() {
+	[ -f "$CHAT_PID" ] || return 1
+	local pid args
+	pid="$(cat "$CHAT_PID" 2>/dev/null || true)"
+	case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+	args="$(ps -ww -p "$pid" -o args= 2>/dev/null || true)"
+	case "$args" in *"${CHAT_SCRIPT} serve"*) ;; *) return 1 ;; esac
+	echo "$pid"
+}
+
 chat_ours() {
-	[ -f "$CHAT_PID" ] && kill -0 "$(cat "$CHAT_PID")" 2>/dev/null
+	chat_pid >/dev/null
 }
 
 chat_start() {
@@ -116,7 +145,7 @@ chat_start() {
 		return 1
 	fi
 	mkdir -p .dev
-	nohup python3 apps/today/dev/chat.py serve >>"$CHAT_LOG" 2>&1 &
+	nohup python3 "$CHAT_SCRIPT" serve >>"$CHAT_LOG" 2>&1 &
 	echo $! >"$CHAT_PID"
 	local _
 	for _ in $(seq 1 50); do
@@ -128,7 +157,12 @@ chat_start() {
 }
 
 chat_stop() {
-	chat_ours && kill "$(cat "$CHAT_PID")" 2>/dev/null
+	local pid
+	if pid="$(chat_pid)"; then
+		kill "$pid" 2>/dev/null || true
+	elif [ -f "$CHAT_PID" ]; then
+		echo "today dev: ${CHAT_PID} names no running stand-in of this tree's (pid $(cat "$CHAT_PID" 2>/dev/null)); nothing was stopped" >&2
+	fi
 	rm -f "$CHAT_PID"
 }
 

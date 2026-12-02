@@ -181,6 +181,17 @@ call postmessage  '{"input": {"channel": "C0LANTERN", "threadTs": "1796101740.00
 call readmessages '{"input": {"channel": "C0LANTERN", "threadTs": "1796101740.000900", "after": "1796118720.001200"}}'
 ```
 
+A read without `threadTs` is the conversation's top level, where a reply in a
+thread is not. To try the case that matters in a direct conversation, have
+Karim add to his question in a thread under it, and read with and without
+`message`, the `ts` of the question:
+
+```bash
+apps/today/dev/chat.py say --conversation karim --thread 1796151300.000300 --as karim "Or Thursday, if that is easier."
+call readmessages '{"input": {"channel": "D0KARIM", "after": "1796151300.000300"}}'                                  # nothing: the reply is in a thread
+call readmessages '{"input": {"channel": "D0KARIM", "after": "1796151300.000300", "message": "1796151300.000300"}}'  # the reply, with its threadTs
+```
+
 What to know about it:
 
 - **It is dated from the day it started.** Every seeded message was said at
@@ -198,6 +209,19 @@ What to know about it:
   `seed.py` therefore needs `server.sh reset` on a server that already holds
   the provider: the server answers the write with "contact ids are
   server-assigned".
+- **On Linux, a function body here can reach every port on 127.0.0.1.** The
+  provider's body runs confined, and reaches the stand-in only because
+  `server.sh` sets `SUBSTRATE_SANDBOX_EGRESS_ALLOW=127.0.0.1`. That setting
+  is a list of addresses and takes no port, so it cannot be narrowed to the
+  stand-in's: every function body on this server that declares a network
+  permission can also reach whatever else listens on this machine's
+  loopback. It is a dev box's setting. macOS confines nothing, so there it
+  changes nothing.
+- **`server.sh stop` stops only its own stand-in.** The stand-in's pid is
+  kept in `.dev/today-chat.pid`, and a pid file can outlive a reboot, after
+  which the number belongs to something else. The script stops the process
+  only where its command line is this tree's `chat.py serve`, and says so
+  where the file names anything else.
 - **The provider's sync needs Python 3.11.** The server builds a function's
   environment on the `python3` it finds. Where that is older, as on a Mac,
   `server.sh` puts one that `uv` holds first on the server's path; with none,
