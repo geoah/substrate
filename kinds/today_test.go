@@ -6227,6 +6227,32 @@ def _():
     assert packet_of("p1")[0]["task"]["said"] == "2026-11-18T10:00:00Z" and "at" not in packet_of("p1")[0]["source"]
 
 
+@case("2 a meeting's notes found for another meeting carry when their meeting began, and no time where none is known")
+def _():
+    # The weekly's last notes name no meeting: they are named by the day they were made, and carry no time.
+    got, host = packet("weekly", "2026-11-23T15:00:00Z")
+    series = next(c for c in got["candidates"] if c["via"] == "series")
+    assert (series["record"], series["title"], series["at"]) == (TRANSCRIPT + "/x1", "Platform weekly, 2026-11-16", None), series
+    # Notes that name their meeting, made thirty-eight minutes after it began on the day before the notes' own day in
+    # UTC: the day and the time are the meeting's.
+    late = copy.deepcopy(world)
+    late[EVENT]["earlier"]["properties"]["at"] = "2026-11-17T23:40:00Z"
+    late[TRANSCRIPT]["y2"]["properties"]["at"] = "2026-11-18T00:18:00Z"
+    got, host = packet("oneoff", "2026-11-23T19:00:00Z", late)
+    series = next(c for c in got["candidates"] if c["via"] == "series")
+    assert (series["record"], series["title"], series["at"]) == (TRANSCRIPT + "/y2", "Sync, 2026-11-17", "2026-11-17T23:40:00Z"), series
+    # A meeting that starts after the notes were made is not the one they are of: the notes' own day, and no time.
+    late[EVENT]["earlier"]["properties"]["at"] = "2026-11-18T09:00:00Z"
+    series = next(c for c in packet("oneoff", "2026-11-23T19:00:00Z", late)[0]["candidates"] if c["via"] == "series")
+    assert (series["title"], series["at"]) == ("Sync, 2026-11-18", None), series
+    # Notes found by the meeting's subject keep their place among the rest by their own time, and say none.
+    got, host = packet("pricing", SLOT, spoken)
+    notes = {c["record"]: c for c in got["candidates"] if c["kind"] == "meeting notes"}
+    assert notes[TRANSCRIPT + "/z1"]["at"] is None and not [c for c in got["candidates"] if "_when" in c], notes
+    got, host = packet("repeats", "2026-11-23T11:00:00Z", spoken)
+    assert [c["record"] for c in got["candidates"] if c["via"] == "subject"] == [SLACK + "/t1", TRANSCRIPT + "/z1", SLACK + "/t3"], got["candidates"]
+
+
 assert not FOUND, "\n".join(["%d of the cases of version 9 failed:" % len(FOUND)] + FOUND)
 `
 
