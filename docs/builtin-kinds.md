@@ -214,9 +214,9 @@ without `tasks` those parts stay empty.
 
 | Kind          | What it is                                                                                                                                              |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, whether their day is prepared for them, and what a brief for an agent session carries (`recipe`, `sessionStart`). |
+| `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, whether their day is prepared for them, and what the app adds to an agent session it starts and the address it starts one at (`recipe`, `sessionStart`). |
 | `plan`        | One day's plan as the owner saved it, with the id `d<YYYYMMDD>`: what they picked, how overlapping meetings were settled, and where unfinished things went. |
-| `advice`      | The verdict on one task, suggested or open (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked; since version 8 also how it starts (`step`, with a `question` or a `brief`, and quoted `facts`), who asked, as what the task was checked (`checkedAs`), and a suggestion of who the owner is waiting on and why (`holder`, `holderWhy`: the owner asked them, or they said they have it). The suggestion is never a state: a task is with someone else only by the owner's own `correction` of it. Its id is the task's. |
+| `advice`      | The verdict on one task, suggested or open (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked; since version 8 also how it starts (`step`, with a `question`, and quoted `facts`; a `brief` is declared and not written), who asked, as what the task was checked (`checkedAs`), and a suggestion of who the owner is waiting on and why (`holder`, `holderWhy`: the owner asked them, or they said they have it). The suggestion is never a state: a task is with someone else only by the owner's own `correction` of it. Its id is the task's. |
 | `digest`      | What happened on one project since the owner last looked: the latest thing in a sentence, and each item with its time. Its id is the project's.         |
 | `reviewmark`  | How far the owner has read one project's news. Its id is the project's.                                                                                 |
 | `dossier`     | What belongs on one meeting: what it is for, at most three records it rests on, each with the line that proves it, and what to raise. Its id is the occurrence's. |
@@ -224,7 +224,7 @@ without `tasks` those parts stay empty.
 | `rule`        | A rule the owner keeps about what reaches them: what it matches, and whether to hold, raise, skip or mark it urgent.                                    |
 | `preparation` | One thing that was asked to be prepared, written by `prepare`: the day, the reason and the ask in full, and for a check whether it names suggested tasks or open ones (`checks`), and for open ones why (`why`: their place moved, no check read them, or their check is seven days old). |
 | `urgentcheck` | The urgent checker's verdict on one urgent mark an automation set: whether the task can wait, and why. Its id is the task's.                            |
-| `correction`  | What the owner said was wrong with something that was suggested, or what to do instead, in their words or as the option they chose, with the record it is about. Since version 8 also the owner's word on who has a task: `waiting`, with the person's name, and `withme`; the newer of the two on a task is the one that stands. |
+| `correction`  | What the owner said was wrong with something that was suggested, or what to do instead, in their words or as the option they chose, with the record it is about. Since version 8 also the owner's word on who has a task: `waiting`, with the person's name, and `withme`; the newer of the two on a task is the one that stands. And their word that a task offered as done is still open (`stillopen`), which a check does not offer the task as done over. |
 | `session`     | One of the owner's agent sessions, as the agent host on their machine has it: its name, whether it runs, waits for them or has ended, what it last said and the places it works on. A reader on that machine writes it; its id is the host's name and the session's. |
 | `receipt`     | One thing sent from the day planner in the owner's name: their words, where they went, and whether it was sent, refused, or may have gone. The app writes it, under an id it chose, before anything goes out. |
 
@@ -256,7 +256,8 @@ other meeting or task than that record names.
   minutes, and once more for one whose first ask left no checked dossier;
   for one batch of at most six suggested tasks
   to check a fire, first the ones with no advice and then the ones whose
-  advice is a day old or older than the task's last change; since version 8
+  advice is a day old or older than the task's last change, and none that
+  a check nobody answered in the last day still waits to be read for; since version 8
   for one batch of at most four open tasks that name an origin, at a fire
   where no suggestion still waits after its own batch, of one of three
   sorts with a limit a day each: the ones whose place moved since their
@@ -293,30 +294,35 @@ other meeting or task than that record names.
   shown said in `incomplete`), the calendar since and similar tasks; since
   version 8 the pull requests the task is about (the origin, or one its own
   words or the task's name or description name) with the owner's own
-  reviews, the task's own corrections, the owner's own word on who has it,
+  reviews, the task's own corrections, the owner's own word on who has it
+  (with whether that person has written since, told as loosely as names
+  are written, and anything said since where the name is nobody's there),
   and for an open task its conversation up to now. Whoever wrote a message
   is named as the mirror has the person, and by a chat handle only where it
   has no name; a message's text is its own words, with what a mail or a
-  chat message quotes apart from it, and a message a bot or an app posted
-  is marked.
+  chat message quotes apart from it, also inside a line where a mail is
+  stored only as its opening, and a message a bot or an app posted is
+  marked.
   `advise` takes a verdict, refuses one that rests on nothing in that
   packet, and writes the `advice`: a verdict to settle, merge or drop names
   or quotes what it rests on, `unsure` says it cannot be told, and a
   re-check that cannot confirm an earlier verdict to drop turns it to
   `unsure`. An open task is the owner's already: it is shown, unsure, or
-  settled on one of three grounds (a later message of the owner's own, the
-  origin itself closed and still closed, a review of the owner's own that
-  approves or asks for changes on a pull request the task is about), never
-  merged or dropped. How a thing starts and who the owner seems to be
+  settled on one of three grounds (a later message of the owner's own that
+  is more than an acknowledgement, the origin itself closed and still
+  closed, a review of the owner's own that approves or asks for changes on
+  a pull request the task is about, by its origin or by its own name or
+  description), never merged or dropped, and never offered as done over
+  the owner's own later word that it is still open. How a thing starts and who the owner seems to be
   waiting on are checked in code too, and what fails is left out without
   failing the verdict. Who has a task is the owner's word, a `correction`
   of it: the advice only suggests someone, by the last message of the
   task's thread, where the owner asked a named person for it or someone
   said in the first person that they are on it, and never while the owner
-  already waits on someone who has not written since. A brief ends "Change
-  nothing." and holds no command line, no place the packet does not show
-  and no order to change or send anything; and nothing shaped like a
-  secret is written.
+  already waits on someone who has not written since. No brief a model
+  wrote for an agent session is kept: the app composes what a session is
+  started with, and the step `check` is what tells it to offer one. And
+  nothing shaped like a secret is written.
 - `preparer`, an agent the trigger `today-preparer-on-preparation` runs on
   each new `preparation` for a meeting, with the record as its message. Its
   only tools are `gather` and `admit`, and it writes only `dossier`.

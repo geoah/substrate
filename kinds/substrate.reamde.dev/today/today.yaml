@@ -192,6 +192,24 @@ data:
   # request is quoted by its title or its text; an open task that still
   # carries a suggestion's advice is checked as one never read; and a reason
   # that rests on a message an app sent in the owner's name says so.
+  # Also 8, from its second review: who has a task is the owner's own word
+  # (a correction of it, `waiting` or `withme`), and what a check writes of
+  # it is a suggestion; a mail's quoted history is not that mail's own
+  # words; suggestions have first claim on the checker; and an advice says
+  # as what it checked the task (`checkedAs`).
+  # Also 8, from its third review, a re-check that ran adversarial inputs
+  # through the bodies: no brief a model wrote is kept (sixteen of eighteen
+  # written to mislead passed the checks that held one), so the app composes
+  # what a session is started with, `advise` keeps no `brief` and the prompt
+  # asks for none, while `advice.brief` stays declared; for an open task an
+  # acknowledgement of the owner's own does not settle, a review settles
+  # only where the task is about that pull request, and nothing older than
+  # the owner's `stillopen` correction shows it done; a mail stored only as
+  # its one-line opening is cut where it quotes inside the line; a
+  # suggestion is not asked for again while a check nobody answered still
+  # waits to be read; and the person the owner waits on is told as loosely
+  # as names are written, with `ownerSays.unknown` where the name is
+  # nobody's who wrote there.
   version: 8
 ---
 # ---- the bundle document: the install unit ------------------------------------
