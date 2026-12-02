@@ -1702,8 +1702,10 @@ rounded from again.
 A thread is read with `conversations.replies`, 200 messages a call and
 `oldest` where `after` is given. Slack answers a thread oldest first, so the
 function follows it to its end, by cursor or, where Slack says `has_more`
-without one, by time; a thread still not at its end after ten calls is
-refused, since part of a thread is not an answer. A conversation is read with
+without one, by time, from the newest reply the page carried. That window
+only moves forward: a page that holds no reply later than its start is the
+thread's end, whatever `has_more` says. A thread still not at its end after
+ten calls is refused, since part of a thread is not an answer. A conversation is read with
 `conversations.history`, newest first, asking for one message more than the
 limit and sending no `oldest`: one call answers however many messages are
 later than `after`, and the extra message is what says there are more.

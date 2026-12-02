@@ -346,6 +346,52 @@ func TestSlackReadMessagesWalksAThreadToItsEnd(t *testing.T) {
 	}
 }
 
+// TestSlackReadMessagesNeverMovesAThreadsWindowBack: a Slack that says
+// `has_more` with no cursor on a thread's last page too answers the window
+// after it with the thread's first message alone, which heads every answer.
+// The read ends there with every reply. The unfixed body took that first
+// message for the newest the page carried, moved its window back to the
+// start of the thread, read all of it again and refused at its page limit.
+func TestSlackReadMessagesNeverMovesAThreadsWindowBack(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	const parent = "1700000000.000100"
+	thread := []map[string]any{slackRoot(parent, "U1")}
+	var want []string
+	for i := 1; i <= 5; i++ {
+		ts := "17000000" + strconv.Itoa(10*i) + ".000100"
+		thread = append(thread, slackReplyBy(ts, "U1", parent))
+		want = append(want, ts)
+	}
+	slackSetup(t, ds, f)
+	// Two replies a page behind the window, and `has_more` on every answer.
+	f.script["conversations.replies"] = func(w http.ResponseWriter, q url.Values) bool {
+		var replies []map[string]any
+		for _, m := range thread[1:] {
+			if m["ts"].(string) > q.Get("oldest") {
+				replies = append(replies, m)
+			}
+		}
+		replies = replies[:min(2, len(replies))]
+		writeJSON(w, map[string]any{
+			"ok": true, "has_more": true,
+			"messages": append([]map[string]any{thread[0]}, replies...),
+		})
+		return true
+	}
+	before := f.callsTo("conversations.replies")
+	wantRead(t, "a thread whose every page says has_more", slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent, "after": parent}), false, want...)
+	if n := f.callsTo("conversations.replies") - before; n != 4 {
+		t.Fatalf("the thread took %d calls, want the three pages of replies and the one that held nothing later", n)
+	}
+	if q := f.lastQuery("conversations.replies"); q.Get("oldest") != want[4] {
+		t.Fatalf("the last window started at %q, want the newest reply %s", q.Get("oldest"), want[4])
+	}
+	wantRead(t, "the whole thread, has_more on every page", slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent}), false, append([]string{parent}, want...)...)
+}
+
 // TestSlackReadMessagesReadsAConversationNewestFirst: with no thread the
 // conversation's own messages are read, newest first and with no `oldest`, so
 // one page holds the newest however many are later than `after`; one message
