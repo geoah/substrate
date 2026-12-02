@@ -190,6 +190,15 @@ data:
 # time is read off the origin (stamporigin.yaml). The guard stops passing
 # once the stamp is there, and a task whose origin has no time is tried
 # again only when the task next changes.
+#
+# BUT A TASK MADE FROM A MEETING IS LOOKED AT WHATEVER IT CARRIES (today 9).
+# Its maker may have stamped it with when the meeting's notes were made,
+# which is not when anything was said, and a guard cannot read the origin
+# to tell: it is a filter over the task alone. So it passes every change to
+# a task whose origin is a transcript (a kind named `transcript`), and the
+# body rewrites the stamp only where it is the document's own time. The
+# write that corrects one is a change too: it is delivered once more, and
+# the body, finding the stamp right, writes nothing.
 kind: substrate.reamde.dev/core/trigger
 metadata:
   id: today-stamp-on-origin
@@ -205,6 +214,7 @@ data:
           - create
           - update
         when: >-
-          record != null && "origin" in record.properties && !("originAt"
-          in record.properties)
+          record != null && "origin" in record.properties && (!("originAt"
+          in record.properties) || (type(record.properties.origin) == map
+          && "ref" in record.properties.origin && string(record.properties.origin.ref).contains("/transcript/")))
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/stamporigin
