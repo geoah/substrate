@@ -1374,8 +1374,23 @@ was = {first: record(PREPARATION, first, NOON, reason="check", subjects=[ref(TAS
 host = Host(day(LONDON, tasks, advice, was))
 second = prepare.main(fire("2026-11-21T12:15:00Z"), host)["output"]["asked"]
 assert len(second) == 1 and second[0] != first and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("r2", "edge", "pre7", "r4")], asks(host)
-host = Host(day(LONDON, tasks, advice, was))
+# AFTER THOSE TWO HOURS the ones a check that RAN left without advice are
+# asked for again. The checker wrote for the first of the six and for no
+# other: its run read the check, and the other five come back.
+ran = dict(advice, n1=advised("n1", "2026-11-21T12:01:00Z"))
+host = Host(day(LONDON, tasks, ran, was))
 prepare.main(fire("2026-11-21T14:00:00Z"), host)
+assert asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("n3", "n2", "longago", "r0", "r1", "r2")], asks(host)
+# A CHECK NOBODY ANSWERED STILL WAITS TO BE READ, and its six are not asked
+# for again beside it, at two hours or at twenty-three: the checker's cap is
+# spent, and a second ask would only be read twice when it is back. A day on
+# the check can no longer be served, and they are asked for once more.
+for at in ("2026-11-21T14:00:00Z", "2026-11-22T11:45:00Z"):
+    host = Host(day(LONDON, tasks, advice, was))
+    prepare.main(fire(at), host)
+    assert not set(asks(host)[0]["subjects"]) & {TASK + "/" + i for i in ("n1", "n3", "n2", "longago", "r0", "r1")}, (at, asks(host))
+host = Host(day(LONDON, tasks, advice, was))
+prepare.main(fire("2026-11-22T12:00:00Z"), host)
 assert asks(host)[0]["subjects"][:3] == [TASK + "/n1", TASK + "/n3", TASK + "/n2"], asks(host)
 # Nothing waits: nothing is asked.
 host = Host(day(LONDON, {"today": tasks["today"], "open": tasks["open"]}, advice))
@@ -3263,7 +3278,7 @@ tasks_, origins_ = prepare._open_tasks(paged)
 assert len(tasks_) == 16 and len({t["id"] for t in tasks_}) == 16 and len(paged.listed) == 4 and len(origins_) == 16, (len(tasks_), len(paged.listed))
 stuck = Paged(open_day(), 5, stuck=True)
 assert len(prepare._open_tasks(stuck)[0]) == 10 and len(stuck.listed) == 2, len(stuck.listed)
-assert prepare.MAX_OPEN == 200 and prepare.MAX_PLACES == 250 and prepare.MAX_LATELY == 20 and prepare.MAX_CONVERSATIONS == 40
+assert prepare.MAX_OPEN == 200 and prepare.MAX_PLACES == 250 and prepare.MAX_LATELY == 150 and prepare.MAX_CONVERSATIONS == 40
 
 # ---- evidence: an open task is read up to now, with what it names ---------------------
 gh = copy.deepcopy(desk)
@@ -4830,14 +4845,21 @@ def _():
     assert log == [("00:00", [("suggested", 6)]), ("00:15", [("suggested", 6)]), ("00:30", [("suggested", 2), ("open", 4)]), ("00:45", [("open", 4)])], log
 
 
-@case("6 the checker's cap is spent: suggestions are asked for as before, and open tasks a handful of times, each task once")
+@case("6 the checker's cap is spent: every suggestion is asked for once and waits a day for its check, and every open task once")
 def _():
-    log = fires(waiting_day(), "2026-11-21", answers=False, upto=48)
-    # The suggestions come back every two hours, as they always did.
-    assert [(at, n) for at, asked_ in log for what, n in asked_ if what == "suggested"][:6] == [
-        ("00:00", 6), ("00:15", 6), ("00:30", 2), ("02:00", 6), ("02:15", 6), ("02:30", 2)], log
-    # No open task is queued behind a check of suggestions the checker still owes; then four, and after two hours the other four; and no task twice.
-    assert [(at, n) for at, asked_ in log for what, n in asked_ if what == "open"] == [("01:30", 4), ("03:30", 4)], log
+    store = waiting_day()
+    log = fires(store, "2026-11-21", answers=False)
+    # EVERY SUGGESTION IS ASKED FOR ONCE. Its check waits to be read for as long
+    # as it can be served, and a second ask beside it would only be read twice
+    # when the cap is back. (Until its third review the fourteen came back every
+    # two hours, twelve times a day, and the held runs all fired next morning.)
+    assert [(at, n) for at, asked_ in log for what, n in asked_ if what == "suggested"] == [("00:00", 6), ("00:15", 6), ("00:30", 2)], log
+    # No open task is queued behind a check of suggestions the checker still owes; then four, and an hour on the other four; and no task twice.
+    assert [(at, n) for at, asked_ in log for what, n in asked_ if what == "open"] == [("01:30", 4), ("02:30", 4)], log
+    # A DAY ON THOSE CHECKS CAN NO LONGER BE SERVED, since the tools refuse a
+    # preparation that old: each suggestion is asked for once more, and no oftener.
+    log = fires(store, "2026-11-22", answers=False)
+    assert [(at, n) for at, asked_ in log for what, n in asked_ if what == "suggested"] == [("00:00", 6), ("00:15", 6), ("00:30", 2)], log
 
 
 @case("6 a check nobody answered does not count toward the day's limits")
@@ -5314,6 +5336,51 @@ def _():
     # THE PROMPT SAYS WHAT ADVISE HOLDS.
     assert ("the task was made from that pull request (it is marked \x60origin\x60), or the task's own \x60name\x60 or \x60description\x60 holds its address or its number, "
             "as \"#12\" or \"PR 12\", and names no other repository") in PROMPT
+
+
+# ---- 5: a suggestion is not asked for again while its check waits ---------------------------------
+# Only the two hours after a check held a suggestion back. While the checker's
+# cap was spent every waiting suggestion was asked for again every two hours,
+# and the held runs all fired next morning.
+def asked_again(asked_at, answered_for=(), now_="2026-11-21T12:00:00Z", checks="suggested", **more):
+    """The suggestions a fire asks for, of three that a check named at a time: g0, g1 and g2, none
+    with advice but the ones a checker run answered a minute after that check."""
+    proposed = {"g%d" % i: suggested("g%d" % i, "2026-11-20T0%d:00:00Z" % i) for i in range(3)}
+    was = {"c-was": record(PREPARATION, "c-was", asked_at, reason="check", checks=checks, day=asked_at[:10], subjects=[ref(TASK, i) for i in sorted(proposed)], **more)}
+    told = prepare._instant(instant(asked_at) + datetime.timedelta(minutes=1))
+    advice_ = {i: record(ADVICE, i, told, task=ref(TASK, i), verdict="show", answer="task", checkedAt=told, quietSince=told, checkedAs="proposed") for i in answered_for}
+    host = Host(day(LONDON, proposed, advice_, was))
+    prepare.main(fire(now_), host)
+    return sorted(s_.rpartition("/")[2] for a in asks(host, "check") for s_ in a["subjects"]), host
+
+
+@case("5 a suggestion named by a check nobody answered is not asked for again for a day, long after the two hours")
+def _():
+    # Three hours on, and nobody answered: the check still waits to be read, and nothing is asked beside it.
+    assert asked_again("2026-11-21T09:00:00Z")[0] == [], asked_again("2026-11-21T09:00:00Z")[0]
+    # To the last minute it can be served; a day after it was asked it no longer can, and they are asked for once more.
+    assert asked_again("2026-11-20T12:00:01Z")[0] == [] and asked_again("2026-11-20T12:00:00Z")[0] == ["g0", "g1", "g2"]
+    # A CHECK THAT RAN IS NO SUCH CHECK. One of its three got its advice, so the checker read it: the other two wait
+    # the two hours and are asked for again, as before, and the one with advice is not due.
+    assert asked_again("2026-11-21T09:00:00Z", answered_for=("g1",))[0] == ["g0", "g2"]
+    assert asked_again("2026-11-21T10:00:01Z", answered_for=("g1",))[0] == []
+    # A check written before a check said which tasks it names named suggestions, and holds them the same.
+    got, host = asked_again("2026-11-21T09:00:00Z", checks=None)
+    assert got == [], got
+    # A check of OPEN tasks that happens to name them holds no suggestion back: it is not theirs.
+    assert asked_again("2026-11-21T09:00:00Z", checks="open", why="unchecked")[0] == ["g0", "g1", "g2"]
+    # ONE READ answers which checks were asked in the last day, of both sorts: a hundred and fifty at most.
+    got, host = asked_again("2026-11-21T09:00:00Z")
+    assert [r[1:] for r in host.records.reads if r[0] == (PREPARATION,) and r[1] == {"reason": {"eq": "check"}}] == [
+        ({"reason": {"eq": "check"}}, 150, "createdAt:desc,id")], host.records.reads
+    assert prepare.MAX_LATELY == 150 and prepare.ASKED_WITHIN == datetime.timedelta(hours=2) and prepare.BOUND == datetime.timedelta(hours=24)
+    # What waits, as the code tells it.
+    waits = lambda at, advice_: prepare.still_asked(Host({}), [record(PREPARATION, "c", at, reason="check", checks="suggested", subjects=[ref(TASK, "a"), ref(TASK, "b")])],
+                                                    advice_, instant("2026-11-21T12:00:00Z"))
+    assert waits("2026-11-21T09:00:00Z", {}) == {TASK + "/a", TASK + "/b"} and waits("2026-11-20T11:00:00Z", {}) == set()
+    assert waits("2026-11-21T09:00:00Z", {"b": record(ADVICE, "b", "2026-11-21T09:01:00Z", checkedAt="2026-11-21T09:01:00Z")}) == set()
+    # An advice from BEFORE that check answers nothing: the check is still unread.
+    assert waits("2026-11-21T09:00:00Z", {"b": record(ADVICE, "b", "2026-11-20T09:01:00Z", checkedAt="2026-11-20T09:01:00Z")}) == {TASK + "/a", TASK + "/b"}
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

@@ -32,6 +32,17 @@
 # fire. A suggestion is checked for as long as it is one: `fade` takes it
 # after seven quiet days, and what the check reads is what tells it so.
 #
+# AND IT IS NOT ASKED AGAIN WHILE ITS CHECK WAITS (after its third review).
+# Those two hours were all that held a suggestion back, so while the
+# checker's cap was spent every waiting suggestion was asked for again
+# every two hours, and the held runs all fired the next morning. A
+# suggestion named by a check nobody answered, less than twenty-four hours
+# old, is not asked for again, as an open task already is not: that ask
+# can still be served, and waits for the checker. A day on it no longer can
+# (the tools refuse a preparation that old), and the suggestion is asked
+# for once more. So a suggestion whose check goes unanswered takes one
+# place a day, not twelve.
+#
 # AN OPEN TASK IS CHECKED TOO, WITHIN LIMITS (today 8). A task the owner
 # took on that names what it was made from is asked about in batches of its
 # own, after the suggestions: at most four tasks a batch and one such batch
@@ -74,9 +85,9 @@
 #   - an hour after it was asked it is no longer counted toward the day's
 #     limits: a morning's batches that never ran must not spend the day
 #   - for as long as it can still be served (a day: the tools refuse an
-#     older one) its tasks are not asked about again. The ask waits for the
-#     checker, and a second one beside it would only be read twice. It is
-#     no try of them meanwhile
+#     older one) its tasks are not asked about again, open or suggested.
+#     The ask waits for the checker, and a second one beside it would only
+#     be read twice. It is no try of them meanwhile
 #   - past that day it is a try that wrote nothing, like one whose other
 #     tasks got their advice. Otherwise a task whose check never writes,
 #     asked about alone, would come back every day
@@ -148,12 +159,13 @@
 # tasks; the mark), and each put is create-only, so a second fire for the
 # same thing writes nothing and runs nothing.
 #
-# WHAT ONE FIRE READS. At its very worst about 100 calls and 3,100 rows,
+# WHAT ONE FIRE READS. At its very worst about 100 calls and 3,250 rows,
 # under a budget of 130 and 3,600 (90 and 3,000 until its second review,
 # which a fire could by then have passed): the calendar's window, its
 # calendars and the meeting preparations (two calls and 400 rows each), a
 # dossier for each of forty meetings, the suggestions and their advice (six
-# calls, 800 rows), the checks asked lately, the open tasks, their advice
+# calls, 800 rows), the checks asked in the last day (one call, 150 rows;
+# twenty until its third review), the open tasks, their advice
 # and their checks of three days (four calls, 600 rows), the plan, one row
 # for each of forty whole conversations, and two reads of 200 for the
 # threads and the mail. A fire for 67 open tasks of which 28 were made from
@@ -269,15 +281,18 @@ data:
     RECHECK = datetime.timedelta(hours=20)
     # A task a check named this lately is not named again yet, so one whose
     # check failed, or whose verdict was refused, is not asked at every fire.
+    # (One whose check nobody answered waits longer: BOUND, below.)
     ASKED_WITHIN = datetime.timedelta(hours=2)
     # The newest suggestions looked at. The ones past it are the oldest,
     # which `fade` takes first.
     MAX_SUGGESTED = 400
     # How many tasks one read of their advice names.
     ADVICE_PAGE = 100
-    # The checks of the last ASKED_WITHIN that are read to tell: two a
-    # quarter hour at most, a batch of suggestions and one of open tasks.
-    MAX_LATELY = 20
+    # The checks of the last BOUND that are read to tell, of suggestions and
+    # of open tasks, in one read: ninety-six of suggestions a day at the very
+    # most (one a fire) and thirty-six of open tasks. (Twenty, of the last
+    # ASKED_WITHIN, until a suggestion waited for its unanswered check.)
+    MAX_LATELY = 150
 
     # Open tasks are checked in batches of their own: so many tasks a batch
     # and one batch a fire, of one sort. Each sort has its limit of batches
@@ -311,8 +326,9 @@ data:
     UNANSWERED = datetime.timedelta(hours=1)
     # How long an ask can be served: `evidence` and `advise` refuse a
     # preparation older than this. Until then an unanswered check may still
-    # run, so its tasks are not asked about again; after it, it is a try of
-    # them that wrote nothing.
+    # run, so its tasks are not asked about again, open or suggested; after
+    # it, a check of open tasks is a try of them that wrote nothing, and a
+    # suggestion is asked for once more.
     BOUND = datetime.timedelta(hours=24)
     # The checks of open tasks of the last TRIES_OVER that are read, the
     # newest first: thirty-six a day at most that were answered, and the few
@@ -611,16 +627,39 @@ data:
 
     def _asked_lately(host, now):
         """The tasks a check named within ASKED_WITHIN, suggested or open,
-        and those checks themselves, the newest first."""
+        and the checks of the last BOUND, the newest first: the ones that
+        can still be served. One read answers both."""
         out, records = set(), []
         for record in _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=MAX_LATELY, order="createdAt:desc,id"):
             at = _at(host, record.get("createdAt"))
-            if at is None or now - at >= ASKED_WITHIN:
+            if at is None or now - at >= BOUND:
                 continue
             records.append(record)
-            for subject in (record.get("properties") or {}).get("subjects") or []:
-                out.add(_ref(subject))
+            if now - at < ASKED_WITHIN:
+                for subject in (record.get("properties") or {}).get("subjects") or []:
+                    out.add(_ref(subject))
         return out, records
+
+
+    def still_asked(host, records, advice, now):
+        """The suggested tasks whose check waits to be read: named by a
+        check of suggestions that nobody answered and that can still be
+        served (it is less than BOUND old). `records` are the checks of
+        the last BOUND and `advice` the suggestions' advice, by task id.
+
+        Such a check is the checker's to read when its cap is back, so
+        its tasks are not asked for again beside it: until its third
+        review they were, every ASKED_WITHIN, and the held runs all fired
+        next morning. A check one of whose tasks got its advice did run:
+        its other tasks wait ASKED_WITHIN and are asked for again."""
+        out = set()
+        for record in records:
+            if (record.get("properties") or {}).get("checks") == "open":
+                continue
+            at = _at(host, record.get("createdAt"))
+            if at is not None and now - at < BOUND and not answered(host, record, advice):
+                out.update(_ref(subject) for subject in (record.get("properties") or {}).get("subjects") or [])
+        return out
 
 
     def to_check(host, tasks, advice, lately, now):
@@ -632,6 +671,8 @@ data:
         the oldest check first."""
         fresh, again = [], []
         for task in tasks:
+            # Named by a check of the last hours, or by one that still waits
+            # to be read (`still_asked`): `lately` holds both.
             if "%s/%s" % (TASK, task["id"]) in lately:
                 continue
             record = advice.get(task["id"])
@@ -658,7 +699,7 @@ data:
 
     def _lately(host, now, memo):
         """The tasks a check named lately, read once a fire for both sorts
-        of check."""
+        of check; the checks of the last day are kept beside them."""
         if "lately" not in memo:
             memo["lately"], memo["asked"] = _asked_lately(host, now)
         return memo["lately"]
@@ -672,7 +713,8 @@ data:
         if not tasks:
             return False
         memo["advice"], memo["suggested"] = _advice(host, tasks), {task["id"] for task in tasks}
-        waiting = to_check(host, tasks, memo["advice"], _lately(host, now, memo), now)
+        lately = _lately(host, now, memo)
+        waiting = to_check(host, tasks, memo["advice"], lately | still_asked(host, memo["asked"], memo["advice"], now), now)
         batch = waiting[:MAX_CHECK]
         if not batch:
             return False
@@ -927,7 +969,7 @@ data:
         """Whether this fire writes no batch of open tasks because the
         checker is not answering what it was asked. `opened` are the checks
         of open tasks, the newest first; `lately` the checks of either sort
-        of the last hours; `live` the ids of the tasks that are still there
+        of the last day; `live` the ids of the tasks that are still there
         to check.
 
         A check of SUGGESTIONS asked within UNANSWERED that has no answer
