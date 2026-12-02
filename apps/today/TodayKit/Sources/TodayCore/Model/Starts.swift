@@ -24,6 +24,15 @@ public struct ThreadMessage: Codable, Equatable, Hashable, Sendable {
         self.mine = mine
         self.text = text
     }
+
+    /// The messages of a read as the app takes them: one message a `ts`,
+    /// the first of each kept, the oldest first. Two chained reads can
+    /// answer the same message twice, and a message counted twice would be
+    /// two lines under one id.
+    public static func ordered(_ messages: [ThreadMessage]) -> [ThreadMessage] {
+        var seen: Set<String> = []
+        return messages.filter { seen.insert($0.ts).inserted }.sorted { ReplyDraft.older($0.ts, $1.ts) }
+    }
 }
 
 /// A reply the owner is writing to what a task was made from, and how far

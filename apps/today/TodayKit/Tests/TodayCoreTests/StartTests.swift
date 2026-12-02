@@ -593,6 +593,21 @@ struct FunctionCallTests {
         let sent = try JSONValue(data: try #require(stub.requests.first?.httpBody))
         #expect(sent == ["input": ["channel": "D0LENA", "limit": 20, "threadTs": "1795100000.000100", "after": "1795174000.000100"]])
         #expect(stub.requests.count == 1 && stub.requests.first?.value(forHTTPHeaderField: "Idempotency-Key") == nil)
+        // One message a `ts`, kept before they are put in order: two chained reads can answer the same one twice.
+        let twice = StubTransport()
+        twice.on(
+            "POST", path,
+            json: """
+                {"output":{"messages":[
+                  {"ts":"1795174260.000100","at":"2026-11-19T11:31:00Z","user":{"id":"U1","name":"Lena Fischer"},"mine":false,"text":"Does Friday work?"},
+                  {"ts":"1795175000.000200","at":"2026-11-19T11:43:20Z","user":{"id":"U2","name":"You"},"mine":true,"text":"Friday works."},
+                  {"ts":"1795174260.000100","at":"2026-11-19T11:31:00Z","user":{"id":"U1","name":"Lena Fischer"},"mine":false,"text":"Does Friday work?",
+                   "threadTs":"1795174000.000100"}],"through":"2026-11-19T11:44:00Z","more":false},"effects":0}
+                """)
+        guard case let .read(once, _) = await Functions.readThread(try client(twice), Self.target, after: nil, app: "Today") else {
+            return #expect(Bool(false))
+        }
+        #expect(once.map(\.ts) == ["1795174260.000100", "1795175000.000200"])
         // A provider that ships the read under the design's name is read by that name.
         stub.replace("POST", path, status: 404, json: refusal("not_found", "no such function"))
         stub.on("POST", older, json: answer)

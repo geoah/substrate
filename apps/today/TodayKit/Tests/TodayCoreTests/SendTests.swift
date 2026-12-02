@@ -187,6 +187,24 @@ struct SendTests {
         #expect(await failed.card()?.since?.note == "Nothing was said since. Read at 11:30.")
     }
 
+    /// Wherever a read's answer is taken, a message is one message by its id: twice in an answer, it is shown
+    /// once, in its place, and counted once.
+    @Test func aMessageAnsweredTwiceIsShownAndCountedOnce() async throws {
+        var sender = await Sender.make()
+        let since = TodayFixtures.pilotSince
+        // Out of order and with one of them twice, as two chained reads may answer.
+        await sender.open(since: [since[1], since[0], since[1]])
+        #expect(await sender.draft()?.shown.map(\.ts) == since.map(\.ts))
+        #expect(await sender.card()?.since?.lines.map(\.id) == since.map(\.ts))
+        // At the moment of sending, a newer message that came twice is one line more, not two.
+        let receipt = try await sender.upToTheRead()
+        let newer = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 300), at: sender.now, name: "Lena Fischer", text: "Never mind.")
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([newer, since[1], newer], more: false), at: sender.zero.addingTimeInterval(1))))
+        #expect(await sender.draft()?.shown.map(\.ts) == since.map(\.ts) + [newer.ts])
+        #expect(await sender.card()?.notice == "Lena Fischer wrote since. Not sent.")
+    }
+
     @Test func sendCountsTenSecondsThatTheSameButtonStops() async throws {
         var sender = await Sender.make()
         await sender.open()

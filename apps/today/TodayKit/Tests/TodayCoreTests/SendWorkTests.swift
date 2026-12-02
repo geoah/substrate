@@ -425,6 +425,31 @@ struct SendWorkTests {
         #expect(await rig.card()?.state == .sent)
     }
 
+    /// Two parts of one read can answer the same message: a reply in the thread under the question that was also
+    /// sent to the conversation is in both. It is one message, shown once and counted once.
+    @Test func aMessageAnsweredTwiceByOneReadIsOneMessage() async throws {
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        chat.say(.init(ts: TodayFixtures.slackTS("09:10"), name: "Lena Fischer", text: "Any news?", thread: ask, broadcast: true))
+        chat.say(.init(ts: TodayFixtures.slackTS("09:05"), name: "Lena Fischer", text: "Good morning."))
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        var card = try #require(await rig.card())
+        #expect(card.since?.lines.map(\.text) == ["Good morning.", "Any news?"], "once each, the oldest first")
+        #expect(Set(card.since?.lines.map(\.id) ?? []).count == 2, "a line's id is its message's, and no two lines share one")
+        // The same at the moment of sending: a message answered twice is one newer message, and is shown once.
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        chat.say(.init(ts: TodayFixtures.slackTS("11:30", 300), name: "Lena Fischer", text: "Still there?", thread: ask, broadcast: true))
+        await rig.tenSeconds()
+        card = try #require(await rig.card())
+        #expect(chat.posts.isEmpty && card.notice == "Lena Fischer wrote since. Not sent.")
+        #expect(card.since?.lines.map(\.text) == ["Good morning.", "Any news?", "Still there?"])
+    }
+
     /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
     /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
     @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {

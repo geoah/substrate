@@ -148,7 +148,7 @@ extension TodayApp {
             }
         case let .start(.threadRead(task, .settle(receipt), .read(messages, _), at, _)):
             // His own words are in the thread, after where it ended before the send: it went, and its task is finished.
-            if let message = Self.found(receipt, in: messages, previous) {
+            if let message = Self.found(receipt, in: ThreadMessage.ordered(messages), previous) {
                 settle(receipt, StartWrites.sent(ts: message.ts, url: nil), then: Self.closing(previous, task: task, at: at ?? .distantPast).writes)
             }
         case let .records(.enqueued(_, queue, _, _)), let .records(.queueReported(queue, _, _)):

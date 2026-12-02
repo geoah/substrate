@@ -181,7 +181,7 @@ extension Functions {
             switch await call(client, function, input: input, timeout: readTimeout, app: app) {
             case let .success(called):
                 guard let messages = called.output["messages"]?.array else { return .failed("The thread came back in a shape \(app) cannot read.") }
-                return .read(messages.compactMap(message).sorted { ReplyDraft.older($0.ts, $1.ts) }, more: called.output["more"]?.bool ?? false)
+                return .read(ThreadMessage.ordered(messages.compactMap(message)), more: called.output["more"]?.bool ?? false)
             case .failure(.missing):
                 continue
             case let .failure(failure):

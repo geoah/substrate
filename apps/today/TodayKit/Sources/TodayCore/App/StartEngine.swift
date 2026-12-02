@@ -278,9 +278,11 @@ extension TodayApp {
         next.starts.replies[task] = draft
     }
 
-    private func applyRead(_ task: String, _ purpose: ReadPurpose, _ read: ThreadRead, at: Date?, asked: Date?, to next: inout State) {
+    private func applyRead(_ task: String, _ purpose: ReadPurpose, _ answered: ThreadRead, at: Date?, asked: Date?, to next: inout State) {
         guard var draft = next.starts.replies[task] else { return }
         defer { if next.starts.replies[task] != nil { next.starts.replies[task] = draft } }
+        // One message a `ts`, the oldest first, wherever a read's answer is taken.
+        let read: ThreadRead = if case let .read(messages, more) = answered { .read(ThreadMessage.ordered(messages), more: more) } else { answered }
         // The provider has no live read: nothing is sent through it, here or on any other task.
         if read == .unavailable, let provider = draft.phase.sending?.target.provider ?? draft.target?.provider { next.starts.noLiveRead.insert(provider) }
         switch purpose {
@@ -311,7 +313,7 @@ extension TodayApp {
                 // Held against what the owner had been shown when Send was pressed, and nothing else.
                 let newer = Self.since(sending.shown, messages)
                 if !newer.isEmpty {
-                    draft.shown += newer.filter { message in !draft.shown.contains { $0.ts == message.ts } }
+                    draft.shown = ThreadMessage.ordered(draft.shown + newer)
                     draft.readAt = at ?? draft.readAt
                     Self.withdraw(&draft, Self.withdrawn(by: newer), in: &next)
                 } else if let at, let zero = sending.zero, at.timeIntervalSince(zero) <= Self.runLimit {
