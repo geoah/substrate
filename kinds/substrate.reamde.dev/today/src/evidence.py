@@ -10,12 +10,45 @@ direct conversation, a meeting, a tracker item) when it was said. It reads and w
 Since today 8 the packet also holds `pulls`, the pull requests the origin is, or that the origin's own
 words or the task's own name and description name by address, each with its state and the owner's own
 reviews submitted after the task was said, and none of them on a pull request the owner wrote (`mine`).
-A mail's own words are its new text: what it quotes of earlier mails names nothing. `ownCorrections`, what the
-owner said about this very task; `sentByApp` on a message of the owner's that an app posted in their
-name; and, where a part of the thread is not shown, `source.completeFrom`: every message said there
-from that moment on is in the packet, so a claim that someone has been silent since a message stands
-only for a message at or after it. For an OPEN task a direct conversation is read up to now, not ten
-days from the ask: what was said right after the ask, and the newest end.
+`ownCorrections`, what the owner said about this very task, among them their word that it is still
+open (the reason `stillopen`, which the app writes when the owner says so of a task offered as done:
+`advise` refuses `settled` on anything older than it); `sentByApp` on a message of the owner's
+that an app posted in their name; and, where a part of the thread is not shown, `source.completeFrom`:
+every message said there from that moment on is in the packet, so a claim that someone has been silent
+since a message stands only for a message at or after it. For an OPEN task a direct conversation is
+read up to now, not ten days from the ask: what was said right after the ask, and the newest end.
+
+A MESSAGE'S `text` IS ITS OWN WORDS, AND NOTHING IT QUOTES. A mail carries what it quotes of earlier
+mails apart, in `quoted`: every line that starts with ">", and everything from the line that introduces
+the earlier mail on (a reply's "On ... wrote:", a forward's ruler, the header block another mail
+program writes). The subject line of a reply or a forward is the thread's, not that mail's, and is
+given apart too, in `subject`. A chat message carries the lines it quotes in `quoted` the same way.
+What a quoted passage says was said by whoever wrote it first: every check that asks whether THIS
+message said something reads `text` alone.
+
+A MAIL STORED ONLY AS ITS OPENING HAS NO LINES LEFT. Where the store holds the opening a provider
+shows and not the body, everything stands in one line, and "Thanks! > Done" kept "Done" among its
+own words. So the cut is also made inside a line: at "On <date> ... wrote:" wherever it stands, with
+a number between the two as a date has; and, in a text of one line, at a ">" that follows the end of
+a sentence.
+
+A MESSAGE A BOT OR AN APP WROTE IS MARKED `bot`, where it is not the owner's: the mirrored row names a
+bot or an app, is of a bot's subtype, has no author, or its author is a bot. Nobody took anything on
+in one.
+
+WHAT THE OWNER SAID OF WHO HAS IT IS ONE FIELD, `ownerSays`: the newer of the owner's two words on this
+task, "Waiting on <name>" (a correction with the reason `waiting`, whose text is the name as the owner
+chose it) and "Give it to me" (`withme`), as {reason, name, at}; None where they said neither. A task
+is with someone else by that word alone. Where the word is `waiting`, `answered` beside it names the
+newest message that person wrote there since, with who wrote it and the day it was written on in the
+owner's zone, and is absent where they have not written.
+
+THAT PERSON IS TOLD AS LOOSELY AS NAMES ARE WRITTEN. The owner types "Dana", "Dr Reyes" or "Dana from
+finance", and the thread has "Dana Reyes": the two are one person where they share any word of two
+letters or more that is no title and no filler (mr, mrs, ms, dr, prof, from, at, the, of, and), case
+and accents aside. And where the name is nobody's who wrote in the thread at all, the packet says so
+(`ownerSays.unknown`) and ANY message said there since by someone else is the answer: a thing never
+stays away because of how a name was typed.
 
 WHO WROTE A MESSAGE IS NAMED AS THE MIRROR HAS THE PERSON (`by`, and a tag in a text): the chat
 user's real name, else the name their profile shows, else the name of the contact the user maps to,
@@ -47,6 +80,16 @@ CONTACT = "substrate.reamde.dev/core/contact"
 TASK = "substrate.reamde.dev/tasks/task"
 CORRECTION = "substrate.reamde.dev/today/correction"
 PREPARATION = "substrate.reamde.dev/today/preparation"
+PREFERENCE = "substrate.reamde.dev/today/preference"
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # no zone data: a day is read in UTC
+    ZoneInfo = None
+try:
+    import unicodedata
+except ImportError:  # no table of marks: a name is compared as it is written
+    unicodedata = None
 
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
 TEXT = 1200              # characters of one message
@@ -66,6 +109,15 @@ MAX_PULLS = 3            # pull requests the origin is or names that are read
 REVIEWS = 6              # the owner's own reviews of them that are read, the newest first
 REVIEW_TEXT = 240        # characters of one review's own words
 OWN = 6                  # the task's own corrections that are read, the newest first
+CORRECTIONS = 10         # the owner's last corrections of a suggestion that are handed on
+# The owner's two words on who has a task: the newer of them is the one that stands.
+WORDS = ("waiting", "withme")
+# In a name as the owner types one, the words that are no part of it: a title, or a word that
+# joins the name to where the person is from.
+NOT_A_NAME = frozenset("mr mrs ms dr prof from at the of and".split())
+QUOTED_TEXT = 1200       # characters of what one chat message quotes
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 # A pull request's page address, wherever its code host is: it is matched against the mirrored pull
 # requests by their own page address, so an address that is not one finds nothing.
 PULL_URL = re.compile(r"https?://[^\s<>|\"'()\[\]]+/pull/\d+")
@@ -267,18 +319,46 @@ def _said(row):
     return ((row.get("properties") or {}).get("at") or "", row["id"])
 
 
+def chat_quoted(text):
+    """A chat message as (its own words, the lines it quotes). A quoted line starts with ">", which
+    the chat's own markup writes "&gt;", and three of them quote everything to the message's end."""
+    mine, theirs, rest = [], [], False
+    for line in (text if isinstance(text, str) else "").split("\n"):
+        mark = re.match(r"\s*((?:&gt;|>)+)", line)
+        if rest or mark:
+            theirs.append(line)
+            rest = rest or len(re.findall(r"&gt;|>", mark.group(1))) >= 3
+        else:
+            mine.append(line)
+    return "\n".join(mine), "\n".join(theirs)
+
+
 def _message(host, row, cache, owner):
     props = row.get("properties") or {}
     author = _ref(props.get("user"))
     mine = author in owner["users"]
+    writer = _get(host, author, cache)
+    # Its own words, apart from the lines it quotes: what a quoted line says, someone else said.
+    own, quoted = chat_quoted(props.get("text") or props.get("title"))
     # The text is cut to its cap first, so the tags that are looked up are the ones that are shown.
-    whole = _clean(props.get("text") or props.get("title"), 10 ** 9)
+    whole = _clean(own, 10 ** 9)
     tagged = []
-    out = {"at": props.get("at"), "by": "the owner" if mine else (_person(host, _get(host, author, cache), cache) or "someone"), "mine": mine,
+    # A post with no author (a webhook's) carries the only name it has.
+    by = _person(host, writer, cache) or (props.get("username") or "").strip() or "someone"
+    out = {"at": props.get("at"), "by": "the owner" if mine else by, "mine": mine,
            "text": _mentions(host, _clean(whole), cache, owner["users"], tagged), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
            "reactions": [r.get("name") for r in props.get("reactions") or [] if any(_ref(u) in owner["users"] for u in r.get("users") or [])]}
     if len(whole) > TEXT:
         out["cut"] = True
+    if quoted.strip():
+        out["quoted"] = _mentions(host, _clean(quoted, QUOTED_TEXT), cache, owner["users"])
+    # A bot or an app wrote it: the row names a bot or an app, is of a bot's subtype, has no author,
+    # or its author is a bot. Said of other people's messages; an app that posts in the owner's
+    # name is below.
+    about = (writer or {}).get("properties") or {}
+    if not mine and (props.get("bot") or props.get("appId") or str(props.get("subtype") or "").startswith("bot_")
+                     or about.get("isBot") or about.get("isAppUser") or not author):
+        out["bot"] = True
     # Who the message tags, by the names the mirror has for them: a line that asks "@Ben Ortiz" asks
     # the person a later check knows by that name.
     if tagged:
@@ -428,18 +508,29 @@ def mail_thread(host, origin, owner, as_of, cache):
         # is said of the read: a mail read by its first two hundred characters is not read whole.
         if not p.get("body") and p.get("snippet"):
             openings += 1
-        whole = _clean((p.get("subject") or "") + "\n" + (p.get("body") or p.get("snippet") or ""), 10 ** 9)
+        # ITS OWN NEW WORDS, AND WHAT IT QUOTES APART. What a reply or a forward carries of earlier
+        # mails was said by them: a forward of "Done, sent the deck" says "FYI" and nothing more. The
+        # subject line of a reply or a forward is the thread's too, so it is no part of the text.
+        subject = (p.get("subject") or "").strip()
+        own, quoted = split_quoted(p.get("body") or p.get("snippet") or "")
+        carried = bool(REPLY.match(subject))
+        whole = _clean(("" if carried else subject + "\n") + own, 10 ** 9)
         mail = {"at": p.get("at"), "by": _sender(host, sender, cache),
                 "mine": (isinstance(address, str) and address.lower() in owner["emails"]) or bool(sender.get("self")) or sent,
                 "to": _names(p.get("to"), owner), "cc": _names(p.get("cc"), owner),
                 "text": _clean(whole, MAIL_TEXT), "path": row["kind"] + "/" + row["id"]}
         if len(whole) > MAIL_TEXT:
             mail["cut"] = True
+        if carried:
+            mail["subject"] = _clean(subject, 200)
+        # What it quotes is shown in the room its own words leave, and in a little whatever they leave.
+        if _clean(quoted):
+            mail["quoted"] = _clean(quoted, max(MAIL_TEXT - len(mail["text"]), 400))
         out.append(mail)
     # The newest mails are kept inside SHOWN, and always the one the task was made from.
     used, kept = 0, []
     for mail in reversed(out):
-        size = len(mail["text"])
+        size = len(mail["text"]) + len(mail.get("quoted") or "")
         if mail["path"] == origin["kind"] + "/" + origin["id"] or used + size <= SHOWN:
             kept.append(mail)
             used += size
@@ -562,8 +653,13 @@ def corrections(host, cache):
     """What the owner last said was wrong with a suggestion, each with the name of the task it was
     about where that task is still there: they are about other suggestions than this one."""
     out = []
-    for row in _list(host, [CORRECTION], None, limit=10, order="createdAt:desc"):
+    for row in _list(host, [CORRECTION], None, limit=2 * CORRECTIONS, order="createdAt:desc"):
         p = row.get("properties") or {}
+        # Who has a task is the owner's word on that one task, and no mistake to learn from.
+        if p.get("reason") in WORDS:
+            continue
+        if len(out) == CORRECTIONS:
+            break
         entry = {"text": p.get("text"), "reason": p.get("reason"), "at": (row.get("createdAt") or "")[:10]}
         subject = _ref(p.get("subject")) or ""
         if subject.rpartition("/")[0] == TASK:
@@ -586,21 +682,142 @@ def own_corrections(host, path, as_of):
     return out
 
 
+def _name_words(name):
+    """A name as the words that tell a person: in lower case, without accents ("José" is "jose"),
+    of two letters or more, and no title or filler among them."""
+    text = (name if isinstance(name, str) else "").lower()
+    if unicodedata is not None:
+        text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return {w for w in re.split(r"[^\w']+", text) if len(w) >= 2 and w not in NOT_A_NAME}
+
+
+def _one_person(one, other):
+    """Whether two names may be one person's, as loosely as names are written: they share a word
+    of two letters or more that is no title and no filler, case and accents aside. "Dana" is "Dana
+    Reyes", and so are "Dr Reyes", "REYES, Dana" and "Dana from finance". It errs to yes, which
+    brings a thing back to the owner: a namesake's family name is enough ("Mara Ortiz" for "Ben
+    Ortiz"). "Mr Ortiz" is not "Mr Lund", and "Dana from finance" is not "Ben from sales"."""
+    return bool(_name_words(one) & _name_words(other))
+
+
+def _zone(host, cache):
+    """The owner's zone, as their day planner wrote it; UTC where it wrote none."""
+    name = ((_get(host, PREFERENCE + "/default", cache) or {}).get("properties") or {}).get("timezone")
+    if ZoneInfo is not None and isinstance(name, str) and name:
+        try:
+            return ZoneInfo(name)
+        except Exception:  # noqa: BLE001
+            pass
+    return datetime.timezone.utc
+
+
+def owner_says(host, path, messages, as_of, cache):
+    """The owner's own word on who has this task: the newer of "Waiting on <name>" (a correction
+    of the task with the reason `waiting`, its text the name as the owner chose it) and "Give it to
+    me" (`withme`), as {reason, name, at}. None where they said neither.
+
+    For `waiting`, `answered` says whether that person has written there since: the newest message
+    of theirs later than the owner's word, by name (`_one_person`), never a bot's, with who wrote
+    it and the day it was written on in the owner's zone. It is absent where they have not, and
+    where the task was made in no thread.
+
+    WHERE THE NAME IS NOBODY'S WHO WROTE THERE AT ALL (no person who wrote in the thread, before
+    the owner's word or after it, may be the one named), `unknown` says so, and the newest message
+    said there since by ANYONE but the owner is the answer: a thing never stays away because of
+    how a name was typed."""
+    for row in _list(host, [CORRECTION], {"subject": {"eq": path}, "reason": {"in": list(WORDS)}}, limit=OWN, order="createdAt:desc"):
+        at = _at(host, row.get("createdAt"))
+        if at is not None and at > as_of:
+            continue
+        # The newest one stands, also where its time cannot be read: it is then as late as the read.
+        at = at or as_of
+        p = row.get("properties") or {}
+        if p.get("reason") == "withme":
+            return {"reason": "withme", "at": _iso(at)}
+        said = {"reason": "waiting", "name": _clean(p.get("text"), 80), "at": _iso(at)}
+        # Whether anyone who wrote there may be the person named: a bot is nobody.
+        known = any(_one_person(said["name"], m.get("by")) for m in messages if not m.get("mine") and not m.get("bot"))
+        if messages and not known:
+            said["unknown"] = True
+        newest = None
+        for m in messages:
+            when = _at(host, m.get("at"))
+            if m.get("mine") or when is None or when <= at or when > as_of:
+                continue
+            if known and (m.get("bot") or not _one_person(said["name"], m.get("by"))):
+                continue
+            if newest is None or when > newest[0]:
+                newest = (when, m)
+        if newest is not None:
+            local = newest[0].astimezone(_zone(host, cache))
+            said["answered"] = {"path": newest[1]["path"], "at": newest[1]["at"],
+                                "day": "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1]), "by": newest[1].get("by")}
+        return said
+    return None
+
+
 # Where a mail starts to quote what was said before it: the line a mail program writes above the
-# earlier mail ("On Tue, 17 Nov 2026 at 09:00, Cleo Vance wrote:", which may run over two lines),
-# and the rulers of a reply and of a forward.
-QUOTED = re.compile(r"(?im)^[ \t>]*(?:On\b[^\n]*(?:\n[^\n]*)?\bwrote:[ \t]*$|-{2,} *Original Message *-{2,}|-{5,} *Forwarded message *-{5,})")
+# earlier mail ("On Tue, 17 Nov 2026 at 09:00, Cleo Vance wrote:", which may run over two lines, and
+# the same line as it is written in seven other languages), the rulers of a reply and of a forward, and
+# the header block another mail program writes in their place (From:, then Sent: or Date: beneath).
+QUOTED = re.compile(
+    r"(?im)^[ \t>]*(?:"
+    r"(?:On|Am|Le|El|Il|Op|Em|Στις|Την)\b[^\n]*(?:\n[^\n]*)?\b(?:wrote|schrieb|a écrit|escribió|ha scritto|schreef|escreveu|έγραψε)[ \t\u00a0]*:[ \t]*$"
+    r"|-{2,} *Original Message *-{2,}"
+    r"|-{5,} *Forwarded message *-{5,}"
+    r"|Begin forwarded message:"
+    r"|_{10,}[ \t]*$"
+    r"|(?:From|Von|De|Da|Van|Από):[^\n]*\n(?:[^\n]*\n){0,2}?[ \t>]*(?:Sent|Date|Gesendet|Datum|Envoyé|Enviado|Fecha|Inviato|Verzonden|Στάλθηκε):"
+    r")")
+# A subject line that is the thread's, carried by a reply or a forward, and not that mail's own words.
+REPLY = re.compile(r"(?i)^\s*(?:re|aw|sv|vs|antw|odp|fwd?|wg|tr|rv|enc|απ|πρθ|σχετ)\s*(?:\[\d+\])?\s*:")
+
+
+# The same line of introduction where it does not stand alone: the words it ends with, with the
+# name after them where a language puts it there ("schrieb Dana Reyes <dana@other.example>:"),
+# and the words it begins with. Neither is told by case alone: "on Monday Cleo wrote:" is prose.
+WROTE = re.compile(r"(?<![\w'])(?:wrote|schrieb|a écrit|escribió|ha scritto|schreef|escreveu|έγραψε)(?![\w'])[^:\n]{0,80}:")
+OPENS = re.compile(r"(?<![\w'])(?:On|Am|Le|El|Il|Op|Em|Στις|Την)(?![\w'])")
+# In a text of one line a quoted line is no line of its own: its mark stands inside the line,
+# after the end of a sentence and before what it quotes, as a mail program writes it or as it
+# escapes it.
+MARKED = re.compile(r"(?<=[.!?…])[\"'”’)\]]?(\s+)(?=(?:(?:>|&gt;)\s*)+\S)")
+INTRODUCED = 200         # characters from the start of a line of introduction to the words it ends with
+
+
+def introduced(text):
+    """Where a line introduces the earlier mail inside itself, "On <date> ... wrote:", or -1: the
+    nearest of the words such a line begins with before the words it ends with, in the same line,
+    with a number between the two, as a date has. "On the whole I wrote: fine" introduces nothing."""
+    for wrote in WROTE.finditer(text):
+        line = max(text.rfind("\n", 0, wrote.start()) + 1, wrote.start() - INTRODUCED)
+        for opens in reversed(list(OPENS.finditer(text, line, wrote.start()))):
+            if re.search(r"\d", text[opens.end():wrote.start()]):
+                return opens.start()
+    return -1
+
+
+def split_quoted(text):
+    """A mail's body as (its own new words, what it quotes of earlier mails). Quoted is every line
+    that starts with ">", and everything from the line that introduces the earlier mail on,
+    wherever in a line it stands. In a text of one line, which is what a mail stored only as its
+    opening is, quoted is also everything from a ">" that follows the end of a sentence."""
+    text = text if isinstance(text, str) else ""
+    cuts = [cut.start() for cut in (QUOTED.search(text),) if cut] + [at for at in (introduced(text),) if at >= 0]
+    mark = MARKED.search(text) if "\n" not in text.strip() else None
+    cuts += [mark.start(1)] if mark else []
+    at = min(cuts) if cuts else len(text)
+    own, rest = text[:at], text[at:]
+    mine, theirs = [], []
+    for line in own.split("\n"):
+        (theirs if line.lstrip().startswith(">") else mine).append(line)
+    return "\n".join(mine), "\n".join(theirs + ([rest] if rest else []))
 
 
 def new_text(text):
-    """A mail's own new words: what it quotes of earlier mails is left out, which is every line
-    that starts with ">" and everything from the line that introduces the earlier mail on. What a
-    quoted mail names, the mail that quotes it does not name again."""
-    text = text if isinstance(text, str) else ""
-    cut = QUOTED.search(text)
-    if cut:
-        text = text[:cut.start()]
-    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">"))
+    """A mail's own new words: what it quotes of earlier mails is left out. What a quoted mail
+    names or says, the mail that quotes it does not name or say again."""
+    return split_quoted(text)[0]
 
 
 def _state(host, props, cache):
@@ -775,6 +992,7 @@ def main(input, host):
         "similar": similar(host, task, thread_paths, as_of),
         "corrections": corrections(host, cache),
         "ownCorrections": own_corrections(host, path, as_of),
+        "ownerSays": owner_says(host, path, source.get("messages") or [], as_of, cache),
         "pulls": pulls(host, origin, [words, props.get("name"), props.get("description")], said, as_of) if origin is not None else [],
         "quietSince": _iso(quiet) if quiet is not None else None,
         "checkedThrough": _iso(as_of),

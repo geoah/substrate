@@ -20,11 +20,37 @@
 # latest corrections to the checker, each with the name of the task it was
 # about.
 #
-# `withme` (today 8) is "Give it to me" on a task a check said the owner is
-# waiting on someone for: `subject` the task. `advise` reads a task's own
-# corrections by subject and writes no `holder: person` on it while one of
-# these is later than the message the hand-over rests on, so the owner's
-# word holds until they ask someone again.
+# WHO HAS A TASK IS THE OWNER'S OWN WORD (today 8), and it is said with two
+# reasons, each a correction whose `subject` is the task:
+#
+#   waiting  "Waiting on <name>": the owner is waiting on someone for it.
+#            `text` is that person's name, as the owner chose it
+#   withme   "Give it to me": it is the owner's again
+#
+# THE NEWER OF THE TWO ON A TASK IS THE ONE THAT STANDS. A task is with
+# someone else by this and by nothing a check writes: an advice only
+# suggests who the owner seems to be waiting on (advice.yaml), and two
+# reviews found that no check over what people wrote makes more than a
+# suggestion safe. `evidence` reads the newer of the two and hands it to the
+# checker as `ownerSays`, with whether that person has written since; while
+# the owner waits on someone who has not, `advise` suggests nothing again,
+# and after "Give it to me" nothing by an older message. Neither is handed
+# on among the corrections of other suggestions: who has a task is no
+# mistake to learn from.
+#
+# "STILL OPEN" IS THE OWNER'S WORD TOO (`stillopen`, declared since version
+# 5 and read since version 8, after its third review). The app writes it,
+# with `subject` the task, when the owner says of a task offered as done
+# that it is still open. `evidence` hands it to the checker with the task's
+# other corrections (`ownCorrections`), and `advise` refuses `settled` on a
+# task the owner took on while one of them is newer than the record or
+# message that verdict rests on: the message of theirs, the review, the
+# closing of what the task was made from. What was there before their word
+# did not show the task done, and is not offered again; something newer
+# than their word may be. Nothing rewrites the advice when the correction
+# is written: until the next check it still says `settled`, and it was
+# checked (`checkedAt`) before the owner's word, which is how a reader
+# tells that the offer is the one they already answered.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/correction
@@ -52,7 +78,8 @@ data:
       type: string
       required: true
       description: what is wrong with it, or what to do instead, in your words;
-        where you typed nothing, the words of the option you chose
+        where you typed nothing, the words of the option you chose; for waiting
+        on someone, their name
     reason:
       type: enum
       description: which option you chose, where it was one of these
@@ -67,6 +94,8 @@ data:
           label: Still open
         - value: withme
           label: Give it to me
+        - value: waiting
+          label: Waiting on someone
         - value: other
           label: Something else
     link:

@@ -25,22 +25,50 @@
 # on one of three grounds, never `merge` or `drop`, and it carries no
 # `answer`: that property is a suggestion's.
 #
-# WHERE IT STARTS AND WHO HAS IT (today 8). `step`, `question`, `facts` and
-# `brief` say how the thing begins, and `holder` with its five properties
-# says the owner is waiting on someone for it. The checker proposes each and
-# `advise` keeps it only where code can check it against the packet; what
-# fails is left out and the verdict still stands. `asker`, `askedAt`,
-# `holderSince` and `holderWhy` are never the model's: `advise` reads them
-# off the message itself. A reader that knows none of them draws the advice
-# as before.
+# WHERE IT STARTS AND WHO THE OWNER SEEMS TO BE WAITING ON (today 8). `step`,
+# `question` and `facts` say how the thing begins, and `holder` with its
+# five properties is a suggestion of who the owner is waiting on for it.
+# The checker proposes each and `advise` keeps it only where code can check
+# it against the packet; what fails is left out and the verdict still
+# stands. `asker`, `askedAt`, `holderSince` and `holderWhy` are never the
+# model's: `advise` reads them off the message itself. A reader that knows
+# none of them draws the advice as before.
 #
-# A TASK IS WITH SOMEONE ELSE ONLY BY THE LAST THING SAID IN ITS THREAD, and
-# only an open task whose verdict is `show`. `holderWhy` says which of two
-# shapes that last message is: `asked`, the owner's own line asking a named
-# person for it, or `taken`, someone else's line saying they are doing it
-# or will come back with it (`holderName` is then that message's author).
-# Anything said there afterwards, by anyone, and the next check writes no
-# hold; so does "Give it to me" (correction.yaml).
+# `brief` IS DECLARED AND NOT WRITTEN (today 8, after its third review). It
+# was the model's instructions to an agent session for the step `check`. A
+# re-check got sixteen of eighteen misleading ones past the checks that held
+# it, so `advise` keeps none and clears one an earlier check wrote
+# (advise.yaml). What a session is started with is composed by the app, in
+# code, from the ask itself, its link and the owner's recipe; `step: check`
+# is what tells the app to offer "Start a session" first. The property
+# stays so that nothing that reads it breaks.
+#
+# `holder` IS A SUGGESTION, NEVER A STATE. A task is with someone else only
+# by the owner's own word: a correction of the task that says "Waiting on
+# <name>", until one that says "Give it to me" (correction.yaml). What is
+# written here is who the owner SEEMS to be waiting on, for a reader to
+# offer on the opened task as an option the owner may take, with the line
+# it rests on. NOTHING LEAVES A LIST BECAUSE OF IT. Until its second review
+# a `holder: person` took a task off the owner's main list, and the asker's
+# own "any update?", the owner's "Dana is out this week, I'll handle it",
+# and a line quoted inside a mail each wrote one.
+#
+# It is suggested only by the last thing said in the task's thread, and
+# only for an open task whose verdict is `show`. `holderWhy` says which of
+# two shapes that last message is: `asked`, the owner's own line asking a
+# named person for it, or `taken`, someone else's line saying in the first
+# person that they are doing it (`holderName` is then that message's
+# author; never who asked for the task, and never a bot). Anything said
+# there afterwards, by anyone, and the next check suggests nothing; nor
+# does it while the owner's word is that they are waiting on someone who
+# has not written since, or after "Give it to me". Where that person HAS
+# written since, the `reason` says so ("Dana answered on Thursday 3
+# December."), which is what tells a reader the thing is the owner's again.
+#
+# `checkedAs` (today 8) is the task's status when it was checked. A task
+# the owner took on may still carry the advice it got as a suggestion: only
+# advice that says `checkedAs: open` is a check of the open task, and
+# `prepare` asks for one where it says anything else, or nothing.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -50,7 +78,7 @@ data:
   description: >-
     What a check found about one of your tasks, suggested or open: whether
     it is yours and still open, with one sentence of why, the line it rests
-    on, how it starts and who has it.
+    on, how it starts and who you seem to be waiting on.
   purpose: supporting
   ids:
     type: named
@@ -117,8 +145,8 @@ data:
     waiting:
       type: string
       description: who is waiting on you and since when, such as "Ana Lima,
-        since Monday 23 November"; never someone you are waiting on, who is
-        the holder
+        since Monday 23 November"; never someone you are waiting on, or seem
+        to be, who is the holder
     checkedAt:
       type: datetime
       description: when it was checked against its sources
@@ -139,7 +167,8 @@ data:
       description: the objection, in one sentence
     step:
       type: enum
-      description: the first real step, as the check judged it
+      description: the first real step, as the check judged it; check is what
+        offers to start an agent session first
       values:
         - value: answer
           label: A line from you settles it
@@ -159,9 +188,9 @@ data:
         path, quote}, each quote word for word from that record"
     brief:
       type: text
-      description: for check, the brief for an agent session you may start,
-        in at most 1,200 characters; what to read or run and what to bring
-        back, changing nothing
+      description: not written. What an agent session is started with is put
+        together by the app, from the ask itself, its link and your recipe;
+        the property is kept so that nothing that reads it breaks
     asker:
       type: string
       description: who asked, as the message the task was made from names
@@ -171,16 +200,17 @@ data:
       description: when that message was said
     holder:
       type: enum
-      description: who has it; none reads as you
+      description: a suggestion of who has it, never a state; none reads as
+        you, and a task is with someone else only once you say so
       values:
         - value: owner
           label: You
         - value: person
-          label: Someone you are waiting on
+          label: Someone you seem to be waiting on
     holderName:
       type: string
-      description: the person you are waiting on, by the name your records
-        have for them
+      description: the person you seem to be waiting on, by the name your
+        records have for them
     holderSince:
       type: datetime
       description: when you asked them, or when they said they have it
@@ -195,9 +225,18 @@ data:
         thread when it was checked
     holderWhy:
       type: enum
-      description: why they have it, told by who wrote that message
+      description: why they seem to have it, told by who wrote that message
       values:
         - value: asked
           label: You asked them
         - value: taken
           label: They said they have it
+    checkedAs:
+      type: enum
+      description: the task's status when it was checked; advice that does
+        not say open is no check of a task you took on
+      values:
+        - value: proposed
+          label: A suggestion
+        - value: open
+          label: A task you took on

@@ -27,10 +27,11 @@
 # suggestion's thread (the assistant does not prepare, or has not reached
 # it), its own words are all there is to count from.
 #
-# PREPARATIONS GO AFTER TWO DAYS (today 5). One is written per meeting and
-# per batch of suggested tasks, about a hundred a day, and each is done
-# with once its agent ran. Two days keeps the ones `prepare` reads to see
-# what was asked lately.
+# PREPARATIONS GO AFTER THREE DAYS (today 5: two, until version 8). One is
+# written per meeting and per batch of tasks, about a hundred a day, and
+# each is done with once its agent ran. Three days keeps the ones `prepare`
+# reads to see what was asked lately, and to count over that long how
+# often a check named an open task whose advice was never written.
 #
 # IT DOES NOTHING UNTIL AN APP HAS BEEN OPENED. The rule is the day
 # planner's, so it holds only where one is in use: a repository that added
@@ -49,7 +50,7 @@ data:
   description: >-
     Abandon each suggested task nobody answered once seven days have passed
     with nothing new said where it was made, and delete the day planner's
-    own preparation records older than two days. It does nothing until the
+    own preparation records older than three days. It does nothing until the
     owner has opened a day planner.
   runtime: python
   timeout: PT30S
@@ -93,7 +94,9 @@ data:
     # reads, one read each, inside the budget of calls this function declares.
     ADVICE_READ = 150
     # A preparation is per meeting and per batch of tasks, and there are many.
-    ASKED_AFTER = datetime.timedelta(days=2)
+    # It is kept three days: `prepare` counts over that long how often a
+    # check named a task whose advice was never written.
+    ASKED_AFTER = datetime.timedelta(days=3)
     LIMIT = 200
     ASKED_LIMIT = 400
 
