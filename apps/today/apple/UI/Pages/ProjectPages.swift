@@ -13,8 +13,8 @@ import TodayCore
 /// project that matches, whatever the filter, so the filter steps aside.
 struct ProjectsPageView: View {
     var page: ProjectsPage
-    /// Beside the day on a wide screen, where the strip's edit button is
-    /// already in view.
+    /// Beside the day on a wide screen, where the priorities' edit button
+    /// is already in view.
     var titled = true
 
     /// What is typed is the view's: the page says which lines it matches.
@@ -243,8 +243,11 @@ struct ProjectFlagButton: View {
 /// A project's page: where it is, its name, what it says of itself, and
 /// its tasks under their filter. Then one line each for what else it
 /// holds, and only where it holds it: the tasks past the first ten, its
-/// suggestions, the projects inside it, what happened on it, and the
-/// assistant. Nothing is headed that holds nothing.
+/// meetings today, its suggestions, the projects inside it, what happened
+/// on it, and the assistant. A line that opens in place ends with the
+/// arrow of what does, and the one that opens a page with the arrow right.
+/// Nothing is headed that holds nothing, and no list has a panel of its
+/// own: each stands on the page's card.
 struct ProjectPageView: View {
     var page: ProjectPage
 
@@ -253,10 +256,10 @@ struct ProjectPageView: View {
 
     static func flagID(_ id: String) -> String { "project:" + id }
     private var moreID: String { "project:more:" + page.id }
+    static func meetingsID(_ id: String) -> String { "project:meetings:" + id }
     private var insideID: String { "project:inside:" + page.id }
     private var happenedID: String { "project:happened:" + page.id }
 
-    static func meetingsID(_ id: String) -> String { "project:meetings:" + id }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The projects it is inside, above its name, and the way to the nearest.
@@ -277,12 +280,12 @@ struct ProjectPageView: View {
                 if let more = page.more {
                     PageFold(id: moreID, text: more) { TaskLines(lines: page.rest) }
                 }
-                if let suggested = page.suggested { PageDoor(button: suggested) }
-                if let inside = page.inside {
-                    PageFold(id: insideID, text: inside) { ProjectLines(lines: page.projects) }
                 if let meetings = page.meetings {
                     PageFold(id: Self.meetingsID(page.id), text: meetings) { MeetingLines(lines: page.coming) }
                 }
+                if let suggested = page.suggested { PageDoor(button: suggested) }
+                if let inside = page.inside {
+                    PageFold(id: insideID, text: inside) { ProjectLines(lines: page.projects) }
                 }
                 if let happened = page.happened {
                     PageFold(id: happenedID, text: happened) { HappenedView(lines: page.timeline) }
@@ -351,8 +354,10 @@ struct PageFold<Content: View>: View {
     }
 }
 
-/// One line of a page that opens another page: its words alone, since
-/// every line can be tapped, in a whole target.
+/// One line of a page that opens another page: its words, and at its
+/// trailing edge the arrow right, in the column where the lines that open
+/// in place beside it have theirs. The whole line is its button, a whole
+/// target tall.
 struct PageDoor: View {
     var button: ButtonPresentation
 
@@ -364,10 +369,14 @@ struct PageDoor: View {
             if let command = button.command { pane.send(command) }
             if let route = button.opens { pane.open(route) }
         } label: {
-            Text(button.title).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
+                Text(button.title).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: sizes.text.bodyStrong) { RowChevron(turn: .page) }
+            }
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens its page")

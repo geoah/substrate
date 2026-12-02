@@ -44,7 +44,7 @@ second app draws them.
 | The suggested tasks | `SuggestedPageView`: `SuggestedGroupView` (a group's head, the button that takes the assistant's answer, its rows; closed until opened where the group is), `SuggestedRowView` (one suggestion as a row that opens in place to its `SuggestedItemView`), and `SaveBarView`, the page's one Save |
 | Add or ask          | `ComposerBar`                                                           |
 | Moss's line         | `MossBoxView`, one line that opens the conversation; `AnswerCardView`   |
-| A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor` |
+| A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor`, which ends with the arrow right |
 | Projects            | `ProjectsPageView` (`SearchFieldView`, the filter's `DoorView`, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `HappenedView` over `TimelineLineView`) |
 | Ground colours      | `GroundView`                                                            |
 
@@ -55,10 +55,16 @@ The rules the guide gives hold in the views, not in each screen:
   priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
   for the priorities not drawn ("3 more"): the card is five such lines at most while that line is closed.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
-  does: down for what opens or folds in place, turned up while open (a meeting, the night, "Earlier today", a
-  door, a project's or a task's fold, `FoldArrow`, what looks done), and right for a line that opens a page. An
-  open card's close button is the same arrow up. A row that ends with a control of its own (a tick, the button
-  of a first step) draws none.
+  does, the same on the day, on a page and in Settings: down for what opens or folds in place, turned up while
+  open (a row, a meeting, the night, "Earlier today", what looks done, "3 more" under the priorities, a
+  suggestion's row and the group of what would be dropped, a door and a page's filter, a project's or a task's
+  fold, `FoldArrow`, a page's line that opens in place, `PageFold`, an instruction in Settings), and right for
+  a line that stands for a page (`DayLineView`, the plan's row, a project's head on the page of every open
+  task, `PageDoor`). An open card's close button is the same arrow up, and "Show all" has the arrow of what
+  opens in place after its words. A line of a list of things (a task, a project, a step, a meeting) opens that
+  thing's page and draws no arrow for it: its end is its own control's, a tick, its fold's arrow, its count or
+  the button of a first step, and two arrows at one end would say two things. No system disclosure is used:
+  its arrow points right for what opens in place.
 - A closed row is two lines: its title, cut at two lines of its own, and one line under it. What ends it stands
   at the middle of the title's first line, and ends where every other row's does (`PaneSizes.DayRow`). The
   line under the title has the row's whole width: the title's first line keeps the control's room

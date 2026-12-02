@@ -524,9 +524,12 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
   right arrow key shows and the left one folds. Nothing folds from the leading side. Everything starts shown, and the
   device keeps each fold by its key (`PaneViewState.folded`).
-- **An arrow says what a tap does.** Down opens or folds in place and is up while open; right opens a page. In a
-  tree every line opens a page and may end with its fold's arrow, so a line there (a project, a task, a step, a
-  group's head) draws no arrow right: two arrows at one end would say two things.
+- **An arrow says what a tap does**, the same on the day, on every page and in Settings. Down opens or folds in
+  place and is up while open. Right opens a page, on a line that stands for one: "All open tasks, 80", "Suggested
+  tasks, 4", the plan's row, a project's "1 suggested, Lena is waiting", a project's head over its tasks on the
+  page of every open task. A line of a list of things (a project, a task, a step, a meeting) opens that thing's
+  page and draws no arrow for it: its end is its own control's, a tick, its fold's arrow or its count, and two
+  arrows at one end would say two things.
 - **The list of projects** (`ProjectsPage`): one tree under its filter, the branch with the highest flag first,
   each project followed by what is inside it ([above](#the-list-of-projects)). A project at the top keeps its row. A
   project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and its counts,

@@ -76,10 +76,14 @@ task, project, person and meeting has its own, for as long as it lives
 ([Asking the assistant](docs/seam.md#asking-the-assistant)). The priorities,
 the list of projects, a project, a person, a meeting, a task, the plan, the
 suggested tasks and every open task are pages; everything else opens in
-place. An arrow says what a tap does: what opens or folds in place ends its
-line with an arrow down while closed and up while open, and a line that opens
-a page ends with an arrow right, or with none where its own control ends it.
-No button with a word carries a tick before it is pressed.
+place. An arrow says what a tap does, the same on the day, on every page and
+in Settings: what opens or folds in place ends its line with an arrow down
+while closed and up while open, and a line that stands for a page ("All open
+tasks, 80", "Suggested tasks, 4", a project's "1 suggested, Lena is
+waiting") ends with an arrow right. A line of a list of things (a task, a
+project, a meeting) opens that thing's page and draws no arrow for it: its
+end is its own control's, a tick, its fold's arrow or its count. No button
+with a word carries a tick before it is pressed.
 
 ### Next
 

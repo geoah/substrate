@@ -168,8 +168,11 @@ public struct TextSizeCommands: Commands {
 
 /// The assistant's standing instructions, one line each: the start of its
 /// words, quieter where it is off. A line opens in place to all of its
-/// words, with its switch, who wrote it and Edit under them. A switch and a
-/// saved edit take effect at once.
+/// words, with its switch, who wrote it and Edit under them, and ends with
+/// the arrow of what opens in place, down while closed and up while open,
+/// as every such line of the app does: the system's own disclosure points
+/// right, which here says a page. A switch and a saved edit take effect at
+/// once.
 struct MossSettingsSection: View {
     var moss: MossSettings
     var send: (TodayCommand) -> Void
@@ -190,27 +193,36 @@ struct MossSettingsSection: View {
             if let empty = moss.empty { Text(empty).foregroundStyle(.secondary) }
             ForEach(moss.rows) { row in
                 let isOpen = opened.contains(row.id)
-                DisclosureGroup(isExpanded: open(row.id)) {
-                    Toggle(moss.on, isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) }))
-                    HStack {
-                        Text(row.source).font(.footnote).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(moss.edit) { edit(row) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .accessibilityLabel("\(moss.edit): \(row.text)")
+                VStack(alignment: .leading, spacing: 10) {
+                    Button {
+                        withAnimation { if isOpen { opened.remove(row.id) } else { opened.insert(row.id) } }
+                    } label: {
+                        // The line is the instruction's own words: one line of them closed, all of them open, so
+                        // nothing is said twice. One that is off says so on its line.
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(row.text)
+                                .lineLimit(isOpen ? nil : 1)
+                                .foregroundStyle(row.on ? Color.primary : Color.secondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: isOpen)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if !row.on, !isOpen { Text(moss.off).font(.footnote).foregroundStyle(.secondary) }
+                            RowChevron(turn: isOpen ? .open : .closed)
+                        }
+                        .contentShape(Rectangle())
                     }
-                } label: {
-                    // The line is the instruction's own words: one line of them closed, all of them open, so
-                    // nothing is said twice. One that is off says so on its line.
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(row.text)
-                            .lineLimit(isOpen ? nil : 1)
-                            .foregroundStyle(row.on ? Color.primary : Color.secondary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: isOpen)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !row.on, !isOpen { Text(moss.off).font(.footnote).foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(isOpen ? "Closes" : "Opens in place")
+                    if isOpen {
+                        Toggle(moss.on, isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) }))
+                        HStack {
+                            Text(row.source).font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(moss.edit) { edit(row) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .accessibilityLabel("\(moss.edit): \(row.text)")
+                        }
                     }
                 }
             }
@@ -219,14 +231,6 @@ struct MossSettingsSection: View {
         } footer: {
             if let footer = moss.footer { Text(footer) }
         }
-    }
-
-    private func open(_ id: String) -> Binding<Bool> {
-        Binding(
-            get: { opened.contains(id) },
-            set: { open in
-                if open { opened.insert(id) } else { opened.remove(id) }
-            })
     }
 }
 
