@@ -114,8 +114,9 @@ its real date and its clock time, "Wed 18 Nov 18:55", "Wed 18 Nov" where it
 has no time, and "today 08:05" for one of today; never a weekday alone with a
 time, a day named from today, or today's date beside a time. What a check
 wrote in its own words has its days written the same way ("since Thu 19
-Nov"). A row whose reason names the project
-already does not name it twice, and one on no project shows its reason alone.
+Nov"). A row always names its project, also where its reason happens to
+hold the project's name ("the Lethe standup" in a reason is a meeting, and
+no stand-in for the project Lethe); one on no project shows its reason alone.
 Its first step is a button with a word, there beside the tick and never in
 its place: it ends the first line under the name, so the name keeps its
 width. On a wide screen project, reason and button are that one line. On a

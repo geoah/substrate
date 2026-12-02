@@ -735,10 +735,14 @@ struct NextTests {
         let inside = try #require(nested.nextEntries.first.map(nested.nextRow))
         let kitchen = try #require(nested.day.list("kitchen"))
         #expect(inside.row.project?.name == kitchen.name && nested.pathName(kitchen) != kitchen.name, "its path is longer than its name")
-        // A reason that names the project already does not have it named a second time.
-        let named = TodayCoreTests.engine("11:30", edit: only([task("named", list: "kitchen", ["dueDay": "2026-11-19"])]))
+        // A row always names its project, also where its reason holds the project's name: a check's words that
+        // say "the Lantern standup" name a meeting, and are no stand-in for the project Lantern.
+        let named = TodayCoreTests.engine(
+            "11:30",
+            edit: only([task("named", list: "lantern"), waiting("named", "Newell, who asked in the Lantern standup, since Wednesday 18 November")]))
         let entry = try #require(named.nextEntries.first)
-        #expect(named.rowProject(entry.task, reason: "High, as \(kitchen.name) is") == nil && named.rowProject(entry.task, reason: "Due today") != nil)
+        let row = named.nextRow(entry).row
+        #expect(row.line?.contains("Lantern standup") == true && row.project?.name == "Lantern" && named.rowProject(entry.task)?.id == "lantern")
         // A suggestion says its project the same way; its card still holds its chip.
         let morning = TodayCoreTests.pane("08:20")
         let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" })

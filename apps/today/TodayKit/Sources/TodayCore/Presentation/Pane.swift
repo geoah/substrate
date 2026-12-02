@@ -285,7 +285,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var body: RowBody
     /// The project a thing of Next is on, said on its closed row before
     /// its reason: its tile and its own name, never its path. Nil on no
-    /// project, and where the reason names the project already.
+    /// project, and only there.
     public var project: ProjectChip?
     /// The first step of a thing of Next, as a button with a word at the
     /// trailing edge of its reason's line. It is there beside what ends the
