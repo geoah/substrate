@@ -72,26 +72,27 @@ named day whole.
 
 | What                              | Which                                                                                                                                              |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An advice on an open task         | Twelve, each saying it was checked as an open task (`checkedAs: open`). Seven that stand, each with a first step and, where someone else asked, who and when: three to answer (with the one question), two to check (with a brief), two to open |
+| An advice on an open task         | Thirteen, each saying it was checked as an open task (`checkedAs: open`). Seven that stand, each with a first step and, where someone else asked, who and when: three to answer (with the one question), two to check, two to open. None carries a `brief`: the step `check` is what tells the app to offer "Start a session" first, and the app composes what the session is started with |
 | A first step on a suggestion      | Six: two to answer, one to check, two to open, one with nothing to do now                                                                          |
 | Quoted facts                      | On six of them, each quoting a task, a meeting or a pull request this repository holds                                                             |
 | A suggestion of who has it        | Two open tasks, one of each shape (`holderWhy`), and neither with a word of the owner's: both are the owner's and on their list, and the advice only offers "Waiting on …". Asked: the proxy update, where the owner asked Ned Carver by name yesterday. Taken: the staging rollout, where Imran Sheikh said five days ago that he is checking and will come back; Patrick Doyle, who asked, is still the one in `waiting` |
 | The owner's own word              | Three open tasks with a correction that says who has them, which is the only thing that does. Waiting on Milan (`reason: waiting`, `text` "Milan"), who has not written since: the Tally resubmission, whose advice suggests nobody and names nobody as waiting. Waiting on Dana, who has answered since: the follow-up visit, whose advice says "Dana answered on …" in its reason. Waiting on Rahul and then "Give it to me" (`withme`, the newer of the two): the vendor claims, the owner's again |
 | Advice from before                | One open task, the review of pull request 377, still carries the advice it got as a suggestion under version 7: `settled` with `answer: done`, on someone else's word, and no first step. A reader ignores it, as it does any advice on an open task that does not say `checkedAs: open`, and `prepare` asks for a check of it as a task no check ever read |
 | Looks done                        | Two open tasks made from a pull request: one the owner approved yesterday (its evidence is their review), one that was merged this morning (its evidence is the pull request) |
+| Offered as done, and still open   | One open task, the burst size change of pull request 388: its advice is `settled` on the pull request merged yesterday, and after that check the owner said it is still open, a correction with `reason: stillopen` and `text` "Still open", written after the advice's `checkedAt`. A reader offers it as done no more, and the next check does not offer it again on anything older than that word |
 | Agent sessions                    | Three on the host `studio`: one running, which names pull request 4201 in its `links` and so holds the task made from it; one waiting with a question, never looked at; one finished after the owner last looked |
 | Sent in the owner's name          | Two receipts of today: one `sent`, whose task is done, and one `unknown` (the answer never came), whose task is still open                           |
 | The preference                    | A `recipe` and a `sessionStart` (`https://agents.example.com/new?prompt={prompt}`)                                                                  |
 
-Five tasks are this section's own: four open ones made from a pull request,
-and one that was answered from the app and is done. That makes twenty-five
+Six tasks are this section's own: five open ones made from a pull request,
+and one that was answered from the app and is done. That makes twenty-six
 tasks with the twenty above.
 
 **The pull requests are a stand-in.** No provider is connected, and a task
 that looks done needs a record that shows it. `seed.py` declares
 `~/code/pullrequest` and `~/code/review` in the repository's own namespace,
 as `calendar.yaml` stands in for a calendar, with the GitHub provider's
-property names (`pullRequestTitle`, `htmlUrl`, `mergedAt`), and writes four
+property names (`pullRequestTitle`, `htmlUrl`, `mergedAt`), and writes five
 pull requests and one review of the owner's.
 
 **No chat is written here.** `quoteFrom` and `holderFrom` name a message, and

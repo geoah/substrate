@@ -10,8 +10,9 @@ health detail in it is made up.
 
 Since version 8 of the today package it also writes what says where each
 thing starts (write_next): how an open task or a suggestion begins and who
-asked, two tasks the owner waits on someone for, two that look done, three
-agent sessions and two receipts of what was sent in the owner's name.
+asked, two tasks the owner waits on someone for, two that look done, one
+offered as done that the owner said is still open, three agent sessions and
+two receipts of what was sent in the owner's name.
 
     apps/today/dev/server.sh up          # the dev server and its packages
     apps/today/dev/seed.py               # wipe the day's kinds, then write the day
@@ -36,6 +37,7 @@ import datetime
 import json
 import pathlib
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -789,6 +791,7 @@ PULLS = [
     ("pr-212", 212, "Bastion: read the session timeout from config", (3, "14:00"), (0, "08:15")),
     ("pr-4201", 4201, "Lockdown policy: deny egress by default in staging", (1, "17:20"), None),
     ("pr-377", 377, "Retry budget: cap the retries of one request", (4, "11:00"), None),
+    ("pr-388", 388, "Rate limiter: read the burst size from config", (3, "10:00"), (1, "11:30")),
 ]
 # The owner's own review: (key, pull request, state, submitted, words).
 REVIEWS = [("rv-4127", "pr-4127", "approved", (1, "16:12"), "Looks right. Ship it once the registry test is green.")]
@@ -798,7 +801,7 @@ def pull_url(number: int) -> str:
     return f"https://github.com/example/core/pull/{number}"
 
 
-# Five tasks of this section's own, each open and made from a pull request,
+# Six tasks of this section's own, each open and made from a pull request,
 # but the last, which was answered from the app and is done.
 # (key, name, project, priority, people, why, origin, said)
 NEXT_TASKS = [
@@ -806,28 +809,22 @@ NEXT_TASKS = [
     ("t-pr4127", "Review Tomas's flag cleanup, PR 4127", "lantern", "none", ["tomas"], "Tomas sent the pull request with no words {when}.", "pr-4127", (2, "09:45")),
     ("t-pr212", "Get the Bastion timeout fix merged, PR 212", "bastion", "none", ["henrik"], "Henrik asked {when} for it to land before the proposal review.", "pr-212", (3, "14:10")),
     ("t-pr4201", "Check the staging egress policy, PR 4201", "lockdown", "medium", ["patrick"], "Patrick asked {when} whether denying egress breaks the image pulls.", "pr-4201", (1, "17:25")),
+    ("t-pr388", "Get the burst size change out, PR 388", "extapi", "none", ["rahul"], "Rahul asked {when} for the burst size change to reach production.", "pr-388", (3, "10:05")),
     ("t-karim-room", "Tell Karim the offsite room is booked", None, "none", ["karim"], "Karim asked {when} whether the room is booked.", None, 200),
 ]
 
-BRIEF_VENDOR = """Read the vendor's three endpoint claims in the External API reliability write-up, and the vendor's public status page.
-Run one health check against each of the three endpoints from the staging network, three times each.
-Bring back, for each claim, whether it held, with the response times you measured and the exact command you ran.
-Change nothing."""
-BRIEF_EGRESS = """Read pull request 4201, "Lockdown policy: deny egress by default in staging", and the image pull configuration it touches.
-Find every registry the staging nodes pull from and whether the new policy allows each.
-Bring back the list of registries, which ones the policy would block, and the lines of the policy that decide it.
-Change nothing."""
-BRIEF_DOCS = """Search the shared drive and the #eu-ai-act channel for documents about custody records and the checkpoint service.
-Bring back the title and address of each, newest first, with one line on what it covers.
-Change nothing."""
-
 # The advice on an open task, as the check of version 8 writes it: the verdict
 # with the line it rests on, how it starts (`step`, with a `question` for
-# answer and a `brief` for check, and `facts` quoted from records this
-# repository holds), who asked and when, and who the owner seems to be
-# waiting on. `{since}`, `{day}` and `{answered}` become dates. A fact's
-# record is ("task", key) or ("meeting", key). No chat is connected, so
-# `quoteFrom` and `holderFrom` name no message.
+# answer, and `facts` quoted from records this repository holds), who asked
+# and when, and who the owner seems to be waiting on. `{since}`, `{day}` and
+# `{answered}` become dates. A fact's record is ("task", key) or ("meeting",
+# key). No chat is connected, so `quoteFrom` and `holderFrom` name no
+# message.
+#
+# NO ADVICE CARRIES A BRIEF. The step `check` is what tells the app to offer
+# "Start a session" first, and what that session is started with is the
+# app's to compose, from the ask itself, its link and the owner's recipe
+# (RECIPE, below): no check writes one (advise.yaml).
 #
 # WHO THE OWNER SEEMS TO BE WAITING ON IS A SUGGESTION (`holder` and its
 # five properties), for the app to offer on the opened task, and never a
@@ -841,7 +838,7 @@ NEXT_ADVICE = {
                 "waiting": "Patrick Doyle, since {since}", "asker": "Patrick Doyle", "asked": (2, "10:15"), "step": "open",
                 "facts": [(("task", "t-rollout"), "Roll out the lockdown policy to staging")]},
     "p-vendor": {"verdict": "show", "reason": "You said {day} that you would go over the vendor's claims.", "quote": "I will go over these tomorrow.",
-                 "asked": (2, "18:40"), "step": "check", "brief": BRIEF_VENDOR, "facts": [(("task", "t-incident"), "Read the incident write-up")]},
+                 "asked": (2, "18:40"), "step": "check", "facts": [(("task", "t-incident"), "Read the incident write-up")]},
     "p-feedback": {"verdict": "show", "reason": "Peter asked you {day} for your notes on both interviews.",
                    "quote": "Can you send me your notes on both interviews?", "waiting": "Peter Lindqvist, since {since}",
                    "asker": "Peter Lindqvist", "asked": (3, "11:20"), "step": "answer",
@@ -861,7 +858,7 @@ NEXT_ADVICE = {
                    "question": "Which day suits you for the follow-up visit?"},
     "t-pr4201": {"verdict": "show", "reason": "Patrick asked you {day} whether denying egress breaks the image pulls.",
                  "quote": "Does denying egress by default break the image pulls in staging?", "waiting": "Patrick Doyle, since {since}",
-                 "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check", "brief": BRIEF_EGRESS,
+                 "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check",
                  "facts": [(("pull", "pr-4201"), "Lockdown policy: deny egress by default in staging")]},
     # TWO THAT ONLY SUGGEST who you are waiting on, by the last thing said in
     # the thread; neither has a word of yours, so both are yours and on your
@@ -887,6 +884,13 @@ NEXT_ADVICE = {
                  "evidence": ("review", "rv-4127"), "at": (1, "16:12")},
     "t-pr212": {"verdict": "settled", "reason": "Pull request 212 was merged {day}.", "asker": "Henrik Aalto", "asked": (3, "14:10"),
                 "evidence": ("pull", "pr-212"), "at": (0, "08:15")},
+    # OFFERED AS DONE, AND THE OWNER SAID IT IS STILL OPEN (STILL_OPEN, below).
+    # Its pull request was merged yesterday, which is what this check rests
+    # on; merged is not out, and the owner said so after the check. A reader
+    # offers it as done no more, and the next check is held to their word:
+    # nothing older than it shows the task done.
+    "t-pr388": {"verdict": "settled", "reason": "Pull request 388 was merged {day}.", "asker": "Rahul Menon", "asked": (3, "10:05"),
+                "evidence": ("pull", "pr-388"), "at": (1, "11:30")},
 }
 # ADVICE FROM BEFORE, WHICH A READER IGNORES. An open task that still carries
 # the advice it got as a suggestion, under version 7 of the package: settled
@@ -907,7 +911,7 @@ NEXT_SUGGESTED = {
     "t-stefan": {"asker": "Stefan Kovac", "step": "answer", "question": "Can you reply on the inventory before Halden and Brightwell on Friday?"},
     "t-wei": {"asker": "Wei Zhao", "step": "open"},
     "p-casey": {"step": "answer", "question": "What are the options for renaming the shared account without making a new one?"},
-    "p-dataplatform": {"step": "check", "brief": BRIEF_DOCS, "facts": [(("meeting", "euai"), "EU AI Act, Sprout, checkpoint service")]},
+    "p-dataplatform": {"step": "check", "facts": [(("meeting", "euai"), "EU AI Act, Sprout, checkpoint service")]},
     "p-ticket": {"step": "open"},
     "p-kenji": {"step": "none"},
 }
@@ -924,6 +928,13 @@ OWNER_SAID = [
     # Waiting on Rahul, and then taken back: it is yours again.
     ("p-vendor", [("waiting", "Rahul"), ("withme", "Give it to me")]),
 ]
+# "STILL OPEN" IS THE OWNER'S WORD TOO: a correction of a task offered as
+# done (`stillopen`), which the app writes when the owner says so. It is said
+# after the check that made the offer, which is how a reader tells the offer
+# is the one already answered; `advise` then refuses to offer the task as
+# done again on anything older than it.
+# (the task, the words of the option)
+STILL_OPEN = [("t-pr388", "Still open")]
 
 # The owner's agent sessions, as a reader on their machine writes them. One
 # runs and names the place of an open task in its `links`; one waits with a
@@ -1007,7 +1018,7 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
 
     def starts(extra: dict) -> dict:
         """The properties that say how a thing starts, of the ones given."""
-        out = {name: extra[name] for name in ("step", "question", "brief") if name in extra}
+        out = {name: extra[name] for name in ("step", "question") if name in extra}
         if "facts" in extra:
             out["facts"] = [{"record": record_of(where), "quote": quote} for where, quote in extra["facts"]]
         return out
@@ -1061,6 +1072,16 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
     for key, words in OWNER_SAID:
         for reason, text in words:
             server.put(CORRECTION, uid("correction/%s-%s" % (reason, key)), {"subject": path(TASK, "task/" + key), "reason": reason, "text": text})
+    # THE OWNER'S "STILL OPEN" IS SAID AFTER THE CHECK THAT OFFERED THE TASK AS
+    # DONE. A correction is said when the server writes it, and on a day
+    # written live these checks read a second from the moment this began
+    # (above): what is left of that second is waited out, or their word
+    # would be older than the offer it answers.
+    wait = (this_moment - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+    if 0 < wait < 5:
+        time.sleep(wait + 0.1)
+    for key, text in STILL_OPEN:
+        server.put(CORRECTION, uid("correction/stillopen-" + key), {"subject": path(TASK, "task/" + key), "reason": "stillopen", "text": text})
 
     for key, name, tool, project, state, started, active, visited, settled, last, question, links in SESSIONS:
         properties = {"name": name, "tool": tool, "host": HOST, "project": project, "state": state, "startedAt": stamp(when(day, started)),
@@ -1092,10 +1113,12 @@ def write_next(server: Server, day: Day, assistant: bool) -> None:
     # writes its preparation records, which is how to read what it would ask.
     server.patch(TRIGGER, "today-checker-on-preparation", {"enabled": assistant})
     held = [advice["holderWhy"] for advice in NEXT_ADVICE.values() if advice.get("holder") == "person"]
-    done = sum(1 for advice in NEXT_ADVICE.values() if advice["verdict"] == "settled")
+    still = {key for key, _ in STILL_OPEN}
+    done = sum(1 for key, advice in NEXT_ADVICE.items() if advice["verdict"] == "settled" and key not in still)
     last = [words[-1][0] for _, words in OWNER_SAID]
     print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({len(held)} that suggest who you are waiting on, "
-          f"{held.count('asked')} asked and {held.count('taken')} taken, {done} that look done), {len(OWNER_SAID)} with your own word on who has it "
+          f"{held.count('asked')} asked and {held.count('taken')} taken, {done} that look done, {len(still)} offered as done that you said is still open), "
+          f"{len(OWNER_SAID)} with your own word on who has it "
           f"({last.count('waiting')} waiting on someone, {last.count('withme')} taken back), {len(BEFORE_ADVICE)} with advice from before, "
           f"{len(NEXT_SUGGESTED)} suggestions with a first step, {len(SESSIONS)} sessions, {len(RECEIPTS)} receipts")
 
