@@ -57,9 +57,9 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         case counting(Sending)
         /// Zero: the thread is read once more before anything goes out.
         case reading(Sending)
-        /// The receipt was handed to the device's outbox, as these
-        /// entries once they are known, and nothing goes out until it is
-        /// kept.
+        /// The receipt was handed to the outbox, as these entries once
+        /// they are known, and nothing goes out until the repository
+        /// holds it.
         case keeping(Sending, entries: [UUID])
         /// The message is with the provider.
         case posting(Sending)
@@ -86,6 +86,8 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     public var shown: [ThreadMessage] = []
     /// The thread was read live at least once since the row opened.
     public var readAt: Date?
+    /// The read took the newest messages and left older ones out.
+    public var more = false
     public var reading = false
     /// Why the thread could not be read, said in place.
     public var readProblem: String?
@@ -108,6 +110,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         after = try container.decodeIfPresent(String.self, forKey: .after)
         shown = try container.decodeIfPresent([ThreadMessage].self, forKey: .shown) ?? []
         readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
+        more = try container.decodeIfPresent(Bool.self, forKey: .more) ?? false
         reading = try container.decodeIfPresent(Bool.self, forKey: .reading) ?? false
         readProblem = try container.decodeIfPresent(String.self, forKey: .readProblem)
         phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .writing

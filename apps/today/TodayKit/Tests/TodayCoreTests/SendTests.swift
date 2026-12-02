@@ -20,16 +20,20 @@ private let words = "4.2. It passed the soak test, and the nightly has not."
 private struct Sender {
     let harness: ControllerHarness<TodayApp>
     var clock: String
-    /// Every entry handed to the outbox so far: what its next look reports.
+    /// The entries handed to the outbox that still wait in it, and the ones the server took: what its next look reports.
     var queue: [OutboxEntry] = []
+    var landed: Set<UUID> = []
 
     static func make(_ clock: String = "11:30", edit: (inout TodayApp.State) -> Void = { _ in }) async -> Sender {
-        let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment(clock), performsEffects: false)
+        // The harness moves the clock the root runs on: an outbox's report is acted on a moment after it comes.
+        let time = TestClock(now: TodayFixtures.at(clock))
+        let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
         await startLoad(harness, clock, edit: edit)
         return Sender(harness: harness, clock: clock)
     }
 
-    var now: Date { TodayFixtures.at(clock) }
+    /// The instant on the root's clock, which keeping a receipt moves a moment on.
+    var now: Date { harness.clock.now }
 
     var starts: [StartEffect] {
         harness.effects.compactMap { if case let .start(effect) = $0 { effect } else { nil } }
@@ -79,9 +83,13 @@ private struct Sender {
         return minted
     }
 
-    /// The outbox says it kept these writes.
-    func keep(_ writes: [LocalWrite]) async {
-        await harness.deliver(.records(.enqueued(Set(writes.flatMap(\.entries).map(\.id)), queue: queue, landed: [])))
+    /// The outbox says the server took these writes: they have left its queue, and landed.
+    mutating func keep(_ writes: [LocalWrite]) async {
+        let ids = Set(writes.flatMap(\.entries).map(\.id))
+        queue.removeAll { ids.contains($0.id) }
+        landed.formUnion(ids)
+        await harness.deliver(.records(.queueReported(queue, landed: landed)))
+        await harness.advance(by: 0.2)
     }
 
     /// The whole way to the post: Send, ten seconds, a clean read, the receipt kept. Answers the receipt's id.
@@ -134,6 +142,10 @@ struct SendTests {
         await sender.harness.send(.start(.typed(task: pilot, text: "4.2.")))
         #expect(await sender.card()?.field?.text == "4.2." && sender.asked.isEmpty)
         #expect(sender.starts.contains { if case let .saveKept(kept) = $0 { kept.drafts == [pilot: "4.2."] } else { false } })
+        // A read that left older messages out says the thread holds more.
+        await sender.harness.send(.start(.reply(task: pilot)))
+        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .open, .read(TodayFixtures.pilotSince, more: true), at: sender.now)))
+        #expect(await sender.card()?.since?.note == "Read at 11:30. Only the latest are here: the thread holds more.")
         // A read that fails says so in place, and one with nothing new says that.
         var failed = await Sender.make()
         await failed.harness.send(.start(.reply(task: pilot)))
@@ -201,13 +213,17 @@ struct SendTests {
                 ])
         sender.harness.clearTrace()
         let handed = await sender.hand(writes)
-        // Handed to the outbox, and still nothing is posted: the device has not said it is kept.
+        // Handed to the outbox, and still nothing is posted.
         #expect(startWrites(sender.harness) == handed && !sender.asked.contains { if case .post = $0 { true } else { false } })
         #expect((await sender.receipts()).map(\.state) == [.sending])
-        // Another write being kept is not this one.
-        await sender.harness.deliver(.records(.enqueued([UUID()], queue: sender.queue, landed: [])))
+        // Kept on the device is not yet kept in the repository, and another write landing is not this one.
+        let own = Set(handed.flatMap(\.entries).map(\.id))
+        await sender.harness.deliver(.records(.enqueued(own, queue: sender.queue, landed: [])))
+        await sender.harness.deliver(.records(.queueReported(sender.queue, landed: [UUID()])))
+        await sender.harness.advance(by: 0.2)
         #expect(!sender.asked.contains { if case .post = $0 { true } else { false } })
-        // 3. Kept: the post, once, under the receipt's id.
+        #expect(await sender.card()?.state == .sending)
+        // 3. The repository holds it: the post, once, under the receipt's id.
         await sender.keep(handed)
         #expect(sender.asked == [.post(task: pilot, receipt: receipt, target: target, text: words)])
         // A post shares its key with nothing, so nothing ever cancels one.
@@ -294,6 +310,33 @@ struct SendTests {
         #expect(away.asked == [.stopCounting(task: pilot)], "nothing is read, kept or posted")
         #expect((await away.card())?.notice == "The app was away when the ten seconds ended. Not sent.")
         #expect((await away.card())?.field?.text == words)
+        // A receipt the server refuses sends nothing: a message never goes out with no record of it.
+        var refused = await Sender.make()
+        await refused.open()
+        let turned = try await refused.sendAndCount()
+        await refused.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: turned), .read([], more: false), at: refused.now)))
+        guard case let .write(creates)? = refused.asked.last else { return #expect(Bool(false)) }
+        var parked = await refused.hand(creates).flatMap(\.entries)
+        for index in parked.indices { parked[index].parked = true }
+        refused.harness.clearTrace()
+        await refused.harness.deliver(.records(.queueReported(parked, landed: [])))
+        await refused.harness.advance(by: 0.2)
+        #expect(refused.asked.isEmpty)
+        #expect(await refused.card()?.notice == "The server refused to keep a record of the send. Not sent.")
+        #expect(await refused.card()?.field?.text == words)
+        // Nor does one that is never heard of: after a minute and a half the send is given up on, with its words.
+        var slow = await Sender.make()
+        await slow.open()
+        let waiting = try await slow.sendAndCount()
+        await slow.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: waiting), .read([], more: false), at: slow.now)))
+        guard case let .write(pending)? = slow.asked.last else { return #expect(Bool(false)) }
+        _ = await slow.hand(pending)
+        slow.harness.clearTrace()
+        await slow.harness.deliver(.ticked(slow.now.addingTimeInterval(60)))
+        #expect(await slow.card()?.state == .sending)
+        await slow.harness.deliver(.ticked(slow.now.addingTimeInterval(120)))
+        #expect(!slow.asked.contains { if case .post = $0 { true } else { false } })
+        #expect(await slow.draft()?.notice == "A record of the send could not be kept in time. Not sent.")
         // A device that cannot keep the receipt sends nothing.
         var unkept = await Sender.make()
         await unkept.open()
@@ -576,7 +619,7 @@ struct SendTests {
 
     @Test func whereNothingCanSendItTheWordsAreCopiedAndThePlaceOpens() async throws {
         // Made from a mail: no function takes a reply to it.
-        var sender = await Sender.make()
+        let sender = await Sender.make()
         await sender.harness.send(.start(.reply(task: "s-auditor")))
         #expect(sender.asked.isEmpty, "there is no thread to read live")
         await sender.harness.send(.start(.typed(task: "s-auditor", text: "The review is attached.")))

@@ -16,7 +16,9 @@ import SubstrateScreens
 ///    owner was shown withdraws the send and keeps the words; so does a
 ///    read that fails;
 /// 2. the receipt is handed to the outbox in `sending`, and the message
-///    waits until the outbox says the receipt is kept on the device;
+///    waits until the outbox says the repository holds it. A receipt the
+///    server refuses withdraws the send: a message never goes out with
+///    no record of it;
 /// 3. the provider's post function is called once, under the receipt's
 ///    id as its idempotency key;
 /// 4. the receipt is settled: `sent`, `refused` or `unknown`;

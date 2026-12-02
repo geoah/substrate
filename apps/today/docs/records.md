@@ -580,9 +580,11 @@ same button stops. When they end the app does these in order, each only once the
    not running when they ended.
 2. **Keeps the receipt**: a create of `today/receipt` under an id the device chose when Send was pressed,
    with `task`, `act: reply`, `to` (the words the row said), `text`, `target`, `state: sending`,
-   `approved: send` and `at` the moment Send was pressed. It goes to the outbox like every write, and the
-   send waits until the outbox says the receipt is kept on the device. An outbox that cannot keep it
-   withdraws the send.
+   `approved: send` and `at` the moment Send was pressed. It goes through the outbox like every write, and
+   the send waits until the outbox says the server took it: the repository holds the receipt before the
+   message leaves, so every device sees a send that is on its way. A receipt the server refuses, an outbox
+   that cannot keep it, and one not taken within a minute and a half each withdraw the send. A message
+   never goes out with no record of it.
 3. **Calls `postmessage` once**, with `channel`, `text` and `threadTs`, and the receipt's id as the
    `Idempotency-Key`. Only the server's answer that an earlier attempt under that key is still running
    (`conflict`, `first_attempt_running`) is asked again, under the same key, every two seconds up to

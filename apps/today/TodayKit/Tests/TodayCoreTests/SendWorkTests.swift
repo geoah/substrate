@@ -24,6 +24,45 @@ private let postPath = "/api/v1/substrate.reamde.dev/core/function/providers.sub
 private let pilot = "s-pilot"
 private let words = "4.2. It passed the soak test, and the nightly has not."
 
+/// The server as the outbox writes to it: every write is taken, and kept in the order it came, with how many
+/// messages had been posted by then.
+private final class Taken: RecordWriter, @unchecked Sendable {
+    struct Write: Sendable {
+        var kind: String
+        var id: String
+        var method: String
+        var properties: JSONObject
+        /// How many messages the provider had been asked to post when this write arrived.
+        var posted: Int
+    }
+
+    private let lock = NSLock()
+    private var kept: [Write] = []
+    private var versions: [String: Int] = [:]
+    let posted: @Sendable () -> Int
+
+    init(posted: @escaping @Sendable () -> Int) { self.posted = posted }
+
+    var writes: [Write] { lock.withLock { kept } }
+
+    func write(_ method: String, _ kind: String, _ id: String, properties: JSONObject, ifVersion: Int?) async throws -> Int {
+        let count = posted()
+        return lock.withLock {
+            kept.append(Write(kind: kind, id: id, method: method, properties: properties, posted: count))
+            versions["\(kind)/\(id)", default: 0] += 1
+            return versions["\(kind)/\(id)"] ?? 1
+        }
+    }
+
+    /// Every record asked after is there: the tasks the invented day holds were never written through here.
+    func stored(_ kind: String, _ id: String) async throws -> Record? {
+        lock.withLock { Record(id: id, kind: kind, properties: [:], version: versions["\(kind)/\(id)"] ?? 1) }
+    }
+
+    func purge(_ kind: String, _ id: String, ifVersion: Int?) async throws {}
+    func delete(_ kind: String, _ id: String, ifVersion: Int?) async throws {}
+}
+
 /// The root with an outbox, its effects held, and this part's performed by hand.
 private final class Rig: @unchecked Sendable {
     let app: TodayApp
@@ -32,6 +71,7 @@ private final class Rig: @unchecked Sendable {
     let clock: TestClock
     let environment: AppEnvironment
     let harness: ControllerHarness<TodayApp>
+    let server: Taken
     private var performed = 0
     /// The ten seconds of each send, running until the clock passes them.
     private var counting: [Task<TodayApp.Event?, Never>] = []
@@ -44,7 +84,18 @@ private final class Rig: @unchecked Sendable {
         var environment = AppEnvironment.testing(clock: clock, transport: stub, client: .fixed(client))
         environment.timeZone = TodayFixtures.zone
         self.environment = environment
-        harness = ControllerHarness(app, environment: environment, performsEffects: false)
+        harness = ControllerHarness(app, clock: clock, environment: environment, performsEffects: false)
+        let stub = stub
+        server = Taken { stub.sent("POST", postPath).count }
+    }
+
+    /// What the link does when the outbox holds something: it is sent, and the outbox says what the server took.
+    func flush() async {
+        await outbox.flush(server)
+        let look = await outbox.report()
+        await harness.deliver(.records(.queueReported(look.entries, landed: look.landed, order: look.order)))
+        // The root acts on an outbox's report a moment after it comes.
+        await harness.advance(by: 0.2)
     }
 
     func load() async {
@@ -78,6 +129,7 @@ private final class Rig: @unchecked Sendable {
                 case .none, .cancel:
                     break
                 }
+                if case .records(.enqueue) = effect { await flush() }
             default:
                 break
             }
@@ -139,6 +191,7 @@ struct SendWorkTests {
         await rig.pump()
         #expect(rig.reads().count == 1 && rig.posts().isEmpty)
         #expect(await rig.outbox.entries.isEmpty)
+        #expect(rig.server.writes.isEmpty)
         #expect(await rig.card()?.state == .counting)
 
         // Zero: read once more from the newest message shown, the receipt kept, then one post under its id.
@@ -150,13 +203,15 @@ struct SendWorkTests {
         let post = try #require(rig.posts().first)
         let receipt = try #require(post.value(forHTTPHeaderField: "Idempotency-Key"))
         #expect(try JSONValue(data: try #require(post.httpBody)) == ["input": ["channel": "D0LENA", "text": .string(words)]])
-        // The receipt was in the outbox before the message left: it is the first thing the outbox was handed.
-        let entries = await rig.outbox.entries
-        #expect(entries.map(\.kind) == [TodayKinds.receipt, TodayKinds.receipt, TodayKinds.task])
-        #expect(entries.map(\.recordID) == [receipt, receipt, pilot] && entries.map(\.method) == [.put, .patch, .patch])
-        #expect(entries[0].properties?["state"] == "sending" && entries[0].properties?["text"] == .string(words))
-        #expect(entries[1].properties?["state"] == "sent" && entries[1].properties?["url"] == "https://example.slack.com/archives/D0LENA/p1795174211000300")
-        #expect(entries[2].properties == ["status": "done"])
+        // The repository held the receipt before the message left: its create arrived with nothing posted yet, and
+        // what settles it and finishes the task came after the one post.
+        let taken = rig.server.writes
+        #expect(taken.map(\.kind) == [TodayKinds.receipt, TodayKinds.receipt, TodayKinds.task])
+        guard taken.count == 3 else { return }
+        #expect(taken.map(\.id) == [receipt, receipt, pilot] && taken.map(\.method) == ["PUT", "PATCH", "PATCH"] && taken.map(\.posted) == [0, 1, 1])
+        #expect(taken[0].properties["state"] == "sending" && taken[0].properties["text"] == .string(words))
+        #expect(taken[1].properties["state"] == "sent" && taken[1].properties["url"] == "https://example.slack.com/archives/D0LENA/p1795174211000300")
+        #expect(taken[2].properties == ["status": "done"])
         let order = rig.harness.effects.compactMap { effect -> String? in
             switch effect {
             case .records(.enqueue): "kept"
@@ -166,8 +221,12 @@ struct SendWorkTests {
             }
         }
         #expect(order == ["read", "read", "kept", "post", "kept", "kept"], "the thread, the receipt, the post, and only then the settling")
-        // Every outbox entry has an id of its own.
-        #expect(Set(entries.map(\.id)).count == 3 && !entries.contains { $0.id == StartWrites.unminted })
+        // Nothing waits in the outbox, and every write it was handed had an id of its own.
+        #expect(await rig.outbox.entries.isEmpty)
+        let handed = rig.harness.effects.flatMap { effect -> [UUID] in
+            if case let .records(.enqueue(write)) = effect { write.entries.map(\.id) } else { [] }
+        }
+        #expect(Set(handed).count == 3 && !handed.contains(StartWrites.unminted))
         #expect(await rig.card()?.state == .sent)
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
     }
@@ -186,13 +245,14 @@ struct SendWorkTests {
         await rig.tenSeconds()
         #expect(rig.reads().count == 1 && rig.posts().isEmpty)
         #expect(await rig.outbox.entries.isEmpty)
+        #expect(rig.server.writes.isEmpty)
         // Sent again, and someone writes before zero: the read at zero withdraws it.
         await rig.harness.send(.start(.send(task: pilot)))
         await rig.pump()
         rig.read(Rig.message(TodayFixtures.slackTS("11:30", 400), "Lena Fischer", "Never mind, Tomas told me."))
         await rig.tenSeconds()
         #expect(rig.reads().count == 2 && rig.posts().isEmpty)
-        #expect(await rig.outbox.entries.isEmpty)
+        #expect(rig.server.writes.isEmpty, "no receipt is kept for a send that was withdrawn")
         let card = try #require(await rig.card())
         #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words)
         #expect(card.since?.lines.last?.text == "Never mind, Tomas told me.")
@@ -210,8 +270,9 @@ struct SendWorkTests {
         await rig.tenSeconds()
         // One post, and no second one: the receipt is unknown and the row offers no Send.
         #expect(rig.posts().count == 1)
-        var entries = await rig.outbox.entries
-        #expect(entries.map(\.recordID).count == 2 && entries[1].properties?["state"] == "unknown")
+        var taken = rig.server.writes
+        #expect(taken.map(\.method) == ["PUT", "PATCH"] && taken.map(\.posted) == [0, 1])
+        #expect(taken[1].properties["state"] == "unknown")
         #expect(await rig.card()?.state == .doubt)
         await rig.harness.send(.start(.send(task: pilot, text: words)))
         await rig.pump()
@@ -223,9 +284,9 @@ struct SendWorkTests {
         #expect(rig.posts().count == 1)
         let settle = try JSONValue(data: try #require(rig.reads().last?.httpBody))
         #expect(settle["input"]?["after"] == .string(TodayFixtures.stamp(TodayFixtures.at("11:30").addingTimeInterval(-Receipt.skew))))
-        entries = await rig.outbox.entries
-        #expect(entries.last?.kind == TodayKinds.task && entries.last?.properties == ["status": "done"])
-        #expect(entries.contains { $0.kind == TodayKinds.receipt && $0.properties?["state"] == "sent" })
+        taken = rig.server.writes
+        #expect(taken.count == 4 && taken[2].kind == TodayKinds.receipt && taken[2].properties["state"] == "sent")
+        #expect(taken[3].kind == TodayKinds.task && taken[3].properties == ["status": "done"])
         #expect(await rig.card()?.state == .sent)
     }
 }

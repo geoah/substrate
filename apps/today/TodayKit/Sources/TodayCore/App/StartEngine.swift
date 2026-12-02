@@ -169,10 +169,11 @@ extension TodayApp {
         case .open:
             draft.reading = false
             switch read {
-            case let .read(messages, _):
+            case let .read(messages, more):
                 let said = Self.since(draft.after, messages)
                 let new = said.filter { message in !draft.shown.contains { $0.ts == message.ts } }
                 draft.shown = said
+                draft.more = more
                 draft.readAt = at
                 draft.readProblem = nil
                 // Something was said while the ten seconds ran: the owner has not read it.
@@ -255,7 +256,8 @@ extension TodayApp {
     private func finished(_ task: String, at: Date, in next: inout State, from previous: State) {
         next.starts.replies[task] = nil
         let closing = Self.closing(previous, task: task, at: at)
-        guard var notes = next.notes, !closing.writes.isEmpty else { return }
+        // With no instant to say it at, the record's own stamp says when, once its write has landed.
+        guard var notes = next.notes, !closing.writes.isEmpty, at != .distantPast else { return }
         if closing.suggestion {
             notes.suggestedDone = (notes.suggestedDone ?? []).union([task])
         } else {
@@ -295,12 +297,8 @@ extension TodayApp {
                     let own = write.entries.filter { $0.kind == TodayKinds.receipt && $0.recordID == sending.receipt && $0.method == .put }
                     if !own.isEmpty { next.starts.replies[task]?.phase = .keeping(sending, entries: write.entries.map(\.id)) }
                 }
-            case let .enqueued(ids, _, _, _):
-                // Kept on the device: now, and not before, the message goes out.
-                for (task, draft) in next.starts.replies {
-                    guard case let .keeping(sending, entries) = draft.phase, !entries.isEmpty, ids.isSuperset(of: entries) else { continue }
-                    next.starts.replies[task]?.phase = .posting(sending)
-                }
+            case let .enqueued(_, queue, landed, _), let .queueReported(queue, landed, _):
+                kept(queue: queue, landed: landed, &next)
             case let .notQueued(ids, _):
                 for (task, draft) in next.starts.replies {
                     guard case let .keeping(_, entries) = draft.phase, !ids.isDisjoint(with: entries) else { continue }
@@ -337,6 +335,21 @@ extension TodayApp {
         }
     }
 
+    /// What the outbox says of a send's receipt. The repository holds it:
+    /// now, and not before, the message goes out. The server refused it:
+    /// nothing goes out, since a message would then have gone with no
+    /// record of it.
+    private func kept(queue: [OutboxEntry], landed: Set<UUID>, _ next: inout State) {
+        for (task, draft) in next.starts.replies {
+            guard case let .keeping(sending, entries) = draft.phase, !entries.isEmpty else { continue }
+            if landed.isSuperset(of: entries) {
+                next.starts.replies[task]?.phase = .posting(sending)
+            } else if queue.contains(where: { entries.contains($0.id) && $0.parked }) {
+                withdraw(task, "The server refused to keep a record of the send. Not sent.", in: &next)
+            }
+        }
+    }
+
     /// How long past the ten seconds a send may stand at each step before
     /// its answer is given up on: a read, the keeping of its receipt, the
     /// post. An answer always comes; this is for the one that never did.
@@ -357,7 +370,7 @@ extension TodayApp {
             case .reading where late > Self.readPatience:
                 withdraw(task, Self.cannotRead + " Not sent.", in: &next)
             case .keeping where late > Self.readPatience:
-                withdraw(task, "This device could not keep a record of the send. Not sent.", in: &next)
+                withdraw(task, "A record of the send could not be kept in time. Not sent.", in: &next)
             case .posting where late > Self.postPatience:
                 next.starts.replies[task]?.phase = .writing
             default: break

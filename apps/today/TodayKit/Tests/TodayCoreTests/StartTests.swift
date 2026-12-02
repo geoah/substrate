@@ -739,8 +739,10 @@ struct ReceiptLineTests {
 
 // MARK: Harness
 
-func startEnvironment(_ clock: String) -> AppEnvironment {
-    var environment = AppEnvironment.testing(clock: TestClock(now: TodayFixtures.at(clock)))
+func startEnvironment(_ clock: String) -> AppEnvironment { startEnvironment(TestClock(now: TodayFixtures.at(clock))) }
+
+func startEnvironment(_ clock: TestClock) -> AppEnvironment {
+    var environment = AppEnvironment.testing(clock: clock)
     environment.timeZone = TodayFixtures.zone
     return environment
 }

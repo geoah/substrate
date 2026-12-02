@@ -283,7 +283,9 @@ public extension DayEngine {
             } else if let problem = draft.readProblem {
                 problem
             } else if let at = draft.readAt {
-                lines.isEmpty ? "Nothing was said since. Read at \(clock(at))." : "Read at \(clock(at))."
+                lines.isEmpty
+                    ? "Nothing was said since. Read at \(clock(at))."
+                    : draft.more ? "Read at \(clock(at)). Only the latest are here: the thread holds more." : "Read at \(clock(at))."
             } else {
                 nil
             }
