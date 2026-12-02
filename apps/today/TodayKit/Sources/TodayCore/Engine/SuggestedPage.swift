@@ -116,9 +116,11 @@ extension DayEngine {
 
     /// The line of a suggestion's row: who asked and when, where its advice
     /// says who ("Lena, Tue 1 Dec 18:55"); else who is waiting and since
-    /// when, in the check's own words; else when its words were said and
-    /// who it is with ("Heard Wed 18 Nov 21:37, with Kenji"), or when the
-    /// suggestion was written where its record says no more.
+    /// when, in the check's own words with the day written as a row writes
+    /// one ("Wei Zhao, since Thu 19 Nov", as its row of Next says it); else
+    /// when its words were said and who it is with ("Heard Wed 18 Nov
+    /// 21:37, with Kenji"), or when the suggestion was written where its
+    /// record says no more.
     func askedLine(_ task: TaskItem) -> AskedLine {
         let people = task.people.compactMap(day.person)
         let waiting = day.advice[task.id]?.waiting
@@ -130,7 +132,8 @@ extension DayEngine {
         }
         if let waiting {
             let person = people.first { waiting.lowercased().hasPrefix($0.name.lowercased()) || waiting.lowercased().hasPrefix($0.short.lowercased() + ",") }
-            return AskedLine(line: waiting, person: person?.path, waits: true)
+            // The check's words as a row of Next writes them, the day short: one line, and the same on both.
+            return AskedLine(line: DayEngine.waits(waiting), person: person?.path, waits: true)
         }
         var line = task.originAt.map { "Heard \(Words.stamp($0, now: now, calendar))" } ?? "Suggested \(Words.stamp(task.createdAt, now: now, calendar))"
         if let person = people.first { line += ", with \(person.short)" }

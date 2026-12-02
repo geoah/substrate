@@ -133,9 +133,10 @@ struct SuggestedRowsTests {
         #expect(rows["f-adapter"]?.chips.people.isEmpty == true)
         // Among what Moss would drop a row says which way: already done, or dismiss.
         #expect(rows["f-status"]?.advised == "Moss: already done")
-        // An advice written before today 8 names nobody in code: the row says who waits in the check's own words.
+        // An advice written before today 8 names nobody in code: the row says who waits in the check's own words,
+        // its day written short.
         let old = try suggested()
-        #expect(old.items.first { $0.id == "t-wei" }?.asked == "Wei Zhao, since Thursday 19 November")
+        #expect(old.items.first { $0.id == "t-wei" }?.asked == "Wei Zhao, since Thu 19 Nov")
         // With no check at all it says when its words were said, or when it was written where its record says no more.
         let bare = try suggested(edit: TodayFixtures.crowd)
         #expect(bare.items.first { $0.id == "b-091" }?.asked == "Suggested Thu 19 Nov 07:31" && bare.items.first { $0.id == "b-091" }?.advised == nil)

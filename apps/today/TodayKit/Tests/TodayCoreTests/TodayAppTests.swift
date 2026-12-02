@@ -510,7 +510,8 @@ struct SaveCardTests {
         let stefan = try #require(items.first { $0.id == "t-stefan" })
         #expect(stefan.quote == nil && stefan.proof == "Can you reply on the inventory before Halden and Brightwell on Friday?")
         // Who waits is the row's own line, under the head that says someone does: the opened row does not say it again.
-        #expect(stefan.asked == "Stefan Kovac, since Tuesday 17 November" && stefan.waiting == nil)
+        // Its day is written short, as the reason of its row of Next writes it.
+        #expect(stefan.asked == "Stefan Kovac, since Tue 17 Nov" && stefan.waiting == nil)
         // Where they do, it is not said twice.
         let kenji = try #require(items.first { $0.id == "p-kenji" })
         #expect(kenji.quote == "I will catch Kenji in the morning, we are in the same office" && kenji.proof == nil && kenji.waiting == nil)
