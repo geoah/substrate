@@ -70,9 +70,11 @@ extension TodayApp {
         if forgot, !out.contains(.start(.saveKept(StartsKept(starts)))) { out.append(.start(.saveKept(StartsKept(starts)))) }
 
         /// One write of a receipt's standing, on the version seen, with what follows it; nothing where the record
-        /// already says as much (`Self.settle`).
+        /// already says as much, or where this device already asked it to say more (`Self.settle`). What it
+        /// asked before this step is read from the state before it: the engine notes what this step asks from
+        /// these same effects (`remember`), and must be handed the same ones.
         func settle(_ receipt: String, _ change: JSONObject, then more: [LocalWrite] = []) {
-            let writes = [Self.settle(receipt, change, in: state)].compactMap { $0 } + more
+            let writes = [Self.settle(receipt, change, in: state, after: previous.starts.said)].compactMap { $0 } + more
             if !writes.isEmpty { out.append(.start(.write(writes))) }
         }
         /// A send taken back with its receipt kept: the receipt says nothing went, and why. One the device or the

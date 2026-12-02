@@ -1568,6 +1568,90 @@ struct SendTests {
         #expect([Receipt.State.sending, .unknown, .refused, .sent].map(\.rank) == [0, 1, 2, 3])
     }
 
+    /// The re-check's seventh finding. What a receipt may be written to say was weighed against the record as
+    /// the device holds it, which this device's own writes can be ahead of: asked for and not yet laid over, or
+    /// waiting in the outbox where the server turned them down for the moment. A write that says less than one
+    /// of those went out after it, on the version that one made, and the receipt's state went backwards.
+    @Test func nothingADeviceQueuesLowersWhatItAlreadyQueuedOrSaw() async throws {
+        func states(_ sender: Sender, of receipt: String) -> [JSONValue?] {
+            sender.writes.flatMap(\.entries).filter { $0.kind == TodayKinds.receipt && $0.recordID == receipt }.map { $0.properties?["state"] }
+        }
+        // The post answered that it went. The write that says so is asked for, and not yet laid over the record,
+        // which still reads `sending`.
+        var sender = await Sender.make()
+        await sender.open()
+        var receipt = try await sender.upToThePost()
+        sender.harness.clearTrace()
+        await sender.harness.deliver(
+            .start(.posted(task: pilot, receipt: receipt, .sent(ts: "1795174211.000300", url: nil), at: sender.zero.addingTimeInterval(2))))
+        let sent = sender.writes
+        #expect(states(sender, of: receipt) == ["sent"])
+        #expect((await sender.receipts()).map(\.state) == [.sending])
+        #expect(await sender.harness.state.starts.said[receipt] == .sent)
+        // Whatever else arrives for it meanwhile says less, and is not written after it: a second end of the same
+        // post, and the minutes passing over a receipt nobody sends under any more.
+        sender.harness.clearTrace()
+        for late in [PostOutcome.unknown("late"), .refused("late"), .withdrawn("late")] {
+            await sender.harness.deliver(.start(.posted(task: pilot, receipt: receipt, late, at: sender.zero.addingTimeInterval(3))))
+        }
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(4)))
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(400)))
+        #expect(states(sender, of: receipt).isEmpty, "nothing that says less than `sent` is asked for")
+        // Laid over at last, it reads `sent`, and stays so.
+        _ = await sender.hand(sent)
+        #expect((await sender.receipts()).map(\.state) == [.sent])
+        // The same for a send taken back: its receipt is asked to say nothing went, and before that is laid over
+        // nothing puts it back in doubt.
+        sender = await Sender.make()
+        await sender.open()
+        receipt = try await sender.upToTheRead()
+        sender.harness.clearTrace()
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .failed("Slack did not answer in time."), at: sender.zero.addingTimeInterval(1))))
+        let refused = sender.writes
+        #expect(states(sender, of: receipt) == ["refused"])
+        #expect(await sender.harness.state.starts.said[receipt] == .refused)
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.start(.posted(task: pilot, receipt: receipt, .unknown("late"), at: sender.zero.addingTimeInterval(3))))
+        #expect(states(sender, of: receipt).isEmpty)
+        _ = await sender.hand(refused)
+        #expect((await sender.receipts()).map(\.state) == [.refused])
+        // A write of this device's own that waits in the outbox is weighed where the records do not show it: the
+        // server turned it down because the record had moved, so it is not laid over. The device opens with its
+        // own send still reading `sending`, and its own "nothing went" waiting: it does not mark it as in doubt.
+        let own = Self.left("r-own", "sending", at: "11:20")
+        var waiting = OutboxEntry(method: .patch, kind: TodayKinds.receipt, recordID: "r-own", properties: StartWrites.withdrawn(why: "It took too long."))
+        waiting.baseVersion = 1
+        waiting.parked = true
+        waiting.conflict = true
+        let time = TestClock(now: TodayFixtures.at("11:30"))
+        let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
+        let state = TodayFixtures.state(at: "11:30") { state in
+            TodayFixtures.starts(&state)
+            state.linked.records[RecordFold.key(own.kind, own.id)] = own
+        }
+        await harness.deliver(.discovered(state.discovery ?? TodayFixtures.discovery))
+        await harness.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
+        await harness.deliver(.records(.loaded(Array(state.linked.records.values), cursor: nil, queue: [waiting])))
+        await harness.deliver(.start(.kept(StartsKept(places: TodayFixtures.places, sends: ["r-own"]))))
+        let opened = Sender(harness: harness, clock: "11:30")
+        #expect((await opened.receipts()).map(\.state) == [.sending], "the write that waits is not laid over")
+        #expect(states(opened, of: "r-own").isEmpty, "and nothing is asked for that says less than it")
+        // A write the server turned down for itself is no word of this device's that stands: the mark is made.
+        waiting.conflict = false
+        let other = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
+        await other.deliver(.discovered(state.discovery ?? TodayFixtures.discovery))
+        await other.deliver(.records(.linked(LinkSnapshot(phase: .signedIn, server: TodayFixtures.server, online: true))))
+        await other.deliver(.records(.loaded(Array(state.linked.records.values), cursor: nil, queue: [waiting])))
+        await other.deliver(.start(.kept(StartsKept(places: TodayFixtures.places, sends: ["r-own"]))))
+        #expect(states(Sender(harness: other, clock: "11:30"), of: "r-own") == ["unknown"])
+        // Saying the same again is not saying less: a write the server refused is made again once its record is
+        // read, on the version then seen (`aReceiptIsWrittenOnTheVersionSeenAndARefusedWriteIsReadAgain`).
+        #expect(TodayApp.settle("r-own", StartWrites.unknown("again"), in: state, after: ["r-own": .unknown]) != nil)
+        #expect(TodayApp.settle("r-own", StartWrites.unknown("less"), in: state, after: ["r-own": .refused]) == nil)
+        #expect(TodayApp.settle("r-own", StartWrites.sent(ts: nil, url: nil), in: state, after: ["r-own": .refused]) != nil)
+    }
+
     /// The owner said a reply did not go and sent it again, while a look at the thread was still on its way.
     /// That look finds the first one: the second send is taken back before it posts, and the first is `sent`.
     @Test func aLookThatFindsTheReplyTakesBackASecondSendOfIt() async throws {

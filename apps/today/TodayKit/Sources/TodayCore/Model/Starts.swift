@@ -304,6 +304,12 @@ public struct StartsState: Codable, Equatable, Sendable {
     /// where the server refused it because the record had moved since:
     /// weighed again against the record once that is read, never forced.
     public var settling: [String: JSONObject] = [:]
+    /// The most this device has asked each receipt to say since the app
+    /// opened, by the receipt's id: what it handed to the outbox, and what
+    /// it asked to be handed that is not laid over the record yet. A write
+    /// that would say less is never made (`TodayApp.settle`), so nothing
+    /// this device queues lowers what it already queued.
+    public var said: [String: Receipt.State] = [:]
     /// When this device first saw each receipt still `sending` that no
     /// send of this run goes out under, by its own clock and by the
     /// receipt's id. A send nobody has heard of for `TodayApp.sendingAge`
@@ -335,6 +341,7 @@ public struct StartsState: Codable, Equatable, Sendable {
         sends = try container.decodeIfPresent(Set<String>.self, forKey: .sends) ?? []
         settling = try container.decodeIfPresent([String: JSONObject].self, forKey: .settling) ?? [:]
         sendingSeen = try container.decodeIfPresent([String: Date].self, forKey: .sendingSeen) ?? [:]
+        said = try container.decodeIfPresent([String: Receipt.State].self, forKey: .said) ?? [:]
     }
 
     /// The receipts this run knows the standing of, whatever their record

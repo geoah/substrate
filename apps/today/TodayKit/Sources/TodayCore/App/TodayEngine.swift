@@ -160,6 +160,7 @@ public extension TodayApp {
             applyStart(event, to: &next, from: previous)
         }
         followStart(event, to: &next, from: previous)
+        remember(event, in: &next, from: previous)
         // The pages of what the tasks were made from and the digests were
         // written from, a few at a time and one batch at once: the next is
         // named when the last has answered.

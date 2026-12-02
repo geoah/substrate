@@ -566,7 +566,10 @@ extension TodayApp {
                     for (task, draft) in next.starts.replies where draft.phase.withdrawable != nil { withdraw(task, Self.signInChanged, in: &next) }
                 }
                 // Signed out: nothing typed here, and nothing of where replies go, stays on the device.
-                if previous.linked.link?.signedIn == true, !link.signedIn { forget(&next) }
+                if previous.linked.link?.signedIn == true, !link.signedIn {
+                    forget(&next)
+                    next.starts.said = [:]
+                }
                 if link.online == true, previous.linked.link?.online != true { look(&next) }
             case .foregrounded:
                 next.starts.placesFailed = []
@@ -625,10 +628,53 @@ extension TodayApp {
     /// not put back in doubt by another. It is an edit on the version this
     /// device holds of the record, so a record another writer moved since
     /// refuses it, and it is weighed again once the record is read.
-    static func settle(_ receipt: String, _ change: JSONObject, in state: State) -> LocalWrite? {
+    ///
+    /// Nor is it made where it would say less than this device's own
+    /// writes of the receipt already say (`most`). The outbox sends an
+    /// edit on the version the device's own last write made, so the
+    /// server's check of the version does not stand between two writes of
+    /// one device: a write that says less, queued behind one that says
+    /// more, would land over it.
+    /// - Parameter said: the most this device asked each receipt to say
+    ///   before this step; nil reads it from `state`.
+    static func settle(_ receipt: String, _ change: JSONObject, in state: State, after said: [String: Receipt.State]? = nil) -> LocalWrite? {
         let record = state.linked.records[RecordFold.key(TodayKinds.receipt, receipt)]
-        if let held = record.flatMap(Receipt.init), rank(change) <= held.state.rank { return nil }
+        let says = rank(change)
+        if let held = record.flatMap(Receipt.init), says <= held.state.rank { return nil }
+        if says < most(receipt, in: state, after: said ?? state.starts.said) { return nil }
         return StartWrites.settle(receipt, change, seen: record?.version)
+    }
+
+    /// The most this device's own writes of a receipt say, as a rank: what
+    /// it asked for since the app opened, laid over the record or not
+    /// yet, and what waits in the outbox. A write the server turned down
+    /// because the record had moved counts, though the records do not show
+    /// it: it is made again once the record is read. One the server
+    /// refused for itself does not: it will never land as it is.
+    static func most(_ receipt: String, in state: State, after said: [String: Receipt.State]) -> Int {
+        var most = said[receipt]?.rank ?? -1
+        for entry in state.linked.queue where entry.kind == TodayKinds.receipt && entry.recordID == receipt && (!entry.parked || entry.conflict) {
+            most = max(most, entry.properties.map(rank) ?? -1)
+        }
+        return most
+    }
+
+    /// What a step has this device say of receipts is remembered: the
+    /// writes laid over the records in it, and the ones its effects ask
+    /// the outbox for, which are laid over only when they are handed
+    /// there. Between the asking and the handing the record still reads
+    /// as before, so without this a second write could be weighed against
+    /// it and say less.
+    func remember(_ event: Event, in next: inout State, from previous: State) {
+        var writes: [LocalWrite] = []
+        if case let .records(.wrote(write)) = event { writes.append(write) }
+        // The same effects the runtime is handed for this step: they read what was said before it, never what
+        // is noted here, so both come out alike.
+        for case let .start(.write(asked)) in startEffects(of: event, on: next, from: previous) { writes += asked }
+        for entry in writes.flatMap(\.entries) where entry.kind == TodayKinds.receipt {
+            guard let state = entry.properties?["state"]?.text.flatMap(Receipt.State.init(rawValue:)) else { continue }
+            if state.rank > next.starts.said[entry.recordID]?.rank ?? -1 { next.starts.said[entry.recordID] = state }
+        }
     }
 
     /// Whether the session a send was made under is over: signed out, or
