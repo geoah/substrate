@@ -179,9 +179,9 @@ struct ProjectTreeTests {
             return #expect(Bool(false))
         }
         #expect(closed.filter.options.rows.last?.name == "Closed with open work" && closed.filter.options.rows.last?.count == "1")
-        // Its path still says where it is: "In Home" names the project it is inside, closed or not.
+        // Among the priorities it is its own name alone, as every project is there.
         let lines = priorityLines(present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane)
-        #expect(lines.first { $0.id == "kitchen" }?.context == "In Home")
+        #expect(lines.first { $0.id == "kitchen" }?.name == "Kitchen renovation" && lines.first { $0.id == "kitchen" }?.context == nil)
     }
 
     @Test func aProjectsPageHoldsTheProjectsInsideItWithTheirOpenTasks() throws {
@@ -205,9 +205,9 @@ struct ProjectTreeTests {
             put(&state, TodayKinds.task, "m-typed", ["name": "Call the plumber", "status": "open", "priority": "none"])
             state.notes?.added.append("m-typed")
         }
-        // Its line among the priorities says where it is, in full.
+        // Its line among the priorities is its own name alone: the path is not said after it there.
         let kitchen = try #require(priorityLines(app.pane).first { $0.id == "kitchen" })
-        #expect(kitchen.name == "Kitchen renovation" && kitchen.context == "In Home")
+        #expect(kitchen.name == "Kitchen renovation" && kitchen.context == nil)
         #expect(priorityLines(app.pane).first { $0.id == "security" }?.context == nil)
         // The suggested tasks' filter names it with its path, and so does its own page, above its name.
         guard case let .suggested(suggested) = app.page(.suggested) else { return #expect(Bool(false)) }

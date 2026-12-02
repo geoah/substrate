@@ -136,8 +136,8 @@ struct PrioritiesView: View {
 
 /// One priority as one line, on the grid every line of the day stands on:
 /// its stripe, its tile in the box a row's glyph has, its name, and at its
-/// end what is open on it: "9 open", or "needs you" in ink where a thing
-/// of Next is on it. It opens the project's page.
+/// end what is open on it, "9 open", or the flag the assistant suggests
+/// after its mark. It opens the project's page.
 struct PriorityLineView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -185,10 +185,8 @@ struct PriorityLineView: View {
     @ViewBuilder private var standing: some View {
         if let suggestion = line.suggestion {
             HStack(spacing: 3) {
-                // A project the assistant would add is marked by its outlined tile already.
-                if !line.tile.suggested {
-                    Image(systemName: Glyph.moss.systemName).font(sizes.font(.caption2, weight: .bold)).accessibilityHidden(true)
-                }
+                // Every flag the assistant suggests has its mark, on the project's own line and on one it would add.
+                Image(systemName: Glyph.moss.systemName).font(sizes.font(.caption2, weight: .bold)).accessibilityHidden(true)
                 Text(suggestion).font(sizes.text.footnote.weight(.medium)).lineLimit(1)
             }
             .foregroundStyle(.mossWords)

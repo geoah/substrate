@@ -63,23 +63,25 @@ extension DayEngine {
     static let prioritiesShown = 4
 
     /// The owner's priorities in the day: one line a flagged project, each
-    /// with what is open on it. The ones that ask something of the owner
-    /// first, then the rest, each in flag order; at most four drawn and
-    /// the rest behind "3 more projects". Nil in a repository with no project to
-    /// flag.
+    /// by its own name alone and ending with how many tasks are open on it
+    /// ("9 open"; nothing where none is). No line says "needs you": Next,
+    /// which stands with them, says what does. The ones a thing of Next is
+    /// on, and the ones the assistant suggests a flag for, stand first,
+    /// then the rest, each in flag order; at most four are drawn and the
+    /// rest are behind "3 more projects". Nil in a repository with no
+    /// project to flag.
     /// - Parameter next: the things in Next: a project one of them is on
-    ///   says "needs you" in place of how many are open.
+    ///   stands before the ones none is on.
     func priorities(needing next: [NextEntry]) -> PrioritiesPresentation? {
         guard !day.lists.isEmpty else { return nil }
         let counts = openCounts
         let needed = Set(next.compactMap(\.task.list))
+        func standing(_ list: ListItem) -> String? { (counts[list.id] ?? 0) > 0 ? "\(counts[list.id] ?? 0) open" : nil }
         var lines = priorities.map { list -> PriorityLine in
+            // The flag the assistant suggests, said as the flag alone: a view draws its mark before it.
             let change = flagSuggestion(list.path)?.flag.flatMap { $0 == list.flag ? nil : $0 }
-            let open = counts[list.id] ?? 0
             return PriorityLine(
-                id: list.id, tile: tile(list), name: list.name, context: within(list),
-                standing: change != nil ? nil : needed.contains(list.id) ? PriorityLine.needsYou : open > 0 ? "\(open) open" : nil,
-                needsYou: change == nil && needed.contains(list.id), suggestion: change.map { "to \($0.word)" }, stripe: Stripe(list.flag),
+                id: list.id, tile: tile(list), name: list.name, standing: standing(list), suggestion: change?.word, stripe: Stripe(list.flag),
                 opens: .project(list.id))
         }
         // A project the assistant suggests adding is a line of its own: a hollow stripe and an outlined tile.
@@ -87,12 +89,13 @@ extension DayEngine {
             guard let flag = flagSuggestion(list.path)?.flag else { continue }
             lines.append(
                 PriorityLine(
-                    id: list.id, tile: tile(list, suggested: true), name: list.name, context: within(list), suggestion: "add as \(flag.word)",
+                    id: list.id, tile: tile(list, suggested: true), name: list.name, standing: standing(list), suggestion: flag.word,
                     stripe: Stripe(flag, suggested: true), opens: .priorities))
         }
         // What asks something of the owner is not folded away behind what does not: a project a thing of Next is
         // on, and one the assistant suggests a flag for, stand first. Within each, the order above.
-        let ordered = lines.filter { $0.needsYou || $0.suggestion != nil } + lines.filter { !$0.needsYou && $0.suggestion == nil }
+        func asks(_ line: PriorityLine) -> Bool { needed.contains(line.id) || line.suggestion != nil }
+        let ordered = lines.filter(asks) + lines.filter { !asks($0) }
         // A fold that held one line would take the room of the line it hides: five are drawn whole.
         let shown = ordered.count > DayEngine.prioritiesShown + 1 ? DayEngine.prioritiesShown : ordered.count
         let rest = Array(ordered.dropFirst(shown))

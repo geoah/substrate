@@ -48,21 +48,22 @@ enum HandScenes {
 
     static let bar = BarPresentation(date: "Thursday 19 November", dateShort: "Thu 19 Nov")
 
-    static func priority(_ id: String, _ initials: String, _ name: String, _ flag: Flag, _ standing: String? = nil, needsYou: Bool = false) -> PriorityLine {
-        PriorityLine(
-            id: id, tile: tile(initials), name: name, standing: needsYou ? PriorityLine.needsYou : standing, needsYou: needsYou, stripe: Stripe(flag),
-            opens: .project(id))
+    static func priority(_ id: String, _ initials: String, _ name: String, _ flag: Flag, _ standing: String? = nil) -> PriorityLine {
+        PriorityLine(id: id, tile: tile(initials), name: name, standing: standing, stripe: Stripe(flag), opens: .project(id))
     }
 
-    /// The priorities of a day where nothing of Next is on any of them: each says what is open on it.
-    /// The priorities as the engine makes them of these lines: the ones
-    /// that ask something of the owner first, four drawn where there are
-    /// more than five, and the rest behind the card's last line.
-    static func priorities(_ lines: [PriorityLine]) -> PrioritiesPresentation {
-        let ordered = lines.filter { $0.needsYou || $0.suggestion != nil } + lines.filter { !$0.needsYou && $0.suggestion == nil }
+    /// The priorities as the engine makes them of these lines, each by
+    /// its own name with how many tasks are open on it: the ones that ask
+    /// something of the owner first (`first`, the ones a thing of Next is
+    /// on, and the ones the assistant suggests a flag for), four drawn
+    /// where there are more than five, and the rest behind the card's last
+    /// line.
+    static func priorities(_ lines: [PriorityLine], first: Set<String> = []) -> PrioritiesPresentation {
+        func asks(_ line: PriorityLine) -> Bool { first.contains(line.id) || line.suggestion != nil }
+        let ordered = lines.filter(asks) + lines.filter { !asks($0) }
         let shown = ordered.count > 5 ? 4 : ordered.count
         let rest = Array(ordered.dropFirst(shown))
-        return PrioritiesPresentation(lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more")
+        return PrioritiesPresentation(lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more projects")
     }
 
     static let prioritiesAtRest = priorities([
@@ -73,19 +74,21 @@ enum HandScenes {
 
     static func priorities(suggesting: Bool) -> PrioritiesPresentation {
         let standing = [
-            priority("api", "EA", "External API reliability", .high, needsYou: true), priority("eu", "EU", "EU AI Act", .high, "4 open"),
-            priority("lantern", "LA", "Lantern", .high, needsYou: true), priority("security", "SH", "Security hardening", .high, needsYou: true),
+            priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
+            priority("lantern", "LA", "Lantern", .high, "5 open"), priority("security", "SH", "Security hardening", .high, "7 open"),
             priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
         ]
         let suggested = [
             priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
-            priority("lantern", "LA", "Lantern", .high, needsYou: true), priority("hiring", "HI", "Hiring", .medium, "9 open"),
-            PriorityLine(id: "github", tile: tile("GH"), name: "GitHub orgs", suggestion: "to Low", stripe: Stripe(.medium), opens: .project("github")),
+            priority("lantern", "LA", "Lantern", .high, "5 open"), priority("hiring", "HI", "Hiring", .medium, "9 open"),
+            // The flag Moss suggests, as the flag alone after its mark: on the project's own line, and on one it would add.
+            PriorityLine(id: "github", tile: tile("GH"), name: "GitHub orgs", suggestion: "Low", stripe: Stripe(.medium), opens: .project("github")),
             PriorityLine(
-                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", suggestion: "add as High",
+                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", standing: "7 open", suggestion: "High",
                 stripe: Stripe(.high, suggested: true), opens: .priorities),
         ]
-        return priorities(suggesting ? suggested : standing)
+        // A thing of Next is on three of them: they stand first, and no line says so in words.
+        return suggesting ? priorities(suggested, first: ["lantern"]) : priorities(standing, first: ["api", "lantern", "security"])
     }
 
     // MARK: Parts of the day
