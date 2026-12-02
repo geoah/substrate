@@ -1,0 +1,148 @@
+{
+ "ok": true,
+ "messages": [
+  {
+   "user": "UF1731TNMYW",
+   "type": "message",
+   "ts": "1747649835.282909",
+   "client_msg_id": "2467005a-ae42-182c-29de-dceb6015af54",
+   "text": "<@U87FWU6EJ6S> Summary: The ingest path needs a second look from next week's window, pending one more read. The staging cluster depends.",
+   "team": "T0ADATEAM01",
+   "thread_ts": "1747649835.282909",
+   "reply_count": 6,
+   "reply_users_count": 4,
+   "latest_reply": "1747659111.379149",
+   "reply_users": [
+    "U87FWU6EJ6S",
+    "U2KMMH91X84",
+    "UFK60H4FBZJ",
+    "U0ADA0WNER1"
+   ],
+   "is_locked": false,
+   "subscribed": true,
+   "last_read": "1747659111.379149",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "SaWic",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "user",
+         "user_id": "U87FWU6EJ6S"
+        },
+        {
+         "type": "text",
+         "text": " The checklist should unblock the agreed cutoff."
+        },
+        {
+         "type": "emoji",
+         "name": "Jacqueline Foxcroft"
+        },
+        {
+         "type": "text",
+         "text": " The checklist needs a second look from the numbers from Friday."
+        },
+        {
+         "type": "emoji",
+         "name": "Vex Halloway",
+         "unicode": "1f60b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "language": {
+    "locale": "en",
+    "is_reliable": true
+   }
+  },
+  {
+   "user": "U0ADA0WNER1",
+   "type": "message",
+   "ts": "1747659019.940409",
+   "client_msg_id": "dc0626bb-4b2a-2077-3ee2-7290cf6f73b0",
+   "text": "<@U2KMMH91X84> The handover rolls up into the second pass.",
+   "team": "T0ADATEAM01",
+   "thread_ts": "1747649835.282909",
+   "parent_user_id": "UF1731TNMYW",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "N4wNz",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "user",
+         "user_id": "U2KMMH91X84"
+        },
+        {
+         "type": "text",
+         "text": " The staging cluster will be folded into the open question."
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "user": "U0ADA0WNER1",
+   "type": "message",
+   "ts": "1747659111.379149",
+   "client_msg_id": "140c7420-2344-628d-adcf-506dd7de920d",
+   "text": "The schedule <#C25CVNLLJLZ> landed ahead of the capacity note.",
+   "team": "T0ADATEAM01",
+   "thread_ts": "1747649835.282909",
+   "parent_user_id": "UF1731TNMYW",
+   "blocks": [
+    {
+     "type": "rich_text",
+     "block_id": "NPEuz",
+     "elements": [
+      {
+       "type": "rich_text_section",
+       "elements": [
+        {
+         "type": "text",
+         "text": "The new index needs a second look from next week's window."
+        },
+        {
+         "type": "channel",
+         "channel_id": "C25CVNLLJLZ"
+        },
+        {
+         "type": "text",
+         "text": " The new index rolls up into the shared doc."
+        },
+        {
+         "type": "emoji",
+         "name": "Gwendolyn Kirkbride",
+         "unicode": "1f61b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "reactions": [
+    {
+     "name": "heart",
+     "users": [
+      "UF1731TNMYW"
+     ],
+     "count": 1
+    }
+   ]
+  }
+ ],
+ "has_more": false,
+ "response_metadata": {
+  "next_cursor": ""
+ }
+}

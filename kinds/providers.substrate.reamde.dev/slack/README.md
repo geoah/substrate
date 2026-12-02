@@ -6,10 +6,16 @@ Slack workspace as Slack's own object model, its people, channels, group DMs,
 Slack user token (`xoxp-…`) on the `config` record rather than OAuth. The
 sync reads; it never posts, reacts or joins. `postmessage` is the one write:
 a function a caller invokes, which posts one message with the same token.
+`readmessages` is the other function a caller invokes: it reads one
+conversation or thread from Slack at the moment of the call and writes
+nothing. Without `threadTs` it reads the conversation's top level, where a
+reply in a thread is not; `message` names the one message whose thread is
+read with it.
 
 `bundle.yaml` is the closure (the config and account kinds, the six mirrors,
-the connector's own cursor kind, the sync function and `postmessage`) and `triggers.yaml` is
-the delivery wiring. They are the contract; this file is not.
+the connector's own cursor kind, the sync function, `postmessage` and
+`readmessages`) and `triggers.yaml` is the delivery wiring. They are the
+contract; this file is not.
 
 ## Kinds
 

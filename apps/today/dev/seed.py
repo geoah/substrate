@@ -57,8 +57,12 @@ CONTACT, REQUEST, TRIGGER = f"{S}/core/contact", f"{S}/core/recordpatchrequest",
 EVENT, SERIES, CALENDAR = "~/calendar/event", "~/calendar/series", "~/calendar/calendar"
 
 # What a wipe purges whole: the kinds the day is written into and the app
-# writes into. Contacts and patch requests are purged by the ids below only,
-# because a repository holds others (the owner's own contact).
+# writes into. Patch requests are purged by the ids below only, because a
+# repository holds others. Contacts are left, and written over: once the
+# repository holds a provider that core maps onto contacts (the chat
+# stand-in's, chat.py) the server assigns a new contact's id itself, so a
+# purged one could not be written again under the id the day names it by
+# (write_contacts, which then finds the person by their address instead).
 WIPED = [ADVICE, CORRECTION, DOSSIER, DIGEST, REVIEWMARK, RETURNPOINT, PLAN, PREFERENCE, PREPARATION, RULE, LOG, TASK, LIST, SCHEDULE, MEDICATION, ROUTINE, EVENT, SERIES, CALENDAR]
 
 # What version 8 of the today package adds (write_next, at the foot of this
@@ -420,7 +424,7 @@ class Server:
         if status != 200:
             raise SystemExit(f"seed: PATCH {kind}/{id}: {status} {json.dumps(body)[:600]}")
 
-    def ids(self, kind: str) -> list[str]:
+    def records(self, kind: str) -> list[dict]:
         out, after = [], None
         while True:
             query = {"filter": json.dumps({"kinds": [kind]}), "first": "500"}
@@ -431,10 +435,20 @@ class Server:
                 return out  # the repository does not hold this kind
             if status != 200:
                 raise SystemExit(f"seed: list {kind}: {status} {json.dumps(body)[:400]}")
-            out += [record["id"] for record in body.get("records") or []]
+            out += body.get("records") or []
             after = body.get("cursor")
             if not after:
                 return out
+
+    def ids(self, kind: str) -> list[str]:
+        return [record["id"] for record in self.records(kind)]
+
+    def create(self, kind: str, properties: dict) -> str:
+        """A record under the id the server assigns it, which is answered."""
+        status, body = self.call("POST", "/api/v1/records", {"kind": kind, "properties": properties})
+        if status not in (200, 201) or not isinstance(body, dict) or not body.get("id"):
+            raise SystemExit(f"seed: POST {kind}: {status} {json.dumps(body)[:600]}")
+        return body["id"]
 
     def purge(self, kind: str, id: str) -> None:
         status, body = self.call("DELETE", f"/api/v1/{kind}/{id}", query={"purge": "true"})
@@ -502,19 +516,72 @@ def wipe(server: Server) -> None:
     for kind in WIPED:
         for id in server.ids(kind):
             server.purge(kind, id)
-    for person in PEOPLE:
-        server.purge(CONTACT, uid("person/" + person))
     for key, *_ in SUGGESTED_FLAGS:
         server.purge(REQUEST, uid("request/" + key))
     print("seed: wiped the day's kinds")
 
 
+def write_contacts(server: Server) -> dict[str, str]:
+    """The day's people as contacts, and the id each one is under.
+
+    A person is written under the id derived from their short name, which is
+    how a second run writes the same record. Where the repository holds a
+    provider that core maps onto contacts (the chat stand-in's, chat.py), the
+    server names every NEW contact itself and refuses a create under a chosen
+    id: a person added to the seed since, or one whose contact was removed.
+    The seed used to stop there, with a day half written. Now the person is
+    found by their address among the contacts the repository holds (the one
+    the provider's member was linked to, or one an earlier run made) and
+    written over; where nobody has that address, the contact is created
+    under the id the server assigns. Either way the day names the person by
+    the id answered here, so a second run leaves the same, correct day."""
+    ids: dict[str, str] = {}
+    held: list[dict] | None = None
+    found = created = 0
+    for person, name in PEOPLE.items():
+        given, _, family = name.partition(" ")
+        properties = {"name": name, "givenName": given, "familyName": family, "emails": [email(person)]}
+        derived = uid("person/" + person)
+        status, body = server.call("PUT", f"/api/v1/{CONTACT}/{derived}", {"properties": properties})
+        if status in (200, 201):
+            ids[person] = derived
+            continue
+        if status != 422 or "server-assigned" not in json.dumps(body):
+            raise SystemExit(f"seed: PUT {CONTACT}/{derived}: {status} {json.dumps(body)[:600]}")
+        if held is None:
+            held = sorted(server.records(CONTACT), key=lambda record: record["id"])
+        match = next((record for record in held if email(person) in addresses(record)), None)
+        if match is None:
+            ids[person] = server.create(CONTACT, properties)
+            held.append({"id": ids[person], "properties": properties})
+            created += 1
+        else:
+            server.patch(CONTACT, match["id"], properties)
+            ids[person] = match["id"]
+            found += 1
+    if found or created:
+        print(f"seed: the server names new contacts itself here: {found} of the day's people were found by their address and written over, "
+              f"and {created} created under the id it assigned")
+    return ids
+
+
+def addresses(record: dict) -> list[str]:
+    """A contact's email addresses, lowercased, whichever shape holds them."""
+    out = []
+    for entry in (record.get("properties") or {}).get("emails") or []:
+        value = entry.get("value") if isinstance(entry, dict) else entry
+        if isinstance(value, str):
+            out.append(value.strip().lower())
+    return out
+
+
 def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> None:
     zone = day.zone.key
 
-    for person, name in PEOPLE.items():
-        given, _, family = name.partition(" ")
-        server.put(CONTACT, uid("person/" + person), {"name": name, "givenName": given, "familyName": family, "emails": [email(person)]})
+    contacts = write_contacts(server)
+
+    def contact(person: str) -> str:
+        return f"{CONTACT}/{contacts[person]}"
 
     for position, (key, name, priority, about) in enumerate(PROJECTS, start=1):
         server.put(LIST, uid("list/" + key), {"name": name, "position": str(position), "description": about, "priority": priority})
@@ -525,7 +592,7 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
 
     def task(key, name, project, priority, people, why, status):
         properties = {"name": name, "description": why, "priority": priority, "status": status,
-                      "people": [path(CONTACT, "person/" + person) for person in people]}
+                      "people": [contact(person) for person in people]}
         if project:
             properties["list"] = uid("list/" + project)
         return properties
@@ -708,7 +775,7 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
                 continue
             item = {"at": stamp(at), "text": text}
             if who:
-                item["people"] = [path(CONTACT, "person/" + who)]
+                item["people"] = [contact(who)]
             items.append(item)
         if not items:
             continue
@@ -1162,6 +1229,7 @@ def main() -> int:
     if args.command == "day":
         write_day(server, day, args.assistant, args.morning_done)
         write_next(server, day, args.assistant)
+        __import__("chat").day_tasks(url, token)  # the tasks made from the chat stand-in's mirrored messages (chat.py)
     return 0
 
 

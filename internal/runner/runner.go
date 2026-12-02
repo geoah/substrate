@@ -1269,6 +1269,9 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		var in struct {
 			Kind string `json:"kind"`
 			ID   string `json:"id"`
+			// TimeoutMs, where positive, is the body's own bound on this one
+			// read (host.py Records.get).
+			TimeoutMs int64 `json:"timeoutMs"`
 		}
 		if err := json.Unmarshal(call.Params, &in); err != nil {
 			return nil, fmt.Errorf("get: %w", err)
@@ -1279,8 +1282,22 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		if err := s.chargeCall(); err != nil {
 			return nil, s.trip(err)
 		}
-		e, err := s.backend.Get(ctx, in.Kind, in.ID)
+		readCtx := ctx
+		if in.TimeoutMs > 0 {
+			var cancel context.CancelFunc
+			readCtx, cancel = context.WithTimeout(ctx, time.Duration(in.TimeoutMs)*time.Millisecond)
+			defer cancel()
+		}
+		e, err := s.backend.Get(readCtx, in.Kind, in.ID)
 		if err != nil {
+			// The read's own bound, not the invocation's: the body asked for
+			// an answer inside it, is told there was none and goes on. The
+			// invocation's deadline passing is the caller's to judge
+			// (exchange), so its error is left as it came.
+			if readCtx.Err() != nil && ctx.Err() == nil {
+				return nil, fmt.Errorf("get: %s/%s was not read within %s",
+					in.Kind, in.ID, time.Duration(in.TimeoutMs)*time.Millisecond)
+			}
 			return nil, err
 		}
 		// A resolved record outside the allowlist answers exactly like an
