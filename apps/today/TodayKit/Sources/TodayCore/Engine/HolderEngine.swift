@@ -209,15 +209,26 @@ public extension DayEngine {
     /// Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08".
     var sessionsBack: [SessionRow] { sessionsNeeding.map(sessionRow) }
 
-    /// What a session's row says first: why it is here. A session that
-    /// ended says when it last did anything, which is when it ended.
+    /// How long after a running session last did anything it is said to
+    /// be quiet: its record still says it runs, and nothing shows it does.
+    static let sessionQuietAfter: TimeInterval = 30 * 60
+
+    /// What a session's row says first: why it is here, and only what its
+    /// record holds. A session that ended says when it last did anything,
+    /// which is when it ended. One that runs says when it was last active,
+    /// "Running, last active Wed 2 Dec 22:01", never since when: its
+    /// record holds when the session was made, which is not when the run
+    /// in progress began. One whose last activity is more than thirty
+    /// minutes old is not said to run: "Quiet since Wed 2 Dec 22:01".
     func sessionLine(_ session: AgentSession) -> String {
         func at(_ date: Date?) -> String { date.map { " " + dateTime($0) } ?? "" }
-        return switch session.state {
-        case .waiting: "Asked you something" + at(session.lastActive)
-        case .finished: "Finished" + at(session.lastActive)
-        case .failed: "Failed" + at(session.lastActive)
-        case .running: session.startedAt.map { "Running since " + dateTime($0) } ?? "Running"
+        switch session.state {
+        case .waiting: return "Asked you something" + at(session.lastActive)
+        case .finished: return "Finished" + at(session.lastActive)
+        case .failed: return "Failed" + at(session.lastActive)
+        case .running:
+            guard let last = session.lastActive else { return "Running" }
+            return now.timeIntervalSince(last) > DayEngine.sessionQuietAfter ? "Quiet since \(dateTime(last))" : "Running, last active \(dateTime(last))"
         }
     }
 
@@ -229,8 +240,9 @@ public extension DayEngine {
     }
 
     func sessionRow(_ session: AgentSession) -> SessionRow {
-        var place = [session.tool, session.host].compactMap { $0 }.joined(separator: " on ")
-        if let project = session.project { place += place.isEmpty ? "In \(project)" : ", in \(project)" }
+        // What runs it and where, once: "Claude Code on studio". The folder it works in is not said: its name
+        // reads as a word of the sentence ("in app"), and a session named for its folder said it twice.
+        let place = [session.tool, session.host].compactMap { $0 }.joined(separator: " on ")
         return SessionRow(
             id: session.id, title: session.name, line: sessionLine(session), place: place.isEmpty ? nil : place,
             question: session.state == .waiting ? session.question : nil, last: session.lastLine, needsYou: session.needsOwner,

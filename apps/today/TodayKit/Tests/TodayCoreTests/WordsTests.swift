@@ -88,7 +88,7 @@ struct MomentTests {
         let scene = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
         let day = engine(edit: scene.edit)
         #expect(day.sessionsBack.map(\.line) == ["Finished Tue 17 Nov 23:08", "Asked you something Tue 17 Nov 12:29"])
-        #expect(day.notWithYou.sessions.map(\.line) == ["Running since today 11:20"])
+        #expect(day.notWithYou.sessions.map(\.line) == ["Running, last active today 11:28"])
         let pilot = try #require(day.day.task("s-pilot"))
         #expect(day.reply(pilot)?.since?.lines.map(\.time) == ["Wed 18 Nov 19:20", "today 09:02"])
     }
@@ -410,5 +410,45 @@ struct AddedTodayTests {
         // The close of the day does not say of it that it was not done today: it was added this evening.
         let carry = day.wrapCard.carry
         #expect(carry.first { $0.id == "trip" }?.why == "You added it at 20:54" && carry.first { $0.id == "moved" }?.why == "It was not done today.")
+    }
+}
+
+@Suite("A session says what its record holds", .timeLimit(.minutes(10)))
+struct SessionWordsTests {
+    private func session(_ id: String, _ state: String, _ more: [String: JSONValue]) -> Record {
+        let properties: [String: JSONValue] = ["name": .string("Session \(id)"), "tool": "t3", "host": "arakasa", "state": .string(state)]
+        return Record(id: id, kind: TodayKinds.session, properties: properties.merging(more) { _, new in new }, version: 1)
+    }
+
+    @Test func aRunningSessionSaysWhenItWasLastActiveAndOneLongQuietIsNotSaidToRun() throws {
+        // Made on Monday, with a run in progress that was last active two minutes ago; made today and silent for
+        // forty minutes; one whose record holds only when it was made; one that holds no time at all.
+        let records = [
+            session("active", "running", ["project": "geoah/rxtx.dev", "startedAt": TodayFixtures.ts("23:09", day: -3), "at": TodayFixtures.ts("11:28")]),
+            session("quiet", "running", ["project": "geoah/rxtx.dev", "startedAt": TodayFixtures.ts("10:01"), "at": TodayFixtures.ts("10:50")]),
+            session("edge", "running", ["at": TodayFixtures.ts("11:00")]),
+            session("made", "running", ["startedAt": TodayFixtures.ts("09:15", day: -1)]),
+            session("bare", "running", [:]),
+            session("asked", "waiting", ["at": TodayFixtures.ts("10:45", day: -1), "url": "https://agents.example.com/s/asked"]),
+            session("ended", "finished", ["at": TodayFixtures.ts("23:06", day: -3)]),
+        ]
+        let day = engine { state in for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record } }
+        let page = day.notWithYou
+        let lines = Dictionary(uniqueKeysWithValues: page.sessions.map { ($0.id, $0.line) })
+        // Never "Running since": the record holds when the session was made, which is not when its run began.
+        #expect(lines["active"] == "Running, last active today 11:28")
+        // More than thirty minutes with nothing: it is quiet, since then. Thirty exactly still runs.
+        #expect(lines["quiet"] == "Quiet since today 10:50" && lines["edge"] == "Running, last active today 11:00")
+        #expect(lines["made"] == "Quiet since Wed 18 Nov 09:15" && lines["bare"] == "Running")
+        #expect(page.sessions.allSatisfy { !$0.line.contains("Running since") })
+        // A row of Next for one that asked or ended says the same moment, in the same form.
+        #expect(Set(day.sessionsBack.map(\.line)) == ["Asked you something Wed 18 Nov 10:45", "Finished Mon 16 Nov 23:06"])
+        // Its name is the session's own, and its place names what runs it and where once, with no folder.
+        let active = try #require(page.sessions.first { $0.id == "active" })
+        #expect(active.title == "Session active" && active.place == "t3 on arakasa")
+        #expect(page.sessions.first { $0.id == "bare" }?.place == "t3 on arakasa" && day.sessionsBack.allSatisfy { $0.place == "t3 on arakasa" })
+        let unplaced = Record(id: "nowhere", kind: TodayKinds.session, properties: ["state": "running", "project": "app"], version: 1)
+        let alone = engine { $0.linked.records[RecordFold.key(unplaced.kind, unplaced.id)] = unplaced }
+        #expect(alone.notWithYou.sessions.first { $0.id == "nowhere" }?.place == nil)
     }
 }

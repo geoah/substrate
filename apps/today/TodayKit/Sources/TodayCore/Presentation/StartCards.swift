@@ -496,9 +496,9 @@ public struct SessionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
     /// "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08",
-    /// "Running since today 11:20".
+    /// "Running, last active today 11:28", "Quiet since today 10:40".
     public var line: String
-    /// "Claude Code on studio, in substrate".
+    /// What runs it and where, once: "Claude Code on studio".
     public var place: String?
     /// What it asked, while it waits.
     public var question: String?

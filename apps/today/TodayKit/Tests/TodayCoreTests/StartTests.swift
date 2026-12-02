@@ -1374,8 +1374,8 @@ struct HolderTests {
         // In a session: the ones that run. One that asked or ended is in Next. A task named as its session is not said twice.
         #expect(page.sessions.map(\.id) == ["studio-a1"])
         let session = page.sessions[0]
-        #expect(session.title == "Fix the flaky upload test" && session.line == "Running since today 11:20" && !session.needsYou)
-        #expect(session.place == "Claude Code on studio, in app" && session.last == "Removing the second retry and running the upload suite again.")
+        #expect(session.title == "Fix the flaky upload test" && session.line == "Running, last active today 11:28" && !session.needsYou)
+        #expect(session.place == "Claude Code on studio" && session.last == "Removing the second retry and running the upload suite again.")
         #expect(session.tasks.isEmpty)
         #expect(session.open == ButtonPresentation("Open the session", glyph: .link, role: .secondary, url: "https://agents.example.com/s/a1"))
         let renamed = engine { set(&$0, TodayKinds.task, "s-upload", ["name": "Stop the upload test failing"]) }.notWithYou.sessions[0]
