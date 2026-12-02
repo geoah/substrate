@@ -59,8 +59,11 @@ CONTACT, REQUEST, TRIGGER = f"{S}/core/contact", f"{S}/core/recordpatchrequest",
 EVENT, SERIES, CALENDAR = "~/calendar/event", "~/calendar/series", "~/calendar/calendar"
 
 # What a wipe purges whole: the kinds the day is written into and the app
-# writes into. Contacts and patch requests are purged by the ids below only,
-# because a repository holds others (the owner's own contact).
+# writes into. Patch requests are purged by the ids below only, because a
+# repository holds others. Contacts are left, and written over: once the
+# repository holds a provider that core maps onto contacts (the chat
+# stand-in's, chat.py) the server assigns a new contact's id itself, so a
+# purged one could not be written again under the id the day names it by.
 WIPED = [ADVICE, CORRECTION, DOSSIER, DIGEST, REVIEWMARK, RETURNPOINT, PLAN, PREFERENCE, PREPARATION, RULE, LOG, TASK, LIST, SCHEDULE, MEDICATION, ROUTINE, EVENT, SERIES, CALENDAR]
 
 # What version 8 of the today package adds (write_next, at the foot of this
@@ -504,8 +507,6 @@ def wipe(server: Server) -> None:
     for kind in WIPED:
         for id in server.ids(kind):
             server.purge(kind, id)
-    for person in PEOPLE:
-        server.purge(CONTACT, uid("person/" + person))
     for key, *_ in SUGGESTED_FLAGS:
         server.purge(REQUEST, uid("request/" + key))
     print("seed: wiped the day's kinds")
@@ -1208,7 +1209,7 @@ def main() -> int:
         wipe(server)
     if args.command == "day":
         write_day(server, day, args.assistant, args.morning_done)
-        write_next(server, day, args.assistant)
+        __import__("chat").day_tasks(url, token)  # the tasks made from the chat stand-in's mirrored messages (chat.py)
     return 0
 
 
