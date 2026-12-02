@@ -786,6 +786,72 @@ def main(input, host):
 	}
 }
 
+// TestAGetWithItsOwnBoundGivesTheBodyItsTimeBack: a body may ask for one read
+// inside a bound of its own, shorter than its invocation's. A read that has
+// not answered by then is refused in words that say so, the body goes on and
+// its answer comes back; a read that answers inside its bound is the record.
+// Without a bound the same stuck read ends the invocation
+// (TestTimeoutBoundsStuckHostCall), which is how a body that had already
+// done its work lost the answer to a read it could do without.
+func TestAGetWithItsOwnBoundGivesTheBodyItsTimeBack(t *testing.T) {
+	r := New()
+	spec := Spec{
+		Repository: "t1", Function: "bounded.g.test",
+		Runtime: "python",
+		Source: `
+def main(input, host):
+    try:
+        row = host.records.get("g.test/widgets/widget", "w1", timeout=0.2)
+    except Exception as e:
+        return {"output": {"said": str(e)}}
+    return {"output": {"read": (row or {}).get("id")}}
+`,
+		TimeoutMs: 5000,
+		ReadTypes: []string{"g.test/widgets/widget"},
+	}
+	// Started first, so what is timed below is the read and not the
+	// interpreter's start on a loaded machine.
+	if err := r.Warm(context.Background(), spec); err != nil {
+		t.Fatalf("warm: %v", err)
+	}
+	stuck := widgetBackend()
+	stuck.blockGet = true
+	begin := time.Now()
+	res, err := r.Invoke(context.Background(), spec, testInput(), stuck)
+	if err != nil {
+		t.Fatalf("a read past its own bound ended the invocation: %v", err)
+	}
+	out, _ := res.Output.(map[string]any)
+	said, _ := out["said"].(string)
+	if !strings.Contains(said, "was not read within 200ms") {
+		t.Fatalf("the body was told %q, want the read's own bound named", res.Output)
+	}
+	if elapsed := time.Since(begin); elapsed > 4*time.Second {
+		t.Fatalf("the read's bound did not hold: the body answered after %s of its invocation's 5s", elapsed)
+	}
+
+	res, err = r.Invoke(context.Background(), spec, testInput(), widgetBackend())
+	if err != nil {
+		t.Fatalf("a read inside its bound: %v", err)
+	}
+	if out, _ := res.Output.(map[string]any); out["read"] != "w1" {
+		t.Fatalf("a read inside its bound answered %v, want the record", res.Output)
+	}
+
+	// A bound that is no time is the body's mistake, said before the read
+	// is asked for.
+	spec.Function, spec.Source = "unbounded.g.test", strings.Replace(spec.Source, "timeout=0.2", "timeout=0", 1)
+	asked := widgetBackend()
+	res, err = r.Invoke(context.Background(), spec, testInput(), asked)
+	if err != nil {
+		t.Fatalf("a bound of zero: %v", err)
+	}
+	out, _ = res.Output.(map[string]any)
+	if said, _ := out["said"].(string); !strings.Contains(said, "timeout is a positive number of seconds") || asked.getCalls != 0 {
+		t.Fatalf("a bound of zero answered %v after %d reads, want the refusal and no read", res.Output, asked.getCalls)
+	}
+}
+
 // slowGetBackend answers a get only after a pause.
 type slowGetBackend struct {
 	*fakeBackend

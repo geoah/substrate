@@ -621,6 +621,17 @@ class Effects:
         return self._add(ef)
 
 
+def _timeout_ms(fn, value):
+    """A read's own bound, given in seconds, as the whole milliseconds the
+    host call carries. A bound that is no time is the body's mistake, said
+    here before the read is asked for: zero would read as no bound at all."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not 0 < value < float("inf"):
+        raise ValueError("%s: timeout is a positive number of seconds, got %r"
+                         % (fn, value))
+    return max(1, int(value * 1000))
+
+
 def _as_kinds(kinds):
     if isinstance(kinds, str):
         return [kinds]
@@ -647,10 +658,16 @@ class Records:
     def __init__(self, host):
         self._host = host
 
-    def get(self, kind, id):
+    def get(self, kind, id, timeout=None):
         """One record by its FULL reference: kind + id (a bare id names
-        nothing). None when absent — absence is a normal answer."""
-        return self._host.get(kind, id)
+        nothing). None when absent — absence is a normal answer.
+
+        `timeout`, in seconds, is this one read's own bound, for a read the
+        body can do without: one that has not answered by then raises, and
+        the body goes on with the rest of its invocation's time. Without it
+        a read is bounded by the invocation's timeout alone, and a read that
+        outlasts that ends the body, whatever it had already done."""
+        return self._host.get(kind, id, timeout=timeout)
 
     def list(self, kinds, where=None, first=None, after=None, order=None):
         """A page of records: the kinds to read, `where` the filter's property
@@ -1503,10 +1520,14 @@ class Host:
             raise HostError(error)
         return reply.get("result") or {}
 
-    def get(self, kind, id):
+    def get(self, kind, id, timeout=None):
         """One record by its full (kind, id) reference; None when absent —
-        absence is a normal answer."""
-        return self._call("get", {"kind": kind, "id": id}).get("record")
+        absence is a normal answer. `timeout` is the read's own bound in
+        seconds (Records.get)."""
+        params = {"kind": kind, "id": id}
+        if timeout is not None:
+            params["timeoutMs"] = _timeout_ms("get", timeout)
+        return self._call("get", params).get("record")
 
     def list(self, **query):
         """Records by query (filter, orderBy, first, after) -> page dict.
@@ -1634,7 +1655,7 @@ def main():
             elif op == "deregister":
                 resp = deregister(req)
             elif op == "describe":
-                resp = {"ok": True, "functions": sorted(FUNCS), "protocol": 8}
+                resp = {"ok": True, "functions": sorted(FUNCS), "protocol": 9}
             elif op == "invoke":
                 resp = invoke(req, req_id)
             else:
