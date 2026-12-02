@@ -110,7 +110,7 @@ struct OrderTests {
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false), "the suggested tasks are the day's last line") }
-        #expect(suggested.title == "Suggested tasks, 13" && suggested.opens == .page(.suggested))
+        #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
         // On waking, only a routine yesterday left with nothing logged is asked after in the day, by name.
         let waking = try #require(row(TodayCoreTests.pane("07:05"), "yesterday"))
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication." && waking.glyph == .routine)
@@ -397,10 +397,12 @@ struct SaveCardTests {
 
     @Test func theSuggestedTasksOpenAsAPageOfRowsGroupedByWhatMossFound() throws {
         let pane = pane("08:30")
-        // The day's last line says how many wait, the three Moss would drop among them, and opens the page: the
-        // day lists none of them, and what matters about them is the page's own line.
+        // The day's last line says how many are to answer, which the three Moss would drop are not among, and
+        // opens the page: the day lists none of them, and what Moss found is said by the page's groups.
         guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false)) }
-        #expect(suggested.title == "Suggested tasks, 13" && suggested.opens == .page(.suggested) && row(pane, "suggested") == nil)
+        #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested) && row(pane, "suggested") == nil)
+        // What a tap does is the line's arrow to the eye, and a sentence to a screen reader.
+        #expect(suggested.hint == "They open as a page, one row each. Nothing changes until you save.")
         // The only suggestions the day itself draws are the ones someone is waiting on, in Next (`NextTests`).
         var listed: [SuggestedItem] = []
         collect(SuggestedItem.self, in: pane, into: &listed)
@@ -566,8 +568,8 @@ struct SaveCardTests {
         // Moss's reason is one quiet line that reads as doubt. The head of its group says Moss is not sure: its row does not.
         #expect(origin.doubt == "Moss is not sure: You said you would ask, and nothing since shows whether you did.")
         #expect(!origin.pending && origin.evidence == nil && origin.proof == nil && origin.quote == "I will ask, though" && origin.advised == nil)
-        // It is counted among the ones that wait, and not among the ones Moss would make tasks.
-        #expect(suggestedLine(pane("08:30")) == "Suggested tasks, 13")
+        // It is counted among the ones to answer, and not among the ones Moss would make tasks.
+        #expect(suggestedLine(pane("08:30")) == "Suggested tasks, 10")
         // The pages' branch took the page's own line away: its groups say how many Moss would make tasks, and this is in neither.
         #expect(listed.groups.prefix(2).map(\.count) == ["4", "5"] && !listed.groups.prefix(2).flatMap(\.items).contains { $0.id == "p-origin" })
         // No other suggestion says a doubt.
@@ -684,13 +686,13 @@ struct SaveCardTests {
         #expect(!after.items.contains { ["p-kenji", "p-ticket", "p-origin"].contains($0.id) } && after.items.count == 10)
         #expect(after.groups.map(\.id) == ["suggested:waiting", "suggested:task", "suggested:dropped"] && after.groups.map(\.count) == ["4", "3", "3"])
         #expect(after.save.save.title == "Save")
-        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 10")
+        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 7")
     }
 
     @Test func aLargeBacklogIsOneRowEachAndEveryRowIsListed() async throws {
         let pane = pane("08:30", edit: TodayFixtures.crowd)
-        // All 113 that wait are behind the day's line, the three Moss would close or dismiss too; the page says what matters about them.
-        #expect(suggestedLine(pane) == "Suggested tasks, 113")
+        // The day's line counts the 110 to answer; the three Moss would close or dismiss are behind it too, in the page's last group.
+        #expect(suggestedLine(pane) == "Suggested tasks, 110")
         let page = try suggestedPage("08:30", edit: TodayFixtures.crowd)
         // What Moss would make a task, what no check has looked at, and what it would drop. A row is one line of
         // a list, so every one is listed: none waits behind a button.
@@ -722,8 +724,8 @@ struct SaveCardTests {
         guard case let .suggested(next) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(next.groups.map(\.id) == ["suggested:unchecked", "suggested:dropped"] && next.groups.map(\.count) == ["106", "3"])
         #expect(next.save.save.title == "Save" && next.save.save.enabled == false)
-        // The pages' one Save wrote four of the 113, where the day's branch saved a group of three: 109 wait.
-        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 109")
+        // Four of the 110 to answer were written.
+        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 106")
     }
 
     @Test func otherKeepsTheOwnersWordsAndSendsThemToTheAssistantAboutThatTask() async throws {
@@ -779,7 +781,7 @@ struct SaveCardTests {
         // Moss's answer is taken for the three that still wait, and not for the one that is with it.
         #expect(group.take?.title == "Take Moss's answer for all 3")
         #expect(group.take?.command == .suggestAdvised(["p-dataplatform", "p-kenji", "p-ticket"]))
-        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 10")
+        #expect(suggestedLine(await harness.presentation.pane) == "Suggested tasks, 7")
         await harness.deliver(.answer(exchange.id, .done("I asked Marco for the dates and dismissed the suggestion.")))
         guard case let .suggested(answered) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(answered.items.first { $0.id == "p-marco" }?.told?.answer?.text == "I asked Marco for the dates and dismissed the suggestion.")
@@ -872,9 +874,9 @@ struct SaveCardTests {
         #expect(!rows(few).contains { $0.id.hasPrefix("heard:") || $0.id == "suggested" })
         guard case let .line(line)? = few.below.last else { return #expect(Bool(false)) }
         #expect(line.title == "Suggested tasks, 1" && line.opens == .page(.suggested))
-        // With a hundred waiting it is still one line, and what Moss would drop is behind it too.
+        // With a hundred waiting it is still one line: it counts the 99 to answer, and the two Moss would drop are behind it too.
         guard case let .line(many)? = pane("16:35", edit: TodayFixtures.crowd).below.last else { return #expect(Bool(false)) }
-        #expect(many.title == "Suggested tasks, 101")
+        #expect(many.title == "Suggested tasks, 99")
         // With none, the day draws no line for them.
         let none = pane("11:30")
         #expect(!none.below.contains { if case .line = $0 { true } else { false } })
@@ -888,12 +890,12 @@ struct SaveCardTests {
         // What it says of them is what was saved today, never how many wait.
         var said: [String] = []
         collect(String.self, in: card, into: &said)
-        #expect(!said.contains { $0.contains("101") || $0.contains("not answered") })
+        #expect(!said.contains { $0.contains("99") || $0.contains("101") || $0.contains("not answered") })
         var items: [SuggestedItem] = []
         collect(SuggestedItem.self, in: card, into: &items)
         #expect(items.isEmpty, "the wrap never lists a suggested task")
         guard case let .line(line)? = crowded.below.last else { return #expect(Bool(false)) }
-        #expect(line.title == "Suggested tasks, 101" && line.opens == .page(.suggested))
+        #expect(line.title == "Suggested tasks, 99" && line.opens == .page(.suggested))
         // Nor does its closed line count what is done beside "Earlier today": it says what carries over.
         #expect(row(pane("22:15"), "wrap")?.line == "Five things carry over.")
     }

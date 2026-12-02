@@ -50,8 +50,9 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
 10. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line.
 11. "Earlier today, 25 done", closed until it is opened.
-12. "Suggested tasks, 4", which opens their page. It counts every one that
-    waits, what the assistant would drop among them.
+12. "Suggested tasks, 4", which opens their page. It counts the ones to
+    answer: what the assistant would drop is not counted, and where nothing
+    else waits the line says so, "Moss would drop 3 suggestions".
 13. "Add or ask", fixed at the bottom.
 
 Those are four parts (what stands above Next, Next with its lines, the clock,
@@ -170,9 +171,10 @@ The rules are the engine's, and a test pins each:
   same page narrowed to that project. A narrowing lasts that visit: opened
   again, the page lists every project, as the day counts them.
 - **What the assistant would drop is the last group, closed.** A suggestion
-  its check found to be a task already, done, or not the owner's is in the
-  page's last group, "Moss would drop", closed until it is opened, and
-  "Take Moss's answer" is not offered on it until then. Each keeps its reason, what the reason rests on and every
+  its check found to be a task already, done, or not the owner's is not
+  counted in the day: it is in the page's last group, "Moss would drop",
+  closed until it is opened, and "Take Moss's answer" is not offered on it
+  until then. Each keeps its reason, what the reason rests on and every
   option, the assistant's with the Suggested pill. The Save writes only the
   ones the owner chose an answer for, so a wrong verdict closes nothing by
   one tap ([what belongs](docs/relevance.md)).

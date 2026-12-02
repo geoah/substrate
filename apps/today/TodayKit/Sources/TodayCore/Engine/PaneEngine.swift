@@ -263,12 +263,20 @@ extension DayEngine {
     static let nothingNeedsYou = "Nothing needs you now"
 
     /// "Suggested tasks, 4": one line at the end of the day, which opens
-    /// their page. Every suggestion still to answer is behind it, the ones
-    /// the assistant would drop too. Nil where none waits.
+    /// their page. It counts the ones to answer. What the assistant would
+    /// drop is not counted: it is on the page all the same, in its last
+    /// group, and where nothing else waits the line says so, "Moss would
+    /// drop 3 suggestions". Nil where none waits.
     var suggestedLine: DayLine? {
-        let count = proposed.count
-        return count == 0 ? nil : DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, \(count)", opens: .page(.suggested))
+        let (waiting, dropping) = (toAnswer.count, wouldDrop.count)
+        guard waiting + dropping > 0 else { return nil }
+        let title = waiting > 0 ? "Suggested tasks, \(waiting)" : "Moss would drop \(dropping) \(dropping == 1 ? "suggestion" : "suggestions")"
+        return DayLine(id: "suggested", glyph: .moss, title: title, hint: DayEngine.suggestedHint, opens: .page(.suggested))
     }
+
+    /// What a tap on that line does, as a screen reader says it: the eye
+    /// has the line's arrow and the page's own Save for it.
+    static let suggestedHint = "They open as a page, one row each. Nothing changes until you save."
 
     /// The day's conversation: one thread a day in the owner's time zone,
     /// named for the day.

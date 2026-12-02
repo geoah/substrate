@@ -104,7 +104,7 @@ struct DayLineView: View {
                     LineFace(glyph: line.glyph, title: line.title, turn: .page)
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens its page")
+                .accessibilityHint(line.hint ?? "Opens its page")
             case let .looksDone(rows):
                 let open = state.isOpen(openID)
                 Button {

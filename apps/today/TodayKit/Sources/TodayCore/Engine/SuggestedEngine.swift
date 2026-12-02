@@ -280,28 +280,6 @@ extension DayEngine {
         return parts.isEmpty ? "Nothing was changed." : Words.cap(Words.list(parts)) + "."
     }
 
-    /// What matters about the ones to answer, in one line: how many are on
-    /// the owner's priorities, how many the assistant would make tasks,
-    /// and how many it would drop, which are not among them.
-    func suggestedLine(_ waiting: [TaskItem], dropping: Int = 0) -> String {
-        let flagged = Set(priorities.map(\.id))
-        let onPriorities = waiting.filter { $0.list.map(flagged.contains) ?? false }.count
-        let tasks = waiting.filter { preselected($0) == .task }.count
-        var line =
-            flagged.isEmpty
-            ? "Grouped by project." : onPriorities == 0 ? "None is on your priorities." : "\(Words.num(onPriorities)) on your priorities."
-        let make = "make \(Words.low(Words.num(tasks))) \(tasks == 1 ? "a task" : "tasks")"
-        let drop = "drop \(Words.low(Words.num(dropping)))"
-        if tasks > 0, dropping > 0 {
-            line += " Moss would \(make) and \(drop)."
-        } else if tasks > 0 {
-            line += " Moss would \(make)."
-        } else if dropping > 0 {
-            line += " Moss would \(drop)."
-        }
-        return line
-    }
-
     /// How many suggestions wait, as the plan and the wrap say it: the
     /// ones to answer, and the ones the assistant would drop apart.
     /// - Parameter verb: what the ones to answer do: "wait for an answer,

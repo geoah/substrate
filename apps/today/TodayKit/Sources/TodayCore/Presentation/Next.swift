@@ -135,7 +135,8 @@ public struct NextRow: Codable, Equatable, Sendable, Identifiable {
 /// One line of the day that stands for more than it shows: it opens a
 /// page, or opens in place to what it holds. Its mark stands where a row's
 /// does, and its words say what and how many, once: "3 look done", "All
-/// open tasks, 80", "Suggested tasks, 4".
+/// open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss would
+/// drop 3 suggestions" where only such wait).
 public struct DayLine: Codable, Equatable, Sendable, Identifiable {
     public enum Opens: Codable, Equatable, Sendable {
         /// A page: the line ends with an arrow right.
@@ -150,12 +151,17 @@ public struct DayLine: Codable, Equatable, Sendable, Identifiable {
     /// a task's on the open tasks.
     public var glyph: Glyph
     public var title: String
+    /// What a tap does, said to a screen reader where the line has more to
+    /// say of it than its arrow does: "They open as a page, one row each.
+    /// Nothing changes until you save." Nil says what the arrow says.
+    public var hint: String?
     public var opens: Opens
 
-    public init(id: String, glyph: Glyph, title: String, opens: Opens) {
+    public init(id: String, glyph: Glyph, title: String, hint: String? = nil, opens: Opens) {
         self.id = id
         self.glyph = glyph
         self.title = title
+        self.hint = hint
         self.opens = opens
     }
 }

@@ -519,9 +519,24 @@ struct NextTests {
     @Test func theDaysLastLinesAreWhatIsDoneClosedAndTheSuggestedTasks() throws {
         let pane = pane("08:20")
         guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false)) }
-        #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 13" && suggested.opens == .page(.suggested))
+        #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
         guard case let .earlier(earlier)? = pane.below.first else { return #expect(Bool(false)) }
         #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done") && pane.below.count == 2)
+        // It counts the ones to answer. What Moss would drop is not counted, and where only such wait the line
+        // says so: they are still one tap away, in the page's last group.
+        func line(_ keep: Set<String>) -> DayLine? {
+            let pane = TodayCoreTests.pane("08:20") { state in
+                for (key, record) in state.linked.records where record.kind == TodayKinds.task && record["status"]?.text == "proposed" {
+                    if !keep.contains(record.id) { state.linked.records[key] = nil }
+                }
+            }
+            guard case let .line(line)? = pane.below.last else { return nil }
+            return line
+        }
+        // Casey's, Farid's and Maya's are the three Moss would drop.
+        #expect(line(["p-casey", "o-farid", "o-maya"])?.title == "Moss would drop 3 suggestions")
+        #expect(line(["p-casey", "o-farid", "o-maya"])?.opens == .page(.suggested) && line(["p-casey"])?.title == "Moss would drop 1 suggestion")
+        #expect(line(["p-casey", "p-kenji"])?.title == "Suggested tasks, 1" && line([]) == nil)
         // With no suggestion waiting and nothing done, the day ends with the clock: no empty section, no heading.
         let bare = TodayCoreTests.pane("07:05", edit: only([]))
         #expect(bare.below.isEmpty && bare.next.lines.isEmpty && bare.next.rows.isEmpty)
