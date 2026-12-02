@@ -39,7 +39,7 @@ extension TodayApp {
                 if words.isEmpty {
                     "There is nothing to send yet."
                 } else if engine.doubt(task) != nil {
-                    "An earlier reply may have gone. Check the thread before you send another."
+                    "An earlier reply may have gone. Look at the thread before you send another."
                 } else if !signedIn {
                     "You are signed out. Not sent."
                 } else if target == nil {

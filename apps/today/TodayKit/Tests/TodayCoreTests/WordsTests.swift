@@ -40,7 +40,8 @@ private func task(
 /// for a form no line may take, wherever it is drawn.
 private func words(_ value: some Encodable) throws -> String {
     let encoder = JSONEncoder()
-    encoder.outputFormatting = [.withoutEscapingSlashes]
+    // In the order of the keys' names, so a pattern over the text holds from run to run.
+    encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
     return String(decoding: try encoder.encode(value), as: UTF8.self)
 }
 
@@ -655,5 +656,42 @@ struct AskOnceTests {
         }
         let card = try #require(repeated.reply(repeated.day.task("s-pilot")!))
         #expect(card.facts.isEmpty && card.since?.lines.last?.text == "FYI: \(fact)" && card.question != nil)
+    }
+}
+
+@Suite("A link is named for where it goes", .timeLimit(.minutes(10)))
+struct LinkNameTests {
+    @Test func everyLinkToASourceIsNamedForItAndOpenIsTheFirstStepsWordAlone() throws {
+        // The day with a reply written, what is happening, the night, a meeting's dossier, a sent reply and the close.
+        let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        for day in [engine(edit: writing.edit), engine("12:00") { TodayFixtures.starts(&$0) }, engine("08:20"), engine("21:30") { TodayFixtures.starts(&$0) }] {
+            let all = try everyWord(day)
+            // No link out is titled "Open": a `SourceLink` (an id, a label, a title and an address) says where it goes.
+            #expect(all.firstMatch(of: /"id":"[^"]*","label":"[^"]*","title":"Open","url"/) == nil)
+            #expect(all.firstMatch(of: /"id":"[^"]*","label":"[^"]*","title":"(Slack|Record)","url"/) != nil)
+            #expect(!all.contains("Check the thread"))
+        }
+        let day = engine(edit: writing.edit)
+        let pilot = try #require(day.reply(day.day.task("s-pilot")!))
+        // The ask, and a passage Moss found under a line that already says its place in words.
+        #expect(pilot.ask.links.map(\.title) == ["Slack", "Record"])
+        #expect(pilot.facts.first?.source == "Slack, #launch" && pilot.facts.first?.links.map(\.title) == ["Slack", "Record"])
+        // What is happening: the line says "Slack, …" and its button says Slack too.
+        let happening = try #require(engine("11:30").happening)
+        let links = happening.groups.flatMap(\.items).flatMap(\.links)
+        #expect(!links.isEmpty && links.allSatisfy { $0.title != "Open" })
+        #expect(Set(links.map(\.title)).isSubset(of: ["Slack", "Gmail", "Linear", "GitHub", "Google Calendar", "Google Docs", "Record"]))
+        // A reply that went: the way to the message is named for its place, on its task and in the close.
+        let later = engine("12:00") { TodayFixtures.starts(&$0) }
+        let sent = try #require(later.reply(later.day.task("s-thanks")!))
+        #expect(sent.sentLink?.title == "Slack" && later.sentToday?.lines.first?.link?.title == "Slack")
+        // A reply that may have gone: the button that reads the thread again says so, and the one that opens it opens.
+        let doubt = try #require(TodayFixtures.reply("reply-doubt")?.doubt)
+        #expect(doubt.check?.title == "Look again" && doubt.open?.title == "Open the thread")
+        // "Open" is a row's first step, and a session's.
+        let steps = Set(engine { TodayFixtures.starts(&$0) }.pane.next.rows.compactMap { $0.step?.kind == .open ? $0.step?.title : nil })
+        #expect(steps == ["Open"])
+        let session = try #require(engine { TodayFixtures.starts(&$0) }.sessionsBack.first)
+        #expect(session.open?.title == "Open the session" && session.step?.title == "Open")
     }
 }

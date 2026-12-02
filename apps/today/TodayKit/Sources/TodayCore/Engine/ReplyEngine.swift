@@ -190,7 +190,9 @@ public extension DayEngine {
         case .sent:
             // One settled by the owner's word says so: no answer of the provider's stands behind it.
             (state, status) = (.sent, receipt.note.map { "Sent. " + Words.dot($0) } ?? "Sent.")
-            link = receipt.url.map { SourceLink(id: "message", title: "Open", label: "Open the message", url: $0) } ?? thread
+            // The message itself, named for where it is, as the way to its thread is.
+            let place = receipt.url.flatMap(URL.init(string:)).map(SourcePages.name(of:)) ?? thread?.title ?? "Message"
+            link = receipt.url.map { SourceLink(id: "message", title: place, label: "Open the message in \(place)", url: $0) } ?? thread
         case .refused:
             (state, status) = (.notSent, receipt.error.map { "Not sent. " + Words.dot($0) } ?? "Not sent.")
         case .sending where !inDoubt(receipt):
@@ -283,7 +285,7 @@ public extension DayEngine {
 
     internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
         (advice?.facts ?? []).enumerated().map { index, fact in
-            ReplyCard.Fact(id: "fact\(index)", quote: fact.quote, source: day.source(of: fact.record), links: day.links(for: fact.record, placeSaid: true))
+            ReplyCard.Fact(id: "fact\(index)", quote: fact.quote, source: day.source(of: fact.record), links: day.links(for: fact.record))
         }
     }
 
@@ -424,7 +426,8 @@ public extension DayEngine {
             checking: checking || early,
             // No button reads a thread again whose first message is gone: no read by it will answer.
             check: reads && !early && !(own && draft.undecided == .gone)
-                ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
+                // It reads the thread again and opens nothing: "Open the thread" is the button that opens.
+                ? ButtonPresentation("Look again", command: .start(.check(task: task.id))) : nil,
             notGone: missed || says ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil,
             unmatched: own && !checking ? draft.unmatched.map(replyLine) : [],
             // The thread as a button: it opens the place and has the core remember that the owner went, which is

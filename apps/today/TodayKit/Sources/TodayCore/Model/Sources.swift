@@ -184,16 +184,16 @@ public enum SourcePages {
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 
     /// The buttons for something made from a record: its page at the
-    /// source, where one is known, then the record itself.
-    /// - Parameter placeSaid: the place is said in words right above the
-    ///   buttons (a section's "Slack, #api-reliability", a line's "Gmail."):
-    ///   the button then says "Open" and does not name the place a second
-    ///   time. What it is told aloud stays "Open in Slack".
-    public static func links(for path: String?, page: SourcePage?, server: URL?, placeSaid: Bool = false) -> [SourceLink] {
+    /// source, where one is known, then the record itself. A link is named
+    /// for where it goes, wherever it is drawn: "Slack", "Gmail", "Linear",
+    /// "GitHub", "Record". Never "Open", which is the word of a row's first
+    /// step alone: under a line that already says its place in words, the
+    /// button still says where a tap leads.
+    public static func links(for path: String?, page: SourcePage?, server: URL?) -> [SourceLink] {
         guard let path else { return [] }
         var out: [SourceLink] = []
         if let page {
-            out.append(SourceLink(id: "source", title: placeSaid ? "Open" : page.name, label: "Open in \(page.name)", url: page.url))
+            out.append(SourceLink(id: "source", title: page.name, label: "Open in \(page.name)", url: page.url))
         }
         if let console = console(server, path: path) {
             out.append(SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: console))

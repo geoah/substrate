@@ -691,7 +691,7 @@ and its `raw` text as the provider holds it, and the message is the receipt's wh
 words: a link written with a label reads as the label alone, and an address the provider linked itself is
 held with more than was typed. Both are compared as a chat stores them: an address in angle brackets,
 `&amp;` for `&`, a picture as its name between colons. Words that are pictures alone are compared as they
-stand. The read is made when the row opens, when the owner asks ("Check the thread"), when the app starts,
+stand. The read is made when the row opens, when the owner asks ("Look again"), when the app starts,
 when it comes to the front and when the network comes back.
 
 A read that does not find the reply is a miss only where all of this holds, on the device that read, and

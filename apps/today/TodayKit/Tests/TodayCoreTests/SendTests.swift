@@ -890,12 +890,12 @@ struct SendTests {
         #expect(card.state == .doubt && card.send == nil && card.field == nil && card.countdown == nil && card.copy == nil)
         #expect(card.doubt?.line == "This may have gone." && card.doubt?.text == words && card.doubt?.note == "Slack did not answer in time. Try again.")
         #expect(card.doubt?.link?.url == "https://example.slack.com/archives/D0LENA/p1795114500000100" && card.goes == "To Lena, direct message")
-        #expect(card.doubt?.check == ButtonPresentation("Check the thread", command: .start(.check(task: pilot))) && card.doubt?.notGone == nil)
+        #expect(card.doubt?.check == ButtonPresentation("Look again", command: .start(.check(task: pilot))) && card.doubt?.notGone == nil)
         // Send, however it is pressed, is refused in words: nothing counts down and nothing is written.
         sender.harness.clearTrace()
         await sender.harness.send(.start(.send(task: pilot, text: "again")))
         #expect(sender.asked.isEmpty && startWrites(sender.harness).isEmpty)
-        #expect(await sender.draft()?.notice == "An earlier reply may have gone. Check the thread before you send another.")
+        #expect(await sender.draft()?.notice == "An earlier reply may have gone. Look at the thread before you send another.")
         // "It did not go" is not his to say before the thread was read.
         await sender.harness.send(.start(.didNotGo(task: pilot)))
         #expect(startWrites(sender.harness).isEmpty)
