@@ -6700,8 +6700,9 @@ data:
       type: string
       required: true
       description: >-
-        the instant read through: the newest message's, or the read's own
-        when there was none
+        the instant read through: the newest message's. Where no message was
+        later than `after` it is `after` itself, and with no `after` and no
+        message it is five seconds before the Date of Slack's answer
     - name: more
       type: bool
       required: true
@@ -6737,9 +6738,11 @@ data:
     and `through` is that message's instant. `more` says older ones in the
     window were left out. Nothing is written.
 
-    TIMES ARE NEVER FLOATS. A ts is ten digits and six places, more than a
-    float holds, and "strictly later" is what a caller decides a send on, so
-    every comparison is on (seconds, microseconds) integers.
+    TIMES ARE NEVER FLOATS, AND NEVER THIS MACHINE'S. A ts is ten digits and
+    six places, more than a float holds, and "strictly later" is what a
+    caller decides a send on, so every comparison is on (seconds,
+    microseconds) integers. Every instant answered is one Slack gave: a
+    message's ts, the caller's own `after`, or the `Date` of Slack's answer.
     """
     import datetime
     import email.utils
@@ -6770,6 +6773,8 @@ data:
     # before it refuses, since part of a thread is not an answer.
     PAGE_LIMIT = 200
     PAGES_MAX = 10
+    # How far before the `Date` of Slack's answer an empty read vouches for.
+    THROUGH_MARGIN = 5
     EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 
 
@@ -6981,10 +6986,16 @@ data:
         return text + "Z"
 
 
-    def _read_at(served):
-        """When the read happened, by SLACK's clock where its answer carried
-        a `Date` (whole seconds): a caller holds this against message times,
-        which are Slack's, and this machine's clock may run ahead of them."""
+    def _served_before(served, method):
+        """What a read that found nothing, and was given no `after`, read
+        through: THROUGH_MARGIN seconds before the `Date` Slack stamped its
+        answer with, as (seconds, 0). The `Date` is on SLACK's clock, the
+        one message times are on, and it is whole seconds, while a message
+        can become readable a moment after its own ts: so the read vouches
+        for a little less than the time it was answered. NEVER this
+        machine's clock, which may run ahead of Slack's: a `through` in
+        Slack's future would hide whatever is said next from a caller that
+        asks again from it. An answer with no `Date` is refused."""
         try:
             at = email.utils.parsedate_to_datetime(served) if served else None
         except (TypeError, ValueError):
@@ -6993,10 +7004,14 @@ data:
             if at.tzinfo is None:
                 at = at.replace(tzinfo=datetime.timezone.utc)
             delta = at - EPOCH
-            if delta.days >= 0:
-                return delta.days * 86400 + delta.seconds, 0
-        now = time.time()
-        return int(now), int((now - int(now)) * 1000000)
+            seconds = delta.days * 86400 + delta.seconds - THROUGH_MARGIN
+            if seconds >= 0:
+                return seconds, 0
+        raise _fail("Slack did not say when it answered, so there is no time "
+                    "to say this conversation was read through. Ask again "
+                    "with `after`.",
+                    "slack %s: the answer carried no usable Date header (%r)"
+                    % (method, served))
 
 
     # ------------------------------------------------------------- the reads
@@ -7330,11 +7345,16 @@ data:
             if msg.get("subtype"):
                 one["subtype"] = str(msg["subtype"])
             out.append(one)
+        # What the read can stand behind: the newest message it answers;
+        # where there is none, `after` itself, since nothing later was found
+        # and that is all it knows; and with no `after` either, a little
+        # before Slack's own stamp on the answer.
         if times:
             through = times[-1]
+        elif after is not None:
+            through = after
         else:
-            through = _read_at(served)
-            if after and after > through:
-                through = after
+            through = _served_before(
+                served, "conversations.replies" if thread else "conversations.history")
         return {"output": {"messages": out, "through": _iso(through),
                            "more": bool(more)}}
