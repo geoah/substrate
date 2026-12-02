@@ -8,12 +8,30 @@ import TodayCore
 /// list of places (`PaneSectionsView`), so a thing that moves from one
 /// part to another is seen to move. The field is fixed at the bottom by
 /// whoever holds the pane.
+///
+/// A window that gives Next and the clock a column each draws the pane
+/// twice, each with the parts its column holds (`sections`), and each
+/// scrolls by itself: the first with the bar, the clock's without it.
 struct PaneView<Header: View>: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
+    /// The parts of the day this column holds, in the order drawn.
+    var sections: [PaneSection] = PaneSection.allCases
+    /// Whether the bar stands on top, with what is said above it and what
+    /// is said of a repository with nothing in it. False for the clock in
+    /// a column of its own: the day has one bar, in its first column.
+    var bar = true
+    /// Without the bar: the room the first column's bar takes with what
+    /// stands above it, left at the top, so this column's first line stands
+    /// beside the first card under that bar. It scrolls away with the
+    /// column, as the bar does with its own.
+    var lead: CGFloat = 0
     /// Opens Settings, where the system gives the app no menu for it: a
     /// button at the end of the bar.
     var openSettings: (() -> Void)?
+    /// Told how tall the bar is with what stands above it, each time that
+    /// changes: what a column beside this one leaves at its top (`lead`).
+    var barRoom: ((CGFloat) -> Void)?
     /// What stands in the way of the link, said above the bar.
     @ViewBuilder var header: () -> Header
 
@@ -23,18 +41,28 @@ struct PaneView<Header: View>: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: sizes.gap) {
-                    header()
-                    BarView(bar: pane.bar, openSettings: openSettings)
-                    if let empty = pane.empty {
-                        Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .card()
-                            .transition(.arrive)
+                    if bar {
+                        // One block, so its height can be told: laid out as the same lines would be in the column itself.
+                        VStack(alignment: .leading, spacing: sizes.gap) {
+                            header()
+                            BarView(bar: pane.bar, openSettings: openSettings)
+                            if let empty = pane.empty {
+                                Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .card()
+                                    .transition(.arrive)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            barRoom?($0)
+                        }
                     }
-                    PaneSectionsView(pane: pane)
+                    PaneSectionsView(pane: pane, sections: sections)
                 }
                 .padding(.horizontal, sizes.side)
-                .padding(.top, sizes.columnTop)
+                .padding(.top, sizes.columnTop + (bar ? 0 : lead))
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -50,8 +78,8 @@ struct PaneView<Header: View>: View {
 }
 
 extension PaneView where Header == EmptyView {
-    init(pane: PanePresentation) {
-        self.init(pane: pane) { EmptyView() }
+    init(pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, bar: Bool = true, lead: CGFloat = 0) {
+        self.init(pane: pane, sections: sections, bar: bar, lead: lead) { EmptyView() }
     }
 }
 
@@ -145,7 +173,7 @@ struct PaneItemsView: View {
     @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        let slots = PaneSlot.slots(of: items, open: state.opened, showsDone: state.showsDone)
+        let slots = PaneSlot.slots(of: items, open: state.inPlace, showsDone: state.showsDone)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(slots) { slot in
                 PaneSlotView(slot: slot)
@@ -203,12 +231,15 @@ struct PaneSectionsView: View {
     var sections: [PaneSection] = PaneSection.allCases
 
     @Environment(PaneViewState.self) private var state
+    /// The fill of the selected row is one thing down the column: it moves
+    /// to the row selected next, as an option list's does.
+    @Namespace private var selection
 
     var body: some View {
-        let places = PanePlace.places(of: pane, in: sections, open: state.opened, showsDone: state.showsDone)
+        let places = PanePlace.places(of: pane, in: sections, open: state.inPlace, showsDone: state.showsDone)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(places) { place in
-                PanePlaceView(place: place)
+                PanePlaceView(place: place, selection: selection)
                     .padding(.top, top(place, first: place.id == places.first?.id))
                     .id(place.id)
                     .transition(.arrive)
@@ -228,10 +259,12 @@ struct PaneSectionsView: View {
 struct PanePlaceView: View {
     @Environment(\.sizes) private var sizes
     var place: PanePlace
+    /// Where the fill of the selected row is one thing, down a column.
+    var selection: Namespace.ID?
 
     var body: some View {
         switch place.kind {
-        case let .slot(slot): PaneSlotView(slot: slot)
+        case let .slot(slot): PaneSlotView(slot: slot, selection: selection)
         case let .label(text):
             Text(text)
                 .font(sizes.font(.headline, weight: .bold))
@@ -254,6 +287,12 @@ struct PanePlaceView: View {
 
 struct PaneSlotView: View {
     var slot: PaneSlot
+    /// Where the fill of the selected row is one thing, down a column.
+    var selection: Namespace.ID?
+
+    /// The row whose page stands in the page column beside the day, where
+    /// the window draws one (`PageColumn.row`).
+    @Environment(\.selectedRow) private var selectedRow
 
     var body: some View {
         switch slot.item {
@@ -261,11 +300,56 @@ struct PaneSlotView: View {
         case let .priorities(priorities): PrioritiesView(priorities: priorities)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
         case let .happening(happening): HappeningView(happening: happening)
-        case let .row(row): RowView(row: row, joins: slot.joins)
+        case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow, in: selection)
         case let .meeting(meeting): MeetingRowView(meeting: meeting, joins: slot.joins)
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
         case let .note(note): NoteLineView(note: note)
         }
+    }
+}
+
+/// A closed line that is selected: a quiet fill inside its surface, in ink
+/// alone and no second colour, with the room around it an option list's
+/// chosen row has. It is drawn behind the line's own surface, which is
+/// white over the ground at `TodayLook.softOpacity`, so that surface veils
+/// it and nothing lies over the line's words and controls: as much more of
+/// the ink as the surface covers. The row itself says that it is selected
+/// (`EnvironmentValues.selectedRow`).
+struct SelectedLine: ViewModifier {
+    var selected: Bool
+    /// Where the fill is one thing that moves to the line selected next.
+    var space: Namespace.ID?
+
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    /// From the surface's edge to the fill.
+    static let inset: CGFloat = 4
+
+    /// How much the fill darkens its line in light mode, and lightens it in
+    /// dark: enough to be told from the lines around it on every ground,
+    /// and no more.
+    static func strength(dark: Bool) -> Double { dark ? 0.09 : 0.065 }
+
+    func body(content: Content) -> some View {
+        content.background {
+            if selected {
+                let dark = scheme == .dark
+                let veiled = max(0.2, 1 - TodayLook.softOpacity(dark: dark))
+                let fill = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
+                    .fill(TodayLook.ink.color.opacity(min(1, Self.strength(dark: dark) / veiled)))
+                    .padding(Self.inset)
+                    .accessibilityHidden(true)
+                if let space { fill.matchedGeometryEffect(id: "selected", in: space) } else { fill }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Draws a closed line as selected, or as it is (`SelectedLine`).
+    func selectedLine(_ selected: Bool, in space: Namespace.ID? = nil) -> some View {
+        modifier(SelectedLine(selected: selected, space: space))
     }
 }

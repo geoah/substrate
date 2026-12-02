@@ -10,10 +10,11 @@ public struct RootView: View {
     public init() {}
 
     public var body: some View {
+        // What a wide window draws beside the day is the device's choice (`Arrangement`), in Settings.
         #if os(macOS)
-        content.environment(Today.links).environment(\.speech, Today.speech).followingTextSize()
+        content.environment(Today.links).environment(\.speech, Today.speech).followingArrangement().followingTextSize()
         #else
-        content.environment(Today.links).environment(\.speech, Today.speech)
+        content.environment(Today.links).environment(\.speech, Today.speech).followingArrangement()
         #endif
     }
 

@@ -5,11 +5,14 @@ import TodayCore
 
 /// The app's whole screen from one presentation: the pane on its ground,
 /// the page a route names in its place, and the field fixed at the bottom.
-/// A window with the room draws more beside the day (`DayColumns`): the
-/// conversation with the assistant in a column of its own, and with more
-/// room still the projects, or the open page, between the two, so the day
-/// stays in view. Navigation is the screen's own: a path of routes, one
-/// level deep in what it shows, with back returning to where it was.
+/// A window with the room draws more beside the day, in the arrangement
+/// the device chose (`Arrangement`). Either the conversation with the
+/// assistant in a column of its own, and with more room still the
+/// projects, or the open page, between the two (`DayColumns`). Or the page
+/// of what is selected in Next beside the day, and with more room still
+/// Next, that page and the clock side by side (`NextColumns`). Navigation
+/// is the screen's own: a path of routes, one level deep in what it shows,
+/// with back returning to where it was.
 struct DayScreen<Notices: View>: View {
     var app: TodayPresentation
     /// What a view may do. A drawing's go nowhere.
@@ -17,7 +20,7 @@ struct DayScreen<Notices: View>: View {
     var openSettings: (() -> Void)?
     @ViewBuilder var notices: () -> Notices
 
-    @State private var path: [TodayRoute]
+    /// What the views keep to themselves, the pages opened among it.
     @State private var state: PaneViewState
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
@@ -28,13 +31,25 @@ struct DayScreen<Notices: View>: View {
     /// The chat's own screen; none where a gallery draws.
     @Environment(\.chatScreen) private var chatScreen
     @Environment(\.chatColumn) private var chatColumn
+    /// What a wide window draws beside the day.
+    @Environment(\.arrangement) private var arrangement
     @Environment(\.sizes) private var sizes
     /// The conversation that was asked for: over the day as a sheet where
-    /// the day has the window to itself, and in the conversation's column
-    /// where there is one, in place of the day's own until it is closed.
+    /// the day has the window to itself; in the conversation's column where
+    /// there is one, in place of the day's own until it is closed; and as a
+    /// card over the last column where the arrangement leads with Next.
     @State private var asking: Asking?
-    /// The conversation has a column of its own, so no sheet stands over the day.
+    /// A conversation that was asked for has a place beside the day (a
+    /// column of its own, or the last column it stands over), so no sheet
+    /// stands over the day.
     @State private var chatBeside = false
+    /// A conversation that was asked for stands over the page column: the
+    /// last of two, where the arrangement leads with Next.
+    @State private var chatOverPage = false
+    /// How tall the day's bar is with what stands above it, as it was laid
+    /// out: where the arrangement leads with Next, every column's first
+    /// card stands under that much room. Nil until the bar is laid out.
+    @State private var barRoom: CGFloat?
 
     /// A conversation opened from the field or from a thing's box: which,
     /// and the words to send as it opens, until they are sent.
@@ -61,9 +76,12 @@ struct DayScreen<Notices: View>: View {
     ///     device kept.
     ///   - finishing: finishes that began at an instant, drawn at another
     ///     with no clock running, for a gallery.
+    ///   - selected: the row of Next that is selected at first, as the day
+    ///     names it ("row:task:t-vendor"), for a gallery.
+    ///   - asking: the conversation open at first, for a gallery.
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
-        finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil,
+        finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
         @ViewBuilder notices: @escaping () -> Notices
     ) {
@@ -71,53 +89,79 @@ struct DayScreen<Notices: View>: View {
         self.send = send
         self.openSettings = openSettings
         self.notices = notices
-        _path = State(initialValue: path)
         let state = PaneViewState(showsDone: showsDone, folded: folded)
+        state.path = path
         state.opened = opened
+        state.selected = selected
         if let finishing {
             for command in finishing.commands { state.draw(command, began: finishing.began, at: finishing.at) }
         }
         _state = State(initialValue: state)
+        _asking = State(initialValue: asking.map { Asking(door: $0, message: nil) })
     }
 
     var body: some View {
-        let page = path.last.map { app.page($0) }
+        let page = state.path.last.map { app.page($0) }
+        // What the page column holds where the arrangement leads with Next, whatever the window's columns.
+        let entries = arrangement == .next ? PageColumn.entries(of: app.pane.next) : []
+        let column = arrangement == .next ? PageColumn.of(path: state.path, selected: state.selected, entries: entries) : PageColumn()
+        let beside = column.route.map { app.page($0) }
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil, sizes: sizes)
-            let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
+            let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
+            let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
             ZStack {
                 // One ground under every column: the conversation stands on it as a card, as a page does, and
                 // the window is one place from edge to edge.
                 GroundView(ground: app.pane.ground)
-                HStack(spacing: 0) {
-                    layout(
-                        page, beside: columns == .beside || columns == .all,
-                        side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth, sizes: sizes) : nil,
-                        // The conversation's column has the chat's own field: the day needs none under it.
-                        field: !columns.showsChat
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // The day's ink is its tint; the conversation beside it keeps the chat's own.
-                    .tint(TodayLook.ink.color)
-                    if columns.showsChat, let dayDoor {
-                        chatColumn(day: dayDoor).frame(width: chatWidth)
+                switch arrangement {
+                case .day:
+                    let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
+                    HStack(spacing: 0) {
+                        layout(
+                            page, beside: columns == .beside || columns == .all,
+                            side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth, sizes: sizes) : nil,
+                            // The conversation's column has the chat's own field: the day needs none under it.
+                            field: !columns.showsChat
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // The day's ink is its tint; the conversation beside it keeps the chat's own.
+                        .tint(TodayLook.ink.color)
+                        if columns.showsChat, let dayDoor {
+                            chatColumn(day: dayDoor).frame(width: chatWidth)
+                        }
                     }
+                case .next:
+                    parts(wide, in: CGSize(width: proxy.size.width, height: height), page: page, column: column, beside: beside)
                 }
             }
             // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
             // whatever the system's mode, the conversation's card with the rest.
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
-            .onChange(of: columns.showsChat, initial: true) { _, shows in chatBeside = shows }
+            .onChange(of: stands, initial: true) { _, stands in
+                chatBeside = stands.chatBeside
+                chatOverPage = stands.chatOverPage
+                state.selecting(stands.selects)
+            }
+            // A page is on the screen: the core is told, since a project's page has what its timeline was written from read.
+            .onChange(of: stands.onScreen, initial: true) { _, route in
+                if let route { send(.opened(route)) }
+            }
         }
         // What the day changes by itself moves as what a tap changes does (`Motion`): the current item is
         // finished and the next takes its place, an answer arrives over the field, a line of the night is
         // read. While an answer is being written the day changes with every word, and is drawn at once.
-        .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, notices: app.notices))
+        .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices))
         .onChange(of: reduced, initial: true) { _, reduced in state.reduced = reduced }
         // What was just sent is in the day now: it is drawn from its records again.
         .onChange(of: app.pane) { _, pane in state.followed(open: pane.unfinished) }
+        // A row of Next was selected: its page has the page column, and a conversation that stood over that
+        // column gives it back.
+        .onChange(of: state.picked) { _, _ in
+            if chatOverPage { asking = nil }
+        }
         .environment(state)
         .environment(\.pane, actions)
         .environment(\.words, app.words)
@@ -128,21 +172,18 @@ struct DayScreen<Notices: View>: View {
             if phase != .active { state.flush() }
         }
         .onDisappear { state.flush() }
-        // A page is on the screen: the core is told, since a project's page has what its timeline was written from read.
-        .onChange(of: path.last, initial: true) { _, route in
-            if let route { send(.opened(route)) }
-        }
         // A link the app was opened with: its page takes the place of whatever was open, and the day's own closes it.
         .onChange(of: links?.waiting, initial: true) { _, waiting in
             guard waiting != nil, let link = links?.take() else { return }
-            withAnimation(state.motion) { path = link.route.map { [$0] } ?? [] }
+            if chatOverPage { asking = nil }
+            withAnimation(state.motion) { state.path = link.route.map { [$0] } ?? [] }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: state.begun)
         .sensoryFeedback(.success, trigger: state.sent)
         // The chat's screen is its own: it stands over the day in the app's
         // colours, not the ground's, so it is attached outside them. Where
-        // the conversation has a column there is no sheet: the column shows
-        // what was asked for.
+        // the conversation has a place beside the day there is no sheet:
+        // that place shows what was asked for.
         .sheet(item: sheetAsking) { asking in
             NavigationStack {
                 conversation(asking.door, request: asking.id, closes: true, writes: true)
@@ -174,8 +215,10 @@ struct DayScreen<Notices: View>: View {
                 for id in ids { state.words[id] = nil }
             },
             open: { route in
-                guard path.last != route else { return }
-                withAnimation(state.motion) { path.append(route) }
+                // The page that was asked for has the page column: a conversation that stood over it gives it back.
+                if chatOverPage { asking = nil }
+                guard state.path.last != route else { return }
+                withAnimation(state.motion) { state.path.append(route) }
             },
             openURL: { address in
                 if let url = URL(string: address) { openURL(url) }
@@ -196,8 +239,34 @@ struct DayScreen<Notices: View>: View {
     }
 
     private func back() {
-        guard !path.isEmpty else { return }
-        withAnimation(state.motion) { _ = path.removeLast() }
+        guard !state.path.isEmpty else { return }
+        withAnimation(state.motion) { _ = state.path.removeLast() }
+    }
+
+    // MARK: What the window's columns decide
+
+    /// What follows from the columns the window has, beside what is drawn
+    /// in them: the screen keeps each where a tap can read it.
+    private struct Standing: Equatable {
+        /// A conversation that was asked for has a place beside the day.
+        var chatBeside = false
+        /// That place is over the page column.
+        var chatOverPage = false
+        /// The rows of Next a tap selects, as the day names them.
+        var selects: [String] = []
+        /// The page on the screen, which the core is told of.
+        var onScreen: TodayRoute?
+    }
+
+    private func standing(columns: DayColumns, wide: NextColumns, column: PageColumn, entries: [PageColumn.Entry]) -> Standing {
+        switch arrangement {
+        case .day:
+            return Standing(chatBeside: columns.showsChat, onScreen: state.path.last)
+        case .next:
+            guard wide != .one else { return Standing(onScreen: state.path.last) }
+            return Standing(
+                chatBeside: chatHasCard, chatOverPage: chatHasCard && wide == .two, selects: entries.map(\.id), onScreen: column.route)
+        }
     }
 
     // MARK: The conversation
@@ -209,10 +278,16 @@ struct DayScreen<Notices: View>: View {
         chatColumn && chatScreen != nil ? app.pane.composer.chat : nil
     }
 
+    /// Whether a conversation that is asked for may stand over the last
+    /// column, where the arrangement leads with Next and the window has
+    /// more than one.
+    private var chatHasCard: Bool { chatColumn && chatScreen != nil }
+
     /// What the sheet shows: what was asked for, while the conversation has
-    /// no column. A swipe down asks for it no more. Where the sheet closes
-    /// because the conversation got a column (the window grew, an iPhone
-    /// Duo was opened), what was asked for stays, and the column shows it.
+    /// no place beside the day. A swipe down asks for it no more. Where the
+    /// sheet closes because the conversation got such a place (the window
+    /// grew, an iPhone Duo was opened), what was asked for stays, and that
+    /// place shows it.
     private var sheetAsking: Binding<Asking?> {
         Binding(
             get: { chatBeside ? nil : asking },
@@ -289,6 +364,187 @@ struct DayScreen<Notices: View>: View {
         .ignoresSafeArea(.container, edges: .bottom)
     }
 
+    /// The conversation that was asked for, as a card over the last column
+    /// where the arrangement leads with Next: the card a page beside the
+    /// day is, with its fill, corners and shadow, its top where every
+    /// column's first card is, and the same room from the window's edges
+    /// and from the column beside it. Done gives the column back.
+    ///
+    /// It is one view for as long as the window has more than one column,
+    /// drawn clear while nothing is asked for, so the navigation stack is
+    /// never made as a conversation opens: one made while the keyboard a
+    /// question was typed on was leaving kept the keyboard's room. And it
+    /// is one view over whichever column is the last, so a window that
+    /// goes between two columns and three keeps the conversation as it is.
+    ///
+    /// - Parameter lead: the room the day's bar takes above its first card.
+    private func chatCard(lead: CGFloat) -> some View {
+        let card = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
+        return NavigationStack {
+            Group {
+                if let asking {
+                    // What was asked for is a screen of its own, so its words are sent as it opens.
+                    conversation(asking.door, request: asking.id, closes: true, writes: asking.writes).id(asking.id)
+                } else {
+                    Color.clear
+                }
+            }
+            #if os(iOS)
+            // The stack's own fill is the card's, not the system's page.
+            .containerBackground(TodayLook.card.color, for: .navigation)
+            #endif
+        }
+        .background(.card)
+        .clipShape(card)
+        .cardShadow()
+        .padding(.top, sizes.columnTop + lead)
+        .padding([.horizontal, .bottom], sizes.side)
+        // To the window's own bottom edge, as the day's ground goes: the room a keyboard takes is still kept.
+        .ignoresSafeArea(.container, edges: .bottom)
+        .opacity(asking == nil ? 0 : 1)
+        .allowsHitTesting(asking != nil)
+        .accessibilityHidden(asking == nil)
+    }
+
+    // MARK: Next, a page, the clock
+
+    /// The arrangement that leads with Next (`Arrangement.next`).
+    ///
+    /// The first column is the day in one view whatever the columns: the
+    /// whole day in one column and in two, so it keeps its place (how far
+    /// it is scrolled, what is open in it) through a fold, and Next with
+    /// what stands above it in three, where the clock has the last column
+    /// and scrolls by itself. The field stays under the first column. The
+    /// page column holds what `PageColumn` says; a page covers the day only
+    /// where the day has the window to itself, as on a phone.
+    ///
+    /// Every column's first card stands at one height: the day's first
+    /// card stands under its bar, so the page's card, the clock's first
+    /// line and a conversation's card stand under as much room
+    /// (`barRoom`), and the three share one top line whatever is said
+    /// above the bar. That room is the bar's row in each column: the page
+    /// column has the way back in it where a page was opened.
+    ///
+    /// - Parameters:
+    ///   - window: the window's width, and its whole height, which the
+    ///     ground spans.
+    ///   - page: the page that was opened, which covers the day in one column.
+    ///   - beside: the page the page column holds; nil is the list of projects.
+    private func parts(_ columns: NextColumns, in window: CGSize, page: PagePresentation?, column: PageColumn, beside: PagePresentation?) -> some View {
+        let width = window.width
+        let widths = columns.widths(in: width, sizes: sizes)
+        let covered = columns == .one && page != nil
+        // The conversation that was asked for stands over the last column, which is not drawn under it.
+        let talking = columns != .one && chatHasCard && asking != nil
+        // Until the bar is laid out, the room a bar of one line takes.
+        let lead = (barRoom ?? sizes.target) + sizes.gap
+        // A column's cards cast their shadows into the gutter beside it (`shadowRoom`); one column has none.
+        let gutter = columns == .one ? 0 : sizes.side
+        return ZStack {
+            ZStack {
+                HStack(alignment: .top, spacing: 0) {
+                    day(field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases, controls: false, shadowRoom: gutter)
+                        .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
+                        .opacity(covered ? 0 : 1)
+                        .allowsHitTesting(!covered)
+                        .accessibilityHidden(covered)
+                        // The row whose page stands in the page column is drawn as selected.
+                        .environment(\.selectedRow, columns == .one ? nil : column.row)
+                    if columns != .one {
+                        pageColumn(column, page: beside, lead: lead, shadowRoom: gutter, window: window.height)
+                            .frame(width: widths.page)
+                            .givingWay(talking && columns == .two)
+                    }
+                    if columns == .three {
+                        clockColumn(lead: lead, shadowRoom: gutter)
+                            .frame(width: widths.clock)
+                            .givingWay(talking)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                // The day's ink is its tint; a conversation over the last column keeps the chat's own.
+                .tint(TodayLook.ink.color)
+                if columns != .one, chatHasCard {
+                    chatCard(lead: lead)
+                        .frame(width: widths.last)
+                        // Where the columns stand in the middle of a window wider than they are, over the last of them.
+                        .padding(.trailing, max(0, (width - widths.total) / 2))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            // The room the system's window controls take is every column's, so their first cards stay on one line.
+            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            if columns == .one, let route = state.path.last, let page {
+                PageView(page: page, back: back) { field }
+                    .id(route)
+                    .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    .tint(TodayLook.ink.color)
+                    .zIndex(1)
+            }
+        }
+        // The card comes over its column and gives it back as a panel of the day opens and closes.
+        .animation(state.motion, value: asking?.id)
+    }
+
+    /// The page column: the page that was opened, with the way back to
+    /// what stood there; else the page of the row of Next that is selected,
+    /// or of its first row, which has nowhere to go back to; else the list
+    /// of projects. One page fades as the next comes.
+    ///
+    /// The page is drawn with no bar of its own, so its card stands where
+    /// every column's first card does whether or not it has a way back.
+    /// The way back stands in the bar's row above it, on the line the
+    /// day's date is on.
+    ///
+    /// The room above the card is the page's own and scrolls away with it,
+    /// as the bar does with the day. Under a way back the page scrolls
+    /// under the ground itself (`GroundCover`), so nothing shows through
+    /// the button and no band is seen where nothing is scrolled.
+    ///
+    /// - Parameter window: the window's whole height.
+    private func pageColumn(_ column: PageColumn, page: PagePresentation?, lead: CGFloat, shadowRoom: CGFloat, window: CGFloat) -> some View {
+        ZStack(alignment: .top) {
+            if let route = column.route, let page {
+                side(for: page, back: nil).id(route).transition(.opacity)
+            } else {
+                side(for: app.page(.projects), back: nil).transition(.opacity)
+            }
+        }
+        .contentMargins(.top, lead, for: .scrollContent)
+        .shadowRoom(shadowRoom)
+        .overlay(alignment: .top) {
+            if column.back {
+                // Whole down to the foot of the bar's row, and gone where the card begins. As wide as the
+                // column's shadows reach, so none shows beside it.
+                GroundCover(ground: app.pane.ground, window: window, whole: sizes.columnTop + lead - sizes.gap, gone: sizes.columnTop + lead)
+                    .padding(.horizontal, -shadowRoom)
+                    .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if column.back {
+                IconButton(Symbol.back, label: app.words.back, action: back)
+                    // Its circle starts where the card under it does, and it stands in the day's bar's row.
+                    .padding(.leading, sizes.side - max(0, (sizes.target - Self.backCircle) / 2))
+                    .padding(.top, sizes.columnTop + lead - sizes.gap - sizes.target)
+                    .accessibilitySortPriority(1)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// An icon button's circle, inside its target (`IconFace`).
+    private static var backCircle: CGFloat { 36 }
+
+    /// The clock in a column of its own, the last of three: the rest of
+    /// today's meetings, the routines and the wrap, and under them what is
+    /// done and the suggested tasks. It has no bar and no field, which are
+    /// the first column's, and its first line stands where every column's
+    /// first card does.
+    private func clockColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
+        PaneView(pane: app.pane, sections: [.clock, .below], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
+    }
+
     // MARK: The day and its page
 
     /// The day, and the page a route names: over the day where the window
@@ -326,7 +582,7 @@ struct DayScreen<Notices: View>: View {
                 if beside {
                     // One page fades as the next comes, beside the day.
                     ZStack(alignment: .top) {
-                        if let route = path.last, let page {
+                        if let route = state.path.last, let page {
                             side(for: page, back: back).id(route).transition(.opacity)
                         } else {
                             side(for: app.page(.projects), back: nil).transition(.opacity)
@@ -336,7 +592,7 @@ struct DayScreen<Notices: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .center)
-            if !beside, let route = path.last, let page {
+            if !beside, let route = state.path.last, let page {
                 Group {
                     // A page with nothing fixed at its bottom is told so by its type: an empty one would still be given a fade.
                     if shown {
@@ -352,13 +608,38 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
-    private func day(field shown: Bool) -> some View {
-        PaneView(pane: app.pane, openSettings: openSettings, header: notices)
+    /// - Parameters:
+    ///   - sections: the parts of the day the column holds: all of them but
+    ///     where Next and the clock have a column each.
+    ///   - controls: whether the day leaves the room the system's window
+    ///     controls take; false where whoever holds it leaves that room for
+    ///     every column.
+    ///   - shadowRoom: how far into the gutters the day's cards cast their
+    ///     shadows (`shadowRoom`); none where the day has no column beside it
+    ///     that is a card's neighbour.
+    private func day(
+        field shown: Bool, sections: [PaneSection] = PaneSection.allCases, controls: Bool = true, shadowRoom: CGFloat = 0
+    ) -> some View {
+        // Only where the arrangement leads with Next do the columns beside the day stand under the bar's room.
+        let barRoom: ((CGFloat) -> Void)? = arrangement == .next ? { measured($0) } : nil
+        return PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: barRoom, header: notices)
+            // Before the field: it keeps the column's own width.
+            .shadowRoom(shadowRoom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shown { field }
             }
-            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if controls { WindowControlsRoom() }
+            }
             .edgeFade(.top)
+    }
+
+    /// The bar was laid out at a height. The first is taken as it is; a
+    /// later one (something is said above the bar, or no longer) moves the
+    /// columns beside the day as the day itself moves.
+    private func measured(_ height: CGFloat) {
+        guard barRoom != height else { return }
+        if barRoom == nil { barRoom = height } else { withAnimation(state.motion) { barRoom = height } }
     }
 
     @ViewBuilder private var field: some View {
@@ -379,6 +660,26 @@ struct DayScreen<Notices: View>: View {
         } else {
             PageView(page: page, back: back) { EmptyView() }
         }
+    }
+}
+
+extension View {
+    /// Room for a column's shadows past its edges. A column is a scroll
+    /// view, which cuts what it holds at its bounds: a card's shadow then
+    /// stops half way across the gutter, as a straight line down the
+    /// window. With this the scroll view reaches `room` further on both
+    /// sides, as far as the cards of the column beside it, and its safe
+    /// area keeps what it holds where it was.
+    fileprivate func shadowRoom(_ room: CGFloat) -> some View {
+        safeAreaPadding(.horizontal, room).padding(.horizontal, -room)
+    }
+
+    /// A column while a conversation stands over it: it is not drawn, so
+    /// nothing of it shows past the card's edges, and nothing in it is
+    /// touched or read out. It keeps its place, and is there when the
+    /// conversation is closed.
+    fileprivate func givingWay(_ covered: Bool) -> some View {
+        opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered)
     }
 }
 
@@ -407,22 +708,59 @@ extension PanePresentation {
     }
 }
 
+/// The ground as it lies under a strip at the top of a column, drawn over
+/// what scrolls there: the window's own gradient at the very place, so the
+/// strip is not seen while nothing is under it. A fill of the ground's top
+/// colour is right from one edge of a window to the other, where a page's
+/// bar is on a phone; in a column it shows as a band with sides.
+private struct GroundCover: View {
+    var ground: Ground
+    /// The window's whole height, which the ground spans from its top.
+    var window: CGFloat
+    /// How far down the strip is whole, and where it is gone, from its top.
+    var whole: CGFloat
+    var gone: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            LinearGradient(stops: ground.stops(scheme), startPoint: .top, endPoint: .bottom)
+                .frame(height: max(window, gone))
+                // The ground starts at the window's top, wherever this strip stands.
+                .offset(y: -proxy.frame(in: .global).minY)
+                .frame(height: gone, alignment: .top)
+                .mask {
+                    LinearGradient(
+                        stops: [.init(color: .black, location: 0), .init(color: .black, location: whole / gone), .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom)
+                }
+        }
+        .frame(height: gone)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// What is on the screen from the day's records: when it changes, what
 /// changed is seen to move (`Motion`).
 private struct Drawn: Equatable {
     var pane: PanePresentation
     var page: PagePresentation?
+    /// The page in the page column, where the arrangement leads with Next.
+    var beside: PagePresentation?
     var notices: [NoticeLine]
 }
 
 extension DayScreen where Notices == EmptyView {
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
-        finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil,
+        finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
     ) {
         self.init(
-            app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, send: send, openSettings: openSettings
+            app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, selected: selected, asking: asking,
+            send: send, openSettings: openSettings
         ) {
             EmptyView()
         }
