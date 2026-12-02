@@ -31,7 +31,10 @@ struct SuggestedPageView: View {
 /// how many it holds where neither its button nor a single row says so,
 /// the button that takes the assistant's answer for all of them, and its
 /// rows. The group the assistant would drop is closed
-/// until its head is pressed, and draws nothing under it until then.
+/// until its head is pressed, and draws nothing under it until then. The
+/// head stands on the grid of the rows under it, as "Next" does over its
+/// rows in the day: its words start where a row's glyph does, and what
+/// ends it (its count, its arrow) ends where a row's arrow does.
 struct SuggestedGroupView: View {
     @Environment(\.sizes) private var sizes
     var group: SuggestedPage.Group
@@ -40,19 +43,24 @@ struct SuggestedGroupView: View {
 
     private var shown: Bool { !group.closed || state.isOpen(group.id) }
 
+    /// From the list's edge to the head's words, and from what ends the head to the list's other edge.
+    private var edges: EdgeInsets {
+        EdgeInsets(top: 0, leading: sizes.row.leading, bottom: 0, trailing: sizes.row.trailing + sizes.row.chevronInset)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if group.closed {
                 OpensToList(id: group.id, font: sizes.font(.headline, weight: .bold)) { head }
-                    .padding(.horizontal, 6)
+                    .padding(edges)
             } else {
-                head.padding(.horizontal, 6).frame(minHeight: sizes.target)
+                head.padding(edges).frame(minHeight: sizes.target)
             }
             if shown {
                 // One view that arrives (a transition on several views at once lays them out as its own).
                 VStack(alignment: .leading, spacing: 0) {
                     if let take = group.take {
-                        PaneButton(take, small: true).padding(.horizontal, 6).padding(.bottom, sizes.gap)
+                        PaneButton(take, small: true).padding(edges).padding(.bottom, sizes.gap)
                     }
                     let joins = joins
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
