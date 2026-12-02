@@ -204,7 +204,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 | `today/preparation` | by what is asked            | `day` (date, required), `reason` (enum `meeting check urgent`, required; `morning` and `advice` are no longer written), `ask` (text, required: what is asked for, in full, ending with the record's own id for a meeting and a check), `subjects` (reference, any, repeated), `event` (string: a meeting's path) and `slot` (datetime: its start). Deleted after two days |
 | `today/urgentcheck` | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `verdict` (enum `cannotwait canwait`, required), `reason` (string), `checkedAt` (datetime). The app does not read it: `stampurgent` turns it into the task's stamps |
 | `today/session`     | the host's name and the session's id | binds `temporal(point)`, so `at` is when it was last active (the design's `activeAt`, which the app reads too); `name` (required), `tool`, `host`, `project`, `state` (enum `running waiting finished failed`), `startedAt`, `visitedAt`, `settledAt` (datetime), `lastLine` and `question` (string, at most 280), `url`, `links` (url, repeated). Since version 8 | a reader that runs where the owner's agent host runs |
-| `today/receipt`     | chosen by the device        | binds `temporal(point)`; `task` (reference at `lifecycle`, not required, not cascading), `act` (enum `reply`), `to` (string), `text`, `target` (json: `{provider, channel, thread}`), `state` (enum `sending sent refused unknown`), `result` (json), `url`, `approved` (enum `send`), `error`. Since version 8 | the app, and nothing else |
+| `today/receipt`     | chosen by the device        | binds `temporal(point)`; `task` (reference at `lifecycle`, not required, not cascading), `act` (enum `reply`), `to` (string), `text`, `target` (json: `{provider, channel, thread, after}`), `state` (enum `sending sent refused unknown`), `result` (json), `url`, `approved` (enum `send`), `error`. Since version 8 | the app, and nothing else |
 
 Version 5 of the package changes what a dossier and an advice hold, how each is written, and adds two
 properties to a correction: [below](#what-belongs-on-a-meeting-and-on-a-suggestion-version-5), and as the
@@ -543,17 +543,23 @@ message (`providers.substrate.reamde.dev/slack/message`) has one; a mail, an iss
 no reply through a function.
 
 The app reads, beside the message: its conversation (`channel`), for the conversation's `conversationId`
-and what it is (the message's own `channelType`, else the conversation's `isIm` and `isMpim`, else a
-channel with its `name`); and where the message names a `parent` that is another message, that message,
-for its `ts`. A thread's own first message names itself as `parent` and needs no second read. Where the
-first message is not mirrored yet, the thread is read from the message's own `permalink`
-(`?thread_ts=`), which the provider composes from the same value.
+and what it is; and where the message names a `parent` that is another message, that message, for its
+`ts`. A thread's own first message names itself as `parent` and needs no second read. Where the first
+message is not mirrored yet, or the message names no `parent` at all, the thread is read from the
+message's own `permalink` (`?thread_ts=`), which the provider composes from the same value.
+
+What a conversation is, by the first of these that says: the message's own `channelType` (`im`, `mpim`,
+and `channel` or `group` for a channel); the conversation's `isIm`, `isMpim`, and `isChannel` or
+`isGroup` (a private channel of the old kind); the conversation's id, where `D` starts a conversation of
+two and `G` one of several. Where none says, the message has no place: taken for a channel, a direct
+message would be answered in a thread under it.
 
 - **A direct message, or a group one, outside a thread** is answered in the conversation: no thread.
-- **A message in a thread** is answered in that thread, under the thread's first message.
+- **A message in a thread** is answered in that thread, under the thread's first message, in a channel and
+  in a direct conversation alike.
 - **Any other message in a channel** is answered in a thread under the message itself.
-- **Nothing is addressed** where the conversation cannot be read, the message has no `ts`, or it is in a
-  thread whose first message is known by neither route.
+- **Nothing is addressed** where the conversation cannot be read, what it is cannot be told, the message
+  has no `ts`, or it names a `parent` whose first message is known by neither route.
 
 In words, as the row says it before Send: "To Lena, direct message", "To Lena, in the thread of your
 direct messages", "In the thread in #launch", "In the group message". The name is the advice's `asker`,
@@ -561,60 +567,133 @@ else the first person the task names.
 
 These reads are a pass of their own beside the pages': eight records at a time and one batch at once, the
 origins of the tasks that are `open` or `proposed` and are chat messages. What is found is kept on the
-device (`today-starts.json` in the repository's folder, with what is typed and not sent), so a place is
-read once. A record that takes no reply is not asked for again until the next launch; a read that fails
-is asked again when the app comes back to the front.
+device (`today-starts.json` in the repository's folder, with what is typed and not sent and the ids of
+the device's own sends), so a place is read once. The file says how its places were read (`reading`, 2
+today): places kept under another number are read again, never answered by. A record that takes no reply
+is not asked for again until the next launch; a read that fails is asked again when the app comes back to
+the front.
 
 ### The order of a send
 
 What the owner types is what goes: nothing rewrites it. "Send" writes nothing and sends nothing. It is
 refused in words, with nothing queued, while the device is offline or signed out, while an earlier reply
 to the same task may have gone, and where there is nothing to send. Otherwise ten seconds begin, which the
-same button stops. When they end the app does these in order, each only once the one before it answered:
+same button stops, and the send keeps the id of the newest message the row had shown the owner, else the
+ask's own `ts`: every read from then on is held against that message and no other.
 
-1. **Reads the thread from the provider** (`readmessages`, with `channel`, `threadTs` where the reply goes
-   in a thread, `after` the newest message the row showed, else the ask's own `ts`). Any message newer
-   than that, the owner's own included, withdraws the send: the row shows it and the words stay in the
-   field. A read that fails withdraws it too. So does a message that arrives in the row's own read while
-   the ten seconds run, and the ten seconds ending more than five seconds late, which means the app was
-   not running when they ended.
-2. **Keeps the receipt**: a create of `today/receipt` under an id the device chose when Send was pressed,
-   with `task`, `act: reply`, `to` (the words the row said), `text`, `target`, `state: sending`,
-   `approved: send` and `at` the moment Send was pressed. It goes through the outbox like every write, and
-   the send waits until the outbox says the server took it: the repository holds the receipt before the
-   message leaves, so every device sees a send that is on its way. A receipt the server refuses, an outbox
-   that cannot keep it, and one not taken within a minute and a half each withdraw the send. A message
-   never goes out with no record of it.
-3. **Calls `postmessage` once**, with `channel`, `text` and `threadTs`, and the receipt's id as the
-   `Idempotency-Key`. Only the server's answer that an earlier attempt under that key is still running
-   (`conflict`, `first_attempt_running`) is asked again, under the same key, every two seconds up to
-   fifteen times. Nothing else is: the server releases the key of a call that failed, so a second call
-   would run the function afresh and post twice.
+When the ten seconds end the app does these in order, each only once the one before it answered:
+
+1. **Keeps the receipt**: a create of `today/receipt` under an id the device chose when Send was pressed,
+   with `task`, `act: reply`, `to` (the words the row said), `text`, `target` (`provider`, `channel`,
+   `thread`, and `after`, the id of that newest message), `state: sending`, `approved: send` and `at` the
+   moment Send was pressed. It goes through the outbox like every write, and the send waits until the
+   outbox says the server took it: the repository holds the receipt before the message leaves, so every
+   device sees a send that is on its way. A receipt the server refuses, and an outbox that cannot keep
+   it, withdraw the send. A message never goes out with no record of it.
+2. **Reads the thread from the provider** (`readmessages`, with `channel`, `threadTs` where the reply goes
+   in a thread, `after` that newest message). Any message newer than it, the owner's own included,
+   withdraws the send: the row shows it and the words stay in the field. A read that fails withdraws it
+   too.
+3. **Calls `postmessage` at once, once**, with `channel`, `text` and `threadTs`, and the receipt's id as
+   the `Idempotency-Key`. The post is asked for by the read's own answer, so nothing slow stands between
+   the two. Only the server's answer that an earlier attempt under that key is still running (`conflict`,
+   `first_attempt_running`) is asked again, under the same key, every two seconds up to fifteen times.
+   Nothing else is: the server releases the key of a call that failed, so a second call would run the
+   function afresh and post twice.
 4. **Settles the receipt**, as a patch after its create:
    - `sent`, with `url` and `result` (`{ts, permalink}`), where the function answered;
-   - `refused`, with `error` the provider's words, where the function failed and its message names
-     Slack's own code after `refused:`; where the server refused the call before it ran (`not_found`,
-     `validation`, `forbidden`, a sign-in that ended); and where no connection was made at all;
-   - `unknown`, with `error`, for everything else: the call timed out or the connection dropped, the
-     server answered an error of its own, the function failed without saying that Slack refused (it may
-     have posted first), or an earlier attempt under the key ran to its end and kept no answer.
+   - `refused`, with `error`, where nothing went: the function failed and its message names Slack's own
+     code after `refused:`, or the server refused the call before the function ran (`not_found`,
+     `forbidden`, `auth`, `bad_request`, `rate_limited`, and a `validation` of the input);
+   - `unknown`, with `error`, for everything else: the call timed out, the connection dropped, or was
+     never made as far as the device can tell ("not connected" is not taken for "nothing sent"); the
+     server answered an error of its own, or a refusal it can make after the function ran (a `validation`
+     of the output is one); the function failed without saying that Slack refused (it may have posted
+     first); or an earlier attempt under the key ran to its end and kept no answer.
 5. **On `sent` alone, finishes the task** in the same write a tick makes: `status: done` with its open
    steps, and for a suggested task the same, which is "Already done". The day's notes say it at once, and
    the usual way back opens it again. A task someone finished meanwhile is not written a second time.
 
-A reply that may have gone is a receipt in `unknown`, and one in `sending` that no send of this run goes
-out under. The row says so, links the thread, and has no field and no Send, and Send by any route is
-refused in words. It is settled by a live read of the thread, from two minutes before the receipt's `at`
-(the device's clock and the provider's are not one): a message that is the owner's own, at or after that,
-with the receipt's words, settles it as `sent` with the message's `ts` and finishes the task. The words
-are compared as a chat stores them: an address in angle brackets, `&amp;` for `&`, a picture as its name
-between colons. The read is made when the row opens, when the owner asks ("Check the thread"), when the
-app starts, when it comes to the front and when the network comes back. Where the thread was read and
-does not hold it, or cannot be read at all, the row offers "It did not go", which patches the receipt to
-`refused` with `error` "You said it did not go." and gives the field back with the receipt's words.
+**What takes a send back.** Until the post has started, each of these withdraws the send: the field is the
+owner's again with its words, and the row says why.
 
-A receipt found in `sending` when the app starts is patched to `unknown`: the app closed before the send
-answered. One that arrives later in `sending` and is more than five minutes old is patched the same way.
+- A message newer than the one the owner had been shown when Send was pressed, in any read that answers:
+  the read at the moment of sending, and the row's own read, whenever that answers. What a later read
+  shows is never added to what the owner "had been shown".
+- The task is no longer `open` or `proposed` (ticked done, dropped, answered "Not mine", here or on
+  another device): looked at when the ten seconds end, and again as the read answers, before the post.
+- The session ended or became another (a sign-out, another token), or what the device kept was cleared.
+- Time. The ten seconds ending more than five seconds late means the app was not running when they ended.
+  From zero, the whole run to the post starting may take 30 seconds, and the post must start within 5
+  seconds of its read's answer. Both are weighed by the device's clock, with the instant each answer
+  carries and where it arrives, never by a tick alone; and the post's own work reads the clock as it
+  starts and makes no call past them ("It took too long. Not sent."). The outbox's word that the receipt
+  landed carries no instant, so it starts the read and never the post. Coming back to the app never
+  posts.
+
+A send withdrawn after zero has a receipt by then. It is patched to `refused` with `error` "Withdrawn
+before anything was sent." and why ("Lena Fischer wrote since.", "It took too long."), and is no reply
+that may have gone.
+
+**A reply that may have gone** is a receipt in `unknown`, and one in `sending` that this run knows
+nothing of. The row says so, links the thread, and has no field and no Send, and Send by any route is
+refused in words. It is settled by a live read of the thread after the message the receipt went after
+(`target.after`), as many messages as the provider gives at once (100): a message that is the owner's
+own, strictly after that one by the provider's own ids, with the receipt's words, settles it as `sent`
+with the message's `ts` and finishes the task. No clock is read for where the look starts or for what it
+finds. The words are compared as a chat stores them: an address in angle brackets, `&amp;` for `&`, a
+picture as its name between colons. Words that are pictures alone are compared as they stand. The read is
+made when the row opens, when the owner asks ("Check the thread"), when the app starts, when it comes to
+the front and when the network comes back.
+
+A read that does not find the reply is a miss only where all of this holds, on the device that read:
+
+- **It saw everything after that message.** The provider answers the newest messages and takes no upper
+  end, so what a read leaves out (`more`) are the oldest, where the reply would be, and cannot be asked
+  for again. Such a read is no miss: the row says the thread holds more than could be read.
+- **It was made late enough**, by when the read was made and not when it answered. For a reply this run
+  posted: 45 seconds after the last instant its post could begin, since the provider's function may run
+  for thirty. For any other: 75 seconds after this device first knew of it, by its own clock and no other
+  device's (the 30 a run may take before its post, and the 45). Before that the row says it is still
+  being checked and offers nothing, and the thread is read again by itself once a miss would count.
+- **No message of the owner's after that one may be the reply by another name.** Where both are pictures
+  alone, a chat's name for one does not read as the other, and the row says it cannot tell.
+
+On a miss, and on a receipt in `unknown`, the row offers "It did not go", which patches the receipt to
+`refused` with `error` "You said it did not go." and gives the field back with the receipt's words. A
+receipt still `sending` is never the owner's to deny: it may be another device's, going out now. Where a
+thread cannot be read from here (the receipt names no `target.after`, or the provider's live read is
+gone) the row links the thread and offers neither a look nor "It did not go".
+
+**Two devices.** Every update of a receipt is a patch on the version the device holds (`ifVersion`). One
+the server refuses because the record moved leaves the outbox, the record is read again, and the write is
+made again on the version then seen only where it still says more than the record. A receipt moves from
+`sending` to `unknown` to `refused` to `sent` and never back, so one that is `sent` is never changed
+again, and nothing is forced over what another device wrote. A device keeps the ids of its own sends
+(`sends` in `today-starts.json`) from the moment the ten seconds end until it sees them settled. When it
+starts it patches to `unknown` the ones of those it finds still `sending`: the app closed before the send
+answered. Another device's `sending` receipt is left alone then. Any receipt still `sending` five minutes
+after its `at` is patched to `unknown` by whichever device sees it.
+
+**Clearing and signing out.** Clearing what the device kept, and signing out, forget what was typed and
+not sent, where replies go, the place opened last and the ids of the device's own sends, and write
+`today-starts.json` with nothing in it. A send not yet with the provider is withdrawn first.
+
+### The other answers under a reply's field
+
+Not now, Not mine, Wrong and why: one list of round rows under the field, with nothing selected until the
+owner picks, and one Save. A pick writes nothing. The Save writes:
+
+| Answer         | A suggested task (`proposed`)                                                                 | An open task                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Not now        | Not offered: a suggestion left unanswered is one already                                      | `notBefore` tomorrow's start and one more `deferrals`, as "When" writes it       |
+| Not mine       | `status: abandoned` with its open steps, and a `today/correction` with `reason: notmine`, as on the suggested tasks' page | The same: dropped with its open steps, and the `notmine` correction |
+| Wrong, and why | A `today/correction` with the owner's words as `text`, and the words go to the assistant about the task, as "Other" does | The same                                    |
+
+"Not now" is offered where a task can be moved, "Not mine" where the correction kind takes a `reason`,
+and "Wrong, and why" where the repository keeps corrections. With no words under "Wrong, and why" nothing
+is written and the pick stays. The list is there while the field is the owner's, and not while a send is
+on its way or a reply may have gone.
 
 ### Opening a place, and coming back
 
@@ -844,11 +923,13 @@ open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent))
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
 (`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point
-that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, and finish the
-task it answered (`today/receipt`). Take a task back from whoever has it (a `today/correction` with
-`reason: withme`). Every write goes through the outbox, so it works offline and is sent when the app
-reconnects; a reply is the one thing that is not sent later, and its receipt is kept before it leaves
-([the order of a send](#the-order-of-a-send)).
+that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, each update on
+the version seen, and finish the task it answered (`today/receipt`). Say of an ask, in place of a reply,
+that it is not for now, not the owner's, or wrong
+([the other answers](#the-other-answers-under-a-replys-field)). Take a task back from whoever has it (a
+`today/correction` with `reason: withme`). Every write goes through the outbox, so it works offline and
+is sent when the app reconnects; a reply is the one thing that is not sent later, and its receipt is kept
+before it leaves ([the order of a send](#the-order-of-a-send)).
 
 ## Suggested tasks: what the app reads to draw them, and what "Other" writes
 
