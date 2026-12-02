@@ -907,10 +907,14 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Done, on a line whose filled tick says so: its glyph stays the
     /// kind's and its title is crossed out, as a done row of the day's is.
     public var done: Bool
+    /// What a long press on the line offers, where it ends with the tick
+    /// of an open task: Done and Won't do, as a row of the day's does
+    /// (`Row.menu`). Empty on every other line.
+    public var menu: [ButtonPresentation]
 
     public init(
         id: String, glyph: Glyph = .task, title: String, line: String? = nil, pill: Pill? = nil, stripe: Stripe = .none, context: String? = nil,
-        nesting: Nesting = .none, opens: TodayRoute?, tick: ButtonPresentation? = nil, done: Bool = false
+        nesting: Nesting = .none, opens: TodayRoute?, tick: ButtonPresentation? = nil, done: Bool = false, menu: [ButtonPresentation] = []
     ) {
         self.id = id
         self.glyph = glyph
@@ -923,6 +927,7 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.opens = opens
         self.tick = tick
         self.done = done
+        self.menu = menu
     }
 }
 

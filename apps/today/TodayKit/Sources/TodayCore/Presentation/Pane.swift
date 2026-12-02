@@ -221,10 +221,12 @@ public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable
 /// One row of the day. Closed it is its glyph and its title, cut at two
 /// lines of its own, one line under it, and what ends it (`trailing`). A
 /// thing of Next says its project before that line (`project`) and has
-/// its first step as a button at the line's end (`step`). Its people and
+/// its first step as a button at the line's end (`step`). A suggested task
+/// is a task's row with the assistant's mark for its glyph. Its people and
 /// its state words are in its card. Open, the same head with `body` under
 /// it. A row whose `state` is `.now` is drawn open and larger, with no
-/// close button.
+/// close button. A task's row, a suggested one's too, has a menu behind a
+/// long press (`menu`).
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// Drawn in full without being asked: what cannot wait.
@@ -238,10 +240,11 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
 
     /// What ends a closed row.
     public enum Trailing: Codable, Equatable, Hashable, Sendable {
-        /// A task or a routine: the tick icon button. Open, it finishes the
-        /// thing (a view counts down first, `Finishing`); filled, on a row
-        /// that is done, it takes that back at once. A task's flag is not
-        /// here: it is changed from the opened row.
+        /// A task, a suggested task of Next or a routine: the tick icon
+        /// button. Open, it finishes the thing (a view counts down first,
+        /// `Finishing`); filled, on a row that is done, it takes that back
+        /// at once. A suggested task's answers it "Already done". A task's
+        /// flag is not here: it is changed from the opened row.
         case tick(ButtonPresentation)
         /// It opens a page: a right chevron, and a tap on the row opens it.
         case page(TodayRoute)
@@ -275,10 +278,18 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// row and never in its place: a task's row keeps its tick on its
     /// first line, so it can always be marked done.
     public var step: FirstStep?
+    /// What a long press on the closed row offers, as the system's own
+    /// menu (a right click on a Mac, a screen reader's actions): each
+    /// entry's word and the command it sends, in the order drawn. A task's
+    /// is Done and Won't do; a suggested task's is Keep as a task, Done,
+    /// Won't do, Bad suggestion, and Not mine where the repository keeps
+    /// that word. Empty on a row that is no task's.
+    public var menu: [ButtonPresentation]
 
     public init(
         id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
-        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil
+        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil,
+        menu: [ButtonPresentation] = []
     ) {
         self.id = id
         self.glyph = glyph
@@ -292,10 +303,15 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.body = body
         self.project = project
         self.step = step
+        self.menu = menu
     }
 }
 
 public extension Row {
+    /// What a screen reader is told a suggested task's row is, where the
+    /// eye has the assistant's mark for its glyph: "Suggested task".
+    static let suggestedTask = "Suggested task"
+
     /// A task's steps, which a closed row unfolds under its head.
     var steps: Steps? {
         if case let .task(card) = body { card.steps } else { nil }

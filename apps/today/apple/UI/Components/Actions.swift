@@ -154,6 +154,56 @@ struct PaneButton: View {
     }
 }
 
+/// The menu behind a long press on a task's row, wherever it is drawn (a
+/// row of the day, a line of the page of every open task, a line of a
+/// project's page): the system's own menu, which a right click opens on a
+/// Mac, with each entry the core gives, in its order. An entry does what
+/// its button says; one that closes the row is a finish, so it waits in
+/// the row's tick's place where the same control takes it back, and
+/// nothing asks to confirm. A row with no entries has no menu.
+private struct RowMenu: ViewModifier {
+    var entries: [ButtonPresentation]
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        if entries.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                ForEach(entries, id: \.title) { entry in
+                    Button(entry.title) { pane.perform(entry) }
+                }
+            }
+        }
+    }
+}
+
+/// The same entries as a screen reader's actions, on the element that
+/// names the row.
+private struct RowActions: ViewModifier {
+    var entries: [ButtonPresentation]
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        if entries.isEmpty {
+            content
+        } else {
+            content.accessibilityActions {
+                ForEach(entries, id: \.title) { entry in
+                    Button(entry.title) { pane.perform(entry) }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Gives a task's row its menu behind a long press (`RowMenu`).
+    func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
+    /// Gives the row's own element the menu's entries as actions (`RowActions`).
+    func rowActions(_ entries: [ButtonPresentation]) -> some View { modifier(RowActions(entries: entries)) }
+}
+
 extension ButtonPresentation {
     /// The glyph before a button's word. Never the tick: a button that
     /// showed one before it was pressed read as a thing already done, and
@@ -245,10 +295,18 @@ struct FinishingControl: View {
 
     private var phase: Finishing.Phase { state.phase(key) ?? .settled }
 
+    /// What waits is a choice of a row's menu that closes the row without
+    /// finishing its task (Won't do, Bad suggestion, Not mine): its way
+    /// back keeps the undo arrow, and is never drawn as a filled tick,
+    /// which says done.
+    private var drops: Bool {
+        if case .row = button.command { true } else { false }
+    }
+
     var body: some View {
         Group {
             if button.iconOnly {
-                if phase == .counting { ring } else { TickButton(label: "Undo", done: true, action: back) }
+                if phase == .counting || drops { ring } else { TickButton(label: "Undo", done: true, action: back) }
             } else {
                 Button(action: back) {
                     // The word it stands for, unseen under "Undo": the button keeps its width.

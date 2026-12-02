@@ -280,6 +280,7 @@ extension DayEngine: PageMaking {
             guard let step = day.task(line.id) else { return line }
             line.line = line.nesting.depth == 0 || dated(step) ? pageLine(step) : nil
             line.tick = tick(step)
+            line.menu = rowMenu(step)
             // Its filled tick says it is done: the mark that leads its line stays a task's, and is not a second tick.
             if line.tick != nil, line.glyph == .done {
                 line.glyph = .task
@@ -453,6 +454,7 @@ extension DayEngine: PageMaking {
                 var line = taskLine(task)
                 line.line = pageLine(task)
                 line.tick = tick(task)
+                line.menu = rowMenu(task)
                 return line
             }, tasksEmpty: open.isEmpty ? "No open task involves \(person.short)." : nil,
             suggested: mine.filter(\.isProposed).compactMap(listedSuggestion), meetings: meetings.map(meetingLine),

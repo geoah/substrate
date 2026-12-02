@@ -404,18 +404,221 @@ struct NextTests {
             #expect(row.step.map { $0.kind != .join } ?? true)
         }
         _ = steps
-        // A suggestion is no task yet and has no tick: it ends with the arrow of what opens in place, and its
-        // first step is a button on its reason's line as a task's is. A session's row is the same.
+        // A suggested task ends with a tick too, which answers it "Already done" (below), and its first step is a
+        // button on its reason's line as a task's is. With no page read, neither has a step and both keep their tick.
         let morning = TodayCoreTests.pane("08:20")
         let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" })
-        #expect(wei.step?.kind == .open && wei.rule == .waiting && wei.row.trailing == .opens)
-        guard case .heard = wei.row.body else { return #expect(Bool(false)) }
+        #expect(wei.step?.kind == .open && wei.rule == .waiting)
+        guard case .heard = wei.row.body, case .tick = wei.row.trailing else { return #expect(Bool(false)) }
         let unread = TodayCoreTests.pane("08:20") { $0.sources = [:] }
-        #expect(unread.next.rows.first { $0.id == "heard:t-wei" }?.row.trailing == .opens && unread.next.rows.first { $0.id == "heard:t-wei" }?.step == nil)
-        #expect(unread.next.rows.first { $0.id == "task:p-marcus" }?.step == nil)
+        let bare = try #require(unread.next.rows.first { $0.id == "heard:t-wei" })
+        guard case .tick = bare.row.trailing else { return #expect(Bool(false), "a suggested task keeps its tick with no step") }
+        #expect(bare.step == nil && unread.next.rows.first { $0.id == "task:p-marcus" }?.step == nil)
+        // A session is no task: it has no tick, and ends with the arrow of what opens in place.
         for row in starts.next.rows where row.rule == .session {
             #expect(row.row.trailing == .opens && row.step?.kind == .open, "a session has no tick")
         }
+    }
+
+    /// The owner, 2 December, of a suggested task's row of Next, which had
+    /// the assistant's mark, an arrow and no tick: "why can I not complete
+    /// this? what is this", and then "on the row just have a sparkles icon
+    /// and consider this a task". The mark, where a task's glyph stands, is
+    /// all that says it is a suggested one. In every other way it is a
+    /// task's row: it ends with its tick, which answers it "Already done".
+    @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMarkAndItsTickAnswersItAlreadyDone() async throws {
+        let morning = TodayCoreTests.pane("08:20")
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" })
+        // The assistant's mark for its glyph, a hollow stripe, and no pill of any kind; a screen reader is told.
+        #expect(wei.row.glyph == .moss && wei.row.chips.pills.isEmpty && Row.suggestedTask == "Suggested task")
+        // It ends with a tick, in place of the arrow: the row is tapped open as before, and needs no arrow for it.
+        guard case let .tick(tick) = wei.row.trailing else { return #expect(Bool(false), "a suggested task's row ends with its tick") }
+        #expect(tick.title == "Already done" && tick.iconOnly && tick.glyph == .done && tick.role == .secondary)
+        // The finish every tick sends, so it waits three seconds under the control that takes it back.
+        #expect(tick.command == .done("t-wei") && tick.command?.finishing == "task:t-wei")
+        // Its first step stays where a task's is; opened, it holds what was said and all five answers over its Save.
+        #expect(wei.step?.kind == .open)
+        guard case let .heard(item) = wei.row.body else { return #expect(Bool(false)) }
+        #expect(item.options.rows.map(\.name) == ["Make it a task", "Already done", "Dismiss", "Not mine", "Other"] && item.save != nil)
+        // Every suggested task of Next, on every day the fixtures hold; three at most, as before.
+        var suggested = 0
+        for fixture in TodayFixtures.all + TodayFixtures.next {
+            for row in fixture.app.pane.next.rows where row.id.hasPrefix("heard:") {
+                suggested += 1
+                guard case let .tick(button) = row.row.trailing else {
+                    #expect(Bool(false), "\(fixture.name) \(row.id) has no tick")
+                    continue
+                }
+                #expect(button.command == .done(String(row.id.dropFirst("heard:".count))) && row.row.glyph == .moss)
+            }
+            #expect(fixture.app.pane.next.rows.filter { $0.id.hasPrefix("heard:") }.count <= 3, "\(fixture.name) holds three suggestions at most")
+        }
+        #expect(suggested > 0)
+
+        // Ticked, it is answered "Already done": the write is the one that answer's Save makes on the suggested
+        // tasks' page, the task done with its open step in one write.
+        let ticked = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(ticked, "08:20", edit: Self.withStep)
+        let counted = await ticked.state.notes?.suggestedSaved
+        // An answer picked for it on the page earlier, and not saved.
+        await ticked.send(.suggest("t-wei", .dismiss))
+        await ticked.send(.done("t-wei"))
+        let paged = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(paged, "08:20", edit: Self.withStep)
+        await paged.send(.suggest("t-wei", .done))
+        await paged.send(.saveSuggested(["t-wei"], words: [:]))
+        #expect(Self.written(ticked) == Self.written(paged) && Self.written(ticked).count == 1)
+        #expect(writes(ticked).first?.entries.map(\.recordID) == ["s-room", "t-wei"])
+        #expect(writes(ticked).first?.entries.allSatisfy { $0.properties == ["status": "done"] } == true)
+        // It left Next, and stands in what is done today as a finished thing, whose filled tick opens it again.
+        let pane = await ticked.presentation.pane
+        #expect(!pane.next.rows.contains { $0.id == "heard:t-wei" })
+        let earlier = try #require(
+            pane.above.compactMap { item -> EarlierPresentation? in if case let .earlier(earlier) = item { earlier } else { nil } }.first)
+        let done = try #require(earlier.rows.first { $0.id == "task:t-wei" })
+        guard case let .tick(again) = done.trailing else { return #expect(Bool(false)) }
+        #expect(done.state == .done && again.command == .reopen("t-wei") && again.role == .primary)
+        // The pick is a pick no more, and the page was not saved: its count of saves stands as it stood.
+        let after = await ticked.state
+        #expect(after.drafts.suggested["t-wei"] == nil)
+        #expect(after.notes?.suggestedSaved == counted && after.notes?.suggestedDone?.contains("t-wei") != true)
+        // Saved from the page, the same suggestion is bookkeeping, as before, and no row of what is done.
+        let saved = await paged.presentation.pane.above.compactMap { item -> EarlierPresentation? in
+            if case let .earlier(earlier) = item { earlier } else { nil }
+        }.first
+        #expect(saved?.rows.contains { $0.id == "task:t-wei" } != true)
+    }
+
+    /// The suggested task of the morning, with a step still open under it.
+    private static let withStep: @Sendable (inout TodayApp.State) -> Void = { state in
+        state.linked.records[RecordFold.key(TodayKinds.task, "s-room")] = Record(
+            id: "s-room", kind: TodayKinds.task, properties: ["name": "Book a room", "status": "open", "parent": .string("\(TodayKinds.task)/t-wei")],
+            version: 1)
+    }
+
+    /// What a harness wrote, one line an entry: its record, what it holds and the write it is part of.
+    private static func written(_ harness: ControllerHarness<TodayApp>) -> [[String]] {
+        writes(harness).map { write in
+            write.entries.map { entry in
+                let held = (entry.properties ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.text ?? "\($0.value)")" }.joined(separator: " ")
+                return "\(entry.kind)/\(entry.kind == TodayKinds.correction ? "new" : entry.recordID) \(held) \(entry.batch ?? "")"
+            }
+        }
+    }
+
+    /// A long press on a task's row opens the system's menu (the owner,
+    /// 2 December: "with the option to long press and mark as bad
+    /// suggestion/done/won't do or something"). Each entry is a word and a
+    /// command; each that closes the row waits as a finish waits, under
+    /// the task, so the same control takes it back; and each writes what
+    /// its answer writes on the suggested tasks' page.
+    @Test func aLongPressOnATasksRowOffersTheRestAndEachEntryWritesWhatItSays() async throws {
+        let morning = TodayCoreTests.pane("08:20")
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" }).row
+        #expect(wei.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        #expect(
+            wei.menu.map(\.command) == [
+                .row(task: "t-wei", .keep), .done("t-wei"), .row(task: "t-wei", .wontDo), .row(task: "t-wei", .bad), .row(task: "t-wei", .notMine),
+            ])
+        // An open task has what applies to it: Done, as its tick, and Won't do.
+        let vendor = try #require(morning.next.rows.first { $0.id == "task:p-vendor" }).row
+        #expect(vendor.menu.map(\.title) == ["Done", "Won't do"] && vendor.menu.map(\.command) == [.done("p-vendor"), .row(task: "p-vendor", .wontDo)])
+        // Every task's row of Next has it, on every day the fixtures hold; a session's and a routine's have none.
+        for fixture in TodayFixtures.all + TodayFixtures.next {
+            for row in fixture.app.pane.next.rows {
+                let task = row.id.hasPrefix("task:") || row.id.hasPrefix("heard:")
+                #expect(row.row.menu.isEmpty != task, "\(fixture.name) \(row.id)")
+            }
+            for case let .row(row) in fixture.app.pane.clock { #expect(row.menu.isEmpty, "\(fixture.name) \(row.id)") }
+        }
+        let starts = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.starts), at: "11:30").pane
+        #expect(starts.next.rows.filter { $0.rule == .session }.allSatisfy { $0.row.menu.isEmpty })
+        // A repository that keeps no corrections offers neither word about a bad suggestion.
+        let bare = TodayCoreTests.pane("08:20") { state in
+            var discovery = state.discovery ?? TodayFixtures.discovery
+            discovery.present.removeAll { $0 == TodayKinds.correction }
+            state.discovery = discovery
+        }
+        let unkept = try #require(bare.next.rows.first { $0.id == "heard:t-wei" }).row.menu.map { $0.title }
+        #expect(unkept == ["Keep as a task", "Done", "Won't do"])
+
+        // What closes the row is a finish under the task, as Done is: one way back for whichever was chosen, and
+        // a second choice takes the place of the first. Keep as a task closes nothing, and is done at once.
+        let closing: [TodayCommand] = [.done("t-wei"), .row(task: "t-wei", .wontDo), .row(task: "t-wei", .bad), .row(task: "t-wei", .notMine)]
+        #expect(closing.allSatisfy { $0.finishing == "task:t-wei" } && TodayCommand.row(task: "t-wei", .keep).finishing == nil)
+        let began = TodayFixtures.at("08:20")
+        var finishing = Finishing()
+        let waits = finishing.begin(.row(task: "t-wei", .wontDo), at: began)
+        #expect(waits && finishing.phase("task:t-wei", at: began.addingTimeInterval(1)) == .counting)
+        let replaced = finishing.begin(.row(task: "t-wei", .bad), at: began)
+        #expect(replaced && finishing.command("task:t-wei") == .row(task: "t-wei", .bad) && finishing.pending.count == 1)
+        finishing.cancel("task:t-wei")
+        let due = finishing.due(at: began.addingTimeInterval(60))
+        #expect(due.isEmpty, "taken back, nothing is written")
+        let kept = finishing.begin(.row(task: "t-wei", .keep), at: began)
+        #expect(!kept && finishing.isEmpty)
+
+        /// What an entry of the menu writes, and what the same answer writes saved from the suggested tasks' page.
+        func compare(_ entry: RowAnswer, _ answer: SuggestedAnswer) async -> (menu: ControllerHarness<TodayApp>, same: Bool) {
+            let menu = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+            await load(menu, "08:20", edit: Self.withStep)
+            await menu.send(.row(task: "t-wei", entry))
+            let page = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+            await load(page, "08:20", edit: Self.withStep)
+            await page.send(.suggest("t-wei", answer))
+            await page.send(.saveSuggested(["t-wei"], words: [:]))
+            return (menu, Self.written(menu) == Self.written(page))
+        }
+        // Keep as a task: "Make it a task". Open, the owner's, and no suggestion any more, so it does not fade.
+        let made = await compare(.keep, .task)
+        #expect(made.same && writes(made.menu).flatMap(\.entries).map(\.recordID) == ["t-wei"])
+        #expect(writes(made.menu).first?.entries.first?.properties?["status"] == "open")
+        // It is an open task now: on the page of every open task as one, with a task's own menu. What its check
+        // said of the suggestion is not read of the task the owner took on, so no rule of Next names it.
+        let now = await made.menu.presentation
+        #expect(!now.pane.next.rows.contains { $0.id == "heard:t-wei" })
+        guard case let .openTasks(open) = now.page(.openTasks) else { return #expect(Bool(false)) }
+        let taken = try #require(open.groups.flatMap(\.rows).first { $0.id == "t-wei" })
+        #expect(!taken.suggested && taken.tick.title == "Done" && taken.menu.map { $0.title } == ["Done", "Won't do"])
+        // Won't do: "Dismiss". Abandoned, its open step with it in the one write, and it is gone from Next.
+        let dropped = await compare(.wontDo, .dismiss)
+        #expect(dropped.same && writes(dropped.menu).first?.entries.map(\.recordID) == ["s-room", "t-wei"])
+        #expect(writes(dropped.menu).first?.entries.allSatisfy { $0.properties == ["status": "abandoned"] } == true)
+        let gone = await dropped.menu.presentation.pane
+        #expect(!gone.next.rows.contains { $0.id.hasSuffix(":t-wei") })
+        // Not mine: dismissed, with the correction that says so, as its answer writes.
+        let notMine = await compare(.notMine, .notMine)
+        #expect(notMine.same && writes(notMine.menu).flatMap(\.entries).map(\.kind) == [TodayKinds.task, TodayKinds.task, TodayKinds.correction])
+        // Bad suggestion: dismissed, and a correction of the suggestion with reason `other` and those words, for
+        // whoever suggests tasks. Nothing is asked of the assistant.
+        let bad = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(bad, "08:20", edit: Self.withStep)
+        await bad.send(.row(task: "t-wei", .bad))
+        let entries = writes(bad).flatMap(\.entries)
+        #expect(entries.filter { $0.kind == TodayKinds.task }.map(\.recordID) == ["s-room", "t-wei"])
+        #expect(entries.filter { $0.kind == TodayKinds.task }.allSatisfy { $0.properties == ["status": "abandoned"] })
+        let correction = try #require(entries.first { $0.kind == TodayKinds.correction })
+        #expect(correction.method == .put)
+        #expect(correction.properties == ["subject": ["ref": .string("\(TodayKinds.task)/t-wei")], "text": "Bad suggestion", "reason": "other"])
+        #expect(!bad.effects.contains { if case .ask = $0 { true } else { false } })
+        // None of them is a save of the suggested tasks' page.
+        #expect(await bad.state.notes?.suggestedSaved == dropped.menu.state.notes?.suggestedSaved)
+
+        // An open task, Won't do: dropped as the plan's "Drop it" drops one, its open steps with it in one write.
+        let day = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(day, "11:30")
+        let before = await day.presentation.pane
+        let vigil = try #require(before.next.rows.first { $0.id == "task:t-vigil" })
+        #expect(vigil.row.menu.map { $0.title } == ["Done", "Won't do"])
+        await day.send(.row(task: "t-vigil", .wontDo))
+        let write = try #require(writes(day).first)
+        #expect(writes(day).count == 1 && write.entries.last?.recordID == "t-vigil" && write.entries.count > 1)
+        #expect(write.entries.allSatisfy { $0.properties == ["status": "abandoned"] && $0.batch == LocalWrite.batch(TodayKinds.task, "t-vigil") })
+        let left = await day.presentation
+        #expect(!left.pane.next.rows.contains { $0.id == "task:t-vigil" })
+        // The words a suggestion alone is given do nothing to a task the owner took on.
+        for answer in [RowAnswer.keep, .bad, .notMine] { await day.send(.row(task: "p-vendor", answer)) }
+        #expect(writes(day).count == 1)
     }
 
     @Test func aRowOfNextSaysItsProjectBeforeItsReason() throws {
@@ -913,14 +1116,83 @@ struct OpenTasksTests {
         #expect(rows["s-pr2"] == nil && rows["t-vigil"] != nil)
     }
 
+    /// The owner, 2 December, asked whether suggestions should be listed
+    /// inside "All open tasks": "probably yes". The suggested tasks that
+    /// wait for an answer stand in their project's group after its open
+    /// tasks, each a task's row with the assistant's mark; what the
+    /// assistant would drop stays on the suggested tasks' page alone. The
+    /// page's count and the day's line count them, and the filter has
+    /// "Suggested".
+    @Test func thePageListsTheSuggestedTasksThatWaitForAnAnswerAsTasksRows() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
+        await load(harness, "08:30")
+        let app = await harness.presentation
+        guard case let .openTasks(page) = app.page(.openTasks), case let .suggested(suggested) = app.page(.suggested) else {
+            return #expect(Bool(false))
+        }
+        let rows = page.groups.flatMap(\.rows)
+        let listed = rows.filter(\.suggested)
+        // The ones to answer, as their own page groups them, and none of the ones the assistant would drop.
+        let toAnswer = suggested.groups.filter { !$0.closed }.flatMap(\.items).map(\.id)
+        let dropped = suggested.groups.filter(\.closed).flatMap(\.items).map(\.id)
+        #expect(Set(listed.map(\.id)) == Set(toAnswer) && listed.count == 10 && dropped.count == 3)
+        #expect(!rows.contains { dropped.contains($0.id) })
+        // Each is a task's row: its tick answers it "Already done", a long press offers the rest, its words open
+        // its page, and its line says who asked or who waits, as its row on the suggested tasks' page does.
+        for row in listed {
+            #expect(row.tick.command == .done(row.id) && row.tick.title == "Already done" && row.tick.iconOnly && row.opens == .task(row.id))
+            #expect(row.menu.map { $0.title } == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"], "\(row.id)")
+            #expect(row.line?.isEmpty == false && (row.stripe.flag == nil || row.stripe.suggested), "\(row.id)")
+        }
+        let lines = Dictionary(uniqueKeysWithValues: suggested.groups.flatMap(\.items).map { ($0.id, $0.asked) })
+        #expect(listed.allSatisfy { $0.line == lines[$0.id] })
+        // An open task's row is as it was, with a task's menu.
+        let open = rows.filter { !$0.suggested }
+        #expect(!open.isEmpty && open.allSatisfy { $0.tick.title == "Done" && $0.menu.map { $0.title } == ["Done", "Won't do"] })
+        // In each project's group the suggested ones stand after the open ones.
+        for group in page.groups {
+            let marks = group.rows.map(\.suggested)
+            #expect(marks == marks.filter { !$0 } + marks.filter { $0 }, "\(group.name)")
+        }
+        #expect(page.groups.contains { group in group.rows.contains { $0.suggested } && group.rows.contains { !$0.suggested } })
+        // The page's count and the day's line count them; the suggested tasks' own line still says how many wait.
+        #expect(page.filter.options.selected?.count == String(rows.count) && rows.count == open.count + 10)
+        #expect(app.pane.next.lines.last?.title == "All open tasks, \(rows.count)")
+        #expect(app.pane.below.contains { if case let .line(line) = $0 { line.title == "Suggested tasks, 10" } else { false } })
+        // The filter has "Suggested", which lists them alone, in their groups; the search finds one by its name.
+        let option = try #require(page.filter.options.rows.first { $0.id == "suggested" })
+        #expect(option.name == "Suggested" && option.count == "10" && option.command == .filter(.openTasks(.suggested)))
+        await harness.send(.filter(.openTasks(.suggested)))
+        guard case let .openTasks(narrowed) = await harness.presentation.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(narrowed.filter.value == "Suggested" && narrowed.groups.flatMap(\.rows).allSatisfy(\.suggested))
+        #expect(Set(narrowed.groups.flatMap(\.rows).map(\.id)) == Set(toAnswer))
+        let one = try #require(listed.first)
+        #expect(narrowed.shown(typed: one.title).flatMap(\.rows).contains { $0.id == one.id })
+        await harness.send(.filter(.openTasks(.all)))
+        // Ticked on the page, it is answered "Already done": it leaves the page, and both counts follow.
+        await harness.send(.done(one.id))
+        #expect(writes(harness).flatMap(\.entries).first { $0.recordID == one.id }?.properties?["status"] == "done")
+        let after = await harness.presentation
+        guard case let .openTasks(fewer) = after.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(!fewer.groups.flatMap(\.rows).contains { $0.id == one.id } && fewer.groups.flatMap(\.rows).count == rows.count - 1)
+        #expect(after.pane.next.lines.last?.title == "All open tasks, \(rows.count - 1)")
+        // With none to answer the option counts none, and chosen it says so.
+        let none = try self.page(edit: { state in
+            TodayFixtures.heavy(&state)
+            state.drafts.filters.openTasks = .suggested
+        })
+        #expect(none.groups.isEmpty && none.empty == "No suggested task waits for an answer.")
+    }
+
     @Test func theFilterIsOneListAndAChoiceTakesEffectAtOnce() async throws {
         let all = try page()
         #expect(all.filter.options.mark == .round)
-        #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Flagged projects", "No project", "Closed projects"])
-        #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false])
+        #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Suggested", "Flagged projects", "No project", "Closed projects"])
+        #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false, false])
         // It is narrowed as every page is: each row sends the one filter command, and says how many it lists.
         #expect(all.filter.options.rows.map(\.command) == OpenTasksFilter.allCases.map { .filter(.openTasks($0)) })
-        #expect(all.filter.options.rows.map(\.count) == ["80", "4", "40", "14", "2"])
+        // By this hour of the heavy day every suggestion was answered: none waits, and the option says so.
+        #expect(all.filter.options.rows.map(\.count) == ["80", "4", "0", "40", "14", "2"])
         #expect(all.filter.options.rows.allSatisfy { $0.line == nil })
 
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)

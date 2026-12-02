@@ -92,7 +92,10 @@ struct OpenTasksGroupView: View {
 /// One open task on the page: its name, cut at two lines, one line of why
 /// or when where there is either, and its tick at the middle of the name's
 /// first line. Its flag's stripe is at the card's edge, where its
-/// project's is, and its words start where its project's name does.
+/// project's is, and its words start where its project's name does. A
+/// suggested task is the same line with the assistant's mark before its
+/// words, in the column its project's tile has. A long press on either
+/// opens its menu.
 struct OpenTaskRowView: View {
     @Environment(\.sizes) private var sizes
     var row: OpenTasksPage.Row
@@ -128,19 +131,33 @@ struct OpenTaskRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(row.stripe.spoken)
+            .accessibilityValue([row.suggested ? Row.suggestedTask : "", row.stripe.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityHint("Opens its page")
+            .rowActions(row.menu)
             Text(verbatim: "H")
                 .font(sizes.text.bodyStrong)
                 .hidden()
                 .frame(width: sizes.target)
-                .overlay { PaneButton(row.tick, small: true) }
+                // While a choice of the line's menu waits to be taken back, it waits here, in the tick's place.
+                .overlay { PaneButton(state.ticking(row.tick, menu: row.menu), small: true) }
         }
         .padding(.leading, sizes.leadBox + sizes.list.gap)
+        // The assistant's mark, at the middle of the name's first line, where a task's line keeps the room empty.
+        .overlay(alignment: .topLeading) {
+            if row.suggested {
+                Text(verbatim: "H")
+                    .font(sizes.text.bodyStrong)
+                    .hidden()
+                    .frame(width: sizes.leadBox)
+                    .overlay { GlyphView(glyph: .moss, size: .row) }
+                    .accessibilityHidden(true)
+            }
+        }
         .padding(.vertical, sizes.gap)
         .stripe(row.stripe, inset: 6, room: sizes.list.stripeRoom)
         .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
         .frame(minHeight: sizes.target)
         .rowLine()
+        .rowMenu(row.menu)
     }
 }

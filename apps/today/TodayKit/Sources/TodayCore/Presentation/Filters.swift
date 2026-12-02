@@ -49,10 +49,12 @@ public enum TasksFilter: String, Codable, Hashable, Sendable, CaseIterable {
 
 /// Which open tasks the page of all of them lists.
 public enum OpenTasksFilter: String, Codable, Hashable, Sendable, CaseIterable {
-    /// Every open task.
+    /// Every open task, and every suggested one that waits for an answer.
     case all
     /// The ones a check found someone waiting on the owner for.
     case waiting
+    /// The suggested tasks alone.
+    case suggested
     /// The ones on a project the owner flagged.
     case flagged
     /// The ones on no project.
@@ -65,6 +67,7 @@ public enum OpenTasksFilter: String, Codable, Hashable, Sendable, CaseIterable {
         switch self {
         case .all: "All"
         case .waiting: "Someone is waiting"
+        case .suggested: "Suggested"
         case .flagged: "Flagged projects"
         case .none: "No project"
         case .closed: "Closed projects"

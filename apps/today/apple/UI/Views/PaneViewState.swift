@@ -231,6 +231,18 @@ final class PaneViewState {
     /// How much of a thing's countdown is left, from 1 to 0.
     func left(_ key: String) -> Double { finishing.left(key, at: now) }
 
+    /// A task's tick as it stands now. While another way of closing its
+    /// row waits to be taken back (a choice of the row's menu), that
+    /// choice stands in the tick's place under its own word: one control
+    /// takes back whichever was chosen.
+    func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation]) -> ButtonPresentation {
+        guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command else { return tick }
+        var other = tick
+        other.command = waits
+        other.title = menu.first { $0.command == waits }?.title ?? tick.title
+        return other
+    }
+
     /// The day was drawn again from its records. What was sent and is not
     /// among what can still be finished (`open`) is in the day now: it is
     /// leaving its place, and stays drawn finished while it does.
@@ -299,6 +311,9 @@ final class PaneViewState {
             switch command {
             case .log(_, false): "Skipped"
             case .notRelated: "Marked not related"
+            case .row(_, .bad): "Marked a bad suggestion"
+            case .row(_, .notMine): "Marked not mine"
+            case .row: "Marked as won't do"
             default: "Marked done"
             }
         AccessibilityNotification.Announcement("\(what) in three seconds. The same button undoes it.").post()

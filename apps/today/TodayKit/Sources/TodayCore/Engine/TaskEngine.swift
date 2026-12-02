@@ -303,7 +303,38 @@ extension DayEngine {
         Row(
             id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), stripe: stripe(task),
             state: state, trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
-            body: .task(taskCard(task)))
+            body: .task(taskCard(task)), menu: rowMenu(task))
+    }
+
+    // MARK: A row's menu
+
+    /// The words of a row's menu.
+    static let keepWords = "Keep as a task"
+    static let doneWords = "Done"
+    static let wontDoWords = "Won't do"
+    static let badSuggestionWords = "Bad suggestion"
+
+    /// What a long press on a task's row offers, in the order drawn. An
+    /// open task: Done, as its tick, and Won't do, which drops it. A
+    /// suggested task: Keep as a task, Done, Won't do, Bad suggestion where
+    /// the repository keeps the owner's corrections, and Not mine where
+    /// they can say why. Nothing for a task that is closed.
+    func rowMenu(_ task: TaskItem) -> [ButtonPresentation] {
+        func entry(_ title: String, _ command: TodayCommand) -> ButtonPresentation { ButtonPresentation(title, role: .quiet, command: command) }
+        let done = entry(DayEngine.doneWords, .done(task.id))
+        let wontDo = entry(DayEngine.wontDoWords, .row(task: task.id, .wontDo))
+        guard task.isProposed else { return task.isOpen ? [done, wontDo] : [] }
+        var out = [entry(DayEngine.keepWords, .row(task: task.id, .keep)), done, wontDo]
+        if keepsCorrections { out.append(entry(DayEngine.badSuggestionWords, .row(task: task.id, .bad))) }
+        if keepsReasons { out.append(entry(DayEngine.notMineWords, .row(task: task.id, .notMine))) }
+        return out
+    }
+
+    /// The tick of a suggested task's row: empty, it answers the
+    /// suggestion "Already done", after the wait every tick has.
+    func suggestedTick(_ task: TaskItem) -> ButtonPresentation {
+        ButtonPresentation(
+            DayEngine.answerNames[.done] ?? "Already done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,

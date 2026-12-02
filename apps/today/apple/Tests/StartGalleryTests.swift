@@ -79,6 +79,97 @@ extension GalleryTests {
         try await gallery.write("start-day-earlier-open", DayScreen(app: day, showsDone: true), size: CGSize(width: 393, height: 2200))
     }
 
+    /// A suggested task's row (the owner, 2 December: "why can I not
+    /// complete this? what is this", then "on the row just have a sparkles
+    /// icon and consider this a task"). In Next it is a task's row with
+    /// the assistant's mark where a task's glyph stands: its tick on the
+    /// tick's column, its first step's button under it. The tick while it
+    /// counts and once it has; a choice of its menu waiting in the tick's
+    /// place, as "Won't do" does; the row opened in place to its five
+    /// answers; and the same task as a row of what is done, once its tick
+    /// is written. At each size, at the narrowest phone, and beside the
+    /// page column. The menu itself is the system's and is drawn by no
+    /// picture: a long press opens it on a device.
+    @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMark() async throws {
+        let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" })
+        #expect(row.row.glyph == .moss && row.row.menu.count == 5)
+        try await everySize("start-suggested-row", height: 1500, wide: 300) { DayScreen(app: morning, showsDone: false) }
+        try await gallery.write("start-suggested-row-narrow", DayScreen(app: morning, showsDone: false), size: CGSize(width: 320, height: 1600))
+        try await gallery.write(
+            "start-suggested-row-large-text", DayScreen(app: morning, showsDone: false).environment(\.dynamicTypeSize, .accessibility2),
+            size: CGSize(width: 393, height: 2600))
+        // Its tick, pressed: the count that the same control takes back, and the row drawn finished where it stands.
+        // And "Won't do", chosen from its menu: it waits in the tick's place, with the way back and no filled tick.
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for (name, command) in [("ticked", TodayCommand.done("t-wei")), ("wont-do", .row(task: "t-wei", .wontDo))] {
+            for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
+                try await gallery.write(
+                    "start-suggested-row-\(name)-\(phase)",
+                    DayScreen(app: morning, showsDone: false, finishing: ([command], began, began.addingTimeInterval(after))),
+                    size: CGSize(width: 393, height: 1500))
+            }
+        }
+        // Tapped, it opens in place to what was said and all five answers, over its own Save.
+        try await gallery.both("start-suggested-row-open", size: CGSize(width: 393, height: 2300)) {
+            DayScreen(app: morning, opened: ["row:heard:t-wei"], showsDone: false)
+        }
+        // Its tick written: it left Next, and is a row of what is done today, whose filled tick opens it again.
+        let ticked = TodayFixtures.state(at: "08:22") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?.properties["status"] = "done"
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?.properties["completedAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("08:21")))
+        }
+        try await gallery.both("start-suggested-row-done", size: CGSize(width: 393, height: 1900)) {
+            DayScreen(app: TodayFixtures.present(ticked, at: "08:22"), showsDone: true)
+        }
+        // Beside the page column: the row selected, with its page.
+        for (name, size) in [("duo", CGSize(width: 669, height: 951)), ("ipad-side", CGSize(width: 1180, height: 820))] {
+            try await gallery.both("start-suggested-row-columns-\(name)", size: size) {
+                DayScreen(app: morning, showsDone: false, selected: "row:heard:t-wei").environment(\.arrangement, .next)
+            }
+        }
+    }
+
+    /// The page of every open task with the suggested tasks that wait for
+    /// an answer: each in its project's group after the group's open
+    /// tasks, a task's line with the assistant's mark before its words and
+    /// its tick at its end. The page from its top at each size and drawn
+    /// to its end; narrowed to "Suggested"; its filter opened, which
+    /// counts them; one ticked and one closed from its menu, each waiting
+    /// in its tick's place; and at the narrowest phone.
+    @Test func thePageOfEveryOpenTaskListsTheSuggestedTasks() async throws {
+        let morning = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30")
+        guard case let .openTasks(page) = morning.page(.openTasks) else { return #expect(Bool(false)) }
+        let suggested = page.groups.flatMap(\.rows).filter(\.suggested)
+        #expect(suggested.count == 10)
+        try await everySize("start-suggested-open-tasks", height: 1500, wide: 300) { DayScreen(app: morning, path: [.openTasks]) }
+        try await gallery.both("start-suggested-open-tasks-long", size: CGSize(width: 393, height: 3800)) {
+            DayScreen(app: morning, path: [.openTasks])
+        }
+        try await gallery.write(
+            "start-suggested-open-tasks-ipad-long", DayScreen(app: morning, path: [.openTasks]), size: CGSize(width: 820, height: 3800))
+        try await gallery.write(
+            "start-suggested-open-tasks-narrow", DayScreen(app: morning, path: [.openTasks]), size: CGSize(width: 320, height: 4200))
+        try await gallery.both("start-suggested-open-tasks-filter-open", size: CGSize(width: 393, height: 1500)) {
+            DayScreen(app: morning, path: [.openTasks], opened: [OpenTasksPageView.filterID])
+        }
+        let narrowed = TodayFixtures.present(TodayFixtures.state(at: "08:30") { $0.drafts.filters.openTasks = .suggested }, at: "08:30")
+        try await gallery.both("start-suggested-open-tasks-narrowed", size: CGSize(width: 393, height: 2200)) {
+            DayScreen(app: narrowed, path: [.openTasks])
+        }
+        // One ticked, and one closed from its menu as "Won't do": each waits in its tick's place.
+        let (first, second) = (try #require(suggested.first), try #require(suggested.dropFirst().first))
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
+            try await gallery.write(
+                "start-suggested-open-tasks-finishing-\(phase)",
+                DayScreen(
+                    app: narrowed, path: [.openTasks],
+                    finishing: ([.done(first.id), .row(task: second.id, .wontDo)], began, began.addingTimeInterval(after))),
+                size: CGSize(width: 393, height: 2200))
+        }
+    }
+
     /// While the day's meetings have not been read, the clock says so in
     /// one quiet line; once they are, the line is gone and they stand
     /// where it stood.

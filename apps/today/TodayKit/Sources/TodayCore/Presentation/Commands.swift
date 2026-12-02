@@ -88,6 +88,26 @@ public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
     }
 }
 
+/// What a long press on a task's row offers beside Done, which is the
+/// tick's own command (`TodayCommand.row`). An open task has `wontDo`
+/// alone; a suggested task has all of them.
+public enum RowAnswer: String, Codable, Hashable, Sendable, CaseIterable {
+    /// "Keep as a task": a suggested task becomes an open one, as its
+    /// answer "Make it a task" makes it, and no longer fades. At once.
+    case keep
+    /// "Won't do": an open task is dropped with its open steps, as the
+    /// plan's "Drop it" drops one; a suggested task is dismissed, as its
+    /// answer "Dismiss" does.
+    case wontDo = "wontdo"
+    /// "Bad suggestion": dismissed, and kept as a `today/correction` that
+    /// says so, for whoever suggests tasks. Nothing is asked of the
+    /// assistant.
+    case bad
+    /// "Not mine": dismissed, and kept as a correction that says it was
+    /// never the owner's to do.
+    case notMine = "notmine"
+}
+
 /// What the owner may choose on something urgent. Urgent is never the
 /// owner's to put on, only to take off.
 public enum UrgentChoice: String, Codable, Hashable, Sendable, CaseIterable {
@@ -201,8 +221,12 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The task's project: a list's id, or nil for none.
     case setProject(task: String, project: String?)
     /// Done. A task with steps still open closes them with it, under the
-    /// same way back.
+    /// same way back. On a suggested task it is the answer "Already done".
     case done(String)
+    /// A choice of a task's row's menu, by the task's id: Keep as a task,
+    /// Won't do, Bad suggestion, Not mine. Every one but the first closes
+    /// the row, so a view lets it wait as a finish waits (`finishing`).
+    case row(task: String, RowAnswer)
     /// A finished task is open again. Its steps stay as they are.
     case reopen(String)
     /// A step added to a task, on its page: a task under it, in its list.

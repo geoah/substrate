@@ -7,8 +7,9 @@ import SubstrateCore
 extension DayEngine {
     /// Said in place of the groups when a filter lists none.
     static let openEmpty: [OpenTasksFilter: String] = [
-        .all: "No task is open.", .waiting: "No open task has someone waiting.", .flagged: "No open task is on a flagged project.",
-        .none: "Every open task is on a project.", .closed: "No open task is on a closed project.",
+        .all: "No task is open.", .waiting: "No open task has someone waiting.", .suggested: "No suggested task waits for an answer.",
+        .flagged: "No open task is on a flagged project.", .none: "Every open task is on a project.",
+        .closed: "No open task is on a closed project.",
     ]
 
     /// Every open task that stands by itself: all of them but the steps of
@@ -19,8 +20,15 @@ extension DayEngine {
         day.tasks.filter { task in task.isOpen && parent(of: task)?.isOpen != true }
     }
 
+    /// The tasks the page of every open task lists: the open ones, and the
+    /// suggested ones that wait for an answer, which the owner works
+    /// through as tasks. What the assistant would drop is not among them:
+    /// it is on the suggested tasks' page, in its last group.
+    var listedTasks: [TaskItem] { openTasks + toAnswer }
+
     /// How many tasks are open on each project's own list, by the list's
-    /// id: what a priority's line says, and what the page lists under it.
+    /// id: what a priority's line says. A suggested task is not open yet,
+    /// and is not counted here.
     var openCounts: [String: Int] {
         var out: [String: Int] = [:]
         for task in openTasks {
@@ -33,6 +41,7 @@ extension DayEngine {
         switch filter {
         case .all: true
         case .waiting: says(.waiting, of: task, with: facts) != nil
+        case .suggested: task.isProposed
         case .flagged: task.list.map(facts.flagged.contains) == true
         case .none: day.list(task.list) == nil
         case .closed: day.list(task.list).map { !$0.active } == true
@@ -54,10 +63,18 @@ extension DayEngine {
         return nil
     }
 
+    /// One row of the page. A suggested task's is a task's row with the
+    /// assistant's mark: its line says who asked or who waits, as its row
+    /// on the suggested tasks' page does, its tick answers it "Already
+    /// done", and a long press offers the rest.
     func openRow(_ task: TaskItem, with facts: NextFacts) -> OpenTasksPage.Row {
-        OpenTasksPage.Row(
-            id: task.id, title: task.name, line: openLine(task, with: facts), context: stepContext(task), pill: task.urgent ? .urgent : nil,
-            stripe: stripe(task), tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)))
+        let tick =
+            task.isProposed
+            ? suggestedTick(task) : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
+        return OpenTasksPage.Row(
+            id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts),
+            context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
+            menu: rowMenu(task))
     }
 
     /// The filter of the page, as the device holds it: every open task
@@ -66,9 +83,11 @@ extension DayEngine {
 
     /// Open tasks in their groups: the flagged projects first in flag
     /// order, then the others by the name they are drawn under, then what
-    /// is on no project, then the closed projects that still hold one.
+    /// is on no project, then the closed projects that still hold one. A
+    /// project's suggested tasks stand after its open ones.
     func openGroups(_ tasks: [TaskItem], with facts: NextFacts) -> [OpenTasksPage.Group] {
-        // Within a project: what a rule of Next names first, in Next's order, then the rest by flag and the most recent.
+        // Within a project: the open tasks before the suggested ones; of each, what a rule of Next names first,
+        // in Next's order, then the rest by flag and the most recent.
         func order(_ task: TaskItem) -> (Int, Int, Int, Int, Double, String) {
             if let found = nextReason(task, with: facts) {
                 let key = nextOrder(NextEntry(task: task, rule: found.rule, reason: found.reason), with: facts)
@@ -76,12 +95,15 @@ extension DayEngine {
             }
             return (1, 0, 0, rank(orderFlag(task)), -heard(task).timeIntervalSince1970, task.id)
         }
+        func before(_ one: TaskItem, _ other: TaskItem) -> Bool {
+            one.isProposed == other.isProposed ? order(one) < order(other) : !one.isProposed
+        }
         var byList: [String: [TaskItem]] = [:]
         var loose: [TaskItem] = []
         for task in tasks {
             if let list = day.list(task.list) { byList[list.id, default: []].append(task) } else { loose.append(task) }
         }
-        func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted { order($0) < order($1) }.map { openRow($0, with: facts) } }
+        func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted(by: before).map { openRow($0, with: facts) } }
         func group(_ list: ListItem) -> OpenTasksPage.Group {
             OpenTasksPage.Group(
                 id: list.id, tile: tile(list), name: pathName(list), stripe: Stripe(list.active ? list.flag : nil),
@@ -102,7 +124,7 @@ extension DayEngine {
     var openTasksPage: OpenTasksPage {
         let facts = nextFacts
         let chosen = openFilter
-        let open = openTasks
+        let open = listedTasks
         var listed: [OpenTasksFilter: [TaskItem]] = [:]
         for filter in OpenTasksFilter.allCases { listed[filter] = open.filter { passes($0, filter, with: facts) } }
         let rows = OpenTasksFilter.allCases.map { filter in
@@ -119,9 +141,10 @@ extension DayEngine {
     }
 
     /// "All open tasks, 80": one line under Next, which opens their page.
-    /// Nil where none is open.
+    /// It counts what the page lists: the open tasks, and the suggested
+    /// ones that wait for an answer. Nil where there is neither.
     var openTasksLine: DayLine? {
-        let count = openTasks.count
+        let count = listedTasks.count
         return count == 0 ? nil : DayLine(id: "opentasks", glyph: .task, title: "All open tasks, \(count)", opens: .page(.openTasks))
     }
 }

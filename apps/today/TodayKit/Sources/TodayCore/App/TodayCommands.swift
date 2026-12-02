@@ -349,8 +349,44 @@ public extension TodayApp {
             wrote(writes.together(task, steps: steps, then: writes.project(task, project)))
         case let .done(id):
             guard let task = day.task(id) else { break }
+            // A suggested task ticked in Next is answered "Already done" by this: the same write, the task done
+            // with its open steps. It was finished from its row, so it is a row of what is done today, and an
+            // answer picked for it on the suggested tasks' page is a pick no more.
             let steps = close(task, .done)
             for done in [task] + steps { notes.doneAt = (notes.doneAt ?? [:]).merging([done.id: now]) { _, new in new } }
+            if task.isProposed { drafts.suggested[id] = nil }
+        case let .row(id, answer):
+            guard let task = day.task(id) else { break }
+            // A suggested task is dismissed as its answer "Dismiss" dismisses it: abandoned, its open steps with it
+            // in the same write. An answer picked for it on the suggested tasks' page is a pick no more.
+            func dismiss() {
+                let steps = engine.openSteps(task).map { writes.status($0, .abandoned) }
+                wrote(steps.isEmpty ? writes.answer(task, .dismiss) : writes.together(task, steps: steps, then: writes.answer(task, .dismiss)))
+                drafts.suggested[id] = nil
+            }
+            switch answer {
+            case .keep:
+                // "Make it a task": open, and the owner's. It is no suggestion any more, so it does not fade.
+                guard task.isProposed else { break }
+                wrote(writes.answer(task, .task))
+                drafts.suggested[id] = nil
+            case .wontDo:
+                // An open task is dropped as the plan's "Drop it" drops one, with its open steps.
+                if task.isProposed { dismiss() } else if task.isOpen { _ = drop([task]) }
+            case .bad:
+                // Kept for whoever suggests tasks, so the same suggestion is not made again. Nothing is asked of
+                // the assistant: it is no question, and the owner said all there is to say.
+                guard task.isProposed, engine.keepsCorrections else { break }
+                dismiss()
+                wrote(
+                    writes.correction(
+                        subject: task.path, DayEngine.badSuggestionWords, reason: engine.keepsReasons ? Correction.other : nil,
+                        id: writes.writes.newID()))
+            case .notMine:
+                guard task.isProposed, engine.keepsReasons else { break }
+                dismiss()
+                wrote(writes.correction(subject: task.path, DayEngine.notMineWords, reason: Correction.notMine, id: writes.writes.newID()))
+            }
         case let .reopen(id):
             guard let task = day.task(id) else { break }
             // Its steps stay as they are: what was closed with it is opened one by one.

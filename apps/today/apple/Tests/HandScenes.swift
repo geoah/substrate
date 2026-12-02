@@ -248,9 +248,11 @@ enum HandScenes {
     }()
 
     static func taskRow(_ id: String, _ title: String, _ line: String, flag: Flag?, state: Row.State, chips: Chips = .none, suggested: Bool = false) -> Row {
+        // A suggested task is a task's row with the assistant's mark for its glyph: its tick answers it "Already done".
         Row(
             id: id, glyph: suggested ? .moss : .task, title: title, line: line, stripe: Stripe(flag, suggested: suggested), state: state,
-            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
+            trailing: .tick(
+                ButtonPresentation(suggested ? "Already done" : "Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
             body: .task(
                 TaskCard(
                     id: id, chips: chips, doors: [flagDoor(flag), whenDoor],

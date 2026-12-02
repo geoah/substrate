@@ -278,6 +278,9 @@ public struct Correction: Equatable, Sendable {
     /// A task offered as done is still open, by the owner's word (`reason`,
     /// today 5): the check that found it done is not believed again.
     public static let stillOpen = "stillopen"
+    /// Something else the owner said of a suggestion, in the option's own
+    /// words where they typed none (`reason`, today 5): "Bad suggestion".
+    public static let other = "other"
 
     public var id: String
     /// The path of the record corrected.
@@ -303,7 +306,7 @@ public struct Correction: Equatable, Sendable {
 
     /// Whether it is the owner's own words about a suggestion, which the
     /// assistant then acts on: one that only names a reason is not.
-    var isWords: Bool { reason == nil || reason == "other" }
+    var isWords: Bool { reason == nil || reason == Correction.other }
 
     /// Whether it was written after `date`: one not yet sent always was.
     func isAfter(_ date: Date) -> Bool { createdAt == .distantPast || createdAt >= date }

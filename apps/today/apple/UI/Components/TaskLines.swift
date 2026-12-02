@@ -96,9 +96,12 @@ struct TaskLineView: View {
                 .buttonStyle(.plain)
                 .disabled(line.opens == nil)
                 .accessibilityHint(line.opens == nil ? "" : "Opens its page")
+                .rowActions(line.menu)
                 // A step's own steps fold from its line; a task's fold from the line under its words.
                 if isStep, let fold = line.nesting.disclosure { column(sizes.text.bodyStrong, pad: sizes.stepPad) { FoldArrow(disclosure: fold) } }
                 if let tick = line.tick {
+                    // While a choice of the line's menu waits to be taken back, it waits here, in the tick's place.
+                    let tick = state?.ticking(tick, menu: line.menu) ?? tick
                     if isStep {
                         column(sizes.text.bodyStrong, pad: sizes.stepPad) { PaneButton(tick, small: true).environment(\.tickSide, sizes.smallMark) }
                     } else {
@@ -106,6 +109,8 @@ struct TaskLineView: View {
                     }
                 }
             }
+            // A long press on an open task's line: the system's menu, with Done and Won't do.
+            .rowMenu(line.menu)
             if !isStep, let fold = line.nesting.disclosure {
                 // How many steps are done, and their fold's arrow under the task's tick.
                 HStack(alignment: .center, spacing: 0) {

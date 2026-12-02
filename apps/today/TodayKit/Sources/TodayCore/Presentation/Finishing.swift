@@ -5,10 +5,13 @@ extension TodayCommand {
     /// task's row, a routine's row, one occurrence of a group, one link of
     /// a meeting's dossier. Nil for a command that finishes nothing. A view
     /// does not send such a command at once: it waits in a `Finishing`,
-    /// where it can be taken back.
+    /// where it can be taken back. What a row's menu closes a task with
+    /// (Won't do, Bad suggestion, Not mine) waits under the task as Done
+    /// does, so one way back covers whichever was chosen.
     public var finishing: String? {
         switch self {
         case let .done(id): "task:" + id
+        case let .row(id, answer): answer == .keep ? nil : "task:" + id
         case let .log(row, _): row
         case let .logOccurrence(id, _): id
         case let .notRelated(meeting, link): "link:\(meeting):\(link)"

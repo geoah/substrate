@@ -253,9 +253,11 @@ extension DayEngine {
 
     /// A thing of Next as its row: its title, its project and the reason
     /// it is here, its first step as a button on that line, and what ends
-    /// it: an open task's tick, always, or on a suggestion the arrow of
-    /// what opens in place. It opens to the task as a row of the day does,
-    /// and a suggestion to its answers.
+    /// it: its tick, always. An open task's finishes the task. A suggested
+    /// task is a task's row in every way but its glyph, the assistant's
+    /// mark: its tick answers it "Already done". It opens to the task as a
+    /// row of the day does, and a suggestion to its quotation and its five
+    /// answers; a long press offers the rest (`rowMenu`).
     func nextRow(_ entry: NextEntry) -> NextRow {
         let task = entry.task
         // Where the reason already says who asked and when, the quoted ask under it does not say it a second time.
@@ -263,10 +265,15 @@ extension DayEngine {
         var row: Row
         if task.isProposed {
             row = heardRow(task, state: .next)
-            // What the assistant suggests is led by its mark, and its stripe is hollow. Its people and its pill
-            // are its card's.
+            // What the assistant suggests is led by its mark, where a task's glyph stands, and its stripe is
+            // hollow: the mark is all that says it is a suggested one. Its people and its pill are its card's.
             row.glyph = .moss
             row.chips = .none
+            // Finished from its row as a task is. The tick answers it "Already done": the task goes to done with
+            // its open steps, which is what that answer writes on the suggested tasks' page, after the wait every
+            // tick has. It is then a row of what is done today.
+            row.trailing = .tick(suggestedTick(task))
+            row.menu = rowMenu(task)
             if asked, case var .heard(item) = row.body {
                 item.reply?.ask.line = nil
                 row.body = .heard(item)

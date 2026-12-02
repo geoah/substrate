@@ -283,9 +283,18 @@ struct RowView: View {
 
     private var lead: Bool { row.state == .now }
 
+    /// What finishing the row's thing waits under while it can be taken
+    /// back (`Finishing`): its tick's command says. That is the row's own
+    /// name for a task and a routine; a suggested task's tick finishes its
+    /// task.
+    private var finishKey: String {
+        if case let .tick(button) = row.trailing, let key = button.command?.finishing { return key }
+        return row.id
+    }
+
     /// Crossed out: finished today, or finished a moment ago and not yet
     /// written (`Finishing`), which a tap on its tick still takes back.
-    private var struck: Bool { row.state == .done || state.phase(row.id) == .settled }
+    private var struck: Bool { row.state == .done || state.phase(finishKey) == .settled }
 
     /// A thing of Next is two lines: its name, cut at two lines of its own
     /// where it is long, and why it is there on one. What another row says
@@ -345,6 +354,9 @@ struct RowView: View {
         .frame(minHeight: isCard ? nil : sizes.row.minimumHeight)
         .rowLine(!isCard && joins.above)
         .panel(isCard ? .card(urgent: isUrgent) : .line(joins))
+        // A long press on a task's closed row, a suggested one's too: the system's menu, with what else can be
+        // done with it. Opened, its card holds all of that.
+        .rowMenu(isCard || waits ? [] : row.menu)
         // Back from its place: the row stands opened, once for each time the owner went.
         .onChange(of: returned, initial: true) { _, mark in
             if let mark { state.cameBack(to: openID, mark: mark) }
@@ -391,7 +403,10 @@ struct RowView: View {
         .allowsHitTesting(!isCard && !waits)
         .accessibilityRemoveTraits(isCard || waits ? .isButton : [])
         .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : selects ? "Shows its page beside the day" : "Opens in place"))
-        .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? "Suggested" : "")
+        // The assistant's mark says a suggested task to the eye: a screen reader is told in words.
+        .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? Row.suggestedTask : "")
+        // What a long press offers is the row's own actions to a screen reader.
+        .rowActions(isCard || waits ? [] : row.menu)
         .accessibilityAddTraits(selectedRow == openID ? .isSelected : [])
     }
 
@@ -407,7 +422,8 @@ struct RowView: View {
                 .font(sizes.text.rowTitle)
                 .hidden()
                 .frame(width: sizes.target)
-                .overlay { if seen { PaneButton(button, small: true) } }
+                // While a choice of the row's menu waits to be taken back, it waits here, in the tick's place.
+                .overlay { if seen { PaneButton(state.ticking(button, menu: row.menu), small: true) } }
         } else if endsOverTitle, let turn = chevronTurn {
             // The arrow is part of what the row's own button opens: a tap on it falls through to the row.
             chevron(turn).padding(.leading, sizes.row.controlGap).allowsHitTesting(false)
@@ -434,7 +450,7 @@ struct RowView: View {
     /// in the page column beside the day.
     private var selects: Bool { state.selects.contains(openID) }
 
-    /// The row ends with a tick: a task's.
+    /// The row ends with a tick: a task's, and a suggested task's.
     private var ticks: Bool {
         if case .tick = row.trailing { true } else { false }
     }
@@ -463,7 +479,7 @@ struct RowView: View {
 
     /// What the assistant suggests: said to VoiceOver, which the mark and the hollow stripe say to the eye.
     private var isSuggested: Bool {
-        if case .heard = row.body { true } else { false }
+        if case .heard = row.body { true } else { row.glyph == .moss }
     }
 }
 

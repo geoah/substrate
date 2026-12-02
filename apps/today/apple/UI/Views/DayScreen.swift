@@ -717,6 +717,8 @@ extension PanePresentation {
         }
         for case let .row(row) in items where row.state != .done {
             out.insert(row.id)
+            // A suggested task's tick finishes its task, which the row's own name does not say.
+            if case let .tick(button) = row.trailing, let key = button.command?.finishing { out.insert(key) }
             if case let .routine(card) = row.body {
                 for item in card.items where item.logged == nil { out.insert(item.id) }
             }
