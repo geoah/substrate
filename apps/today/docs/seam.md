@@ -265,9 +265,10 @@ call these, each a pure function of the day (`DayEngine`):
   meets this on a finished row.
 
 `since` is nil where the thread cannot be read from its provider; otherwise its `lines` are what was said
-since the ask, the oldest first, and `note` says "Reading the thread…", "Read at 11:42.", "Nothing was
-said since. Read at 11:42." or "Could not read the thread just now.". A view sends `.start(.reply(task:))`
-each time the row opens: the thread is read again from the provider at that moment.
+since the ask, the oldest first, and `note` says "Reading the thread…", "Read at 11:42.", "Read at 11:42.
+Only the latest are here: the thread holds more.", "Nothing was said since. Read at 11:42." or "Could not
+read the thread just now.". A view sends `.start(.reply(task:))` each time the row opens: the thread is
+read again from the provider at that moment.
 
 The radio list the design puts under the field (Not now, Not mine, Wrong and why) is not in `ReplyCard`:
 it is the answers a suggestion already takes, which the row draws as it does now.
