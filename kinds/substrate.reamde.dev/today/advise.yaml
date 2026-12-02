@@ -144,6 +144,13 @@
 #             web address, mail address or host name. A word whose last
 #             part is a file's extension is a file and no host name
 #             (prepare.yaml, seed.py, notes.md)
+#   facts     each is one contiguous passage of a record the packet holds
+#             words of, three at most, and more than an acknowledgement:
+#             "FYI", "Thanks Dana!" and a reaction by its name bear on
+#             nothing, whoever wrote them (after its third review, whose
+#             re-check found a test keeping "FYI" as a fact). A short
+#             passage that acknowledges nothing is a fact like any other:
+#             a meeting may be called "Sync"
 #   secrets   neither of them, no `waiting` line and no reason holds
 #             anything shaped like one: a token or a key by how it begins
 #             (xox?-, ghp_, github_pat_, sk-, AKIA), a private key, a run
@@ -484,7 +491,8 @@ data:
                 words makes a model's instructions to an agent safe. So what a session is started with
                 is composed by the app, in code, from the ask itself, its link and the owner's recipe
       facts     at most FACTS of {record, quote}: the record is one the packet holds words of, and the
-                quote one contiguous passage of them
+                quote one contiguous passage of them that is more than an acknowledgement ("FYI" and
+                "Thanks Dana!" bear on nothing)
       holder    a suggestion: `person` only on the verdict show, only for a task the owner took on,
                 and only by the NEWEST message of its thread in the packet, whoever wrote it:
                 `holderFrom` names that message, it is strictly later than the one the task was made
@@ -906,16 +914,14 @@ data:
         return None
 
 
-    def acknowledges(quote, packet):
-        """Whether a line is an acknowledgement and nothing else: no ground for a task the owner took on
-        to look done. Its acknowledgements (ACKS), what it thanks for, a reaction by its name, and the
-        words that only say how much and to whom (PADDING, and the names of the people the packet
-        knows) are set aside, and fewer than three words are left. An emoji is no word. So "Thanks!",
-        "FYI", "Thanks Dana, got it", "Great, thanks for the update" and ":+1:" acknowledge; so do
-        "Done." and "Sent it.", which are too short to say what was done; "Sent it to finance just
-        now." and "Thanks, I sent it this morning" do not."""
+    def beside_thanks(quote, packet):
+        """A line with what only acknowledges set aside: whether it held any of that, and the words
+        that are left. Set aside are its acknowledgements (ACKS), what it thanks for, a reaction by its
+        name, and the words that only say how much and to whom (PADDING, and the names of the people
+        the packet knows). An emoji is no word."""
         line = _flat(quote if isinstance(quote, str) else "")
-        line = ACKS.sub(" ", THANKED.sub(" ", REACTION.sub(" ", line)))
+        bare = ACKS.sub(" ", THANKED.sub(" ", REACTION.sub(" ", line)))
+        held, line = bare != line, bare
         known = set()
         for m in (packet.get("source") or {}).get("messages") or []:
             known.update(_words(_whose(m)) if not m.get("mine") else [])
@@ -924,8 +930,24 @@ data:
             known.update(_words(person.get("name")) if isinstance(person, dict) else [])
         owner = (packet.get("owner") or {}).get("name")
         known.update(_words(owner) if isinstance(owner, str) and owner.strip().lower() not in NOBODY else [])
-        left = [w for w in re.findall(r"[^\W_]+", line) if w not in PADDING and (len(w) < 2 or w not in known)]
-        return len(left) < 3
+        return held, [w for w in re.findall(r"[^\W_]+", line) if w not in PADDING and (len(w) < 2 or w not in known)]
+
+
+    def acknowledges(quote, packet):
+        """Whether a line is an acknowledgement and nothing else: no ground for a task the owner took on
+        to look done. With what only acknowledges set aside (`beside_thanks`), fewer than three words
+        are left. So "Thanks!", "FYI", "Thanks Dana, got it", "Great, thanks for the update" and ":+1:"
+        acknowledge; so do "Done." and "Sent it.", which are too short to say what was done; "Sent it
+        to finance just now." and "Thanks, I sent it this morning" do not."""
+        return len(beside_thanks(quote, packet)[1]) < 3
+
+
+    def says_nothing(quote, packet):
+        """Whether a passage is an acknowledgement and nothing at all beside it, which makes it no fact:
+        "FYI", "Thanks Dana!", ":thumbsup:". A fact is a passage that bears on how the thing starts. A
+        short one that acknowledges nothing is not judged here: a meeting may be called "Sync"."""
+        held, left = beside_thanks(quote, packet)
+        return held and not left
 
 
     def _words(name):
@@ -1427,6 +1449,8 @@ data:
                     drop("facts[%d]" % n, "its quote is not one contiguous passage of that record")
                 elif secret(quote, shown(packet)) is not None:
                     drop("facts[%d]" % n, "its quote holds something shaped like a secret (%s)" % secret(quote, shown(packet)))
+                elif says_nothing(quote, packet):
+                    drop("facts[%d]" % n, "its quote only acknowledges (a thanks, an FYI): it bears on nothing")
                 elif {"record": record, "quote": quote} in held:
                     drop("facts[%d]" % n, "the same fact twice")
                 elif len(held) >= FACTS:

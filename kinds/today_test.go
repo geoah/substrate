@@ -4744,6 +4744,16 @@ def _():
     for quote in (DONE_LINE, "sent the deck to finance", "Deck for finance"):
         out, host = open_("ok", letters, quote=quote, **SENT_IT)
         assert list(out) == ["refused"] and "quote the line of that message that answers" in out["refused"] and host.effects.staged == [], (quote, out)
+    # NOR ON THE OWNER'S OWN WORD ABOVE IT. "FYI" is theirs, and it gives nothing
+    # that was asked for; and neither does the "Thanks!" of a reply over the
+    # same quoted line. (Until its third review this case tried only the
+    # quoted line, and either of these settled the task.)
+    out, host = open_("ok", letters, quote="FYI", **SENT_IT)
+    assert list(out) == ["refused"] and "only acknowledges" in out["refused"] and host.effects.staged == [], out
+    thanked = answered_with("Re: Deck for finance", "Thanks!\n\nOn Wed, 18 Nov 2026 at 10:00, Dana Reyes <dana@other.example> wrote:\n> " + DONE_LINE + "\n")
+    out, host = open_("ok", thanked, quote="Thanks!", **SENT_IT)
+    assert list(out) == ["refused"] and "only acknowledges" in out["refused"] and host.effects.staged == [], out
+    assert list(open_("ok", thanked, quote=DONE_LINE, **SENT_IT)[0]) == ["refused"]
     got, host = packet_of("ok", letters)
     forward = got["source"]["messages"][1]
     # The mail carries its own new text apart from what it quotes, and a forward's subject apart from both.
@@ -4752,11 +4762,15 @@ def _():
     # The mail the task was made from says its subject itself: it is part of its own words.
     assert got["source"]["messages"][0]["text"] == "Deck for finance\nAda, can you send the deck to finance by Friday?" and "subject" not in got["source"]["messages"][0]
     # Nor is the task shown, or a fact quoted, on what that mail only carries.
+    # And "FYI" is no fact, though it is that mail's own word: it bears on nothing.
     out, host = open_("ok", letters, verdict="show", reason="You said it was done.", quoteFrom=MAIL + "/k2", quote=DONE_LINE)
     assert list(out) == ["refused"] and "not one contiguous passage" in out["refused"], out
     out, host = open_("ok", letters, verdict="show", reason="Cleo asked you on Tuesday 17 November.", quoteFrom=MAIL + "/k1", quote="can you send the deck to finance by Friday?",
-                      step="open", facts=[{"record": MAIL + "/k2", "quote": DONE_LINE}, {"record": MAIL + "/k2", "quote": "FYI"}])
-    assert written(host, "ok")["facts"] == [{"record": MAIL + "/k2", "quote": "FYI"}] and [d["what"] for d in out["dropped"]] == ["facts[1]"], out
+                      step="open", facts=[{"record": MAIL + "/k2", "quote": DONE_LINE}, {"record": MAIL + "/k2", "quote": "FYI"},
+                                          {"record": MAIL + "/k1", "quote": "can you send the deck to finance by Friday?"}])
+    assert written(host, "ok")["facts"] == [{"record": MAIL + "/k1", "quote": "can you send the deck to finance by Friday?"}], written(host, "ok")["facts"]
+    assert [(d["what"], d["why"]) for d in out["dropped"]] == [("facts[1]", "its quote is not one contiguous passage of that record"),
+                                                               ("facts[2]", "its quote only acknowledges (a thanks, an FYI): it bears on nothing")], out
 
 
 @case("5 every way a mail quotes: a reply, another program's reply, another language, a forward, lines marked one by one")
@@ -4808,10 +4822,11 @@ def _():
 
 
 # ---- 6: suggestions have first claim on the checker ----------------------------------------------
-def fires(store, date, answers=True, upto=96):
+def fires(store, date, answers=True, upto=96, but=()):
     """Every fire of a day, a quarter hour apart. After each, the preparations it asked for are in
     the store; and where the checker answers, an advice for each task a check names, a minute
-    later. Answers (when, [(which checks, how many tasks)]) for each fire that asked for a check."""
+    later, but for the tasks whose check never writes. Answers (when, [(which checks, how many
+    tasks)]) for each fire that asked for a check."""
     log = []
     for n in range(upto):
         at = instant(date + "T00:00:00Z") + datetime.timedelta(minutes=15 * n)
@@ -4826,6 +4841,8 @@ def fires(store, date, answers=True, upto=96):
             named_ = [s_.rpartition("/")[2] for s_ in props["subjects"]]
             asked_.append((props["checks"], len(named_)))
             for i in named_ if answers else ():
+                if i in but:
+                    continue
                 store[ADVICE][i] = (read_at(i, told, step="none", checkedAs="open") if props["checks"] == "open" else
                                     record(ADVICE, i, told, task=ref(TASK, i), verdict="show", answer="task", checkedAt=told, quietSince=told, checkedAs="proposed"))
         if asked_:
@@ -5058,6 +5075,26 @@ def _():
     named_on = [[at for at, sort, ids in a_day(store, date, answered(but=("stuck",))) if "stuck" in ids] for date in ("2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24")]
     # Asked about with three others, whose advice shows the checker ran; then alone, two hours on; then not for three days.
     assert named_on == [["00:00", "02:00"], [], [], ["00:15"]], named_on
+
+
+@case("10 a suggestion whose check never writes takes one place a day, not twelve")
+def _():
+    # THE LIMIT HELD FOR OPEN TASKS ALONE, until the third review: a suggestion
+    # whose check never wrote was asked for every two hours for ever.
+    lone = suggested("stuck", "2026-11-20T20:00:00Z")
+    others = [suggested("y%02d" % i, "2026-11-20T0%d:00:00Z" % i) for i in range(3)]
+    store = day(LONDON, {t["id"]: t for t in others + [lone]}, {})
+    store[PLAN] = {}
+    named_on = []
+    for date in ("2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24"):
+        fires(store, date, but=("stuck",))
+        named_on.append(sorted(r["createdAt"][11:16] for r in store[PREPARATION].values()
+                               if r["createdAt"].startswith(date) and TASK + "/stuck" in r["properties"]["subjects"]))
+    # Asked for with three others, whose advice shows the checker ran; then alone, two hours on, in a check nobody
+    # answers; and from then on once a day, when that check can no longer be served.
+    assert named_on == [["00:00", "02:00"], ["02:00"], ["02:00"], ["02:00"]], named_on
+    # The three beside it are checked again as they come due, a day's check at a time, and it is not asked for with them.
+    assert len([r for r in store[PREPARATION].values() if TASK + "/y00" in r["properties"]["subjects"]]) >= 4
 
 
 # ---- 11: who waits on the owner is never who the owner waits on, by any part of their name -----------
@@ -5450,6 +5487,55 @@ def _():
     assert example == "Cleo Vance wrote there on Thursday 3 December.", example
     assert advise.answered("Cleo asked you on Monday 30 November.", {"ownerSays": SINCE_}) == "Cleo asked you on Monday 30 November. " + example
     assert advise.answered("Cleo asked you.", {"ownerSays": dict(SINCE_, answered=dict(SINCE_["answered"], by="someone"))}) == "Cleo asked you. Someone wrote there on Thursday 3 December."
+
+
+# ---- 7: two cases that claimed more than they checked ----------------------------------------------
+# The case of the owner's forward tried only the line that mail quotes, and
+# kept "FYI" as a fact; and the limit on a task whose check never writes was
+# shown for open tasks alone. Both are rewritten where they stand (cases 5 and
+# 10 of the second review). What each needed of the bodies is held here.
+@case("7 an acknowledgement is no fact, whoever wrote it")
+def _():
+    out, host = open_("ok", letters, verdict="show", reason="Cleo asked you on Tuesday 17 November.", quoteFrom=MAIL + "/k1", quote="can you send the deck to finance by Friday?",
+                      step="open", facts=[{"record": MAIL + "/k2", "quote": "FYI"}, {"record": MAIL + "/k1", "quote": "Deck for finance"}])
+    assert written(host, "ok")["facts"] == [{"record": MAIL + "/k1", "quote": "Deck for finance"}], written(host, "ok")["facts"]
+    assert [(d["what"], d["why"]) for d in out["dropped"]] == [("facts[1]", "its quote only acknowledges (a thanks, an FYI): it bears on nothing")], out
+    # A suggestion's the same: Cleo's "Thanks @you, got it." is what accepts the answer, and is no fact about how the thing starts.
+    out, host = advised_("p1", verdict="show", reason="Cleo asked you by name on Wednesday 18 November.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list to finance?",
+                         step="answer", facts=[{"record": SLACK + "/s3", "quote": "Thanks @you, got it."}, {"record": SLACK + "/s2", "quote": "Sent it to finance just now."}])
+    assert written(host, "p1")["facts"] == [{"record": SLACK + "/s2", "quote": "Sent it to finance just now."}] and [d["what"] for d in out["dropped"]] == ["facts[1]"], out
+    # ONLY WHAT ACKNOWLEDGES AND NOTHING ELSE. A short passage that acknowledges nothing is a fact like any other:
+    # what a meeting, a task or a pull request is called may be one word or two.
+    packet = {"source": {"messages": [{"by": "Dana Reyes", "mine": False}]}}
+    for quote, nothing in (("FYI", True), ("Thanks Dana!", True), ("Great, thank you so much.", True), (":thumbsup:", True), ("Thanks for the update", True), ("Got it, will do", True),
+                           ("Sync", False), ("Dana Reyes", False), ("Docs", False), ("Great work on the deck", False), ("Thanks, the deck is with finance", False), ("", False), (None, False)):
+        assert advise.says_nothing(quote, packet) == nothing, quote
+
+
+@case("7 a suggestion two checks that ran left without advice within a day waits for the older of them to be a day old")
+def _():
+    def after(*checks_at, now_="2026-11-21T12:00:00Z", ran=True):
+        """The suggestions a fire asks for, of two: g0, which no check ever writes for, and g1, for which each of these checks did."""
+        proposed = {"g%d" % i: suggested("g%d" % i, "2026-11-20T0%d:00:00Z" % i) for i in range(2)}
+        was = {"c-%d" % n: record(PREPARATION, "c-%d" % n, at, reason="check", checks="suggested", day=at[:10], subjects=[ref(TASK, i) for i in sorted(proposed)])
+               for n, at in enumerate(checks_at)}
+        told = prepare._instant(instant(max(checks_at)) + datetime.timedelta(minutes=1))
+        advice_ = {"g1": record(ADVICE, "g1", told, task=ref(TASK, "g1"), verdict="show", answer="task", checkedAt=told, quietSince=told, checkedAs="proposed")} if ran else {}
+        host = Host(day(LONDON, proposed, advice_, was))
+        prepare.main(fire(now_), host)
+        return sorted(s_.rpartition("/")[2] for a in asks(host, "check") for s_ in a["subjects"])
+    # One check that ran and wrote nothing for it: asked for again after the two hours, as before.
+    assert after("2026-11-21T09:00:00Z") == ["g0"]
+    # TWO SUCH CHECKS WITHIN A DAY, and it waits: beside others whose advice shows the checker ran, it came back every two hours for ever.
+    assert after("2026-11-21T06:00:00Z", "2026-11-21T09:00:00Z") == []
+    assert after("2026-11-20T12:00:01Z", "2026-11-21T09:00:00Z") == []
+    # Until the older of the two is a day old.
+    assert after("2026-11-20T12:00:00Z", "2026-11-21T09:00:00Z") == ["g0"]
+    # An advice written for it since clears its tries: it is asked for when that advice is due a check again, and no sooner.
+    assert prepare.still_asked(Host({}), [record(PREPARATION, "c-%d" % n, at, reason="check", checks="suggested", subjects=[ref(TASK, "g0"), ref(TASK, "g1")])
+                                          for n, at in enumerate(("2026-11-21T06:00:00Z", "2026-11-21T09:00:00Z"))],
+                               {i: record(ADVICE, i, "2026-11-21T09:01:00Z", checkedAt="2026-11-21T09:01:00Z") for i in ("g0", "g1")}, instant("2026-11-21T12:00:00Z")) == set()
+    assert prepare.MAX_TRIES == 2
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

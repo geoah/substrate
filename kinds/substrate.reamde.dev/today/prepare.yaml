@@ -117,6 +117,16 @@
 # the first of them is three days old, whatever its sort: two places in
 # three days, not two a day. `fade` keeps the preparations those three days.
 #
+# NOR DOES A SUGGESTION'S (after its third review, which found the limit
+# held for open tasks alone: a suggestion whose check never wrote was asked
+# for every two hours for ever). Asked for alone, its check is one nobody
+# answered, and it waits for that check a day (above): one place a day.
+# Asked for beside others whose advice shows the checker ran, that check
+# was a try of it: two such tries within a day with no advice written for
+# it since, and it waits until the older of them is a day old. Its tries
+# are counted over one day and not three, off the checks of the last day
+# that a fire reads already.
+#
 # WHAT MOVED IS ASKED PLACE BY PLACE, AND NEVER GUESSED. The read that lists
 # the open tasks carries each one's origin beside it, so the origin's own
 # last write (a tracker item closed, a pull request merged) costs no read.
@@ -315,7 +325,8 @@ data:
     # The preparations that may name a task with no advice written since,
     # counted over this long: after that many it waits until the oldest of
     # them is this old. A task whose check never writes takes two places in
-    # three days, not two a day for ever.
+    # three days, not two a day for ever. (A suggestion's tries are counted
+    # over BOUND, off the checks a fire reads already: `still_asked`.)
     MAX_TRIES = 2
     TRIES_OVER = datetime.timedelta(days=3)
     # A check nobody answered this long after it was asked has not run (the
@@ -642,23 +653,40 @@ data:
 
 
     def still_asked(host, records, advice, now):
-        """The suggested tasks whose check waits to be read: named by a
-        check of suggestions that nobody answered and that can still be
-        served (it is less than BOUND old). `records` are the checks of
-        the last BOUND and `advice` the suggestions' advice, by task id.
+        """The suggested tasks that are not asked for at this fire, by
+        what the checks of the last BOUND show. `records` are those
+        checks and `advice` the suggestions' advice, by task id.
 
-        Such a check is the checker's to read when its cap is back, so
-        its tasks are not asked for again beside it: until its third
-        review they were, every ASKED_WITHIN, and the held runs all fired
-        next morning. A check one of whose tasks got its advice did run:
-        its other tasks wait ASKED_WITHIN and are asked for again."""
-        out = set()
+        ITS CHECK WAITS TO BE READ: a check of suggestions named it,
+        nobody answered that check, and it can still be served (it is
+        less than BOUND old). Such a check is the checker's to read when
+        its cap is back, so its tasks are not asked for again beside it:
+        until its third review they were, every ASKED_WITHIN, and the
+        held runs all fired next morning.
+
+        ITS CHECK NEVER WRITES: a check one of whose tasks got its advice
+        did run, and was a try of each task it named for which no advice
+        was written since. Its other tasks wait ASKED_WITHIN and are
+        asked for again; but one with MAX_TRIES such tries within BOUND
+        waits until the older of them is that old. So a suggestion whose
+        check never writes takes two places a day at the very most, and
+        one where it is asked for alone."""
+        out, tries = set(), {}
         for record in records:
             if (record.get("properties") or {}).get("checks") == "open":
                 continue
             at = _at(host, record.get("createdAt"))
-            if at is not None and now - at < BOUND and not answered(host, record, advice):
-                out.update(_ref(subject) for subject in (record.get("properties") or {}).get("subjects") or [])
+            if at is None or now - at >= BOUND:
+                continue
+            subjects = [_ref(subject) for subject in (record.get("properties") or {}).get("subjects") or []]
+            if not answered(host, record, advice):
+                out.update(subjects)
+                continue
+            for subject in subjects:
+                checked = _at(host, ((advice.get((subject or "").rpartition("/")[2]) or {}).get("properties") or {}).get("checkedAt"))
+                if checked is None or checked <= at:
+                    tries[subject] = tries.get(subject, 0) + 1
+        out.update(subject for subject, count in tries.items() if count >= MAX_TRIES)
         return out
 
 
