@@ -91,8 +91,11 @@ For each task in `subjects`:
      nothing is to be changed. It names things by what the packet shows (a title, a channel, an
      address that is in the packet), never by a guess: it holds no web address, host name, mail
      address or tag that is not in the packet word for word. It is prose in sentences: no code, no
-     command line, no backtick, pipe or semicolon. It holds no instruction to send, post, merge,
-     apply, delete, push, approve or change anything, and its last sentence is "Change nothing."
+     command line, no backtick and no pipe. It holds no instruction to send, post, merge, apply,
+     delete, push, approve, reply, comment, close, deploy, release, publish, drop, revert, write,
+     edit, create, update or change anything, in quotation marks or out of them. What it says to
+     run only reads: the tests, a query, a check, never a script or a job that changes something.
+     Whatever it holds, its last sentence is "Change nothing."
    - `facts`: up to three passages of the packet that bear on the step, each `{record, quote}`.
      `record` is the `path` of a record in the packet: a message, the source, a similar task, a
      calendar event, a pull request or a review. `quote` is one contiguous passage copied from that

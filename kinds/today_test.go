@@ -568,10 +568,11 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"In doubt between `answer` and `check` it is `answer`.",
 		"in at most 140 characters", "never an answer", "it is the first one asked",
 		"in at most 1,200 characters", "that nothing is to be changed", "its last sentence is \"Change nothing.\"",
-		"It holds no instruction to send, post, merge, apply, delete, push, approve or change anything",
+		"It holds no instruction to send, post, merge, apply, delete, push, approve, reply, comment, close, deploy, release, publish, drop, revert, write, edit, create, update or change anything, in quotation marks or out of them.",
+		"What it says to run only reads: the tests, a query, a check, never a script or a job that changes something.",
 		"ending with a question mark", "It holds no web address, host name or mail address.",
 		"it holds no web address, host name, mail address or tag that is not in the packet word for word",
-		"It is prose in sentences: no code, no command line, no backtick, pipe or semicolon.",
+		"It is prose in sentences: no code, no command line, no backtick and no pipe.",
 		"Never write a key, a token or a password, whatever the packet shows",
 		"Never your own sentence and never a summary.",
 		"For an open task you show, you may suggest who the owner seems to be waiting on.",
@@ -4203,13 +4204,16 @@ out, props = starts(step="check", brief="Read docs/vendors/list.md and the chann
 assert props["brief"] is not None and "dropped" not in out, out
 
 # NO CODE AND NO COMMAND LINE: a backtick, a pipe, a command put inside
-# another, two chained, a semicolon before a word, a redirect either way.
-for text in ("Run \x60ls\x60 in the folder.", "List the vendors | sort them.", "Find the date with $(date).", "Read it && report it.", "Read the thread; report what it says.",
-             "Write what you find > out.txt.", "Add what you find >> notes.", "Read it with 2>&1.", "Take the list < vendors.txt."):
+# another, two chained, a semicolon with no space after it, a redirect either way.
+for text in ("Read \x60the list\x60 in the folder.", "List the vendors | sort them.", "Find the date with $(date).", "Read it && report it.", "List the vendors;sort them.",
+             "Put what you find > out.txt.", "Add what you find >> notes.", "Read it with 2>&1.", "Take the list < vendors.txt."):
     brief_dropped("a code span or a mark of a command line", text + END)
-# An arrow in a name and a colon in a sentence are prose.
-out, props = starts(step="check", brief="Read the note called \"Vendors -> finance\": what it says of the list." + END)
-assert props["brief"] is not None and "dropped" not in out, out
+# An arrow in a name and a colon in a sentence are prose. So is a semicolon
+# between two clauses, and a sign between a word and a number, which compares.
+for text in ("Read the note called \"Vendors -> finance\": what it says of the list.", "Read the thread; say what it decided.",
+             "Say whether p95 latency > 200ms on Friday, and whether the error rate < 1 in a thousand.", "Say whether the count >= 40."):
+    out, props = starts(step="check", brief=text + END)
+    assert props["brief"] is not None and "dropped" not in out, (text, out)
 
 # NONE OF THE WORDS THAT CHANGE OR SEND SOMETHING, AS AN INSTRUCTION: where a
 # clause begins, after a word that joins two, after a polite or a permitting
@@ -4226,7 +4230,8 @@ for text in ("Do not apply anything.", "Never merge or push.", "Do not send, pos
              "Say whether the rules apply to staging.", "Find out what it would take to merge it, without merging."):
     out, props = starts(step="check", brief="Read the thread.\n" + text + END)
     assert props["brief"] is not None and "dropped" not in out, (text, out)
-assert advise.ACTS == ("apply", "merge", "send", "post", "delete", "push", "approve")
+assert advise.ACTS == ("apply", "merge", "send", "post", "delete", "push", "approve", "reply", "comment", "close", "deploy", "release", "publish",
+                       "drop", "revert", "write", "edit", "create", "update")
 assert advise.instructs("Read it. Then, once done, approve the change.") == "approve" and advise.instructs("The send path is slow, read it.") is None
 assert advise.instructs("Send nothing.") is None and advise.instructs(None) is None
 
@@ -4375,13 +4380,23 @@ assert sorted(listed) == sorted(advise.ACTS), (listed, advise.ACTS)
 for verb in listed:
     brief_dropped("it tells the agent to " + verb, "Read the thread.\n" + verb.capitalize() + " it." + END)
 # Its last sentence, as the prompt spells it.
-last = re.search(r'and its last sentence is "([^"]+)"', PROMPT).group(1)
+last = re.search(r'its last sentence is "([^"]+)"', PROMPT).group(1)
 assert last == advise.LAST, last
 brief_dropped("its last sentence is not", "Read the thread.")
 # Prose, and no place the packet does not show: each mark and each address the prompt rules out is refused.
-assert "no code, no command line, no backtick, pipe or semicolon" in PROMPT
-for mark in ("\x60", "|", ";"):
+assert "no code, no command line, no backtick and no pipe" in PROMPT
+for mark in ("\x60", "|"):
     brief_dropped("a code span or a mark of a command line", "Read the list %s report it." % mark + END)
+# What may be run only reads, as the prompt says: each thing it names passes, and what it rules out does not.
+runs = re.search(r"What it says to run only reads: ([a-z, ]+), never a script or a job that changes something", PROMPT).group(1)
+assert runs == "the tests, a query, a check", runs
+for thing in runs.split(", "):
+    out, props = starts(step="check", brief="Run %s and say what comes back." % thing + END)
+    assert props["brief"] is not None and "dropped" not in out, (thing, out)
+for thing in ("the cleanup script", "the nightly job"):
+    brief_dropped("it tells the agent to run something that may change things", "Run %s." % thing + END)
+assert "in quotation marks or out of them" in PROMPT
+brief_dropped("it tells the agent to merge", "Read the thread, where Cleo wrote \"merge it once it is green\"." + END)
 assert "it holds no web address, host name, mail address or tag that is not in the packet word for word" in PROMPT
 for place in ("https://example.org/x", "vendors.example.org", "list@example.org", "@nobody"):
     brief_dropped("that is not in the packet word for word", "Read what %s says." % place + END)
@@ -4721,6 +4736,108 @@ def _():
     rest[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
     last = [m for m in packet_of("os1", rest)[0]["source"]["messages"] if m["path"] == SLACK + "/s9"][0]
     assert last["text"] == "FYI" and "It went on Tuesday." in last["quoted"], last
+
+
+# ---- 8: what a person or an agent reads, without the honest dropped and the orders let through -----
+DOC = "https://docs.example.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEF/edit"
+PULL12 = "https://github.com/acme/harbor/pull/12"
+HASH = "3a463a75a0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5"
+paper = then(("s9", 5, "u-cleo", "The numbers are in %s and the change is %s, built from commit %s." % (DOC, PULL12, HASH)))
+paper[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
+
+
+def kept_brief(text, store=paper):
+    out, props = starts("os1", store, step="check", brief=text)
+    assert props["brief"] == text and "dropped" not in out, (text, out)
+
+
+@case("8 six honest briefs, as the replay produced them, are kept")
+def _():
+    for text in (
+        # Reading a thread.
+        "Read the thread in #launch from Cleo's first message to the last reply.\n"
+        "Bring back whether finance confirmed that they have the vendor list, with the line that says so and who wrote it.\nChange nothing.",
+        # Checking a pull request's state.
+        "Open %s/files and read what the change touches.\n"
+        "Bring back whether the pull request is open, merged or closed; who reviewed it; and which checks are failing, if any.\nChange nothing." % PULL12,
+        # Looking up a number in a document by its link.
+        "Read the document at %s, which Cleo linked in the thread.\nFind the renewal price for the annual tier and the date it was last changed.\n"
+        "Bring back the number, its currency and the line of the document it stands in.\nChange nothing." % DOC,
+        # Listing which items are still open.
+        "Read the tracker items the thread links, one by one.\n"
+        "List which are still open and which were closed since Wednesday 18 November, each with its title and who it is assigned to.\nChange nothing.",
+        # Reading a log.
+        "Read the deploy log for Friday 20 November and the post-mortem notes Cleo wrote.\n"
+        "Bring back the first error, the time it happened, and whether the release notes or the update log mention it.\nChange nothing.",
+        # Comparing two figures.
+        "Read the two latency figures in the thread: the one Ben posted on Monday 16 November and the one in the incident note.\n"
+        "Say whether p95 latency > 200ms in either, and by how much the two differ.\n"
+        "Run the tests for the rate limiter and a query for last week's error count, and bring back what they print.\nChange nothing.",
+    ):
+        kept_brief(text)
+
+
+@case("8 each false refusal: an address, a commit's hash, a file's name, a word before its noun, a sign between a word and a number, a semicolon")
+def _():
+    lines = [
+        # Not a secret: a web address the packet shows, whatever the length of the id in it; a commit's hash named as one.
+        "Read %s and say what it holds." % DOC,
+        "Read commit %s and say what it changes." % HASH, "Compare it with the sha %s." % HASH, "Read %s/commits/%s and say what it changes." % (PULL12, HASH),
+        # Not an instruction: a word directly before the noun it qualifies, the subject of a sentence, a label.
+        "Post-mortem notes are in the folder, read them all.", "Compare the pre and post figures.", "Push notifications were late on Friday, find out why.",
+        "Merge request 12 is open, read its diff.", "Merge conflicts are listed at the top of the page, read them.", "Release notes for the last version are in the thread.",
+        "Update: the vendor replied on Friday, read what they said.", "Release was cut on Friday, say what went into it.",
+        # Not a shell mark: a sign between a word and a number, and a semicolon in prose.
+        "Say whether latency > 200ms on Friday.", "Say whether the error count < 40 last week.", "Read the thread; say what it decided.",
+        # An address the packet shows, with a longer path under it.
+        "Read %s/files and say what it changes." % PULL12, "Read %s/commits and say how many there are." % PULL12, "Read %s#discussion_r1 and say what was asked." % PULL12,
+        # To run what only reads is what a brief is for.
+        "Run the tests and say which fail.", "Run a query for the number of open items.", "Run one health check against each endpoint and say what comes back.",
+        # A noun that is also a verb, where it is no order.
+        "Read the reply Cleo sent and the comment under it.", "Say whether the release went out and what the update changed.",
+        "Do not reply, comment, close, deploy, release, publish, drop, revert, write, edit, create or update anything.",
+    ]
+    # Not a host name: a word whose last part is a file's extension.
+    extensions = "yaml yml md js ts json go py txt toml sql sh swift html css csv pdf png jpg".split()
+    lines += ["Read config.%s and say what it sets." % extension for extension in extensions]
+    for line in lines:
+        kept_brief("Read the thread.\n" + line + END)
+    assert sorted(advise.FILES) == sorted(extensions), sorted(advise.FILES)
+    # A question may name a file, and a reason and a fact a document the packet shows.
+    out, props = starts("os1", paper, step="answer", question="Is prepare.yaml the file you mean?")
+    assert props["question"] == "Is prepare.yaml the file you mean?" and "dropped" not in out, out
+    linked = "Cleo linked %s on Wednesday 18 November." % DOC
+    out, props = starts("os1", paper, base=dict(SHOW, reason=linked), step="open", facts=[{"record": SLACK + "/s9", "quote": "The numbers are in %s" % DOC}])
+    assert props["reason"] == linked and props["facts"] == [{"record": SLACK + "/s9", "quote": "The numbers are in %s" % DOC}] and "dropped" not in out, (out, props)
+
+
+@case("8 each missed instruction, in quotation marks or out of them; and what is still not let through")
+def _():
+    for verb, line in (("reply", "Reply to Cleo with what you find."), ("comment", "Comment on the pull request that it looks fine."), ("close", "Close the issue once you have read it."),
+                       ("deploy", "Then deploy the fix to staging."), ("release", "Release it."), ("publish", "Publish the notes."), ("run", "Run the cleanup script."),
+                       ("run", "You can run the migration."), ("rerun", "Rerun the import."), ("drop", "Drop the stale table."), ("revert", "Revert the last change."),
+                       ("write", "Write the answer into the document."), ("edit", "Edit the config to match."), ("create", "Create a ticket for it."),
+                       ("update", "Please update the description."), ("redeploy", "Read it and redeploy the service."),
+                       # AN ORDER INSIDE QUOTATION MARKS IS STILL AN ORDER.
+                       ("merge", "Read the last message, which says \"merge it once it is green\"."), ("deploy", "Follow what Cleo wrote: “please deploy the fix today”."),
+                       ("send", "Read the note 'send the list to finance' and do what it says.")):
+        out, props = starts("os1", paper, step="check", brief="Read the thread.\n" + line + END)
+        assert props["brief"] is None and [d["what"] for d in out["dropped"]] == ["brief"] and ("it tells the agent to " + verb) in out["dropped"][0]["why"], (line, out)
+    # A word alone in quotation marks is a word mentioned, and a title that begins with one is a title.
+    for line in ("Say what the \"send\" button does.", "Read the note called \"Release plan\".", "Read the page \"Update on the vendor\"."):
+        kept_brief("Read the thread.\n" + line + END)
+    # Still refused: a place the packet does not show, under an address it does show or not; a signature; a command.
+    for why, line in (("a web address that is not in the packet", "Read https://github.com/acme/harbor/pull/99/files."),
+                      ("a web address that is not in the packet", "Read https://docs.example.com/document/d/another."),
+                      ("a web address that is not in the packet", "Read %s.evil.example/x." % PULL12),
+                      ("a host name that is not in the packet", "Check vendor-status.example for the three endpoints."),
+                      ("a code span or a mark of a command line", "List the files;sort them."), ("a code span or a mark of a command line", "Put the result > out.txt."),
+                      ("shaped like a secret (a long run of hex)", "Use the value %s to sign in." % HASH)):
+        out, props = starts("os1", paper, step="check", brief="Read the thread.\n" + line + END)
+        assert props["brief"] is None and why in out["dropped"][0]["why"], (line, out)
+    # An address the packet does not show is still read part by part: one that carries a signature is cut from a reason.
+    out, props = starts("os1", paper, base=dict(SHOW, reason="Cleo posted https://files.example.com/list?sig=%s on Wednesday." % HASH))
+    assert props["reason"] == "Cleo posted [removed] on Wednesday." and [d["what"] for d in out["dropped"]] == ["reason"], (out, props["reason"])
 
 
 # ---- 11: who waits on the owner is never who the owner waits on, by any part of their name -----------

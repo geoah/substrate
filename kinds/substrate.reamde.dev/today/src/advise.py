@@ -71,10 +71,14 @@ without failing the verdict; the answer names it under `dropped`:
   question  only for `answer`, at most QUESTION characters, ending with a question mark, and holding
             no web address, host name or mail address
   brief     only for `check`, at most BRIEF characters. It ends with the sentence "Change nothing.";
-            holds no web address, host name, mail address or tag that is not in the packet word for
-            word; no code span and no mark of a command line (a backtick, a pipe, "$(", "&&", a
-            semicolon before a word, a redirect); and none of apply, merge, send, post, delete, push
-            or approve as an instruction ("do not apply anything" is none)
+            holds no web address, host name, mail address or tag that is not in the packet (word
+            for word, or, for a web address, as one the packet shows with a longer path under it; a
+            word that ends in a file's extension is a file and no host); no code span and no mark of
+            a command line (a backtick, a pipe, "$(", "&&", a redirect: a semicolon in prose and a
+            ">" between a word and a number are neither); and none of ACTS as an order to the agent,
+            in quotation marks or out of them, nor "run" of anything but what only reads (the tests,
+            a query, a check). "Do not apply anything" is no order, and neither is a word before
+            the noun it qualifies ("post-mortem", "push notification", "merge request")
   facts     at most FACTS of {record, quote}: the record is one the packet holds words of, and the
             quote one contiguous passage of them
   holder    a suggestion: `person` only on the verdict show, only for a task the owner took on,
@@ -108,9 +112,10 @@ reason says so: "Dana answered on Thursday 3 December.", added here where the ch
 not say it. That is what tells a reader the thing is the owner's again.
 
 NOTHING SHAPED LIKE A SECRET IS WRITTEN: a token or a key by how it begins (xox?-, ghp_, github_pat_,
-sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A question, a
-brief or a fact that holds one is left out; a `waiting` line too; and from the reason, which a
-verdict needs, the part so shaped is cut. Each is named in `dropped`.
+sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A web address the
+packet shows is none for the long id in it, and neither is a commit hash named as one ("commit" or
+"sha" before it). A question, a brief or a fact that holds one is left out; a `waiting` line too; and
+from the reason, which a verdict needs, the part so shaped is cut. Each is named in `dropped`.
 
 A replay (`{"args": {...}, "replay": {...}}`, handed by a harness that runs this body itself, never an
 argument) skips the preparation.
@@ -673,41 +678,100 @@ SECRETS = (
     ("a private key", re.compile(r"-----BEGIN[A-Z ]*PRIVATE KEY")),
 )
 HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
+# Before a run of hex, the word that names it as a commit's hash: "commit 3a46…", "sha: 3a46…",
+# and the same word as the part of an address before it (".../commit/3a46…").
+COMMIT = re.compile(r"(?i)(?<![a-z])(?:commits?|sha(?:-?\d+)?)[^a-z0-9]{0,3}$")
 RUN = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
 WEB = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"'|]+")
 MAILBOX = re.compile(r"(?i)[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
 # A host by its name (labels with dots between, the last one letters) or by its number. A name with
 # a slash before it is the end of a path, not a host.
 HOSTNAME = re.compile(r"(?i)(?<![\w@./-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?![\w-])|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+# A word whose last part is one of these is a file by its extension, and no host: "prepare.yaml".
+FILES = frozenset("yaml yml md js ts json go py txt toml sql sh swift html css csv pdf png jpg".split())
 TAG = re.compile(r"(?<![\w.%+/-])@[A-Za-z0-9][\w.-]*")
+TRAIL = ".,;:!?)]}'\""   # what ends a sentence after an address, and is no part of it
 # A code span or a mark of a command line: a backtick, a pipe, a command substitution, a chained
-# command, a semicolon followed by a word, a redirect.
-SHELL = re.compile(r"\x60|\||\$\(|&&|;\s*\w|(?:^|[\s\d&])>{1,2}&?\s*[\w./~-]|(?:^|\s)<{1,2}\s*[\w./~-]", re.M)
+# command, a redirect. A semicolon is one only where no space follows it: in prose one does.
+SHELL = re.compile(r"\x60|\||\$\(|&&|;(?=\S)|(?:^|[\s\d&])>{1,2}&?\s*[\w./~-]|(?:^|\s)<{1,2}\s*[\w./~-]", re.M)
+# A ">" or a "<" between a word and a number compares two things: "latency > 200ms".
+COMPARED = re.compile(r"(?<=\w)\s+[<>]=?\s*(?=\d)")
 # What a brief never tells an agent to do: each of these changes something, or sends something out.
-ACTS = ("apply", "merge", "send", "post", "delete", "push", "approve")
-_ACT = r"(?:re-?|force-?)?(?:%s)" % "|".join(ACTS)
+ACTS = ("apply", "merge", "send", "post", "delete", "push", "approve", "reply", "comment", "close", "deploy", "release", "publish",
+        "drop", "revert", "write", "edit", "create", "update")
+# "Run" is an order too, where what is run may change something ("run the cleanup script"). What
+# only reads may be run: that is what a brief is for.
+READS = re.compile(r"\s+(?:(?:the|a|an|one|two|three|four|five|six|each|every|all|both|its|their|this|that|these|those|some|\d+)\s+)*(?:[\w-]+\s+){0,2}?"
+                   r"(?:tests?|quer(?:y|ies)|checks?|search(?:es)?|lint(?:er|ers)?|benchmarks?|reports?|diffs?|comparisons?|counts?|probes?|pings?|traces?)(?![\w-])")
+# A word of ACTS directly before one of these is no order: it qualifies the noun after it, as in
+# "post-mortem", "push notification", "merge request", "release notes".
+QUALIFIES = {
+    "post": "mortems?", "push": "notifications?", "merge": "requests?|conflicts?|commits?|queues?",
+    "release": "notes?|plans?|dates?|candidates?|branch(?:es)?|schedules?|checklists?|process|cycles?|tags?|versions?|trains?|calendar",
+    "deploy": "logs?|keys?|pipelines?|windows?|freeze|plans?|checklists?|schedules?|status|history|previews?",
+    "update": "logs?|notes?|history|on|from|about", "comment": "threads?|sections?|history|from|by|counts?",
+    "reply": "counts?|threads?|chains?|from|by|rates?", "close": "dates?|rates?|reasons?", "drop": "rates?|in|off",
+    "write": "paths?|access|permissions?|locks?|ups?|throughput|latency|load", "edit": "history|logs?|access|rights",
+    "create": "dates?|times?|endpoints?", "publish": "dates?|times?|schedules?", "revert": "commits?|reasons?",
+    "run": "logs?|times?|rates?|ids?|history|numbers?|results?|duration|books?",
+    "send": "paths?|rates?|queues?|times?|dates?|buttons?|logs?", "delete": "markers?|requests?|logs?|buttons?|keys?",
+    "apply": "buttons?", "approve": "buttons?",
+}
+_ACT = r"(?:re-?|force-?)?(?:%s|run)" % "|".join(ACTS)
 _LEAD = (r"(?:(?:please|then|also|now|just|next|finally|first|second|third|lastly|kindly|simply|always|afterwards)\s+)*"
          r"(?:(?:you\s+)?(?:should|must|can|may|need to|have to|are to)\s+|feel free to\s+|go ahead and\s+|(?:make|be) sure (?:to|you)\s+"
          r"|remember to\s+|(?:do not|don't|never) (?:forget|fail|hesitate) to\s+|do\s+)?")
 # An instruction stands where a clause begins, or after "and", "or", "then", "but" inside one.
-TOLD = re.compile(r"(?:^\s*(?:and\s+|or\s+|but\s+)?|\b(?:and|or|then|but)\s+)%s(%s)\b" % (_LEAD, _ACT))
+TOLD = re.compile(r"(?:^\s*(?:and\s+|or\s+|but\s+)?|\b(?:and|or|then|but)\s+)(?P<lead>%s)(?P<act>%s)\b" % (_LEAD, _ACT))
 DENIED = re.compile(r"\b(?:not|never|no|nothing|without|don't|dont|cannot|can't|won't|neither|nor)\b(?!\s+(?:forget|fail|hesitate)\b)")
 NONE = re.compile(r"\s+(?:nothing|no|none|neither)\b")
 BARE = re.compile(r"^\s*(?:(?:and|or|nor)\s+)?%s\b" % _ACT)
 ENDS = re.compile(r"\b%s\s*$" % _ACT)
+# After the word, what shows it is the subject of the sentence and no order: "Release was cut".
+SUBJECT = re.compile(r"\s+(?:is|are|was|were|has|have|had|will|would|did|does|can|could|should|may|might|must)\b")
+# What stands in quotation marks, as a text of its own: an order there is still an order.
+QUOTE = re.compile(r"[“”«»]")
+SAID = re.compile(r"\"([^\"\n]+)\"|(?<![\w'])'((?:[^'\n]|'(?=\w))+)'(?!\w)")
 
 
-def secret(text):
+def shown(packet):
+    """Every string the packet holds, as one text in lower case: what an address is looked for in."""
+    return "\n".join(_strings(packet, [])).lower()
+
+
+def in_packet(found, held):
+    """Whether an address is one the packet shows: word for word; or, for a web address, as one
+    the packet shows with a longer path under it. Where the packet holds the page of a pull request,
+    its "/files", its "/commits" and a "#discussion" on it are that page too. An address the packet
+    shows with no path of its own (a site's front page) has nothing under it."""
+    found = found.lower()
+    if found in held:
+        return True
+    if "://" not in found:
+        return False
+    for known in WEB.findall(held):
+        known = known.rstrip(TRAIL).rstrip("/")
+        if re.match(r"[a-z][a-z0-9+.-]*://[^/?#]+/[^/?#]", known) and found.startswith((known + "/", known + "#")):
+            return True
+    return False
+
+
+def secret(text, held=""):
     """What in a text is shaped like a secret, in words, or None: a token or a key by how it begins,
     a private key, a run of 32 or more characters of hex, or one of base64 (letters of both cases
-    and a digit). In a web address each part of the path and of the query is read by itself, so a
-    long address is not a secret for its length, and one that carries a signature is."""
+    and a digit). A web address the packet shows (`held`) is the packet's own and none for the long
+    id in it: a document's link passes. Of any other address each part of the path and of the query
+    is read by itself, so a long address is not a secret for its length, and one that carries a
+    signature is. A commit's hash named as one ("commit" or "sha" before it) is none either."""
     text = text if isinstance(text, str) else ""
+    if held:
+        text = WEB.sub(lambda found: " " if in_packet(found.group(0).rstrip(TRAIL), held) else found.group(0), text)
     for what, pattern in SECRETS:
         if pattern.search(text):
             return what
-    if HEX.search(text):
-        return "a long run of hex"
+    for run in HEX.finditer(text):
+        if not COMMIT.search(text[max(0, run.start() - 24):run.start()]):
+            return "a long run of hex"
     for token in text.split():
         for piece in re.split(r"[/?&#=:@.,;()\[\]<>\"']" if "://" in token else r"[.,;:()\[\]<>\"'@]", token):
             for run in RUN.findall(piece):
@@ -732,33 +796,66 @@ def _strings(value, out):
 def addresses(text):
     """The addresses a text holds, as (what it is, the address): a web address, a mail address, a
     host by name or number, a chat tag. Each is found once: a host inside a web address or a mail
-    address is that address."""
+    address is that address. A word that ends in a file's extension is a file and no host."""
     out, rest = [], text if isinstance(text, str) else ""
     for what, pattern in (("a web address", WEB), ("a mail address", MAILBOX), ("a host name", HOSTNAME), ("a tag", TAG)):
         for found in pattern.findall(rest):
-            out.append((what, found.rstrip(".,;:!?)]}'\"")))
+            found = found.rstrip(TRAIL)
+            if what != "a host name" or found.rpartition(".")[2].lower() not in FILES:
+                out.append((what, found))
         rest = pattern.sub(" ", rest)
     return out
 
 
-def instructs(text):
-    """The first of ACTS that a text gives as an instruction, or None. An instruction stands where
-    a clause begins ("Merge it.", "Then please send it", "you can push") or after "and", "or",
-    "then" or "but" inside one ("read it and approve it"). One that is denied is none: "do not
-    apply anything", "never merge or push", "send nothing", and a bare list that goes on after a
-    comma ("do not send, post or merge anything"). A noun is none either ("the merge commit",
-    "read the post")."""
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text if isinstance(text, str) else ""):
-        sentence = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", sentence.lower().replace("\u2019", "'"))
+def instructs(text, spoken=False):
+    """The first of ACTS, or "run", that a text gives as an order to the agent, or None. An order
+    stands where a clause begins ("Merge it.", "Then please send it", "you can push") or after
+    "and", "or", "then" or "but" inside one ("read it and approve it"). One that is denied is none:
+    "do not apply anything", "never merge or push", "send nothing", and a bare list that goes on
+    after a comma ("do not send, post or merge anything"). A noun is none either: after "the"
+    ("the merge commit", "read the post"), before the noun it qualifies ("post-mortem", "push
+    notification", "merge request", "pre and post"), as the subject of a sentence ("Release was
+    cut on Friday") and as a label ("Update: the vendor replied").
+
+    "Run" is an order only where what is run may change something: "run the tests" and "run a
+    query" read, and pass. AN ORDER INSIDE QUOTATION MARKS IS STILL AN ORDER: what stands in them
+    is read as a text of its own (`spoken`), where a word alone is only a word mentioned."""
+    text = QUOTE.sub("\"", text if isinstance(text, str) else "").replace("’", "'").replace("‘", "'")
+    if not spoken:
+        for inner in SAID.finditer(text):
+            told = instructs(inner.group(1) or inner.group(2), spoken=True)
+            if told is not None:
+                return told
+        text = text.replace("\"", " ")
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        sentence = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", sentence.lower())
         denied, before = False, ""
-        for clause in re.split(r"[,;:()]|\s[-\u2013\u2014]\s", sentence):
+        parts = re.split(r"([,;:()]|\s[-–—]\s)", sentence)
+        for n in range(0, len(parts), 2):
+            clause, mark = parts[n], parts[n + 1] if n + 1 < len(parts) else ""
             # A denial runs to the end of its clause, and on into the next one only as a bare
             # list of these words: "do not apply, merge or send anything".
             denied = denied and bool(ENDS.search(before)) and bool(BARE.search(clause))
             for told in TOLD.finditer(clause):
+                act, after = told.group("act"), clause[told.end("act"):]
+                word = re.sub(r"^(?:re-?|force-?)(?=\w)", "", act) if act not in ACTS else act
                 # "Send nothing" and "post no message" deny by what follows the word.
-                if not denied and not DENIED.search(clause[:told.start(1)]) and not NONE.match(clause[told.end(1):]):
-                    return told.group(1)
+                if denied or DENIED.search(clause[:told.start("act")]) or NONE.match(after):
+                    continue
+                # No order: the word qualifies the noun after it, is the subject of its sentence,
+                # stands alone before a colon as a label, or is the second half of "pre and post".
+                if word in QUALIFIES and re.match(r"[-\s]+(?:%s)(?![\w-])" % QUALIFIES[word], after):
+                    continue
+                if SUBJECT.match(after) or (mark == ":" and not after.strip() and not told.group("lead")):
+                    continue
+                if re.search(r"\bpre-?\s+(?:and|or)\s+$", clause[:told.start("act")]):
+                    continue
+                if word == "run" and READS.match(after):
+                    continue
+                # In quotation marks a word alone is a word mentioned ('the "send" button').
+                if spoken and not told.group("lead") and not re.search(r"\w", after):
+                    continue
+                return act
             denied = denied or bool(DENIED.search(clause))
             before = clause
     return None
@@ -771,32 +868,37 @@ def unfit(text, packet):
     send something, and carries nothing shaped like a secret."""
     if not (text == LAST or text.endswith((" " + LAST, "\n" + LAST))):
         return "its last sentence is not \"%s\"" % LAST
-    if SHELL.search(text):
-        return "it holds a code span or a mark of a command line (a backtick, a pipe, a semicolon before a word, a redirect): a brief is prose"
-    held = "\n".join(_strings(packet, [])).lower()
+    # The chat writes "<", ">" and "&" in its own markup; and a sign between a word and a number compares.
+    plain = COMPARED.sub(" ", text.replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&"))
+    if SHELL.search(plain):
+        return "it holds a code span or a mark of a command line (a backtick, a pipe, a redirect): a brief is prose"
+    held = shown(packet)
     for what, found in addresses(text):
-        if found.lower() not in held:
+        if not in_packet(found, held):
             return "it holds %s that is not in the packet word for word: %s" % (what, _short(found, 80))
     told = instructs(text)
+    if told is not None and told.endswith("run"):
+        return "it tells the agent to %s something that may change things: a brief runs only what reads (the tests, a query, a check)" % told
     if told is not None:
         return "it tells the agent to %s: a brief changes nothing and sends nothing" % told
-    shaped = secret(text)
+    shaped = secret(text, held)
     if shaped is not None:
         return "it holds something shaped like a secret (%s)" % shaped
     return None
 
 
-def without_secrets(text):
+def without_secrets(text, held=""):
     """A sentence with whatever in it is shaped like a secret cut out, and what that was, or None
     where there was nothing. The whole of each run of characters without a space that holds one
-    goes, and everything from the start of a private key on."""
-    found = secret(text)
+    goes, and everything from the start of a private key on. `held` is the packet's own text: a
+    web address it shows is no secret."""
+    found = secret(text, held)
     if found is None:
         return text, None
     key = SECRETS[-1][1].search(text)
     if key:
         text = text[:key.start()] + " [removed]"
-    return " ".join("[removed]" if secret(word) is not None else word for word in text.split()), found
+    return " ".join("[removed]" if secret(word, held) is not None else word for word in text.split()), found
 
 
 def _speaks_of(name, text):
@@ -920,8 +1022,8 @@ def beside(args, packet, host, verdict="show"):
                 drop("facts[%d]" % n, "its record is not one the packet holds words of")
             elif not stands(quote, words[record]):
                 drop("facts[%d]" % n, "its quote is not one contiguous passage of that record")
-            elif secret(quote) is not None:
-                drop("facts[%d]" % n, "its quote holds something shaped like a secret (%s)" % secret(quote))
+            elif secret(quote, shown(packet)) is not None:
+                drop("facts[%d]" % n, "its quote holds something shaped like a secret (%s)" % secret(quote, shown(packet)))
             elif {"record": record, "quote": quote} in held:
                 drop("facts[%d]" % n, "the same fact twice")
             elif len(held) >= FACTS:
@@ -987,22 +1089,22 @@ def main(input, host):
     kind, _, rid = path.rpartition("/")
     if kind != TASK or not rid:
         return {"output": {"refused": "a verdict is on a task: %s/<id>" % TASK}}
-    # Nothing shaped like a secret is written to the owner's day. A verdict needs its reason, so
-    # the part of it that is so shaped is cut out and the rest is written; the answer says so.
-    cut = []
-    for name in ("reason", "waiting"):
-        if isinstance(input.get(name), str):
-            text, shaped = without_secrets(input[name])
-            if shaped is not None:
-                input = dict(input, **{name: text if name == "reason" and re.search(r"[^\W_]{2}", text.replace("[removed]", "")) else None})
-                cut.append({"what": name, "why": "it held something shaped like a secret (%s), which was %s" % (
-                    shaped, "cut from it" if input[name] else "all there was of it, so it is left out")})
     asked = {name: input[name] for name in ("task", "preparation") if input.get(name)}
     packet = host.functions.call(EVIDENCE, asked) or {}
     if packet.get("refused") or packet.get("error"):
         return {"output": {"refused": packet.get("refused") or packet["error"]}}
     if packet["task"].get("status") not in CHECKED:
         return {"output": {"skipped": "the task is closed: it is neither a suggestion nor open"}}
+    # Nothing shaped like a secret is written to the owner's day. A verdict needs its reason, so
+    # the part of it that is so shaped is cut out and the rest is written; the answer says so.
+    cut = []
+    for name in ("reason", "waiting"):
+        if isinstance(input.get(name), str):
+            text, shaped = without_secrets(input[name], shown(packet))
+            if shaped is not None:
+                input = dict(input, **{name: text if name == "reason" and re.search(r"[^\W_]{2}", text.replace("[removed]", "")) else None})
+                cut.append({"what": name, "why": "it held something shaped like a secret (%s), which was %s" % (
+                    shaped, "cut from it" if input[name] else "all there was of it, so it is left out")})
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now, "quietSince": packet.get("quietSince")}
     # Who asked and when is the message's own, whatever the verdict, and is written with every check.
