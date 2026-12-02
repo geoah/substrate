@@ -309,7 +309,11 @@ once. It comes back by itself when anything is said in its thread after his
 word, and after three quiet days (rule 8). A task is *in a session* while an
 agent session that names its place runs; a session that asks something or
 ends unseen is a row of Next (rule 4) whose button opens it, and one the
-owner put away at its host is shown nowhere. The page of every open task
+owner put away at its host is shown nowhere. A session that runs says what
+its record holds and no more: "Running, last active Wed 2 Dec 22:01", and
+"Quiet since Wed 2 Dec 22:01" once that is more than thirty minutes old,
+under its own name, with what runs it and where said once ("Claude Code on
+studio"). The page of every open task
 says who has a task on its row.
 
 **Looks done.** Under Next, "Tasks that look done, 3" opens in place to the open tasks

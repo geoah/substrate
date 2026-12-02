@@ -843,7 +843,11 @@ A task the owner is waiting on someone for comes back by itself, and neither way
 
 A session that asked something (`waiting`), or that is `finished` or `failed` with no `visitedAt` since it
 last did anything, is a row of Next by rule 4: "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
-23:08" or "Failed today 09:08", by when it was last active (`at`, else `startedAt`). Its button opens the session's
+23:08" or "Failed today 09:08", by when it was last active (`at`, else `startedAt`). One that is `running` is on the
+page of what is not with the owner and says the same moment, "Running, last active Wed 2 Dec 22:01", or
+"Quiet since Wed 2 Dec 22:01" once that is more than thirty minutes old: `startedAt` is when the session was
+made, so no line says since when it runs. Its row is named by its `name`, and says its `tool` and `host`
+once. Its button opens the session's
 `url`. One the owner put away at its host (`settledAt`) is shown nowhere and has no task. The app never
 writes a session.
 

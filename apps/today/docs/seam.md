@@ -582,9 +582,12 @@ other answers. In `doubt` the question, the facts, the field and Send are not dr
 **A session's row** is one type in both places. In Next (`sessionsBack`) `needsYou` is true, `line` is why
 it is there, `question` is what it asked and `open` is filled; the row has no tick, ends with the arrow of
 what opens in place, and its first step is Open, at the session's address. On the page
-(`notWithYou.sessions`) it runs: `line` is "Running since today 11:20", `last` is the end of its last
-answer, and `tasks` are the open tasks it has, each with its page; a task named as the session is is not
-said under it a second time.
+(`notWithYou.sessions`) it runs: `line` says when it was last active, "Running, last active today 11:28",
+and "Quiet since today 10:50" once that is more than thirty minutes old (never "Running since": its record
+holds when the session was made, which is not when its run began); `last` is the end of its last answer,
+and `tasks` are the open tasks it has, each with its page; a task named as the session is is not said under
+it a second time. `place` names what runs it and where once, "Claude Code on studio", and not the folder
+it works in.
 
 **A brief** is exactly the text a session is started with, shown before anything is started: `brief`, then
 `recipe` under its label where the owner keeps one; `prompt` is the two as one text. `start` opens the
