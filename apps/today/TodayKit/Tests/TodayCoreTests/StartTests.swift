@@ -715,6 +715,28 @@ struct HolderTests {
         guard case .person = engine.holder(of: task(engine, "s-capacity")) else { return #expect(Bool(false)) }
     }
 
+    @Test func aHoldDatedInTheFutureIsNoHoldSoGivingItToMeHolds() async throws {
+        // An asking dated tomorrow: it is never three days quiet, and no "Give it to me" is ever later than it.
+        let ahead: (inout TodayApp.State) -> Void = { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("10:12", day: 1)]) }
+        let engine = engine(edit: ahead)
+        let capacity = task(engine, "s-capacity")
+        #expect(engine.personHold(capacity) == nil && engine.holder(of: capacity) == .owner && !engine.away(capacity))
+        #expect(engine.holderLine(capacity) == nil && engine.quiet(capacity) == nil && !engine.notWithYou.waiting.contains { $0.id == "s-capacity" })
+        // The owner's taking it back holds against one too: the task was said to be with Andrei until a time not come.
+        let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
+        await startLoad(harness, "11:30")
+        await harness.send(.start(.giveToMe(task: "s-capacity")))
+        var state = await harness.state
+        let key = try #require(state.linked.records.values.first { $0.kind == TodayKinds.correction && $0["reason"]?.text == "withme" }).id
+        state.linked.records[RecordFold.key(TodayKinds.correction, key)]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("11:30"))
+        ahead(&state)
+        let later = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("12:00"), calendar: TodayFixtures.calendar))
+        #expect(later.holder(of: task(later, "s-capacity")) == .owner)
+        // The moment it was asked, to the second, is a hold: only a time after now is none.
+        let now = TodayCoreTests.engine { set(&$0, TodayKinds.advice, "s-capacity", ["holderSince": TodayFixtures.ts("11:30")]) }
+        guard case .person = now.holder(of: task(now, "s-capacity")) else { return #expect(Bool(false), "asked this minute") }
+    }
+
     @Test func aQuietPersonAndASessionThatNeedsTheOwnerComeBack() throws {
         let engine = engine()
         // Rule 8: three days with no answer. The person still has it, and it is back.

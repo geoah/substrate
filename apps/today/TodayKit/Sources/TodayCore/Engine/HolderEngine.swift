@@ -50,9 +50,13 @@ public extension DayEngine {
 
     /// The person the owner is waiting on for a task: what the checked
     /// advice holds, unless the owner took the task back after they asked.
+    /// An asking dated after now is no hold: it would never be three days
+    /// quiet, and no "Give it to me" would ever be later than it, so the
+    /// task would be with someone else for good.
     func personHold(_ task: TaskItem) -> PersonHold? {
         guard let advice = day.advice[task.id], advice.holder == .person, let name = advice.holderName, let since = advice.holderSince else { return nil }
-        if let took = day.starts.withMe[task.path], took > since { return nil }
+        guard since <= now else { return nil }
+        if let took = day.starts.withMe[task.path], took > min(since, now) { return nil }
         return PersonHold(name: name, since: since, quote: advice.holderQuote, from: advice.holderFrom)
     }
 
