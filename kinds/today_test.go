@@ -620,6 +620,8 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"is quoted by its `title` or by its `text`, never by both joined",
 		"that approves or asks for changes, and only when the task is to review that pull request",
 		"A review that only comments is not it.", "marked `mine`, which the owner wrote, no review of theirs is listed and none counts",
+		"Advise holds that in code too: the task was made from that pull request (it is marked `origin`), or the task's own `name` or `description` holds its address or its number, as \"#12\" or \"PR 12\", and names no other repository.",
+		"One that the source only names in its words does not count for an open task.",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
 	} {
 		if !strings.Contains(flat, want) {
@@ -3312,6 +3314,8 @@ for message in [
 gh[SLACK]["s1"]["properties"]["replyCount"] = 4
 for t in [
     task("orv", "2026-11-18T22:00:00Z", "Review the tiers pull request", "open", origin=ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z"),
+    # The same ask, taken on under a name that says which pull request it is about.
+    task("orn", "2026-11-18T22:00:00Z", "Review the tiers change, PR 12", "open", origin=ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z"),
     task("srv", "2026-11-18T22:00:00Z", "Review the tiers pull request for Cleo", "proposed", origin=ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z"),
     task("opr", "2026-11-17T22:00:00Z", "Review the rename", "open", origin=ref(PULL, "pr16"), originAt="2026-11-17T09:00:00Z"),
     task("os1", "2026-11-18T22:00:00Z", "Send the vendor list to finance", "open", origin=ref(SLACK, "s1"), originAt="2026-11-18T10:00:00Z",
@@ -3480,9 +3484,11 @@ assert out == {"written": "settled"} and written(host, "opr")["evidence"] == ref
 onthedot8 = copy.deepcopy(gh)
 onthedot8[TASK]["os5"]["properties"]["originAt"] = "2026-11-13T10:00:00Z"
 refused8("os5", "closed before the task was said", onthedot8, verdict="settled", reason="Closed.", evidence=NOTE + "/n1")
-# 3. A review of the owner's own on a pull request the source is or names.
-out, host = open_("orv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
-props = written(host, "orv")
+# 3. A review of the owner's own on the pull request the task is about: one its
+# own name names by number, or the one it was made from. (One that what it was
+# made from only names is not it: todayThirdReviewCheck.)
+out, host = open_("orn", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
+props = written(host, "orn")
 assert out == {"written": "settled"} and props["evidence"] == ref(REVIEW, "rv1") and props["quote"] is None, props
 out, host = open_("opr", verdict="settled", reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")
 assert out == {"written": "settled"}, out
@@ -3494,8 +3500,8 @@ for other in (REVIEW + "/rv2", REVIEW + "/rv0", REVIEW + "/rv3", REVIEW + "/rv4"
 out, host = open_("srv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
 assert out == {"written": "settled"} and written(host, "srv")["answer"] == "done", out
 # A time that is missing refuses, and so does a review not later than the task.
-REVIEWED = {"task": {"path": TASK + "/t", "said": "2026-11-18T10:00:00Z", "status": "open"}, "source": {"path": "a/b/c/1"},
-            "pulls": [{"path": "a/b/p/1", "reviews": [{"path": "a/b/r/1", "at": "2026-11-18T10:00:00Z", "state": "approved"}]}]}
+REVIEWED = {"task": {"path": TASK + "/t", "said": "2026-11-18T10:00:00Z", "status": "open"}, "source": {"path": "a/b/p/1"},
+            "pulls": [{"path": "a/b/p/1", "origin": True, "reviews": [{"path": "a/b/r/1", "at": "2026-11-18T10:00:00Z", "state": "approved"}]}]}
 APPROVED = {"verdict": "settled", "reason": "You approved it.", "evidence": "a/b/r/1"}
 assert "submitted before the task was said" in advise.decide(APPROVED, REVIEWED, Host({}))[1]
 REVIEWED["pulls"][0]["reviews"][0]["at"] = "2026-11-18T10:00:01Z"
@@ -4088,7 +4094,7 @@ assert [r["state"] for r in got["pulls"][1]["reviews"]] == ["commented"], got["p
 refused8("orv", "that review only comments", verdict="settled", reason="You commented on Thursday 19 November.", evidence=REVIEW + "/rv5")
 refused8("srv", "that review only comments", verdict="settled", reason="You commented on Thursday 19 November.", evidence=REVIEW + "/rv5")
 # One that approves and one that asks for changes are each a review given.
-assert open_("orv", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")[0] == {"written": "settled"}
+assert open_("orn", verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")[0] == {"written": "settled"}
 assert open_("opr", verdict="settled", reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")[0] == {"written": "settled"}
 assert advise.GIVEN == ("approved", "changesrequested")
 
@@ -5255,6 +5261,59 @@ def _():
     # THE PROMPT SAYS SO, in the section on open tasks.
     assert ("Where \x60ownCorrections\x60 holds one whose \x60reason\x60 is \x60stillopen\x60, the owner said at that time (\x60at\x60) that the task is still open: "
             "nothing older than their word shows it done, and advise refuses \x60settled\x60 on it.") in PROMPT
+
+
+# ---- 4: a review settles only a task about that pull request -----------------------------------
+# Cleo's message names three pull requests by address. A task made from it is
+# not about any of them for that: until now only the prompt asked whether the
+# task is to review the one the owner reviewed.
+def taken_on(name, description=None, origin=None, status="open"):
+    """What advise answers when a task made from Cleo's message, under a name, is offered as done
+    on the owner's approval of pull request 12."""
+    store = copy.deepcopy(gh)
+    store[TASK]["oabout"] = task("oabout", "2026-11-18T22:00:00Z", name, status, origin=origin or ref(SLACK, "v1"), originAt="2026-11-18T15:00:00Z",
+                                 **({"description": description} if description else {}))
+    out, host = advised_("oabout", store, verdict="settled", reason="You approved it on Thursday 19 November.", evidence=REVIEW + "/rv1")
+    assert (list(out) == ["refused"]) == (host.effects.staged == []), (name, out)
+    return out
+
+
+@case("4 an open task that is not about the pull request is not done by the owner's review of it")
+def _():
+    ADDRESS12 = "https://github.com/acme/harbor/pull/12"
+    # MERELY NAMED IN WHAT THE TASK WAS MADE FROM: the review is in the packet, and is no ground.
+    for name, description in (("Send the vendor list to finance", None), ("Review the tiers pull request", None), ("Answer Cleo about the docs", "She also sent three pull requests."),
+                              # Another number, and a number that only begins or ends as this one does.
+                              ("Review PR 13", None), ("Review #120 before Friday", None), ("Review PR 312", None), ("Look at item 12", None),
+                              # THE NUMBER TOGETHER WITH ANOTHER REPOSITORY: by a reference across repositories, by an address, by name.
+                              ("Review acme/other#12", None), ("Review #12", "It is the one in acme/billing#7's repository, see acme/billing#7."),
+                              ("Review PR 12", "The change is https://github.com/acme/other/pull/12."), ("Review PR 12", "Not the harbor one: https://code.example.org/team/app/pull/12."),
+                              ("Review PR 12 in the billing repo", None), ("Review PR 12", "See also https://github.com/acme/harbor-fork/issues/3.")):
+        out = taken_on(name, description)
+        assert list(out) == ["refused"] and "that review is on a pull request this task is not about" in out["refused"], (name, description, out)
+    # ABOUT IT, by the task's own name or description: its address, or its number written as "#12" or "PR 12".
+    for name, description in (("Review PR 12", None), ("Review the tiers change, PR #12", None), ("Review #12 before Friday", None), ("Look at pr12 for Cleo", None),
+                              ("Review pull request 12", None), ("Review the tiers change", "Cleo asked for a review of %s by Friday." % ADDRESS12),
+                              ("Review %s/files" % ADDRESS12, None), ("Review acme/harbor#12", None), ("Review PR 12 in the harbor repo", None),
+                              ("Review PR 12", "The thread is https://chat.example.com/v1 and the notes are at https://docs.example.com/tiers."),
+                              ("Review PR 12", "It follows https://github.com/acme/harbor/pull/11.")):
+        assert taken_on(name, description) == {"written": "settled"}, (name, description, taken_on(name, description))
+    # MADE FROM THE PULL REQUEST ITSELF, whatever it is called.
+    assert open_("opr", verdict="settled", reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")[0] == {"written": "settled"}
+    # A SUGGESTION may still be settled by the owner's review of a pull request its source names.
+    assert taken_on("Send the vendor list to finance", status="proposed") == {"written": "settled"}
+    # What is told, as the code tells it.
+    pull12 = {"path": PULL + "/pr12", "url": ADDRESS12}
+    for name, wants in (("Review PR 12", True), ("PR 12.", True), ("(#12)", True), ("Review PR 12a", False), ("Review PR 121", False), ("Review spr 12", False),
+                        ("Review 12", False), ("", False), ("Review #12 in the repository", False), ("Review #12 in the Harbor repository", True),
+                        ("Review https://github.com/acme/harbor/pull/123", False)):
+        assert advise.about({"name": name}, pull12, SLACK + "/v1") == wants, name
+    assert advise.about({"name": "Anything"}, dict(pull12, origin=True), SLACK + "/v1") and advise.about({"name": "Anything"}, pull12, PULL + "/pr12")
+    # A pull request with no address has no number to be named by.
+    assert not advise.about({"name": "Review PR 12"}, {"path": PULL + "/pr12"}, SLACK + "/v1")
+    # THE PROMPT SAYS WHAT ADVISE HOLDS.
+    assert ("the task was made from that pull request (it is marked \x60origin\x60), or the task's own \x60name\x60 or \x60description\x60 holds its address or its number, "
+            "as \"#12\" or \"PR 12\", and names no other repository") in PROMPT
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

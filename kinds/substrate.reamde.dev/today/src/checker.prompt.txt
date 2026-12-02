@@ -159,8 +159,12 @@ not judge that again. Its conversation is read up to now. For it the verdict is 
      - the source itself, closed since and closed now: a tracker item or a pull request whose
        `state` says closed, merged, done, completed or cancelled. One that was opened again is not it.
      - a review of the owner's own in `pulls` that approves or asks for changes, and only when the
-       task is to review that pull request. A review that only comments is not it. On a pull request
-       marked `mine`, which the owner wrote, no review of theirs is listed and none counts.
+       task is to review that pull request. Advise holds that in code too: the task was made from
+       that pull request (it is marked `origin`), or the task's own `name` or `description` holds
+       its address or its number, as "#12" or "PR 12", and names no other repository. One that
+       the source only names in its words does not count for an open task. A review that only
+       comments is not it. On a pull request marked `mine`, which the owner wrote, no review of
+       theirs is listed and none counts.
      Someone else's message, a meeting made since and a similar task do not settle a task the owner
      took on, whatever they say. Where `ownCorrections` holds one whose `reason` is `stillopen`,
      the owner said at that time (`at`) that the task is still open: nothing older than their word

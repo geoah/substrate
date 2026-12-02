@@ -61,9 +61,16 @@ again: `merge` and `drop` are refused, `show` and `unsure` are as for a suggesti
 stands on one of three grounds and no other, each strictly after the task was said: a later message of
 the owner's own, with the line quoted; the source itself closed since, and still closed; a review of
 the owner's own that approves or asks for changes (one that only comments is a remark), on a pull
-request the source is or that the task or the source's own words name, and never on one the owner
-wrote, whose reviews the packet does not list. Someone else's message, a meeting made since and a
-similar task settle a suggestion and never a task the owner took on. Its advice carries no `answer`.
+request the task is about, and never on one the owner wrote, whose reviews the packet does not
+list. Someone else's message, a meeting made since and a similar task settle a suggestion and never
+a task the owner took on. Its advice carries no `answer`.
+
+A REVIEW SETTLES ONLY A TASK ABOUT THAT PULL REQUEST, and for a task the owner took on that is told
+here (`about`), where it was the prompt's rule alone: the task was made from that pull request; or
+the task's own name or description holds its address, or its number written as "#123" or "PR 123"
+with nothing beside it that names another repository. A pull request that what the task was made
+from only names in its words is not it: the owner's review of something mentioned in passing does
+not show the task done. A suggestion may still be settled by one.
 
 AN ACKNOWLEDGEMENT DOES NOT SETTLE. The line of the owner's own that settles an open task gives what
 was asked for. A re-check had "Thanks!" and "FYI" pass for it, standing above someone else's quoted
@@ -161,6 +168,13 @@ THREE = ("a task the owner took on looks done only by a later message of the own
          "on a pull request the task is about")
 # The owner's word, in a correction of the task, that it is still open.
 STILL_OPEN = "stillopen"
+# A pull request's page address: its site, its repository, its number.
+PAGE = re.compile(r"(?i)^(https?://[^/\s]+)/(.+?)/pull/(\d+)/?$")
+# A reference across repositories, as a code host writes one: "acme/other#12".
+ACROSS = re.compile(r"(?<![\w./-])([\w.-]+/[\w.-]+)#(\d+)(?!\d)")
+# A page of some repository on a code host: a pull request's, an issue's, a change's.
+REPOSITORY_PAGE = re.compile(r"(?i)^(https?://[^/\s]+)/(.+?)/(?:pull|pulls|issues|merge_requests|commit|commits|tree|blob)(?:[/?#]|$)")
+SPEAKS_OF_ONE = re.compile(r"(?i)(?<![\w'-])repo(?:s|sitory|sitories)?(?![\w'-])")
 # What an item says of itself when it is closed now. A time it was closed at is not enough: an item
 # that was opened again keeps the time of its first closing.
 CLOSED = ("closed", "merged", "done", "completed", "cancelled", "canceled")
@@ -396,6 +410,12 @@ def decide(args, packet, host):
             # A review GIVEN settles it, never a remark left: suggested or taken on, the same.
             if reviews[evidence].get("state") not in GIVEN:
                 return None, "that review only comments: a review settles a task when it approves or asks for changes"
+            # For a task the owner took on, only on a pull request the task is about.
+            reviewed = next(pull for pull in packet.get("pulls") or [] if any(r.get("path") == evidence for r in pull.get("reviews") or []))
+            if taken and not about(task, reviewed, origin):
+                return None, ("that review is on a pull request this task is not about: for a task the owner took on, a review of theirs counts only "
+                              "where the task was made from that pull request, or where the task's own name or description holds its address or its "
+                              "number (\"#12\", \"PR 12\") and names no other repository. One that what it was made from only names is not it")
             rests = then
         elif taken and evidence is not None and (evidence in calendar or evidence in similar):
             return None, "a meeting made since and a similar task settle a suggestion only: " + THREE
@@ -450,6 +470,42 @@ def decide(args, packet, host):
         return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
     props["mergeInto"] = {"ref": target["path"]}
     return props, None
+
+
+def about(task, pull, origin):
+    """Whether a task the owner took on is about a pull request, so that a review of it may show
+    the task done. The task was made from that pull request; or the task's own name or description
+    holds its address, or its number written as "#123" or "PR 123" ("PR #123", "pull request 123",
+    or the whole reference, "acme/harbor#123") together with nothing that names another
+    repository. A number says nothing of which repository it is in, so beside one the text names
+    no other: no reference across repositories to another one ("acme/other#7"), no address of
+    another repository's page, or of anything else on the same site, and no "repo" or
+    "repository" without this one's own name in the text. A pull request that what the task was
+    made from only names in its words is not what the task is about."""
+    if pull.get("origin") or (pull.get("path") and pull.get("path") == origin):
+        return True
+    text = "\n".join(part for part in (task.get("name"), task.get("description")) if isinstance(part, str)).lower()
+    page = PAGE.match((pull.get("url") or "").strip()) if isinstance(pull.get("url"), str) else None
+    if not text.strip() or page is None:
+        return False
+    site, repository, number = page.group(1).lower(), page.group(2).lower(), page.group(3)
+    home = "%s/%s" % (site, repository)
+    if re.search(re.escape("%s/pull/%s" % (home, number)) + r"(?!\d)", text):
+        return True
+    across = [(slug, n) for slug, n in ACROSS.findall(text)]
+    named = (repository, number) in across or re.search(r"(?<![\w/#.-])(?:#|pr\s*#?\s*|pull request\s*#?\s*)%s(?![\w-])" % number, text)
+    if not named:
+        return False
+    if any(slug != repository for slug, _ in across):
+        return False
+    for found in WEB.findall(text):
+        found = found.rstrip(TRAIL)
+        elsewhere = REPOSITORY_PAGE.match(found)
+        if not found.startswith((home + "/", home + "#")) and found != home and (found.startswith(site + "/") or elsewhere):
+            return False
+    if SPEAKS_OF_ONE.search(text) and not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(repository.rpartition("/")[2]), text):
+        return False
+    return True
 
 
 def still_open(packet, rests, host):
