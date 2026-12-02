@@ -25,7 +25,7 @@ public enum GlancePresenter {
 
     static func day(_ engine: DayEngine) -> GlanceDay {
         let pane = engine.pane
-        var out = GlanceDay(at: engine.now, date: pane.strip.date, dateShort: pane.strip.dateShort)
+        var out = GlanceDay(at: engine.now, date: pane.bar.date, dateShort: pane.bar.dateShort)
         if let empty = pane.empty {
             out.message = empty
             return out
@@ -42,19 +42,14 @@ public enum GlancePresenter {
             if row.id.hasPrefix("task:") || row.id.hasPrefix("urgent:") { open.append(item) }
         }
 
+        // The day in the one order it is drawn in: what is above, Next's rows, the clock, what is below.
         for item in pane.items {
             let leads = item.id == pane.lead
             switch item {
-            case let .night(night):
-                if leads { out.now = GlanceItem(id: item.id, glyph: .night, title: night.title, line: night.headline ?? night.line) }
             case let .earlier(earlier):
                 done = earlier.rows.filter { $0.id.hasPrefix("task:") }.count
             case let .row(row):
                 take(row, leads: leads)
-            case let .parked(line):
-                // The rows that wait while a meeting leads are still things of the day, in their order.
-                guard let stretch = engine.stretches.first(where: { "s\($0.index)" == line.id }) else { continue }
-                for row in engine.rows(in: stretch, current: engine.currentStretch) { take(row, leads: false) }
             case let .meeting(row):
                 guard let meeting = engine.day.meeting(row.id) else { continue }
                 let glance = self.meeting(row, meeting)
@@ -68,11 +63,17 @@ public enum GlancePresenter {
                 }
             case let .note(note):
                 if out.quiet == nil { out.quiet = note.text }
-            case .happening, .unfinished:
+            // The night's line, the priorities, what is happening, what the assistant asks, and the lines that stand
+            // for more are the app's to open: none is a thing of the day's order.
+            case .night, .priorities, .happening, .unfinished, .line:
                 continue
             }
         }
+        // With nothing to act on, a widget says what Next says in its rows' place.
+        if out.now == nil, out.quiet == nil { out.quiet = pane.next.empty }
         if out.now != nil { out.quiet = nil }
+        // In the Meetings widget they stand in order of their start, wherever the day draws each.
+        meetings.sort { ($0.start, $0.id) < ($1.start, $1.id) }
         let going = meetings.filter { !$0.off }.count
         out.left = left(tasks: open.count, meetings: going)
         out.tasks = GlanceTasks(standing: done + open.count > 0 ? "\(done) of \(done + open.count) tasks done" : nil, items: open)
@@ -86,8 +87,10 @@ public enum GlancePresenter {
     /// and what was not logged yesterday says no more than that.
     static func item(_ row: Row, _ engine: DayEngine) -> GlanceItem {
         var title = row.title
-        var line = row.line ?? row.opening
+        var line = row.line
         var route: TodayRoute?
+        // A row of the day is two lines: its project is its card's.
+        var project = row.chips.project
         switch row.body {
         case .routine:
             if let routine = engine.todaysRoutines.first(where: { $0.id == row.id }) {
@@ -101,15 +104,19 @@ public enum GlancePresenter {
             route = .task(card.id)
         case let .task(card):
             route = .task(card.id)
+            project = project ?? card.chips.project
         case let .heard(suggested):
             route = .task(suggested.id)
-        case .suggested, .plan, .overlap, .wrap:
+            project = project ?? suggested.chips.project
+        case .plan, .wrap:
             break
         }
         if case let .page(page) = row.trailing { route = page }
+        // Not yet read, it says so and names nothing it holds.
+        if row.trailing == .waits { line = row.line }
         return GlanceItem(
             id: "row:" + row.id, glyph: GlanceGlyph(rawValue: row.glyph.rawValue) ?? .task, title: title, line: line,
-            flag: row.stripe.flag.flatMap { GlanceFlag(rawValue: $0.rawValue) }, suggested: row.stripe.suggested, project: row.chips.project?.name,
+            flag: row.stripe.flag.flatMap { GlanceFlag(rawValue: $0.rawValue) }, suggested: row.stripe.suggested, project: project?.name,
             link: TodayLinks.link(route))
     }
 
@@ -124,11 +131,14 @@ public enum GlancePresenter {
 
     static func meeting(_ row: MeetingRow, _ meeting: Meeting) -> GlanceMeeting {
         let live = row.live && !row.off
-        let pair: GlanceMeeting.Pair? = row.tie.flatMap { $0.toChoose ? ($0.second ? .second : .first) : nil }
+        // The first, the last, and what stands between them of the lines that wait for one choice.
+        let pair: GlanceMeeting.Pair? = row.tie.flatMap { $0.toChoose ? (!$0.second ? .first : $0.last ? .second : .middle) : nil }
         return GlanceMeeting(
             id: row.id, time: row.start, until: row.end, title: row.title, start: meeting.start, end: meeting.end,
-            // The first of a pair asks: where a widget has room for one of the two, it is the one it draws.
-            note: live ? GlanceWords.now : pair == .first ? "Choose one" : nil, live: live, off: row.off, pair: pair,
+            // The first of the lines asks: where a widget has room for one of them, it is the one it draws. Of two
+            // it is one or the other; of a chain it may be more than one.
+            note: live ? GlanceWords.now : pair == .first ? ((row.tie?.others.count ?? 1) > 1 ? "Choose" : "Choose one") : nil, live: live,
+            off: row.off, pair: pair,
             counts: !row.off && row.until != nil, link: TodayLinks.link(.meeting(row.id)))
     }
 

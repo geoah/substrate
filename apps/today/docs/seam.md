@@ -8,20 +8,22 @@ own against the kit.
 ## What a view keeps to itself
 
 - **Navigation.** A path of `TodayRoute` (`priorities`, `projects`, `project(id)`, `person(id)`,
-  `meeting(id)`, `task(id)`, `plan`, `suggested`). `TodayPresentation.page(_:)` answers a route with its
+  `meeting(id)`, `task(id)`, `plan`, `suggested`, `openTasks`). `TodayPresentation.page(_:)` answers a route with its
   `PagePresentation` each time the view draws; it is cheap and pure. One level: a page opened from a page
   takes its place. The view says which page is on the screen (`opened(route)`), and nothing else of its
   path.
 - **What is open.** Which row, door, flag list, group or folded block is open is view state: the group of
   what the assistant would drop (`SuggestedPage.Dropped.id`) and a meeting's line of what only names someone
-  in it (`held:<scope>`) among them, both closed until they are opened. The row whose
-  `state` is `.now` (and the meeting whose `leads` is true, and the night when `leads`) is drawn open with
-  no close button.
+  in it (`held:<scope>`) among them, both closed until they are opened; the line of what looks done
+  (`line:<DayLine.id>`) and the filter of the page of every open task likewise. The row whose `state` is
+  `.now`, which is what cannot wait and nothing else, is drawn open with no close button.
 - **What is typed.** The text of "Add or ask" and of an assistant box's field, until it is sent; and what
   is typed under "Other" on a suggested task (`SuggestedItem.other`), until its Save. A view sends that Save
   as `saveSuggested(ids, words:)` with the words of those ids, whatever `words` the button's own command carries.
+  What is typed into the field of the page of every open task narrows the page and is sent nowhere: the view
+  asks `OpenTasksPage.shown(matching:)` for the groups to draw.
 - **Ticks under "To raise"** on a meeting.
-- **The choice between two tied meetings**, open or closed: the key `overlap:<MeetingTie.id>`.
+- **The choice between tied meetings**, open or closed: the key `overlap:<MeetingTie.id>`.
 - **What was finished a moment ago.** A command that finishes something (`TodayCommand.finishing` is not
   nil: `done`, `log(row:done:)`, `logOccurrence(_:done:)`, and `notRelated(meeting:link:)`, which is taken
   back the same way and cannot be once it is written) is not sent on the tap. The view keeps it in a
@@ -33,23 +35,23 @@ own against the kit.
   After a command is sent the view goes on drawing the thing finished until the presentation no longer
   holds it as something that can be finished, and while it leaves its place, so it is never seen open again
   between its command and its record.
-- **Whether what is done is shown.** The header of "Earlier today" shows or hides its entries. The device
-  keeps the choice across launches, and it starts shown.
+- **Whether what is done is shown.** The line "Earlier today, 25 done" shows or hides its entries. It starts
+  closed, and the device keeps the choice across launches, under a key of its own (`today.earlierShown`): a
+  device that kept "shown" under the key before starts closed as every other does.
 - **What a project or a task holds, folded away.** A `Disclosure`'s key ("task:<id>", "project:<id>") is folded
   or not, the same wherever the record is drawn: in the day, on a project's page, on the task's own. The device
   keeps the folds across launches, and everything starts shown
   ([below](#projects-inside-projects-and-a-tasks-steps)).
-- **Whether what waits is shown.** Within ten minutes of a meeting the rows of the stretch are folded into
-  one line, "Morning medication, the vendor check and two more wait until you are out." (`ParkedLine`). The
-  line holds the rows it folds (`rows`) and opens in place to them: a view draws them under it as rows of the
-  day, each with its tick and its own way to open, so a routine is logged and a task ticked in the minutes
-  before the meeting. It starts closed. (The owner, 24 November, with the line circled: "I missed saving my
-  skincare and some medication and now I can't see and change them." The rows were folded and the line did
-  not open.)
+- **Which part goes where.** The day is four named parts (`PanePresentation.above`, `next`, `clock`,
+  `below`). One column draws them in that order as one list of places, so a thing that moves from one part to
+  another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A view that
+  gives Next and the clock a column each draws the same parts side by side, and nothing is made again for it.
+  No part draws a name over nothing: "Next" is said over its rows, and over none `NextPresentation.empty` is
+  said in their place.
 
 - **How it moves.** A view draws every change of the presentation as a move and not a cut: an item of the
-  day keeps one place whatever it is drawn as (`PaneItem.id`), so the row that becomes the current item is
-  the same row growing, and what is finished leaves while the rest closes up. The core says nothing about
+  day keeps one place whatever it is drawn as (`PaneItem.id`), so a row that opens is the same row growing,
+  and what is finished leaves while the rest closes up. The core says nothing about
   motion but one fact: `TodayPresentation.writing` is true while an answer from the assistant is arriving a
   few words at a time, and the view then draws each change at once.
 
@@ -61,32 +63,36 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | Type                                                         | Draws                                                                                                   |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `TodayPresentation`                                          | The root: `pane`, `page(_:)`, the kit's notices, problem, settings, storage and about, and `writing`    |
-| `PanePresentation`                                           | The day: `strip`, `items` in the order drawn, `ground`, `composer`, `answer`                            |
-| `PaneItem`                                                   | One thing in the timeline: night, earlier, happening, row, meeting, parked, unfinished, note            |
-| `ParkedLine`                                                 | What waits while a meeting leads: the things in bold (`what`), the rest of the sentence, and the `rows` it folds, which it opens to |
-| `StripPresentation`, `StripEntry`                            | The strip: title, date, the flagged projects, "All projects" and the edit icon button. An entry inside another project says so under its name (`context`, "In Home") |
-| `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it"                                             |
-| `EarlierPresentation`                                        | "Earlier today": a header with a count, and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
+| `PanePresentation`                                           | The day: `bar`, then its four parts, each in the order drawn (`above`, `next`, `clock`, `below`; `items` is all of them as one column has them), `ground`, `composer`, `answer`, and `lead`, what a widget says first |
+| `PaneItem`                                                   | One thing of the day: night, priorities, earlier, happening, row, meeting, unfinished, line, note       |
+| `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
+| `PrioritiesPresentation`, `PriorityLine`                     | The priorities: one line a flagged project, in flag order, and the edit icon button that opens their page. A line is the stripe, the tile, the name, `context` where it is inside another project ("In Home"), and what is open on it (`standing`: "9 open", or "needs you" with `needsYou` where a thing of Next is on it). What the assistant suggests is `suggestion` ("to Low", "add as High"), in its place |
+| `NextPresentation`, `NextRow`, `NextRule`                    | Next: at most seven `rows`, each a `Row` of the day with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); and its `lines`. A rule is a case of `NextRule`, in the order they run |
+| `FirstStep`                                                  | The first step of a thing, as the button its closed line ends with: its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`, "Open in Slack"), and the address `open` and `join` open. `leaves` says the button ends with the arrow of a link that opens elsewhere; `opensRow` that a tap opens the row it ends |
+| `DayLine`, `LooksDone`                                       | One line that stands for more: its mark, its words, which say what and how many once ("3 look done", "All open tasks, 80", "Suggested tasks, 4"), and what a tap does (`opens`): a page, or in place the open tasks that look done. A `LooksDone` is its title, why it looks done (`reason`), the line the check quotes, what the check rests on (`evidence`, as a suggestion's) and an empty tick |
+| `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it". In the day only while it holds something unread |
+| `EarlierPresentation`                                        | "Earlier today": its title and its count, which a view says as one line ("Earlier today, 25 done"), and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line) or open (its body); `Row.Trailing` is what ends the closed line. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` draws no arrow: every line can be tapped, and a tap on this one opens the page; `.opens` ends with the arrow of what opens in place, right while closed and turned down while open. A closed row says `line`, or `opening` where it has no line: the opening words of what the open row shows in full, which an open row leaves out |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`) or open (its body); `Row.Trailing` is what ends the closed line. `.step(step)` ends a thing of Next with its first step as a button. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
-| `PageRowCard`                                                | What a row that opens a page holds where it leads: one line and one button ("Open the plan", "Open the suggested tasks") |
-| `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of two meetings that share time ([below](#two-meetings-that-share-time)) |
-| `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
+| `PageRowCard`                                                | What a row that opens a page holds: one line and one button ("Open the plan")                           |
+| `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of the meetings that share time, two or a chain of more ([below](#meetings-that-share-time)) |
+| `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing and whose `step` is Join while it is on or about to start, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
 | `MeetingCard.Related`, `MeetingCard.Held`                    | One record that bears on a meeting, with its pill, `inferred`, title, date, quote, why, the way to it and "Not related"; and the closed line of what only names someone in it, with the task lines it opens to |
-| `TaskCard`, `Door`, `TaskLine`                               | A task open (chips, `details`, doors for Flag, Project and When, Done, the assistant's box); a task as a list line. `details` is all of the description, in the day as on the task's page; `brief`, set only on the current item with a long one, is its opening words and the two words of the button that shows all of it in place and puts it back |
+| `TaskCard`, `Door`, `TaskLine`                               | A task open (`why`, chips, `details`, doors for Flag, Project and When, Done, the assistant's box); a task as a list line. `details` is all of the description, in the day as on the task's page. `why` is why the task matters where its record says so, said first on a row of Next that is opened: the closed row said why it is in Next |
 | `UrgentCard`                                                 | What cannot wait, in its three states (open, chosen, unchecked)                                         |
 | `UnfinishedCard`                                             | The assistant asks where something flagged High goes                                                    |
-| `WrapCard`                                                   | The end of the day save card. It lists no suggested task: `unanswered` is one line that says how many wait, and `answer` opens their page |
+| `WrapCard`                                                   | The end of the day save card. It lists no suggested task and says no count of them: the day's own line does |
 | `MossBox`, `AnswerCard`                                      | The assistant's box about one thing, and one exchange with it as it arrives. Its exchanges are the thing's conversation, the ones kept from earlier days included ([Asking the assistant](#asking-the-assistant)) |
 | `ComposerPresentation`, `ChatDoor`                           | "Add or ask", and the day's conversation as the chat's own screen opens it ([below](#the-days-conversation-and-a-things)) |
-| `PagePresentation`                                           | One of: `PrioritiesPage`, `ProjectsPage`, `ProjectPage`, `PersonPage`, `MeetingPage`, `TaskPage`, `PlanPage`, `SuggestedPage`, `MissingPage` |
+| `PagePresentation`                                           | One of: `PrioritiesPage`, `ProjectsPage`, `ProjectPage`, `PersonPage`, `MeetingPage`, `TaskPage`, `PlanPage`, `SuggestedPage`, `OpenTasksPage`, `MissingPage` |
+| `OpenTasksPage`, `OpenTasksPage.Group`, `OpenTasksPage.Row`  | Every open task: the `filter` as a `Door` whose list opens in place ("Showing", "All, 80"), the words of its field (`search`, `clear`), and the `groups` the filter leaves, one a project (flagged first, then by name, then what is on no project, then closed projects that still hold one). A row is its title, one `line` of why or when, and its tick. `shown(matching:)` is the groups as they are drawn while something is typed, and `noMatch` is said when it leaves none |
 | `Nesting`, `Disclosure`                                      | Where a line of a tree stands: the folds it is drawn under (`under`), its depth and its `indent`, and the fold of what it holds, with its count ("2 of 5 steps") and its names ("Show steps", "Hide steps") |
-| `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn (a closed row's, its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
+| `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn open (its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
 | `ProjectPage.TimelineGroup`, `TimelineGroup.Section`         | A project's timeline: one group a day, whose `label` says the day once, and in it one section for each place its lines came from, with that place as its `source` ([below](#a-projects-timeline)) |
 | `SuggestedPage`, `SuggestedPage.Group`                       | The suggested tasks as a page: one save card for each project, six of a group drawn until `more` is pressed |
 | `SuggestedPage.Dropped`                                      | What the assistant would drop, after every group: its title ("Moss would drop 18 suggestions"), the items with their project said, six until `more`, and its own Save. No option of an item starts selected: the assistant's is marked Suggested, and the Save counts and writes only what the owner chose. A view draws it closed until it is opened |
@@ -127,20 +133,33 @@ whose meeting has ended is none. A view draws, in this order, each part only whe
 `DayEngine.tasks(of:)` is the only way a task is tied to a meeting anywhere else (a project's "Coming up",
 the plan's "Meetings today"): the tasks its dossier's links name and the ones `between`.
 
-## Two meetings that share time
+## Meetings that share time
 
-They are two `PaneItem.meeting` lines like any other, one under the other, each with a `MeetingRow.tie` that
-names the overlap and the other meeting. Nothing is drawn around them and nothing between them.
+Two meetings that share time, or a chain of more where each overlaps the next (17:00 to 17:30, 17:20 to
+17:40, 17:30 to 18:15), are one overlap and one choice. They are `PaneItem.meeting` lines like any other,
+one under the other, each with a `MeetingRow.tie` that names the overlap and the others (`others`), whether
+it is not the first (`second`) and whether it is the `last`. Nothing is drawn around them and nothing
+between them. On the clock they stay together, in order of their start.
 
-- **No choice yet** (`tie.toChoose`): one band marks both, the second says `tie.ask` ("These two overlap.
-  Choose one."), neither says a line of its own, and the pair has one chevron, at the top right of the band.
-  A tap on either opens the options (`MeetingRow.card.overlap`) under the second line, in place.
+- **No choice yet** (`tie.toChoose`): one band marks them all, the last says `tie.ask` ("These two overlap.
+  Choose one.", "These four overlap. Choose which you go to."), none says a line of its own, and they have
+  one chevron, at the top right of the band. A tap on any opens the options (`MeetingRow.card.overlap`)
+  under the last line, in place.
+- **The options** are the ways through the overlap: every set of its meetings no two of which share time,
+  and to which no other could be added (`DayEngine.ways(through:)`). For two it is each alone, and where one
+  starts after the other, both; for four in a row it is the first with the third, the first with the fourth,
+  and the second with the fourth. An option's id is the paths of the meetings it goes to, joined by "+", so
+  a choice of one meeting is kept as it always was.
 - **A choice** sends `decideOverlap` at once. The chosen option is seen filled, then the view closes the
-  options by itself. The meeting the owner does not go to is `off`: struck through, with nothing under it.
-- **Afterwards** the line the owner goes to opens its own card, which holds the overlap and its options. A
-  tap on the struck line opens the options under the two again.
-- Where one of the two leads the day, or is open as its card, that card holds the options and the other is
-  a plain line (`tie.otherLeads`, or the view's own open state).
+  options by itself. A meeting the owner does not go to is `off`: struck through, with nothing under it.
+- **Afterwards** a line the owner goes to opens its own card, which holds the overlap and its options. A
+  tap on a struck line opens the options under the lines again.
+- Where one of them is open as its card, that card holds the options and the others are plain lines
+  (`tie.otherLeads`, or the view's own open state).
+
+A meeting that is on now or starts within ten minutes stands above Next (`PanePresentation.above`), not on
+the clock, and the lines it is tied to come with it. Where it has a link and the owner goes to it, its
+`step` is Join, which the line ends with in place of its arrow. A meeting that has ended has none.
 
 `MeetingRow.until` is set on the next fixed point only within the hour before it: hours ahead, its time says
 enough.
@@ -276,22 +295,22 @@ kit's `SubstrateChatUI` (`ChatSessionView`; the kit's README, "A conversation in
   through the door. In the box, the field and the suggested questions open the screen with those words
   sent, and the button before the field opens it with nothing sent; what was answered in place before
   stays drawn in the box.
-- **The view** (`ComposerBar`, `DayScreen`). What is sent from the field opens the screen over the day with
-  those words sent, under everything said earlier in the day; the button before the field opens it with
-  nothing sent. What waits to be finished is written first (`Finishing.flush`), so the assistant reads the
-  day as it stands.
+- **The view** (`ComposerBar`, `DayScreen`). What is sent from the field is asked from the core with
+  `addOrAsk` and answered in place, on a card over the field (`PanePresentation.answer`): the day stays
+  where it is, and no screen opens because something was sent (proposal 111). The screen opens when it is
+  asked for: from that card, which ends with "Open the conversation" (`ControlWords.conversation`), and from
+  the button before the field, each with nothing sent. What was asked from the field is in the day's
+  thread, so the screen shows it under everything said earlier in the day. What waits to be finished is
+  written first (`Finishing.flush`), so the assistant reads the day as it stands.
 - **The thread is kept by the core.** The screen says the thread it opened or found with
   `chatThread(scope:thread:)`; the core keeps it in `State.threads` and on the device, as it keeps a thread
   a box's question opened. So the plan's sends, which are about the day too, go into the same thread, and
   the next opening reads the conversation from its start.
 - **While the assistant cannot be reached** (`ChatDoor.sends` false: the device is offline, or the last
-  question from the core did not get through) what is typed is asked from the core with `addOrAsk` and
-  answered in place, where its words can be kept as a task. Nothing typed is left unsent in a screen, and
-  the door still opens what was said. The next answer that arrives sends the field's words to the screen
-  again.
+  question from the core did not get through) the card says so, and its words can be kept as a task
+  (`addUnanswered`). Nothing typed is left unsent in a screen, and the door still opens what was said.
 - **Where there is no such screen** (a drawing, a fixture scene, a test) `PaneActions.chat` is nil: the
-  button before the field is Add, and what is sent goes to the assistant from the core with `addOrAsk`, as
-  before, and is answered in place.
+  button before the field is Add, and the card has no way to a conversation.
 - **To look at it with nothing pressed**, a debug build launched with `-SUBSTRATE_TODAY_CHAT day` opens
   the day's conversation as the day appears: how the sheet was opened on a Mac.
 
@@ -349,9 +368,10 @@ Today, today + chat, today + projects + chat."
   (`containerBackground` gives the navigation stack the card's fill), `PaneSizes.side` from the window's
   edges and from the column beside it, and no line. It is light or dark as the ground says, with the day's
   cards, so it is dark on the closing ground whatever the system's mode; its tint stays the chat's own.
-- **Every column's first card stands at one height** (`PaneSizes.columnTop`): the strip, the projects beside
-  the day and the conversation. The strip had stood 10 points under a page's card, by the gap an empty
-  stack of notices took above it; the day's screen now puts notices there only when there is one.
+- **Every column's first card stands at one height** (`PaneSizes.columnTop`): the day's bar, the projects
+  beside the day and the conversation. The day's first card had stood 10 points under a page's card, by the
+  gap an empty stack of notices took above it; the day's screen now puts notices there only when there is
+  one.
 - **A Mac keeps the sheet.** `EnvironmentValues.chatColumn` is false there (`DayColumns.chatHasColumn`):
   its columns are the day and a page, and a conversation stands over the day, as before. A drawing sets it
   to draw the columns (`GalleryTests.theDayDrawsInColumnsWithTheConversationBesideIt`, with a stand-in for
@@ -369,10 +389,18 @@ and stand on one grid (`PaneSizes.DayRow`):
 
 - **Three columns down the list.** The glyph's box starts 20 points from the surface's edge (10 after a
   flag's stripe) and is 26 wide; the words start 12 points after it, a meeting's time as a task's title;
-  what ends the line ends 16 points from the surface's other edge, a chevron's mark as a tick's box.
+  what ends the line ends 16 points from the surface's other edge, a chevron's mark as a tick's box and as
+  the button of a first step. A priority's line and a line that stands for more are on the same grid: a
+  project's tile and a line's mark stand in the glyph's box, and what ends them ends where a tick does.
 - **Marks stand on the first line.** A glyph, a badge, a chevron and a tick's box stand at the middle of
   the first line of the words beside them, at every text size and however far the words run
-  (`FirstLineMark`: an unseen letter in the words' font gives the line and its baseline).
+  (`FirstLineMark`: an unseen letter in the words' font gives the line and its baseline). A button that
+  ends a row stands there too, with no height of its own (`FirstLineControl`), so a row with a button is
+  as tall as one without.
+- **A closed row is two lines.** Its title is cut at two lines of its own, and a thing of Next says why it
+  is there on one. That line runs the row's whole width, under what ends the row: the title's first line
+  keeps the control's room, and the control is laid over it. Its project, its people and its steps are in
+  its card.
 - **A meeting's time and title share a baseline.** The time is the guide's Time (15 points, rounded,
   digits of one width) in the second ink, in a column 44 points wide; the title is a row's title. Where
   the title, the badges and how long until it do not fit on one line, the title keeps its place beside the
@@ -397,15 +425,16 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
 - **Dense.** A tree costs almost nothing over a flat list: no row gains a column or a line because it holds
   something. Each level is drawn in 20 points.
 - **The fold** (`Disclosure`) is one arrow at the trailing edge of the line that holds something, the app's one
-  arrow of what opens in place: right while folded, turned down while shown, in the second ink (`FoldArrow`, over
+  arrow of what opens in place: down while folded, turned up while shown, in the second ink (`FoldArrow`, over
   `RowChevron`). It is the button, a whole target of its own that no other target reaches into. A task says how many
   of its steps are done as plain words under its own, "1 of 5 steps"; a project that holds projects says how many
   beside its arrow while they are folded away, "2" (`Disclosure.short`). The arrow's name says what a tap does, "Show
   steps" or "Hide steps", "Show projects inside" or "Hide projects inside", and its value is the count. On a Mac the
   right arrow key shows and the left one folds. Nothing folds from the leading side. Everything starts shown, and the
   device keeps each fold by its key (`PaneViewState.folded`).
-- **No arrow says "opens".** Every row can be tapped, so a line that opens a page (a project, a task, a step, a
-  meeting, a group's head) ends with nothing, or with its fold's arrow.
+- **An arrow says what a tap does.** Down opens or folds in place and is up while open; right opens a page. In a
+  tree every line opens a page and may end with its fold's arrow, so a line there (a project, a task, a step, a
+  group's head) draws no arrow right: two arrows at one end would say two things.
 - **The list of projects** (`ProjectsPage`): the flagged ones at the top first, in flag order, then "Other
   projects", each followed by what is inside it. A project at the top keeps its row, and says nothing where nothing
   is on today. A project inside another is one compact line (`ProjectLine.compact`): a 20-point tile, its name and
@@ -439,8 +468,10 @@ at an iPhone's size, an iPad's and a Mac's, in light and in dark, and at 320 poi
 A home-screen widget draws a second, much smaller value: `GlanceDay`, the day at one instant, in
 `TodayKit/Sources/TodayGlance/` (Foundation alone, so the widget extension links it without the kit).
 `GlancePresenter` makes it from the pane the engine makes at that instant, and works nothing out a second
-time: what leads is `PanePresentation.lead`, the order is the order of `items`, and a meeting's real instants
-are the day's own. Every word a widget shows is in the value, "and 3 more" included.
+time: what leads is `PanePresentation.lead` (what cannot wait, else a meeting that is on or about to
+start, else a routine that is due, else the first thing to act on in the order drawn), the order is the
+order of `items`, the tasks are Next's, and a meeting's real instants are the day's own. A row of the day
+has no chips, so a task's project is read from its card. Every word a widget shows is in the value, "and 3 more" included.
 
 | Type                             | Holds                                                                                               |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -454,7 +485,7 @@ are the day's own. Every word a widget shows is in the value, "and 3 more" inclu
 A widget has no name over its rows and no row taller than one line (the owner, 24 November: "too large
 text, too little info, too much wasted space", then "avoid headers and just have single rows with icons and
 priorities for each item in order"). A row is a flag's stripe, the kind's glyph, a meeting's start and end,
-the title, and what ends it: a count, a note ("now", "Choose one"), or quietly the first of `line` and the
+the title, and what ends it: a count, a note ("now", "Choose one", or "Choose" on a chain of more than two), or quietly the first of `line` and the
 project that the title leaves room for. A widget draws as many rows as fit, six in a medium one and sixteen
 in a large one at the default text size, and one quiet line under them where a line is left over.
 
@@ -468,17 +499,20 @@ What each widget draws:
   is none.
 - **Meetings** (`today.meetings`): each of `meetings.items` with its start and its end in one column, and
   what ends its row: the count where `counts`, else `note`. The one in progress is heavier, `off` is struck
-  through, and the two of a `pair` stand on one band. Under them, `meetings.standing`.
+  through, and the lines of a `pair` (two, or a chain of more) stand on one band. Under them, `meetings.standing`.
 
 What `GlancePresenter` keeps to:
 
-- **`now`** is the item whose id is `PanePresentation.lead`: a row, a meeting, the night. **`next`** is the
-  first meeting in the pane that is not on, not `off` and does not lead, so a meeting that leads is never said
-  twice. **`upcoming`** is every row and every meeting the owner goes to, in the pane's order, without what
-  leads; `next` is among them, in its own place. The saved plan's row is not a thing ahead. The rows a `parked` line folds while a meeting leads are
-  still listed, in the engine's order.
-- **`tasks.items`** are the pane's task rows, and something urgent, in its order; `standing` counts the tasks
-  done today from "Earlier today". A suggested task and a routine are not tasks.
+- **`now`** is the item whose id is `PanePresentation.lead`: a row or a meeting. With none, `quiet` is what
+  Next says in its rows' place. **`next`** is the first meeting in the pane that is not on, not `off` and
+  does not lead, so a meeting that leads is never said twice. **`upcoming`** is every row and every meeting
+  the owner goes to, in the pane's order, without what leads; `next` is among them, in its own place. The
+  saved plan's row is not a thing ahead, and nor are the night's line, the priorities, what is happening and
+  the lines that stand for more.
+- **`tasks.items`** are the pane's task rows, which are Next's, and something urgent, in its order;
+  `standing` counts them with the tasks done today from "Earlier today". A suggested task and a routine are
+  not tasks. **`meetings.items`** are in order of their start, wherever the day draws each: the lines of an
+  overlap still to choose are the first, the last and what stands between them of one band (`pair`).
 - **A routine** is its group and a count, as a reminder says it (`DayEngine.outsideTitle`): a dose in no group
   is "Medication" and "1 item.", and what was not logged yesterday says no more than that. No name and no dose
   of what is in a routine is in the value ([records](records.md)).
@@ -487,8 +521,8 @@ What `GlancePresenter` keeps to:
   and never minutes and seconds, which read as a time of day beside the real ones. On the home screen the
   system counts the minutes; `GlanceWords.count(from:to:)` is the same words at one instant, for a picture.
 - **A link** is the route of the page a row opens (`TodayLinks`): `substrate-today://task/<id>`,
-  `substrate-today://meeting/<id>`, `substrate-today://plan`, `substrate-today://suggested`, and
-  `substrate-today://day` for everything else. `TodayLinks.route(_:)` reads one back, and answers nil, the
+  `substrate-today://meeting/<id>`, `substrate-today://plan`, `substrate-today://suggested`,
+  `substrate-today://tasks`, and `substrate-today://day` for everything else. `TodayLinks.route(_:)` reads one back, and answers nil, the
   day, for one it does not know.
 
 The timeline is the day at `now`, then at each of the day's turns (`DayEngine.turns`: a run of meetings comes
@@ -513,6 +547,7 @@ engine gains without a turn fails there.
 | `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once                                              |
 | `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes |
 | `addStep(task:name:)`                                                                       | "Add a step" on a task's page: a task under it, in its list                            |
+| `showOpenTasks(_:)`                                                                         | The filter of the page of every open task ("all", "waiting", "flagged", "none", "closed"): kept on the device and written nowhere |
 | `urgent(task:_:)`                                                                           | Take it now, leave it here, not urgent                                                 |
 | `setPriority(project:_:)`, `togglePriority(project:)`, `removePriority(project:)`           | The priorities page, and a project's own page                                          |
 | `carry(task:option:)`, `saveWrap`                                                           | The wrap: a draft until `saveWrap`                                                     |
@@ -538,11 +573,14 @@ one: it sends `button.command` or `row.command`.
   Mac, writes none.
 - **A link**: the scene's `onOpenURL` hands the URL to `Today.open(_:)`, and the day's screen opens
   `TodayLinks.route(_:)` on its path: that page in place of whatever was open, or the day for nil.
+  `substrate-today://tasks` is the page of every open task.
 - **Coming forward**: the shell's `refresh` is `.foreground`, which reads again and counts as a look. A view
   that shows the pane without the app coming forward sends `.looked`.
 - **Notifications**: `respond: TodayReminders.command(for:)`. The root registers the category (Taken, Skip,
-  Later), plans the reminders (`TodayPresentation.reminders`) and reconciles them itself; it asks for
-  permission the first time a routine is logged, or on `.notificationsAsked`.
+  Later), plans the reminders (`TodayPresentation.reminders`) and reconciles them itself. It asks for
+  permission where a reminder is first needed: on a look (`.looked`, `.foreground`) at a day that holds a
+  routine still to come, or on `.notificationsAsked`. Never on a tick: the alert covered the seconds in which
+  a tick is taken back.
 - **The clock**: the root asks to be drawn again at `TodayPresentation.nextChange` (the next minute, or the
   moment an unchecked urgent mark starts to interrupt), so a view keeps no timer.
 - **A debug session**: `TodayFixtures.state(at:)` and `TodayFixtures.present(_:at:)` make any moment of the
@@ -558,7 +596,10 @@ backlog of over a hundred),
 the plan's row and a plan draft, working at 11:30, a flag list open, projects inside projects and a task's steps
 (`today-nested`, with a task typed today whose project is chosen from the tree), the interrupt, before a meeting, in a
 meeting, the gap with something marked urgent and held, the same with the assistant unreachable, the evening,
-the wrap, an answer in place, and an empty repository. A gallery draws `fixture.app.pane`, and
+the wrap, an answer in place, an empty repository, and the day that leads with Next (`TodayFixtures.next`, in
+a file of its own): a full Next over a heavy day of eighty open tasks, most with no date, three of which look
+done (`today-next-full`), the page of them narrowed to who is waiting (`today-next-waiting`), and a quiet day
+where nothing needs the owner (`today-next-empty`). A gallery draws `fixture.app.pane`, and
 `fixture.app.page(route)` for each of `fixture.routes`.
 
 The invented day's meetings hold each shape of a dossier (`TodayFixtures.dossiers`): the 1:1 with Tomas has one
@@ -576,3 +617,8 @@ their pages are read already (`writtenPages`, made by `SourcePages` from those r
 `TodayFixtures.glances` is the widgets' day at the moments their gallery draws: waking, the morning, the
 afternoon in a meeting with two that share time still to choose between, a repository with nothing to draw a
 day from, and signed out.
+
+`NextEngine.swift` is where Next is worked out, as pure functions of the day: `says(_:of:with:)` is what a
+rule says of a task, or nil where it does not hold, and a rule is added as a case of `NextRule` and its
+branch there. `heldElsewhere(_:)` is where a task that is with someone else, or with a running session,
+will be kept out of Next: it answers false until that is read.

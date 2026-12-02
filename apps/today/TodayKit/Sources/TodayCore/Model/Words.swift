@@ -47,10 +47,6 @@ enum Words {
     /// longer than this is cut to `excerptLimit` with the rest behind
     /// "Show all".
     static let excerptWholeLimit = 200
-    /// The same pair for the current item's description, which has a
-    /// card's width and is what the owner is doing now.
-    static let leadWholeLimit = 240
-    static let leadExcerptLimit = 160
 
     /// A description as it is drawn: its Markdown, less what is not for
     /// reading. A record's path in brackets ("(source: <path>)") is where
@@ -224,6 +220,29 @@ enum Words {
     /// "Thu 19 Nov".
     static func shortDate(_ date: Date, _ calendar: Calendar) -> String {
         "\(weekday(date, calendar).prefix(3)) \(calendar.component(.day, from: date)) \(months[calendar.component(.month, from: date) - 1].prefix(3))"
+    }
+
+    /// A text with the days and months it names written short, as a row
+    /// says a date: "since Thursday 19 November" is "since Thu 19 Nov".
+    /// Only whole words are changed.
+    static func shortDates(_ text: String) -> String {
+        let long = Set(weekdays + months)
+        var out = ""
+        var word = ""
+        func close() {
+            out += long.contains(word) ? String(word.prefix(3)) : word
+            word = ""
+        }
+        for character in text {
+            if character.isLetter {
+                word.append(character)
+            } else {
+                close()
+                out.append(character)
+            }
+        }
+        close()
+        return out
     }
 
     /// "19 November".

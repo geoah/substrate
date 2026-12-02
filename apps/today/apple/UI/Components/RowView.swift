@@ -23,9 +23,15 @@ struct RowHead: View {
     var stripe: Stripe = .none
     var size: Size = .line
     var struck = false
-    /// A task's line may be the opening of its description: three lines at
-    /// most, whatever the text size. Nil draws every line.
+    /// The most lines the title runs to: two in a list, where a long name
+    /// is cut. Nil draws all of it.
+    var titleLimit: Int?
+    /// The most lines the line under it runs to. Nil draws all of it.
     var lineLimit: Int?
+    /// What the title's first line keeps room for at its end, unseen: the
+    /// control that ends a closed row, which is laid over that room. The
+    /// lines under the title run under it, the row's whole width.
+    var end: AnyView?
     @Environment(\.sizes) private var sizes
 
     var body: some View {
@@ -34,21 +40,30 @@ struct RowHead: View {
             FirstLineMark(width: iconBox, font: titleFont) {
                 IconView(icon: icon, size: size == .lead ? .lead : .row)
             }
-            VStack(alignment: .leading, spacing: size == .lead ? 4 : sizes.row.textGap) {
-                Text(title)
-                    .font(titleFont)
-                    .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                    .strikethrough(struck)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // The same words at another size are the same words growing, not one title over another.
-                    .contentTransition(.interpolate)
-                    .accessibilityAddTraits(size == .line ? [] : .isHeader)
+            // Where a control ends the first line, what stands under the title may run under it: a little more
+            // room keeps the words clear of the control's lower edge.
+            VStack(alignment: .leading, spacing: size == .lead ? 4 : end == nil ? sizes.row.textGap : sizes(3)) {
+                HStack(alignment: .top, spacing: sizes.row.controlGap) {
+                    Text(title)
+                        .font(titleFont)
+                        .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                        .strikethrough(struck)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(titleLimit)
+                        .fixedSize(horizontal: false, vertical: true)
+                        // The same words at another size are the same words growing, not one title over another.
+                        .contentTransition(.interpolate)
+                        .accessibilityAddTraits(size == .line ? [] : .isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let end { end.hidden().accessibilityHidden(true) }
+                }
                 if let context {
+                    // In a list, where the title is cut, what it is inside is one line: the open row says all of it.
                     Text(context)
                         .font(sizes.text.footnote)
                         .foregroundStyle(.inkSecond)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(titleLimit == nil ? nil : 1)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let line {
@@ -93,12 +108,12 @@ extension Stripe {
     }
 }
 
-/// One row of the day. Closed it is a line of a list; opened in place, or
-/// as the current item, it is a card with its body under its head. It is
-/// one view in both: the head stays where it is and grows, the body comes
-/// in under it, and the surface changes from the list's to a card's
-/// (`PanelSurface`), so a row is seen to open, to close, and to become the
-/// current item.
+/// One row of the day. Closed it is a line of a list, two lines of words
+/// and what ends it; opened in place, or as what cannot wait, it is a card
+/// with its body under its head. It is one view in both: the head stays
+/// where it is and grows, the body comes in under it, and the surface
+/// changes from the list's to a card's (`PanelSurface`), so a row is seen
+/// to open and to close.
 struct RowView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
@@ -111,10 +126,7 @@ struct RowView: View {
 
     private var openID: String { "row:" + row.id }
 
-    /// Where the words of a closed line start: past the glyph, and the stripe's room.
-    private var textStart: CGFloat { sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10) }
-
-    var isCard: Bool { row.state == .now || state.isOpen(openID) }
+    var isCard: Bool { row.trailing != .waits && (row.state == .now || state.isOpen(openID)) }
 
     private var lead: Bool { row.state == .now }
 
@@ -122,8 +134,16 @@ struct RowView: View {
     /// written (`Finishing`), which a tap on its tick still takes back.
     private var struck: Bool { row.state == .done || state.phase(row.id) == .settled }
 
+    /// A thing of Next is two lines: its name, cut at two lines of its own
+    /// where it is long, and why it is there on one. What another row says
+    /// under its name (a routine, the plan, the wrap) is said in full: it
+    /// is a sentence, and a sentence is not cut.
     private var lineLimit: Int? {
-        if case .task = row.body { 3 } else { nil }
+        if isCard { return nil }
+        switch row.body {
+        case .task, .heard: return 1
+        default: return nil
+        }
     }
 
     /// A row with no flag keeps the stripe's room while it is a line, so
@@ -137,23 +157,17 @@ struct RowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: sizes.row.controlGap) {
-                // The chips stand directly under the words, beside the
-                // trailing control: under it they would wait for its whole
-                // target, a gap on a row with a title and no line.
-                VStack(alignment: .leading, spacing: 4) {
-                    head
-                    // What is done is one closed line, and an open row says its chips in its card.
-                    if !isCard, !row.chips.isEmpty, row.state != .done {
-                        ChipsView(chips: row.chips).padding(.leading, textStart)
-                            .transition(.face)
-                    }
+            // A closed row is its head and what ends it, and no more: its project, its people and its steps are
+            // in its card, which a tap opens. What ends it lies over the room its title's first line keeps, so
+            // the line under the title has the row's whole width.
+            HStack(alignment: .top, spacing: isCard ? sizes.row.controlGap : 0) {
+                head
+                if isCard, !lead {
+                    IconButton(Symbol.closes, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
                 }
-                trailing
             }
-            // A closed task's steps unfold under it, each with its tick where the row's is; open, its card holds them.
-            if !isCard, row.state != .done, let steps = row.steps {
-                StepsView(steps: steps, inset: textStart).padding(.top, -6).transition(.face)
+            .overlay(alignment: .topTrailing) {
+                if !isCard { ending(seen: true).transition(.face) }
             }
             if isCard { RowBodyView(row: row).transition(.unfold) }
         }
@@ -171,16 +185,15 @@ struct RowView: View {
     /// nothing.
     private var head: some View {
         Button {
-            guard !isCard else { return }
+            guard !isCard, !waits else { return }
             // A row that opens a page opens it; every other opens in place.
             if case let .page(route) = row.trailing { pane.open(route) } else { state.toggle(openID) }
         } label: {
             HStack(alignment: .top, spacing: sizes.row.controlGap) {
-                // Closed, a row with no line of its own says the opening of what it holds.
                 RowHead(
-                    icon: .glyph(row.glyph), title: row.title, context: row.context,
-                    line: isCard ? (isUrgent ? nil : row.line) : row.line ?? row.opening, stripe: row.stripe,
-                    size: isCard ? (lead ? .lead : .open) : .line, struck: struck, lineLimit: lineLimit
+                    icon: .glyph(row.glyph), title: row.title, context: row.context, line: isCard && isUrgent ? nil : row.line,
+                    stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, titleLimit: isCard ? nil : 2,
+                    lineLimit: lineLimit, end: isCard ? nil : AnyView(ending(seen: false))
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // The chevron is part of what it opens: a tap on it opens the row as a tap on its words does. It
@@ -194,41 +207,43 @@ struct RowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .allowsHitTesting(!isCard)
-        .accessibilityRemoveTraits(isCard ? .isButton : [])
-        .accessibilityHint(isCard ? "" : (opensPage ? "Opens its page" : "Opens in place"))
-        .accessibilityValue(row.state == .done ? "Finished" : "")
+        .allowsHitTesting(!isCard && !waits)
+        .accessibilityRemoveTraits(isCard || waits ? .isButton : [])
+        .accessibilityHint(isCard || waits ? "" : (opensPage ? "Opens its page" : "Opens in place"))
+        .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? "Suggested" : "")
     }
 
-    /// What stands beside the head: the way to close an open row, and a
-    /// closed row's tick. The tick's box stands at the middle of the
-    /// title's first line, as a chevron and a meeting's marks do; its
-    /// target is a whole 44 points around it, into the row's own room
-    /// above and below.
-    @ViewBuilder private var trailing: some View {
-        if isCard {
-            if !lead {
-                IconButton(Symbol.open, label: words.close, small: true) { state.toggle(openID) }.transition(.face)
-            }
-        } else if case let .tick(button) = row.trailing {
+    /// What ends a closed row: its first step as a button, or its tick. It
+    /// stands at the middle of the title's first line, as a chevron and a
+    /// meeting's marks do, and its target is a whole 44 points around it,
+    /// into the row's own room above and below. The head draws it unseen
+    /// to keep its room (`seen` false), and the row lays the real one over
+    /// that room, beside the head's own button and not inside it.
+    @ViewBuilder private func ending(seen: Bool) -> some View {
+        if case let .tick(button) = row.trailing {
             Text(verbatim: "H")
                 .font(sizes.text.rowTitle)
                 .hidden()
                 .frame(width: sizes.target)
-                .overlay { PaneButton(button, small: true) }
-                .transition(.face)
+                .overlay { if seen { PaneButton(button, small: true) } }
+        } else if case let .step(step) = row.trailing {
+            FirstLineControl { StepButton(step: step) { state.toggle(openID) } }
         }
     }
 
-    /// The arrow a closed row ends with where it opens in place. A row
-    /// with a tick has none, and nor has one that opens a page: every row
-    /// may be tapped.
+    /// The arrow a closed row ends with: down where it opens in place,
+    /// right where it opens a page. A row that ends with a tick or with a
+    /// button has none, and nor has one that waits to be read.
     private var chevronTurn: RowChevron.Turn? {
         switch row.trailing {
-        case .tick, .page: nil
+        case .tick, .step, .waits: nil
+        case .page: .page
         case .opens: .closed
         }
     }
+
+    /// Its records are not read yet: it is drawn as a line and opens nothing.
+    private var waits: Bool { row.trailing == .waits }
 
     private var opensPage: Bool {
         if case .page = row.trailing { true } else { false }
@@ -236,6 +251,11 @@ struct RowView: View {
 
     private var isUrgent: Bool {
         if case .urgent = row.body { true } else { false }
+    }
+
+    /// What the assistant suggests: said to VoiceOver, which the mark and the hollow stripe say to the eye.
+    private var isSuggested: Bool {
+        if case .heard = row.body { true } else { false }
     }
 }
 
@@ -247,10 +267,8 @@ struct RowBodyView: View {
         switch row.body {
         case let .routine(card): RoutineCardView(card: card, scope: row.id)
         case let .yesterday(card): YesterdayCardView(card: card)
-        case let .suggested(card): PageRowCardView(card: card)
         case let .heard(item): SuggestedItemView(item: item, first: true, headed: false)
         case let .plan(card): PageRowCardView(card: card)
-        case let .overlap(card): OverlapCardView(card: card, titled: false)
         case let .urgent(card): UrgentCardView(card: card, line: row.line)
         case let .task(card): TaskCardView(card: card, chips: row.chips, scope: row.id)
         case let .wrap(card): WrapCardView(card: card)

@@ -234,7 +234,7 @@ extension DayEngine {
             objection: objection,
             save: own
                 ? SaveRow(
-                    button: ButtonPresentation("Save", glyph: .done, role: .primary, enabled: todo, command: .saveSuggested([task.id], words: [:])))
+                    button: ButtonPresentation("Save", role: .primary, enabled: todo, command: .saveSuggested([task.id], words: [:])))
                 : nil,
             pending: todo)
         item.links = day.links(for: task.origin)
@@ -314,7 +314,7 @@ extension DayEngine {
                 told: told.filter { (day.list($0.0.list)?.id ?? "none") == id }.map(\.1),
                 save: SaveRow(
                     button: ButtonPresentation(
-                        "Save \(todo) \(todo == 1 ? "answer" : "answers")", glyph: .done, role: .primary, wide: true, enabled: todo > 0,
+                        "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
                         command: .saveSuggested(drawn.map(\.id), words: [:]))))
         }
         // A project whose every suggestion was answered in words keeps its card while an exchange is here.
@@ -360,7 +360,7 @@ extension DayEngine {
                 ? ButtonPresentation("Show the other \(rest)", role: .secondary, command: .showSuggested(group: DayEngine.droppedGroupID)) : nil,
             save: SaveRow(
                 button: ButtonPresentation(
-                    "Save \(todo) \(todo == 1 ? "answer" : "answers")", glyph: .done, role: .primary, wide: true, enabled: todo > 0,
+                    "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
                     command: .saveSuggested(drawn.map(\.id), words: [:]))))
     }
 
@@ -400,21 +400,6 @@ extension DayEngine {
     }
 
     // MARK: In the day
-
-    /// The suggested tasks, in the day: one row that opens their page.
-    func suggestedRow(state: Row.State) -> Row? {
-        // What Moss would drop is not counted, and never brings the row into the day by itself.
-        let waiting = morningSuggested
-        guard !waiting.isEmpty else { return nil }
-        return Row(
-            id: "suggested", glyph: .moss, title: "\(Words.things(waiting.count, "suggested task")) to answer",
-            line: suggestedLine(waiting, dropping: wouldDrop.count), state: state,
-            trailing: .page(.suggested),
-            body: .suggested(
-                PageRowCard(
-                    line: "They open as a page, grouped by project. Each project has its own Save, and nothing changes until you press it.",
-                    open: ButtonPresentation("Open the suggested tasks", role: .primary, wide: true, opens: .suggested))))
-    }
 
     func heardRow(_ task: TaskItem, state: Row.State) -> Row {
         let item = toldItem(task) ?? suggestedItem(task, own: true)

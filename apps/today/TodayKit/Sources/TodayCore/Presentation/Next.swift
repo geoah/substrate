@@ -1,0 +1,194 @@
+import Foundation
+
+// Next: what to work on, and where each thing starts (proposal 111). At
+// most seven open things, each with the reason it is there and its first
+// step as a button, and under them one line for each thing that stands for
+// more: what looks done, and every open task.
+
+/// Why a thing is in Next. The rules run in this order: a thing is listed
+/// once, under the first that holds for it, and says that rule's reason as
+/// its line. A rule is added as a case here, in its place in the order,
+/// and as what it says of a task in `DayEngine.says(_:of:with:)`.
+public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable {
+    /// Due today, or was due: "Due today", "Was due Mon 30 Nov".
+    case due = 1
+    /// Someone is waiting, by the checked advice: "Lena Brandt, since Tue
+    /// 1 Dec".
+    case waiting = 2
+    /// Owed at a meeting today, by its dossier: "For your 15:00 with Tomas".
+    case owed = 3
+    /// A session asked the owner something, or finished unseen. Not read
+    /// yet: sessions are another part of the build.
+    case session = 4
+    /// Picked in today's plan, or put on today: "On today's plan".
+    case planned = 5
+    /// The owner flagged it High: "High".
+    case flagged = 6
+    /// Put off twice or more: "Put off twice".
+    case putOff = 7
+    /// Someone the owner waited on has been quiet for three days. Not read
+    /// yet: who holds a task is another part of the build.
+    case quiet = 8
+
+    public static func < (lhs: NextRule, rhs: NextRule) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// The first real step of a thing, as the one button its closed line ends
+/// with. `open` and `join` leave the app for the place the thing lives;
+/// `answer` and `session` open the row, where the step is taken.
+public struct FirstStep: Codable, Equatable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        /// The owner's own line, sent on an explicit Send: it opens the row.
+        case answer
+        /// A brief for an agent session: it opens the row.
+        case session
+        /// The place it lives: a message, a pull request, a document, a mail.
+        case open
+        /// A meeting's join link.
+        case join
+    }
+
+    public var kind: Kind
+    /// The button's word: "Answer", "Start a session", "Open", "Join".
+    public var title: String
+    /// Said in full to a screen reader, where the word alone does not say
+    /// where it goes: "Open in Slack".
+    public var label: String
+    /// The address `open` and `join` open outside the app.
+    public var url: String?
+    /// What a tap sends beside it, where the step is kept: nil for now.
+    public var command: TodayCommand?
+
+    public init(_ kind: Kind, title: String, label: String? = nil, url: String? = nil, command: TodayCommand? = nil) {
+        self.kind = kind
+        self.title = title
+        self.label = label ?? title
+        self.url = url
+        self.command = command
+    }
+
+    public static let answer = FirstStep(.answer, title: "Answer")
+    public static let session = FirstStep(.session, title: "Start a session")
+
+    /// Open, at the page of what the thing was made from.
+    public static func open(_ link: SourceLink) -> FirstStep { FirstStep(.open, title: "Open", label: link.label, url: link.url) }
+
+    /// Join, at a meeting's link.
+    public static func join(_ url: String, meeting: String) -> FirstStep { FirstStep(.join, title: "Join", label: "Join \(meeting)", url: url) }
+
+    /// Whether a tap leaves the app: the button then ends with the arrow of
+    /// a link that opens elsewhere.
+    public var leaves: Bool { kind == .open }
+
+    /// Whether a tap opens the row it ends, in place.
+    public var opensRow: Bool { kind == .answer || kind == .session }
+}
+
+/// Next: its rows in their order, and the lines under them.
+public struct NextPresentation: Codable, Equatable, Sendable {
+    /// "Next": said over the rows, and not at all where there is none.
+    public var title: String
+    /// At most seven.
+    public var rows: [NextRow]
+    /// Said in place of the rows: "Nothing needs you now", or "Reading…"
+    /// while the records are not read.
+    public var empty: String?
+    /// One line each, only where it has something: what looks done, and
+    /// every open task. A line another part of the build adds ("Not with
+    /// you now") stands between the two.
+    public var lines: [DayLine]
+
+    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = []) {
+        self.title = title
+        self.rows = rows
+        self.empty = empty
+        self.lines = lines
+    }
+
+    /// The rows and the lines as things of the day, in the order drawn.
+    public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+}
+
+/// One thing in Next: an open task or a suggested one. Its row is a row of
+/// the day: its title, the reason it is here as its one line, what its
+/// closed line ends with (its first step as a button, else its tick), and
+/// what it opens to in place. A suggestion is led by the assistant's mark
+/// and its stripe is hollow.
+public struct NextRow: Codable, Equatable, Sendable, Identifiable {
+    /// The rule that put it here.
+    public var rule: NextRule
+    public var row: Row
+
+    public var id: String { row.id }
+    /// The first step its closed line ends with, where it has one.
+    public var step: FirstStep? {
+        if case let .step(step) = row.trailing { step } else { nil }
+    }
+
+    public init(rule: NextRule, row: Row) {
+        self.rule = rule
+        self.row = row
+    }
+}
+
+/// One line of the day that stands for more than it shows: it opens a
+/// page, or opens in place to what it holds. Its mark stands where a row's
+/// does, and its words say what and how many, once: "3 look done", "All
+/// open tasks, 80", "Suggested tasks, 4".
+public struct DayLine: Codable, Equatable, Sendable, Identifiable {
+    public enum Opens: Codable, Equatable, Sendable {
+        /// A page: the line ends with an arrow right.
+        case page(TodayRoute)
+        /// In place, to the open tasks that look done: the line ends with
+        /// an arrow down, which is up while it is open.
+        case looksDone([LooksDone])
+    }
+
+    public var id: String
+    /// What leads it: the assistant's mark on what it found or suggests,
+    /// a task's on the open tasks.
+    public var glyph: Glyph
+    public var title: String
+    public var opens: Opens
+
+    public init(id: String, glyph: Glyph, title: String, opens: Opens) {
+        self.id = id
+        self.glyph = glyph
+        self.title = title
+        self.opens = opens
+    }
+}
+
+/// An open task that looks done: a record shows it finished after it was
+/// said. It is offered and never ticked for the owner: its tick is empty,
+/// and runs the countdown every tick does.
+public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
+    /// The task's id.
+    public var id: String
+    public var title: String
+    public var stripe: Stripe
+    /// Why it looks done, in the checker's sentence.
+    public var reason: String?
+    /// The line the check quotes, word for word.
+    public var quote: String?
+    /// What the check rests on: a task, or links to the record.
+    public var evidence: SuggestedItem.Evidence?
+    /// Empty: it finishes the task, after the countdown.
+    public var tick: ButtonPresentation
+    /// The task's page.
+    public var opens: TodayRoute
+
+    public init(
+        id: String, title: String, stripe: Stripe = .none, reason: String? = nil, quote: String? = nil, evidence: SuggestedItem.Evidence? = nil,
+        tick: ButtonPresentation
+    ) {
+        self.id = id
+        self.title = title
+        self.stripe = stripe
+        self.reason = reason
+        self.quote = quote
+        self.evidence = evidence
+        self.tick = tick
+        opens = .task(id)
+    }
+}

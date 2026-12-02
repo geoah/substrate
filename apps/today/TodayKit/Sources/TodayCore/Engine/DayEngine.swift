@@ -179,35 +179,12 @@ public struct DayEngine: Sendable {
     func drops(_ task: TaskItem) -> Bool { day.advice[task.id]?.drops ?? false }
 
     /// The suggestions to answer: the ones waiting that the assistant
-    /// would not drop. They are what the day counts.
+    /// would not drop.
     var toAnswer: [TaskItem] { proposed.filter { !drops($0) } }
 
     /// The ones waiting that the assistant would drop: one closed group at
     /// the end of their page, each with every option still there.
     var wouldDrop: [TaskItem] { proposed.filter(drops) }
-
-    /// While more than this many wait, a new suggestion is not a row of
-    /// its own: every one is answered on the page.
-    static let heardLimit = 12
-
-    var suggestedCrowded: Bool { toAnswer.count > DayEngine.heardLimit }
-
-    /// The ones the day's row counts: every one to answer, until a group
-    /// of the page is saved; after that, a new one is a row of its own
-    /// while few wait.
-    var morningSuggested: [TaskItem] {
-        guard let saved = day.notes.suggestedSavedAt, !suggestedCrowded else { return toAnswer }
-        return toAnswer.filter { $0.createdAt <= saved }
-    }
-
-    /// The ones that arrived since, each a row of its own with its own
-    /// Save; and one of them answered in words, while that exchange is
-    /// here. One the assistant would drop is no row of the day: it waits
-    /// in its group on the page.
-    var heard: [TaskItem] {
-        guard let saved = day.notes.suggestedSavedAt, !suggestedCrowded else { return [] }
-        return day.tasks.filter { $0.isProposed && $0.createdAt > saved && !drops($0) && (correction(of: $0) == nil || toldItem($0) != nil) }
-    }
 
     // MARK: Urgent
 

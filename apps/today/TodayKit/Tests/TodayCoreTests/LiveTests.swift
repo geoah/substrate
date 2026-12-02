@@ -114,7 +114,7 @@ struct LiveTests {
         let steps = engine.day.tasks.compactMap(engine.stepsCount)
         print("LIVE nested projects:", nested, "tasks with steps:", steps)
         #expect(nested.contains("Home › Kitchen renovation › Appliances") && steps.contains("1 of 5 steps"))
-        #expect(!presentation.pane.strip.entries.isEmpty)
+        #expect(presentation.pane.above.contains { if case .priorities = $0 { true } else { false } })
         #expect(presentation.pane.items.count > 3)
         if case let .plan(plan) = presentation.page(.plan) {
             print("LIVE plan groups:", plan.groups.map { "\($0.name) \($0.count)" }, "overlaps:", plan.overlaps.map(\.name))

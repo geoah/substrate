@@ -39,6 +39,7 @@ struct PageView<Bottom: View>: View {
                 case let .person(person): PersonPageView(page: person)
                 case let .meeting(meeting): MeetingPageView(page: meeting)
                 case let .task(task): TaskPageView(page: task)
+                case let .openTasks(open): OpenTasksPageView(page: open)
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)

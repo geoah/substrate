@@ -62,7 +62,7 @@ extension DayEngine {
             count: seen ? "read" : "\(items.count) new", pill: mine ? Pill(.caution, "Yours?") : nil, text: digest.line ?? items[0].text,
             lines: items.enumerated().map { line($1, id: "\(digest.key)-\($0)") }, decision: decision,
             open: list.map { ButtonPresentation("Open the project", role: .quiet, opens: .project($0.id)) },
-            gotIt: seen ? nil : ButtonPresentation("Got it", glyph: .done, role: .secondary, command: .gotIt(project: digest.key)), seen: seen)
+            gotIt: seen ? nil : ButtonPresentation("Got it", role: .secondary, command: .gotIt(project: digest.key)), seen: seen)
     }
 
     /// - Parameter leads: the night is the current item.
@@ -79,7 +79,7 @@ extension DayEngine {
         } else if count == 0 {
             line = "Nothing came in overnight."
         } else {
-            line = "Overnight: \(Words.low(Words.things(count, "thing"))) on \(Words.low(Words.things(items.count, "project")))."
+            line = "\(nightName): \(Words.low(Words.things(count, "thing"))) on \(Words.low(Words.things(items.count, "project")))."
             line += mine.isEmpty ? " Nothing needs you." : " \(Words.num(mine.count)) may be yours."
         }
         var groups: [NightPresentation.Group] = []
@@ -95,8 +95,21 @@ extension DayEngine {
             headline: count == 0 ? nil : mine.isEmpty ? "Nothing needs you." : "\(Words.num(mine.count)) may be yours.",
             coverage: "Since \(Words.when(nightFrom, now: now, calendar)).", stale: stale, groups: groups,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
-            gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", glyph: .done, role: .primary, wide: true, command: .readNight) : nil,
+            gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readNight) : nil,
             read: read.map { "Read at \(clock($0))." }, empty: count == 0 ? "Nothing came in since you stopped." : nil)
+    }
+
+    /// The hour from which what came in before the first look is no longer
+    /// called the night.
+    static let middayHour = 12
+
+    /// What the stretch before the first look of the day is called. It
+    /// runs from the last look of the day before to the first one today,
+    /// so on a day first looked at in the afternoon it holds the morning
+    /// too: "Overnight" over a line from 15:00 was wrong.
+    var nightName: String {
+        let midday = calendar.date(bySettingHour: DayEngine.middayHour, minute: 0, second: 0, of: now) ?? now
+        return now < midday ? "Overnight" : "While you were away"
     }
 
     /// Whether the night would lead: unread, with something in it.
@@ -162,7 +175,7 @@ extension DayEngine {
             line: line.trimmingCharacters(in: .whitespaces), time: waiting.isEmpty ? lead.map { clock($0.at) } : nil,
             tile: waiting.isEmpty ? lead.flatMap { day.list($0.key) }.map { tile($0) } : nil, pill: waiting.isEmpty ? nil : .urgent, quiet: fresh.isEmpty,
             groups: groups,
-            gotIt: fresh.isEmpty ? nil : ButtonPresentation("Got it", glyph: .done, role: .primary, command: .gotIt(project: nil)),
+            gotIt: fresh.isEmpty ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)),
             // Said once: the closed line already says it when nothing urgent waits there.
             nothingNew: fresh.isEmpty && !waiting.isEmpty ? "Nothing new since you last looked." : nil)
     }
@@ -192,11 +205,13 @@ extension DayEngine {
             guard let at = doneAt(row) else { continue }
             entries.append((at, .row(doneRow(row, at: at))))
         }
+        // A meeting is shown by its start, so it stands by its start: sorted by their ends, two that started
+        // together stood above one that started before them.
         for meeting in todaysMeetings where meeting.end <= now && attends(meeting) != false {
             var row = meetingRow(meeting, leads: false)
             row.ended = true
             row.until = nil
-            entries.append((meeting.end, .meeting(row)))
+            entries.append((meeting.start, .meeting(row)))
         }
         if let read = nightReadAt { lines.append((read, .init(id: "night", time: clock(read), text: "Read the night."))) }
         if let saved = day.notes.suggestedSavedAt {

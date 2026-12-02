@@ -6,24 +6,29 @@ extension Ground {
     /// near white (near black in dark mode). The closing ground is dark in
     /// both modes.
     func stops(_ scheme: ColorScheme) -> [Gradient.Stop] {
-        let (top, middle, bottom, at): (UInt32, UInt32, UInt32, Double) =
-            switch (self, scheme) {
-            case (.closing, _): (0x1C1730, 0x14131C, 0x0E0F13, 0.50)
-            case (.waking, .dark): (0x4A3324, 0x2A211B, 0x121214, 0.45)
-            case (.planning, .dark): (0x4A3B1C, 0x2A2418, 0x121214, 0.45)
-            case (.working, .dark): (0x1F3247, 0x182230, 0x101216, 0.45)
-            case (.meeting, .dark): (0x35294A, 0x221C2E, 0x121116, 0.42)
-            case (.urgent, .dark): (0x5A2A1D, 0x301C17, 0x141112, 0.45)
-            case (.waking, _): (0xF8D3B4, 0xFAE6D5, 0xF8F1EA, 0.45)
-            case (.planning, _): (0xF7D9A6, 0xF8E7CC, 0xF6EFE6, 0.45)
-            case (.working, _): (0xD5E6F7, 0xEAF1F9, 0xF7F8FA, 0.45)
-            case (.meeting, _): (0xCDBCE0, 0xE0D2EA, 0xEFE5EE, 0.42)
-            case (.urgent, _): (0xF6B7A3, 0xF9D9CC, 0xF8EEE8, 0.45)
-            }
+        let (top, middle, bottom, at) = shades(dark: scheme == .dark)
         return [
             .init(color: Color(hex: top), location: 0), .init(color: Color(hex: middle), location: at),
             .init(color: Color(hex: bottom), location: 1),
         ]
+    }
+
+    /// The ground's three colours from its top down, and where the middle
+    /// one stands.
+    func shades(dark: Bool) -> (top: UInt32, middle: UInt32, bottom: UInt32, at: Double) {
+        switch (self, dark) {
+        case (.closing, _): (0x1C1730, 0x14131C, 0x0E0F13, 0.50)
+        case (.waking, true): (0x4A3324, 0x2A211B, 0x121214, 0.45)
+        case (.planning, true): (0x4A3B1C, 0x2A2418, 0x121214, 0.45)
+        case (.working, true): (0x1F3247, 0x182230, 0x101216, 0.45)
+        case (.meeting, true): (0x35294A, 0x221C2E, 0x121116, 0.42)
+        case (.urgent, true): (0x5A2A1D, 0x301C17, 0x141112, 0.45)
+        case (.waking, false): (0xF8D3B4, 0xFAE6D5, 0xF8F1EA, 0.45)
+        case (.planning, false): (0xF7D9A6, 0xF8E7CC, 0xF6EFE6, 0.45)
+        case (.working, false): (0xD5E6F7, 0xEAF1F9, 0xF7F8FA, 0.45)
+        case (.meeting, false): (0xCDBCE0, 0xE0D2EA, 0xEFE5EE, 0.42)
+        case (.urgent, false): (0xF6B7A3, 0xF9D9CC, 0xF8EEE8, 0.45)
+        }
     }
 
     /// The scheme everything on this ground is drawn in: cards are dark on

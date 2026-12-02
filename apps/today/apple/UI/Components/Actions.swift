@@ -116,7 +116,7 @@ struct PaneButton: View {
             IconButton(glyph, label: button.title, small: small, look: button.role == .primary ? .filled : .quiet, action: act)
         } else {
             Button(action: act) {
-                ButtonWord(text: button.title, glyph: button.glyph, opensPage: button.opens != nil)
+                ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil)
             }
             .buttonStyle(.today(kind))
         }
@@ -137,6 +137,14 @@ struct PaneButton: View {
         if let route = button.opens { pane.open(route) }
         if let url = button.url { pane.openURL(url) }
     }
+}
+
+extension ButtonPresentation {
+    /// The glyph before a button's word. Never the tick: a button that
+    /// showed one before it was pressed read as a thing already done, and
+    /// VoiceOver read it as selected. What says a thing is finished is its
+    /// tick's box, filled, and the line that follows a Save.
+    var wordGlyph: Glyph? { glyph == .done ? nil : glyph }
 }
 
 /// What something was made from, as buttons that leave the app: the place
@@ -228,7 +236,7 @@ struct FinishingControl: View {
                 Button(action: back) {
                     // The word it stands for, unseen under "Undo": the button keeps its width.
                     ZStack {
-                        ButtonWord(text: button.title, glyph: button.glyph).hidden()
+                        ButtonWord(text: button.title, glyph: button.wordGlyph).hidden()
                         HStack(spacing: 6) {
                             Image(systemName: Symbol.undo.systemName).font(sizes.font(.footnote, weight: .bold))
                             Text("Undo")

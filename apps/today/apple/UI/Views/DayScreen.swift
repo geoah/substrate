@@ -367,8 +367,8 @@ struct DayScreen<Notices: View>: View {
     }
 
     /// A page beside the day: the same page, without a field of its own.
-    /// With no page open it is the list of projects, with no bar: the strip
-    /// beside it already holds the way to the priorities.
+    /// With no page open it is the list of projects, with no bar: the
+    /// priorities beside it already hold the way to their page.
     @ViewBuilder private func side(for page: PagePresentation, back: (() -> Void)?) -> some View {
         if back == nil, case let .projects(projects) = page {
             PageScaffold(back: nil) {
@@ -385,10 +385,14 @@ struct DayScreen<Notices: View>: View {
 extension PanePresentation {
     /// What in the day can still be finished, as a finish names it
     /// (`TodayCommand.finishing`): every row that is not done, each item
-    /// of a routine that is not logged, each step not done of a task, and
-    /// each link a meeting's card still holds.
+    /// of a routine that is not logged, each step not done of a task, each
+    /// link a meeting's card still holds, and each task that looks done
+    /// and is offered under Next.
     var unfinished: Set<String> {
         var out: Set<String> = []
+        for line in next.lines {
+            if case let .looksDone(rows) = line.opens { out.formUnion(rows.compactMap { $0.tick.command?.finishing }) }
+        }
         for case let .meeting(meeting) in items {
             out.formUnion(meeting.card.related.compactMap { $0.remove?.command?.finishing })
         }

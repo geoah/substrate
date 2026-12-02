@@ -23,6 +23,9 @@ public enum TodayPresenter {
         day.exchanges = state.exchanges
         day.threads = state.threads
         day.reachable = state.reachable && state.linked.link?.online != false
+        // Read from the device, and not in the first read of a repository it kept nothing of: the read with no
+        // bookmark to resume the watch from (`LinkedRecordsState.cursor`).
+        day.read = state.linked.loaded && !(state.linked.phase == .reading && state.linked.cursor == nil)
         day.server = state.linked.link?.server
         day.sources = state.sources
         return day

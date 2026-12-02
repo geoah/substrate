@@ -21,7 +21,7 @@ absent value reads as the first one named.
 
 | Property   | Type                         | What                                                                                 |
 | ---------- | ---------------------------- | ------------------------------------------------------------------------------------ |
-| `priority` | enum `none low medium high`  | The project's flag. The strip is the active lists whose `priority` is not `none`.     |
+| `priority` | enum `none low medium high`  | The project's flag. The priorities are the active lists whose `priority` is not `none`. |
 | `sources`  | reference, any kind, repeated | Where its work happens: an issue tracker's project, a channel, a repository.         |
 
 `tasks/task`, added in version 4:
@@ -54,8 +54,9 @@ Rules:
   - **not checked**: `prioritySetBy` is `automation` or `api` and neither stamp is set. It waits for
     `today/preference.urgentWait` (two minutes) from the write that set it, then interrupts, and its card
     says nobody has checked it.
-- A task with `notBefore` in the future is not in the order of the day. From `deferrals >= 3` its row says
-  how many times it was put off.
+- A task with `notBefore` in the future is not in Next: the page of every open task says when it comes
+  back. From `deferrals >= 2` Next holds it and says how many times it was put off, and from three its card
+  says so too ([Next](#next-what-the-day-reads-to-say-what-to-work-on)).
 - What the assistant suggests on a task or list that already exists is an open
   `substrate.reamde.dev/core/recordpatchrequest` whose `target` is that record and whose `diff` sets
   `priority` or `list`. The pane draws it as the suggested flag or project; choosing it accepts the request,
@@ -97,8 +98,9 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 - A project's page holds the projects inside it, one line each with how today stands on it, and its own tasks, each
   with its steps under it. A task of its list that is a step of another task stands under that task. A step says only
   what dates it or flags it.
-- Where a project stands alone (the strip, the priorities page, the suggested tasks' groups, the plan's groups,
-  choosing a task's project) it is named with its path, or in the strip with "In Home" under its name.
+- Where a project stands alone (the priorities page, the suggested tasks' groups, the plan's groups, the groups
+  of every open task, choosing a task's project) it is named with its path, or among the day's priorities
+  with "In Home" after its name.
 - A step is in the day as itself, when it is due, picked or moved to today, and says "In <its task>". It is
   planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row
   of what is done, not a row of its own.
@@ -194,7 +196,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated)                                                                                              | the app                           |
-| `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path], chosen: path or "both", at: datetime, message: text, sentAt: datetime}]`; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
+| `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path, …], chosen: path, several paths joined by "+", or "both", at: datetime, message: text, sentAt: datetime}]`; `events` are the meetings that share time, two or a chain of more where each overlaps the next, and `chosen` the ones the owner goes to; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
 | `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
 | `today/reviewmark`  | the list's id, or `unfiled` | `project` (reference at `lifecycle`, cascade), `through` (datetime, required)                                                                                                                                                                                                                                                                                                       | the app, on "Got it"              |
@@ -673,16 +675,17 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
 - **`description`** as Markdown. A record's path in brackets, such as `(source: <authority>/<package>/<kind>/<id>)`,
   is not shown: where the words came from is the task's `origin`. A bare path in a sentence is drawn as that
   record's pill, as the kit draws one. A writer should put no path in the prose at all. A task that is
-  open (not `proposed`) shows all of its description once its row is opened, and on its own page; a closed
-  row says its first 80 letters or so where the task has no other line; the current item, which is open
-  without being asked, shows the first 160 or so of a description longer than 240, with a button for the
-  rest. So what an assistant writes into `description` is read where the task is.
+  open (not `proposed`) shows all of its description once its row is opened, and on its own page. A row of
+  the day says why the task is in Next and never its description; the plan's page says its first 80 letters
+  or so where the task has no other line. So what an assistant writes into `description` is read where the
+  task is.
 - **`today/advice`** for the same task id: its `answer` starts selected and marks the option, and orders
   the suggestion in its project's group (`task` first, none next). One whose `verdict` is `unsure` is
   drawn as one with no advice, with the reason. One the assistant would drop (`verdict`
   `merge`, `settled` or `drop`; or, with no verdict, `answer` `done` or `dismiss`) is in no project's
-  group: it is in the one closed group at the end of the page, and the day's row, the plan and the wrap
-  count the others and say how many it would drop ([what belongs](relevance.md)). Its `quote` is drawn as a
+  group: it is in the one closed group at the end of the page. The day's line, "Suggested tasks, 13",
+  counts every suggestion that waits, these among them; the plan's page counts the others and says how many
+  it would drop ([what belongs](relevance.md)). Its `quote` is drawn as a
   quotation where the description does not hold those words already, `waiting` as one line, `mergeInto` as
   the task it repeats, and `evidence` as links to the record that settles it.
 
@@ -701,6 +704,49 @@ It reads every `today/correction` (the kind is linked and followed). A suggested
 is newer than the task's own `updatedAt` is with the assistant: it is not asked again and not counted. Once
 the task changes after the correction (rewritten, say) it is a suggestion again; once it leaves `proposed` it
 is not one. The app never changes or deletes a correction.
+
+## Next: what the day reads to say what to work on
+
+Next is at most seven open things, each with the reason it is there (proposal 111). The engine works it out
+from records the app already reads, and writes nothing for it. A thing is listed once, under the first rule
+that holds for it:
+
+| Rule | It holds when                                                                                                   | The row says                                |
+| ---- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1    | The task's `dueDay` is today or before, or its `dueAt` is before the end of today                               | "Due today", "Due today at 12:00", "Was due Mon 30 Nov" |
+| 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
+| 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
+| 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12", "Moved to today" |
+| 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | "High"                                      |
+| 7    | Its `deferrals` is 2 or more                                                                                    | "Put off twice"                             |
+
+Rules 4 and 8 of the proposal read what the app does not hold yet (an agent session that asked something;
+someone the owner waited on who has gone quiet), and say nothing.
+
+- **The order** is the owner's High flag first (rule 6's test), then the rule, then a task on a list whose
+  `priority` is not `none` before the rest, then `priority` medium before low before none, then the most
+  recent by `originAt`, else `createdAt`. A suggestion's `priority` is what the assistant suggests and
+  never counts as the owner's.
+- **A suggestion** (`status: proposed`) is in Next only by rule 2, at most three, and never one its advice
+  would drop or one the owner answered in words.
+- **A step** (a task whose `parent` is an open task) is in Next as itself only by rules 1 and 5.
+- **Not in Next**: a task whose `priority` is `urgent`, which interrupts above it; one whose `notBefore` is
+  in the future; and one that looks done.
+- **A task looks done** when it is `open` and its `today/advice` has `verdict: settled` and a `checkedAt`
+  no earlier than the task's own `updatedAt`. An advice written while the task was a suggestion, which the
+  owner then made a task, was answered by that and is not read again. Under Next, "3 look done" opens to
+  them: each with the advice's `reason`, its `quote`, and its `evidence` as links to the record. Its tick is
+  empty: finishing it is the owner's, and writes what finishing any task writes.
+- **The first step** of a task is Open, at the page of its `origin`, once that page is read
+  ([its links](#where-a-task-came-from-its-links)). A meeting's is Join, at its link, while it is on or
+  starts within ten minutes.
+- **Every open task** is each `tasks/task` whose `status` is `open`, but a step of a task that is itself
+  open. The page groups them by `list`: lists with a `priority` first, then the others by name, then tasks
+  with no list, then lists whose `status` is not `active`. A row's line is when it comes back (`notBefore`
+  in the future), else Next's reason, else its due day. The page's filter is kept on the device.
+
+Today only suggestions are checked, so rule 2 and what looks done hold for a task that was a suggestion
+when it was checked, and for any task once open tasks are checked too.
 
 ## The plan: what yesterday left, and what is on today
 

@@ -11,6 +11,7 @@ extension DayEngine: PageMaking {
         case .projects: return .projects(projectsPage)
         case .plan: return .plan(planPage)
         case .suggested: return .suggested(suggestedPage)
+        case .openTasks: return .openTasks(openTasksPage)
         case let .project(id): return day.list(id).map { .project(projectPage($0)) } ?? .missing(MissingPage())
         case let .person(id): return day.person(id).map { .person(personPage($0)) } ?? .missing(MissingPage())
         case let .meeting(id): return day.meeting(id).map { .meeting(meetingPage($0)) } ?? .missing(MissingPage())

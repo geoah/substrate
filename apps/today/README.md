@@ -1,7 +1,8 @@
 # Substrate Today
 
-One pane for the day, on iPhone, iPad and Mac: the order of the day under a
-strip of the projects you flagged, with the assistant on every item. It is
+One pane for the day, on iPhone, iPad and Mac: what to work on next under the
+projects you flagged, the clock under that, with the assistant on every
+item. It is
 built on the kit (`apps/kit`) and drawn from records: every screen is a
 presentation TodayKit makes, and the SwiftUI views draw it and send commands,
 nothing else ([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).
@@ -28,22 +29,100 @@ never fails because one is missing.
 
 ## The pane
 
-From top to bottom: the strip (the projects with a flag, in flag order), the
-night, what is done earlier today, what is happening since the last look
-(directly above the current item), the current item in full, what comes next
-in the order it is acted on, and "Add or ask" fixed at the bottom, whose
-words open the day's conversation with the assistant in the chat's own
-screen (one thread a day, read from its start each time). What is
-typed there goes to the assistant, which adds a task where the words are one
-and answers where they ask; while it cannot be reached, the words are
-answered in place and can be kept as a task. What is said to the assistant is a conversation it remembers:
-the day has one a day, and each task, project, person and meeting has its own,
-for as long as it lives ([Asking the assistant](docs/seam.md#asking-the-assistant)). The
-priorities, the list of projects, a project, a person, a meeting, a task,
-the plan and the suggested tasks are pages; everything else opens in place.
-Every row can be tapped, so a row that opens a page draws no arrow to say so;
-what opens or folds in place ends its line with one arrow, right while closed
-and turned down while open.
+The day leads with Next (proposal 111). From top to bottom, on one column:
+
+1. **The bar**: the date, "Projects", and Settings where the system gives the
+   app no menu for it (an iPhone, an iPad).
+2. **The night**, one closed line, only while it holds something unread. It is
+   "Overnight" until midday and "While you were away" after.
+3. **What cannot wait**: an urgent task that was checked, drawn in full above
+   everything else.
+4. **Priorities**, one line a flagged project: its name and what is open on it,
+   "9 open", or "needs you" where a thing of Next is on it. The edit button
+   over them opens the page where they are set.
+5. **A meeting that is on now or starts within ten minutes**, which ends with
+   Join where it has a link.
+6. **What yesterday left**, and the plan's row.
+7. **What is happening** since the last look, directly above Next.
+8. **Next**: at most seven things to work on, each with why it is there.
+9. One line for each thing that stands for more, only when it has something:
+   "3 look done", "All open tasks, 80".
+10. **The clock**: the rest of today's meetings, each its own line, the routines
+    still to log at the time each is due, and the wrap as its last line.
+11. "Earlier today, 25 done", closed until it is opened.
+12. "Suggested tasks, 4", which opens their page. It counts every one that
+    waits, what the assistant would drop among them.
+13. "Add or ask", fixed at the bottom.
+
+Those are four parts (what stands above Next, Next with its lines, the clock,
+and what is below), and a view draws them by name: one column draws them in
+this order, and a window with the room can give Next and the clock a column
+each with nothing made again.
+
+What is typed into "Add or ask" goes to the assistant, which adds a task
+where the words are one and answers where they ask, and it is answered in
+place, on a card over the field: the day stays where it is. The
+conversation's own screen (one thread a day, read from its start each time)
+opens when it is asked for, from that card or from the button before the
+field, and never because something was sent. While the assistant cannot be
+reached, the words can be kept as a task from the same card. What is said to
+the assistant is a conversation it remembers: the day has one a day, and each
+task, project, person and meeting has its own, for as long as it lives
+([Asking the assistant](docs/seam.md#asking-the-assistant)). The priorities,
+the list of projects, a project, a person, a meeting, a task, the plan, the
+suggested tasks and every open task are pages; everything else opens in
+place. An arrow says what a tap does: what opens or folds in place ends its
+line with an arrow down while closed and up while open, and a line that opens
+a page ends with an arrow right, or with none where its own control ends it.
+No button with a word carries a tick before it is pressed.
+
+### Next
+
+A row of Next is an open task or a suggested one. It is two lines: its name,
+cut at two lines of its own where it is long, and the reason it is there, in
+real dates and never a day named from today. It ends with its first step as a
+button, else with its tick, and a tap on its words opens it in place to the
+task. A suggestion is led by the assistant's mark, and its stripe is hollow.
+Nothing is in Next without a reason, so it may hold fewer than seven, and
+with none it says "Nothing needs you now".
+
+| Rule | Why it is there                                        | The row says                                                 |
+| ---- | ------------------------------------------------------ | ------------------------------------------------------------ |
+| 1    | Due today, or was due                                  | "Due today", "Due today at 12:00", "Was due Mon 30 Nov"      |
+| 2    | Someone is waiting, by an advice that was checked      | "Lena Brandt, since Tue 1 Dec"                               |
+| 3    | Owed at a meeting today, by its dossier                | "For your 15:00 with Tomas"                                  |
+| 5    | Picked in today's plan, typed today, or moved to today | "On today's plan", "You added it at 09:12", "Moved to today" |
+| 6    | The owner flagged it High                              | "High"                                                       |
+| 7    | Put off twice or more                                  | "Put off twice"                                              |
+
+Rules 4 (a session asked something or finished unseen) and 8 (someone waited
+on has been quiet for three days) are named in the engine and say nothing
+yet: what they read is not in the day.
+
+The order is the owner's High flag first, then the rule, then within a rule a
+flagged project's task first, Medium before Low before none, and the most
+recent. His flags are his words and a rule is the assistant's reading, so the
+flag wins. A thing is listed once, under its first rule. Suggestions take at
+most three rows and only by rule 2. A step stands as itself only when rule 1
+or 5 names it; otherwise it is reached through its task. What cannot wait is
+above the day and not in Next, and neither is a task that looks done or one
+hidden until later.
+
+The first step is Open, at the page of what the task was made from, once that
+page is read, or Join on a meeting. A row with neither ends with its tick.
+Answer and Start a session are in the type and drawn as buttons that open the
+row; what they do there is not built.
+
+Under Next, "3 look done" opens in place to the open tasks whose check found
+them finished: each with why, the line the check quotes, what it rests on,
+and an empty tick, which runs the countdown every tick does. Nothing is
+ticked for the owner. "All open tasks, 80" opens a page
+(`substrate-today://tasks`): every open task grouped by project, the flagged
+first, each with its tick and one line of why or when; a filter that opens in
+place as one list (All, Someone is waiting, Flagged projects, No project,
+Closed projects); and a field that narrows the tasks as it is typed in.
+
+### The rest of the day
 
 A task's and a routine's closed row ends with a tick, and a task's flag is
 its colour stripe alone: the flag is changed from the opened row. Finishing
@@ -53,11 +132,23 @@ countdown and the way back, for two more the thing is drawn crossed out
 where it stands, and then it is written; leaving the app writes it at once.
 What is finished stays in the day under "Earlier today" as a closed,
 crossed-out row whose filled tick takes it back, with a meeting that ended
-as a dimmed row. That header shows or hides them, and the device keeps the
-choice.
+as a dimmed row, in the order they happened. That line starts closed; it
+shows or hides them, and the device keeps the choice.
 
 The rules are the engine's, and a test pins each:
 
+- **Tasks stand in Next, never between meetings.** The clock holds meetings,
+  routines and the wrap. A task is in Next when a rule names it, and on the
+  page of every open task whether one does or not.
+- **Meetings that overlap are one choice.** Two that share time, or a chain of
+  more where each overlaps the next, are lines tied to each other with one
+  list of options: every way through them, and for two where one starts
+  after the other, both. The ones not gone to are struck through.
+- **A cold open says so.** Until the first read of the records is in, a
+  routine is a line that says "Reading…" and offers nothing to tick, and Next
+  says the same: nothing is drawn as open that is not known to be.
+- **A reminder asks for the permission.** The app asks to send notifications
+  when there is a reminder to plan, not when something is ticked.
 - **Tasks and suggested tasks, nothing else.** A suggested task is a task in
   `proposed`. They are answered on a page of their own, grouped by project:
   the flagged projects first, and within one what the assistant would make
@@ -69,8 +160,7 @@ The rules are the engine's, and a test pins each:
   for the rest, and its Save answers only what it draws.
 - **What the assistant would drop is one closed group.** A suggestion its
   check found to be a task already, done, or not the owner's is in no
-  project's group and is not counted in the day: it is in one group at the
-  end of the page, "Moss would drop 3 suggestions", closed until it is
+  project's group: it is in one group at the end of the page, "Moss would drop 3 suggestions", closed until it is
   opened. Each keeps its reason, what the reason rests on and every option.
   No option starts selected there: the assistant's carries the Suggested
   pill, and that group's own Save writes only the ones the owner chose an
@@ -124,13 +214,14 @@ The rules are the engine's, and a test pins each:
 - **No durations.** Only real times: when something starts, how long until it.
 - **A project stands once, in its place.** A project inside another is under
   it in the list of projects, which is a tree, and on its page with how many
-  tasks it has open; where it stands alone (the strip, the priorities, the
-  suggested tasks, choosing a task's project) it is named with its path,
+  tasks it has open; where it stands alone (the priorities, the suggested
+  tasks, every open task, choosing a task's project) it is named with its path,
   "Home › Kitchen renovation". A parent that is gone reads as none, and a
   cycle is broken at its lowest id, so nothing is drawn twice or lost.
-- **A step goes with its task.** A task's steps stand under it, "2 of 5
-  steps", and fold away; the device keeps the fold. A step in the day is
-  itself and says its task. Ticking a task closes its open steps with it,
+- **A step goes with its task.** A task's steps stand under it in its card
+  and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
+  A step that is due or was put on today is in Next as itself and says its
+  task. Ticking a task closes its open steps with it,
   under its one way back; opening it again opens none. A step is added on its
   task's page, in its task's list, and moving a task moves its steps
   ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).
@@ -157,9 +248,9 @@ stands.
 
 | Widget | Kind | Draws |
 | --- | --- | --- |
-| Now and next | `today.now` | the day in its order: what leads it (the pane's current item), heavier, then what follows, tasks, routines and meetings alike. The next meeting the owner goes to is always among the rows: where it would fall below the last one, the rows before it give way to "and 4 more". Under them, "3 tasks and 2 meetings left" |
-| Tasks | `today.tasks` | today's open tasks in the pane's order, each with its flag as a stripe, and at the end of its row why it matters now or its project. Under them, "2 of 6 tasks done" |
-| Meetings | `today.meetings` | the meetings of the rest of today, each with its start and its end: the one in progress is heavier and says "now", two that share time and wait for a choice stand on one band, and one the owner does not go to is struck through. Under them, "5 meetings left" |
+| Now and next | `today.now` | the day in its order: what leads it (what cannot wait, a meeting about to start, a routine that is due, else the first thing to act on), heavier, then what follows, tasks, routines and meetings alike. The next meeting the owner goes to is always among the rows: where it would fall below the last one, the rows before it give way to "and 4 more". Under them, "3 tasks and 2 meetings left" |
+| Tasks | `today.tasks` | the tasks of Next in its order, at most seven, each with its flag as a stripe, and at the end of its row why it is there or its project. Under them, "2 of 6 tasks done" |
+| Meetings | `today.meetings` | the meetings of the rest of today, each with its start and its end: the one in progress is heavier and says "now", the ones that share time and wait for a choice (two, or a chain of more) stand on one band, and one the owner does not go to is struck through. Under them, "5 meetings left" |
 
 The count to the next meeting is in minutes, "in 12 min", as the app says it, and
 drawn within the hour before it as the app's is. The system counts the minutes

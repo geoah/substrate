@@ -398,10 +398,10 @@ struct Folded<Content: View>: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(all ? brief.less : brief.more)
-                        // The one arrow of what opens in place: right, turned down while open.
-                        Image(systemName: Symbol.page.systemName)
+                        // The arrow of what opens in place: down, turned up while open.
+                        Image(systemName: Symbol.opens.systemName)
                             .font(sizes.font(.caption, weight: .bold))
-                            .rotationEffect(.degrees(all ? 90 : 0))
+                            .rotationEffect(.degrees(all ? 180 : 0))
                             .accessibilityHidden(true)
                     }
                 }
@@ -511,7 +511,6 @@ struct UrgentCardView: View {
                 Text(unchecked).font(sizes.text.second.weight(.medium)).foregroundStyle(.urgentWords)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let took = card.took { NoteText(took) }
             if let project = card.project { ProjectChipView(chip: project) }
             if !card.options.isEmpty { OptionListView(card.options, onTint: true) }
             if let chosen = card.chosen { SavedLine(chosen) }
@@ -566,10 +565,12 @@ struct TaskCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
-            if let details = card.details {
-                Folded(brief: card.brief, id: "details:" + scope) { all in DetailsText(all ? details : card.brief?.text ?? details) }
+            // Why it matters, where its record says so: the closed row said why it is in Next.
+            if let why = card.why {
+                Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
+            ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
+            if let details = card.details { DetailsText(details) }
             if let left = card.left {
                 VStack(alignment: .leading, spacing: 3) {
                     SectionLabel(left.heading)
@@ -685,8 +686,6 @@ struct WrapCardView: View {
                     }
                 }
             }
-            if let unanswered = card.unanswered { NoteText(unanswered) }
-            if let answer = card.answer { PaneButton(answer) }
             if !card.dismissed.isEmpty {
                 section(card.labels.dismissed) { ForEach(card.dismissed) { titled($0) } }
             }

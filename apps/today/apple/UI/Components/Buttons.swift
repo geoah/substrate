@@ -23,6 +23,12 @@ struct TodayButtonStyle: ButtonStyle {
         case beside
         /// Tinted and lower, with the same target: All projects, Open.
         case small
+        /// Tinted and as low as a line of words lets it be, with the same
+        /// target: the first step that ends a row of Next. What stands
+        /// under the row's title runs under it untouched.
+        case step
+        /// The same, filled in ink: Join, where it ends a meeting's line.
+        case stepPrimary
         /// Tinted, lower still and in the second ink, with the same target:
         /// a link out under a line of a timeline, where every line has some.
         case link
@@ -45,8 +51,8 @@ struct TodayButtonStyle: ButtonStyle {
             .font(kind == .wide || kind == .beside ? sizes.text.wideButton : kind == .link ? sizes.text.sectionLabel : sizes.text.button)
             .multilineTextAlignment(.center)
             .foregroundStyle(left == nil ? words : .ink)
-            .padding(.horizontal, kind == .link ? 10 : kind == .small ? 13 : kind == .beside ? 20 : 16)
-            .padding(.vertical, kind == .link ? 3 : 6)
+            .padding(.horizontal, kind == .link ? 10 : low ? 12 : kind == .small ? 13 : kind == .beside ? 20 : 16)
+            .padding(.vertical, kind == .link ? 3 : low ? 4 : 6)
             .frame(maxWidth: kind == .wide ? .infinity : nil, minHeight: height)
             .background {
                 if let left { drain(left) } else { fill }
@@ -66,10 +72,14 @@ struct TodayButtonStyle: ButtonStyle {
             }
     }
 
+    /// The first step that ends a row: lower than every other button with a word.
+    private var low: Bool { kind == .step || kind == .stepPrimary }
+
     private var height: CGFloat {
         switch kind {
         case .wide, .beside: 52
         case .small: 34
+        case .step, .stepPrimary: 28
         case .link: 26
         default: sizes.target
         }
@@ -77,8 +87,8 @@ struct TodayButtonStyle: ButtonStyle {
 
     private var words: Color {
         switch kind {
-        case .primary, .wide: .onAction
-        case .secondary, .onTint, .outlined, .beside, .small: .ink
+        case .primary, .wide, .stepPrimary: .onAction
+        case .secondary, .onTint, .outlined, .beside, .small, .step: .ink
         case .link: .inkSecond
         case .destructive: .urgentWords
         }
@@ -87,8 +97,8 @@ struct TodayButtonStyle: ButtonStyle {
     @ViewBuilder private var fill: some View {
         let shape = Capsule()
         switch kind {
-        case .primary, .wide: shape.fill(.action)
-        case .secondary, .small: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
+        case .primary, .wide, .stepPrimary: shape.fill(.action)
+        case .secondary, .small, .step: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
         case .link: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.055))
         case .onTint:
             shape.fill(.card).shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)

@@ -44,30 +44,38 @@ enum HandScenes {
             notes: open ? ["The order follows when you close this."] : [], open: open)
     }
 
-    // MARK: The strip
+    // MARK: The bar and the priorities
 
-    static func strip(suggesting: Bool) -> StripPresentation {
-        let standing: [StripEntry] = [
-            StripEntry(id: "api", tile: tile("EA"), name: "External API reliability", line: "1 of 2 done", stripe: Stripe(.high), opens: .project("api")),
-            StripEntry(id: "eu", tile: tile("EU"), name: "EU AI Act", line: "0 of 1 done", stripe: Stripe(.high), opens: .project("eu")),
-            StripEntry(id: "lantern", tile: tile("LA"), name: "Lantern", line: "0 of 1 done", stripe: Stripe(.high), opens: .project("lantern")),
-            StripEntry(id: "security", tile: tile("SH"), name: "Security hardening", line: "2 of 4 done", stripe: Stripe(.high), opens: .project("security")),
-            StripEntry(id: "hiring", tile: tile("HI"), name: "Hiring", line: "0 of 1 done", stripe: Stripe(.medium), opens: .project("hiring")),
-            StripEntry(id: "github", tile: tile("GH"), name: "GitHub orgs", line: "Nothing for today", stripe: Stripe(.low), opens: .project("github")),
+    static let bar = BarPresentation(date: "Thursday 19 November", dateShort: "Thu 19 Nov")
+
+    static func priority(_ id: String, _ initials: String, _ name: String, _ flag: Flag, _ standing: String? = nil, needsYou: Bool = false) -> PriorityLine {
+        PriorityLine(
+            id: id, tile: tile(initials), name: name, standing: needsYou ? PriorityLine.needsYou : standing, needsYou: needsYou, stripe: Stripe(flag),
+            opens: .project(id))
+    }
+
+    /// The priorities of a day where nothing of Next is on any of them: each says what is open on it.
+    static let prioritiesAtRest = PrioritiesPresentation(lines: [
+        priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
+        priority("lantern", "LA", "Lantern", .high, "5 open"), priority("security", "SH", "Security hardening", .high, "7 open"),
+        priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
+    ])
+
+    static func priorities(suggesting: Bool) -> PrioritiesPresentation {
+        let standing = [
+            priority("api", "EA", "External API reliability", .high, needsYou: true), priority("eu", "EU", "EU AI Act", .high, "4 open"),
+            priority("lantern", "LA", "Lantern", .high, needsYou: true), priority("security", "SH", "Security hardening", .high, needsYou: true),
+            priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
         ]
-        let suggested: [StripEntry] = [
-            StripEntry(id: "api", tile: tile("EA"), name: "External API reliability", line: nil, stripe: Stripe(.high), opens: .project("api")),
-            StripEntry(id: "eu", tile: tile("EU"), name: "EU AI Act", line: nil, stripe: Stripe(.high), opens: .project("eu")),
-            StripEntry(id: "lantern", tile: tile("LA"), name: "Lantern", line: nil, stripe: Stripe(.high), opens: .project("lantern")),
-            StripEntry(id: "hiring", tile: tile("HI"), name: "Hiring", line: nil, stripe: Stripe(.medium), opens: .project("hiring")),
-            StripEntry(
-                id: "github", tile: tile("GH"), name: "GitHub orgs", line: nil, suggestion: "to Low", stripe: Stripe(.medium),
-                opens: .project("github")),
-            StripEntry(
-                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", line: nil, suggestion: "add as High",
+        let suggested = [
+            priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
+            priority("lantern", "LA", "Lantern", .high, needsYou: true), priority("hiring", "HI", "Hiring", .medium, "9 open"),
+            PriorityLine(id: "github", tile: tile("GH"), name: "GitHub orgs", suggestion: "to Low", stripe: Stripe(.medium), opens: .project("github")),
+            PriorityLine(
+                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", suggestion: "add as High",
                 stripe: Stripe(.high, suggested: true), opens: .priorities),
         ]
-        return StripPresentation(date: "Thursday 19 November", dateShort: "Thu 19 Nov", entries: suggesting ? suggested : standing)
+        return PrioritiesPresentation(lines: suggesting ? suggested : standing)
     }
 
     // MARK: Parts of the day
@@ -103,7 +111,7 @@ enum HandScenes {
                                     option("ask", "Ask Patrick who has them"), option("not", "Not mine"),
                                 ])),
                         open: ButtonPresentation("Open the project", opens: .project("security")),
-                        gotIt: ButtonPresentation("Got it", glyph: .done, command: .gotIt(project: "security")))
+                        gotIt: ButtonPresentation("Got it", command: .gotIt(project: "security")))
                 ]),
             NightPresentation.Group(
                 id: "priorities", label: "On your priorities",
@@ -116,7 +124,7 @@ enum HandScenes {
                         text: "Wei posted the backend refactor with you tagged.", seen: true),
                 ]),
         ],
-        quiet: "Three had nothing: Hiring, Tally and Home.", gotIt: ButtonPresentation("Got it, all read", glyph: .done, role: .primary, command: .readNight))
+        quiet: "Three had nothing: Hiring, Tally and Home.", gotIt: ButtonPresentation("Got it, all read", role: .primary, command: .readNight))
 
     /// A thing finished today, as "Earlier today" holds it: closed, crossed
     /// out, with a filled tick that takes it back.
@@ -190,7 +198,7 @@ enum HandScenes {
                     id: "unfiled", tile: nil, name: "On no project", opens: nil,
                     items: [HappeningItem(id: "h6", time: "09:50", text: "The dentist confirmed Thursday at 08:30.", source: "Mail.")]),
             ],
-            gotIt: ButtonPresentation("Got it", glyph: .done, role: .primary, command: .gotIt(project: nil)))
+            gotIt: ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)))
     }
 
     static func moss(_ about: String, asks: [String], exchanges: [AnswerCard] = []) -> MossBox {
@@ -223,7 +231,7 @@ enum HandScenes {
     static let vigilCard: TaskCard = {
         var card = TaskCard(
             id: "t-vigil", chips: Chips(project: security), doors: [flagDoor(.high), whenDoor],
-            done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-vigil")),
+            done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
             moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
         card.links = links
         return card
@@ -231,12 +239,12 @@ enum HandScenes {
 
     static func taskRow(_ id: String, _ title: String, _ line: String, flag: Flag?, state: Row.State, chips: Chips = .none, suggested: Bool = false) -> Row {
         Row(
-            id: id, glyph: .task, title: title, line: line, stripe: Stripe(flag, suggested: suggested), state: state, chips: chips,
+            id: id, glyph: suggested ? .moss : .task, title: title, line: line, stripe: Stripe(flag, suggested: suggested), state: state,
             trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
             body: .task(
                 TaskCard(
                     id: id, chips: chips, doors: [flagDoor(flag), whenDoor],
-                    done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(id)),
+                    done: ButtonPresentation("Done", role: .primary, command: .done(id)),
                     moss: moss("this task", asks: ["Who else could take this?"]))))
     }
 
@@ -350,38 +358,62 @@ enum HandScenes {
 
     // MARK: Scenes
 
-    static func pane(_ ground: Ground, strip suggesting: Bool = false, _ items: [PaneItem], answer: AnswerCard? = nil) -> PanePresentation {
-        PanePresentation(strip: strip(suggesting: suggesting), items: items, ground: ground, answer: answer)
+    /// A hand-made day, in its four parts.
+    static func pane(
+        _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], clock: [PaneItem] = [],
+        below: [PaneItem] = [], answer: AnswerCard? = nil
+    ) -> PanePresentation {
+        PanePresentation(
+            bar: bar, above: above, next: NextPresentation(rows: next, empty: empty, lines: lines), clock: clock, below: below, ground: ground,
+            answer: answer)
     }
+
+    /// A thing of Next: a task's row whose line is why it is there.
+    static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil) -> NextRow {
+        var row = row
+        if let step { row.trailing = .step(step) }
+        return NextRow(rule: rule, row: row)
+    }
+
+    static let planRow = Row(
+        id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44. Thirteen tasks.", state: .next, trailing: .page(.plan),
+        body: .plan(
+            PageRowCard(
+                line: "It opens as a page, and nothing changes until you save.",
+                open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))
 
     /// 11:30: work in hand.
     static func focus(marked: Bool = false, answer: AnswerCard? = nil) -> PanePresentation {
         pane(
             .working,
-            [
-                .night(nightRead), .earlier(earlier), .happening(happening(marked: marked)),
-                .row(
+            above: [.priorities(priorities(suggesting: false)), .row(planRow), .happening(happening(marked: marked))],
+            next: [
+                next(
+                    .due,
                     Row(
-                        id: "t-vigil", glyph: .task, title: "Triage the Vigil findings and review the four lockdown PRs",
-                        line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask.", stripe: Stripe(.high),
-                        state: .now, chips: Chips(project: security),
+                        id: "t-vigil", glyph: .task, title: "Triage the Vigil findings and review the four lockdown PRs", line: "Was due Wed 18 Nov",
+                        stripe: Stripe(.high), state: .next,
                         trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("t-vigil"))),
                         body: .task(vigilCard))),
-                .row(
+                next(
+                    .planned,
+                    taskRow("t-it", "File the IT ticket for the stopped VMs", "On today's plan", flag: .high, state: .next, chips: Chips(project: security))),
+                next(
+                    .waiting,
                     taskRow(
-                        "t-it", "File the IT ticket for the stopped VMs", "Kenji needs it before Monday.", flag: .high, state: .next,
-                        chips: Chips(project: security))),
-                .row(
-                    taskRow(
-                        "t-marcus", "Go through Marcus's list of alert gaps", "Marcus asked on Tuesday.", flag: .medium, state: .next,
-                        chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true)),
+                        "t-marcus", "Go through Marcus's list of alert gaps", "Marcus Bell, since Tue 17 Nov", flag: .medium, state: .next,
+                        chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true),
+                    step: .open(links[0])),
+            ],
+            lines: [looksDoneLine, openTasksLine],
+            clock: [
                 .row(
                     Row(
                         id: "r-walk", glyph: .routine, title: "Walk", line: "20 minutes, after lunch", state: .next,
                         trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .log(row: "r-walk", done: true))),
                         body: .routine(
                             RoutineCard(
-                                items: [], done: ButtonPresentation("Done", glyph: .done, role: .primary, wide: true, command: .log(row: "r-walk", done: true)),
+                                items: [], done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-walk", done: true)),
                                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-walk", done: false)))))),
                 .meeting(
                     meeting(
@@ -392,9 +424,10 @@ enum HandScenes {
                 .meeting(meeting("cloud", "21:00", "21:30", "Cloud standup", people: ["CR", "MB", "WZ"], line: "Moved to Friday.", off: true)),
                 .row(
                     Row(
-                        id: "wrap", glyph: .night, title: "Wrap the day", line: "What got done, what carries over, and what is first tomorrow.",
-                        state: .later, body: .wrap(wrap))),
-            ], answer: answer)
+                        id: "wrap", glyph: .night, title: "Close the day", line: "What got done, what carries over, and what is first tomorrow.",
+                        state: .next, body: .wrap(wrap))),
+            ],
+            below: [.earlier(earlier), .line(suggestedLine)], answer: answer)
     }
 
     /// One item of a medication group, open with its tick or taken.
@@ -406,23 +439,25 @@ enum HandScenes {
                 : ButtonPresentation("Undo", glyph: .done, iconOnly: true, role: .primary, command: .unlog(id)))
     }
 
+    /// The morning's group of medication: a line of the clock, which opens to its items.
+    static let morningRoutine = Row(
+        id: "r-morning", glyph: .routine, title: "Morning medication", line: "5 items", state: .next,
+        trailing: .tick(ButtonPresentation("All taken", glyph: .done, iconOnly: true, role: .secondary, command: .log(row: "r-morning", done: true))),
+        body: .routine(
+            RoutineCard(
+                items: [
+                    dose("o1", "Vitamin D", "1,000 IU", taken: "07:02"), dose("o2", "Magnesium", "200 mg"),
+                    dose("o3", "Omega-3", "1 capsule"), dose("o4", "Zinc", "15 mg"), dose("o5", "Probiotic", "1 capsule"),
+                ],
+                done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
+                skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
+                notLogged: "Not logged since 17 October.")))
+
     /// 07:05: waking.
     static let wake = pane(
-        .waking, strip: true,
-        [
-            .night(nightUnread),
-            .row(
-                Row(
-                    id: "r-morning", glyph: .routine, title: "Morning medication", line: "5 items", state: .now,
-                    body: .routine(
-                        RoutineCard(
-                            items: [
-                                dose("o1", "Vitamin D", "1,000 IU", taken: "07:02"), dose("o2", "Magnesium", "200 mg"),
-                                dose("o3", "Omega-3", "1 capsule"), dose("o4", "Zinc", "15 mg"), dose("o5", "Probiotic", "1 capsule"),
-                            ],
-                            done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
-                            skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
-                            notLogged: "Not logged since 17 October.")))),
+        .waking,
+        above: [
+            .night(nightUnread), .priorities(priorities(suggesting: true)),
             .row(
                 Row(
                     id: "y-b12", glyph: .routine, title: "Not logged yesterday", line: "Vitamin B12.", state: .next,
@@ -438,6 +473,17 @@ enum HandScenes {
                                             option("skipped", "Skipped", "Logged as skipped."),
                                         ]))
                             ])))),
+        ],
+        next: [
+            next(
+                .due,
+                taskRow(
+                    "t-vendor", "Verify the safety vendor endpoint claims", "Was due Wed 18 Nov", flag: .high, state: .next, chips: Chips(project: security))),
+            next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "High", flag: .high, state: .next)),
+        ],
+        lines: [openTasksLine],
+        clock: [
+            .row(morningRoutine),
             .row(
                 Row(
                     id: "r-skin", glyph: .routine, title: "Skincare", line: "5 steps", state: .next,
@@ -448,10 +494,11 @@ enum HandScenes {
                                 RoutineCard.Item(id: "s1", name: "Cleanser", logged: "Done at 07:31."), RoutineCard.Item(id: "s2", name: "Toner"),
                                 RoutineCard.Item(id: "s3", name: "Sunscreen", detail: "SPF 50"),
                             ],
-                            done: ButtonPresentation("Done", glyph: .done, role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
+                            done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
                             skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))))),
             .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda.", until: "in 55 min")),
-        ])
+        ],
+        below: [.line(suggestedLine)])
 
     /// - Parameter project: nil inside a project's group, whose header names it.
     static func suggestedItem(
@@ -496,7 +543,7 @@ enum HandScenes {
                 ? SuggestedItem.Objection(line: "Marcus asked twice, and the list is on the agenda at 17:40.", note: "Moss says this once and leaves it.")
                 : nil,
             save: own
-                ? SaveRow(button: ButtonPresentation("Save", glyph: .done, role: .primary, command: .saveSuggested([id], words: [:]))) : nil,
+                ? SaveRow(button: ButtonPresentation("Save", role: .primary, command: .saveSuggested([id], words: [:]))) : nil,
             pending: true)
     }
 
@@ -577,7 +624,7 @@ enum HandScenes {
         ],
         save: SaveRow(
             button: ButtonPresentation(
-                "Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
+                "Save 1 answer", role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
 
     /// The suggested tasks' page: a flagged project's group with one answered in words, what is on no project,
     /// and what the assistant would drop.
@@ -606,7 +653,7 @@ enum HandScenes {
                 ],
                 save: SaveRow(
                     button: ButtonPresentation(
-                        "Save 2 answers", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-kenji", "p-ticket"], words: [:])))),
+                        "Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-kenji", "p-ticket"], words: [:])))),
             SuggestedPage.Group(
                 id: "none", tile: nil, name: "On no project", count: "1 suggested",
                 items: [
@@ -615,22 +662,14 @@ enum HandScenes {
                         fade: 3, pick: .dismiss, objection: true, project: nil)
                 ],
                 save: SaveRow(
-                    button: ButtonPresentation("Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
+                    button: ButtonPresentation("Save 1 answer", role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
         ], dropped: dropped)
 
-    /// 08:30: the suggested tasks.
+    /// 08:30: the plan is not saved yet, and the suggested tasks wait behind the day's last line.
     static let gate = pane(
-        .planning, strip: true,
-        [
-            .night(nightRead), .earlier(EarlierPresentation(count: "8 done", entries: [])),
-            .row(
-                Row(
-                    id: "gate", glyph: .moss, title: "Thirteen suggested tasks to answer",
-                    line: "Four on your priorities. Moss would make twelve tasks.", state: .now, trailing: .page(.suggested),
-                    body: .suggested(
-                        PageRowCard(
-                            line: "They open as a page, grouped by project. Each project has its own Save, and nothing changes until you press it.",
-                            open: ButtonPresentation("Open the suggested tasks", role: .primary, wide: true, opens: .suggested))))),
+        .planning,
+        above: [
+            .priorities(priorities(suggesting: true)),
             .row(
                 Row(
                     id: "plan", glyph: .plan, title: "Plan the day",
@@ -639,6 +678,22 @@ enum HandScenes {
                         PageRowCard(
                             line: "It opens as a page, and nothing changes until you save.",
                             open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))),
+        ],
+        next: [
+            next(
+                .due,
+                taskRow(
+                    "t-vendor", "Verify the safety vendor endpoint claims", "Was due Wed 18 Nov", flag: .high, state: .next, chips: Chips(project: security))),
+            next(
+                .waiting,
+                taskRow(
+                    "t-marcus", "Go through Marcus's list of alert gaps", "Marcus Bell, since Tue 17 Nov", flag: .medium, state: .next,
+                    chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
+        ],
+        lines: [openTasksLine],
+        below: [
+            .earlier(EarlierPresentation(count: "8 done", entries: [])),
+            .line(DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))),
         ])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
@@ -647,7 +702,6 @@ enum HandScenes {
             text: "Since 11:31 about one request in ten fails. The on-call has it, and asks whether to roll back this morning's release.",
             voices: unchecked ? [] : [UrgentCard.Voice(who: "Moss", says: "It is an incident on External API reliability, which is flagged High.")],
             unchecked: unchecked ? "Moss cannot be reached, so nobody has checked this." : nil,
-            took: "It takes the place of the Vigil triage, which waits where you left it.",
             options: OptionList(
                 .round,
                 [
@@ -662,46 +716,65 @@ enum HandScenes {
                 : nil)
     }
 
-    /// 11:40: something cannot wait.
+    /// 11:40: something cannot wait, and stands above everything else of the day.
     static func interrupt(unchecked: Bool = false, chosen: Bool = false) -> PanePresentation {
         pane(
             .urgent,
-            [
-                .night(nightRead), .earlier(earlier), .happening(happening()),
+            above: [
                 .row(
                     Row(
                         id: "t-api", glyph: .urgent, title: "External API is failing again", state: .now,
                         body: .urgent(urgent(unchecked: unchecked, chosen: chosen)))),
-                .parked(ParkedLine(id: "p1", what: "The Vigil triage", rest: "waits where you left it.")),
-                .row(
+                .priorities(priorities(suggesting: false)), .happening(happening()),
+            ],
+            next: [
+                next(
+                    .due,
                     taskRow(
-                        "t-it", "File the IT ticket for the stopped VMs", "Kenji needs it before Monday.", flag: .high, state: .next,
+                        "t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "Was due Wed 18 Nov", flag: .high, state: .next,
                         chips: Chips(project: security))),
-            ])
+                next(
+                    .planned,
+                    taskRow("t-it", "File the IT ticket for the stopped VMs", "On today's plan", flag: .high, state: .next, chips: Chips(project: security))),
+            ],
+            lines: [openTasksLine], below: [.earlier(earlier)])
     }
 
-    /// 14:12: a meeting is about to start.
-    static let premeet = pane(
-        .meeting,
-        [
-            .night(nightRead), .earlier(EarlierPresentation(count: "22 done", entries: [])),
-            .parked(ParkedLine(id: "p1", what: "The Vigil triage", rest: "waits until you are out.")),
-            .happening(
-                HappeningPresentation(line: "Two more people accepted your 19:30 call. Eight are coming.", time: "13:05", tile: tile("EU"))),
-            .meeting(meeting("tomas", "14:20", "14:40", "Tomas", people: ["TV"], line: nil, until: "in 8 min", leads: true)),
-            .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: lantern)),
-            .unfinished(
-                UnfinishedCard(
-                    id: "u1", line: "The Vigil triage will not be finished before Tomas at 14:20. Where does it go?",
-                    left: "Where you left it, 13:55: findings sorted to OPS-2041. PR 3 of 4 is half read.",
-                    options: OptionList(
-                        .round,
-                        [
-                            option("gap", "The 16:30 gap", "After Henrik.", suggested: true, reason: "It is the first gap long enough to finish the PRs."),
-                            option("tonight", "Tonight, 20:30"), option("friday", "Friday morning"),
-                        ]),
-                    project: security)),
-        ])
+    /// 14:12: a meeting is about to start, and stands above Next with Join.
+    static let premeet: PanePresentation = {
+        var tomas = meeting("tomas", "14:20", "14:40", "Tomas", people: ["TV"], line: nil, until: "in 8 min")
+        tomas.step = .join("https://example.com/meet", meeting: "Tomas")
+        return pane(
+            .meeting,
+            above: [
+                .priorities(priorities(suggesting: false)), .meeting(tomas),
+                .happening(
+                    HappeningPresentation(line: "Two more people accepted your 19:30 call. Eight are coming.", time: "13:05", tile: tile("EU"))),
+            ],
+            next: [
+                next(
+                    .due,
+                    taskRow(
+                        "t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "Was due Wed 18 Nov", flag: .high, state: .next,
+                        chips: Chips(project: security)))
+            ],
+            lines: [openTasksLine],
+            clock: [
+                .unfinished(
+                    UnfinishedCard(
+                        id: "u1", line: "The Vigil triage will not be finished before Viktor at 14:40. Where does it go?",
+                        left: "Where you left it, 13:55: findings sorted to OPS-2041. PR 3 of 4 is half read.",
+                        options: OptionList(
+                            .round,
+                            [
+                                option("gap", "The 16:30 gap", "After Henrik.", suggested: true, reason: "It is the first gap long enough to finish the PRs."),
+                                option("tonight", "Tonight, 20:30"), option("friday", "Friday morning"),
+                            ]),
+                        project: security)),
+                .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: lantern)),
+            ],
+            below: [.earlier(EarlierPresentation(count: "22 done", entries: []))])
+    }()
 
     static let wrap = WrapCard(
         done: [
@@ -723,22 +796,22 @@ enum HandScenes {
                         option("monday", "Monday"), option("drop", "Drop it"),
                     ]))
         ],
-        unanswered: "One suggested task is still not answered.",
-        answer: ButtonPresentation("Open the suggested tasks", role: .secondary, opens: .suggested),
         dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Dismissed at 08:38.")],
         tomorrow: "Presentation interview at 14:00. All hands at 17:00.",
-        save: SaveRow(button: ButtonPresentation("Save and close the day", glyph: .done, role: .primary, wide: true, command: .saveWrap)))
+        save: SaveRow(button: ButtonPresentation("Save and close the day", role: .primary, wide: true, command: .saveWrap)))
 
-    /// 22:15: the day closing.
+    /// 22:15: the day closing. The wrap is the last line of the clock.
     static let closing = pane(
         .closing,
-        [
-            .night(nightRead), .earlier(EarlierPresentation(count: "31 done", entries: [])),
+        above: [.priorities(prioritiesAtRest)],
+        empty: "Nothing needs you now",
+        lines: [openTasksLine],
+        clock: [
             .row(
                 Row(
-                    id: "wrap", glyph: .night, title: "Wrap the day", line: "Two things carry over. One is flagged High.", state: .now,
-                    body: .wrap(wrap))),
-        ])
+                    id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over.", state: .next, body: .wrap(wrap)))
+        ],
+        below: [.earlier(EarlierPresentation(count: "31 done", entries: [])), .line(suggestedLine)])
 
     // MARK: Pages
 
@@ -880,7 +953,7 @@ enum HandScenes {
                 id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 20:26",
                 left: TaskCard.Left(heading: "Where you left it, 13:55", text: "Findings sorted to OPS-2041. PR 3 of 4 is half read."),
                 deferred: "Put off three times.", doors: [flagDoor(.high), whenDoor],
-                done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-vigil")),
+                done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
                 moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
             card.links = links
             return card
@@ -939,13 +1012,13 @@ enum HandScenes {
                     command: .planSend("s1"))
             ]),
         note: "Lantern is flagged High and has nothing ticked for today.", barLine: "Save 13 for today, 6 of them High. No message goes.",
-        save: ButtonPresentation("Save the plan", glyph: .done, role: .primary, wide: true, command: .planSave),
+        save: ButtonPresentation("Save the plan", role: .primary, wide: true, command: .planSave),
         reset: nil)
 
     static let pages: [TodayRoute: PagePresentation] = [
         .priorities: .priorities(priorities), .projects: .projects(projects), .project("api"): .project(projectPage),
         .person("tomas"): .person(personPage), .meeting("tomas"): .meeting(meetingPage), .task("t-vigil"): .task(taskPage),
-        .plan: .plan(planPage), .suggested: .suggested(suggestedPage),
+        .plan: .plan(planPage), .suggested: .suggested(suggestedPage), .openTasks: .openTasks(openTasksPage),
     ]
 
     static func app(_ pane: PanePresentation) -> TodayPresentation {

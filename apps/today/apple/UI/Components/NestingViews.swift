@@ -40,7 +40,7 @@ private struct FoldKeys: ViewModifier {
 }
 
 /// The fold of what a project or a task holds, at the trailing edge of its
-/// line: the arrow, right while folded and turned down while shown, in a
+/// line: the arrow, down while folded and turned up while shown, in a
 /// whole target of its own. It is the button; its name says what a tap does
 /// ("Show steps"), its value how many. The device keeps the fold.
 struct FoldArrow: View {

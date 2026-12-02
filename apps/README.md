@@ -1178,9 +1178,10 @@ its home-screen widgets on iPhone and iPad
 (`dev.reamde.substrate.today.widgets`), its
 screens in the `SubstrateTodayUI` framework, its core the portable
 `TodayKit` (`today/TodayKit`) under the kit's link. Its whole interface is
-one pane, the order of the day: the projects the owner flagged on top, then
-the night, what is happening, the current item in full and what comes next,
-with a field to add a task or ask the assistant at the bottom. It asks for
+one pane, the day: the projects the owner flagged on top, then what is
+happening, Next (at most seven things to work on, each with why), and the
+clock of the day's meetings and routines, with a field to add a task or ask
+the assistant at the bottom. It asks for
 `full`, alone, as Substrate Chat does, since the pane reads across every
 package and talks to the assistant; so it publishes nothing and its
 approval sets nothing up. The records it reads and writes are in

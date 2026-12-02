@@ -26,6 +26,11 @@ private func rows(_ pane: PanePresentation) -> [Row] {
     pane.items.compactMap { if case let .row(row) = $0 { row } else { nil } }
 }
 
+/// The priorities' lines.
+private func priorityLines(_ pane: PanePresentation) -> [PriorityLine] {
+    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.lines } else { [] } }
+}
+
 /// A task or a list laid into the day, or changed in it.
 private func put(_ state: inout TodayApp.State, _ kind: String, _ id: String, _ properties: [String: JSONValue]) {
     let key = RecordFold.key(kind, id)
@@ -157,8 +162,8 @@ struct ProjectTreeTests {
         #expect(projects.priorities.suffix(2).map(\.id) == ["kitchen", "appliances"])
         #expect(projects.priorities.first { $0.id == "kitchen" }?.nesting.under == [])
         // Its path still says where it is: "In Home" names the project it is inside, closed or not.
-        let strip = present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane.strip
-        #expect(strip.entries.first { $0.id == "kitchen" }?.context == "In Home")
+        let lines = priorityLines(present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane)
+        #expect(lines.first { $0.id == "kitchen" }?.context == "In Home")
     }
 
     @Test func aProjectsPageHoldsTheProjectsInsideItWithTheirOpenTasks() throws {
@@ -184,18 +189,17 @@ struct ProjectTreeTests {
             put(&state, TodayKinds.task, "m-typed", ["name": "Call the plumber", "status": "open", "priority": "none"])
             state.notes?.added.append("m-typed")
         }
-        // The strip says where it is, in full, above its name.
-        let kitchen = try #require(app.pane.strip.entries.first { $0.id == "kitchen" })
+        // Its line among the priorities says where it is, in full.
+        let kitchen = try #require(priorityLines(app.pane).first { $0.id == "kitchen" })
         #expect(kitchen.name == "Kitchen renovation" && kitchen.context == "In Home")
-        #expect(app.pane.strip.entries.first { $0.id == "security" }?.context == nil)
+        #expect(priorityLines(app.pane).first { $0.id == "security" }?.context == nil)
         guard case let .suggested(suggested) = app.page(.suggested) else { return #expect(Bool(false)) }
         #expect(suggested.groups.first { $0.id == "kitchen" }?.name == "Home › Kitchen renovation")
         guard case let .plan(plan) = app.page(.plan) else { return #expect(Bool(false)) }
         #expect(plan.groups.first { $0.id == "appliances" }?.name == "Home › Kitchen renovation › Appliances")
         // Choosing a task's project: the projects as a tree, each with its path.
-        let typed = try #require(rows(app.pane).first { $0.id == "task:m-typed" })
-        guard case let .task(card) = typed.body else { return #expect(Bool(false)) }
-        let door = try #require(card.doors.first { $0.id == "project" })
+        guard case let .task(typed) = app.page(.task("m-typed")) else { return #expect(Bool(false)) }
+        let door = try #require(typed.card.doors.first { $0.id == "project" })
         let names: [String] = door.options.rows.map(\.name)
         let home = try #require(names.firstIndex(of: "Home"))
         #expect(Array(names[home ... home + 3]) == ["Home", "Home › Kitchen renovation", "Home › Kitchen renovation › Appliances", "Home › Garden"])

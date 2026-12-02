@@ -22,6 +22,8 @@ public enum TodayRoute: Codable, Hashable, Sendable {
     case plan
     /// The suggested tasks, grouped by project.
     case suggested
+    /// Every open task, grouped by project.
+    case openTasks
 }
 
 /// What the assistant is asked about: the thing its box sits under. The
@@ -201,6 +203,12 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case addStep(task: String, name: String)
     /// Where an unfinished thing flagged High goes, when the assistant asks.
     case moveTo(task: String, option: String)
+
+    // MARK: All open tasks (a choice, at once)
+
+    /// What the page of open tasks is narrowed to: an option of its
+    /// filter (`all`, `waiting`, `flagged`, `none`, `closed`).
+    case showOpenTasks(String)
 
     // MARK: Urgent (a choice, at once)
 

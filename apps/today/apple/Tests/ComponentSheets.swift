@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
-        ("card", 2500), ("strip", 620), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 900), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -28,7 +28,7 @@ enum ComponentSheets {
             case "options": options
             case "row": row
             case "card": card
-            case "strip": strip
+            case "priorities": priorities
             case "happening": happening
             case "urgent": urgent
             case "save": save
@@ -92,9 +92,9 @@ enum ComponentSheets {
 
     static func finishing(_ id: String, _ title: String, flag: Flag? = nil) -> Row {
         Row(
-            id: "task:" + id, glyph: .task, title: title, stripe: Stripe(flag), state: .next, chips: Chips(project: h.lantern),
+            id: "task:" + id, glyph: .task, title: title, stripe: Stripe(flag), state: .next,
             trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))),
-            body: .task(TaskCard(id: id)))
+            body: .task(TaskCard(id: id, chips: Chips(project: h.lantern))))
     }
 
     static let doses = RoutineCard(
@@ -106,7 +106,7 @@ enum ComponentSheets {
                 id: "d2", name: "Vitamin D", detail: "1,000 IU",
                 tick: ButtonPresentation("Taken", glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence("d2", done: true))),
         ],
-        done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "meds", done: true)),
+        done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "meds", done: true)),
         skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "meds", done: false)))
 
     /// What belongs on a meeting and on a suggestion (docs/relevance.md):
@@ -170,11 +170,11 @@ enum ComponentSheets {
             Case(caption: "One item ticked by itself, counting, and Skip pressed after it") {
                 Finishes([.logOccurrence("d1", done: true), .log(row: "meds", done: false)], after: 0.9) { RoutineCardView(card: doses, scope: "meds") }
             }
+            Case(caption: "Earlier today, as it starts: one closed line that says how many", carded: false) {
+                Finishes(showsDone: false) { EarlierView(earlier: h.earlier) }
+            }
             Case(caption: "Earlier today, shown: what was finished is a closed row whose filled tick takes it back", carded: false) {
                 Finishes(showsDone: true) { EarlierView(earlier: h.earlier) }
-            }
-            Case(caption: "Earlier today, hidden: the header is the toggle", carded: false) {
-                Finishes(showsDone: false) { EarlierView(earlier: h.earlier) }
             }
         }
     }
@@ -213,13 +213,14 @@ enum ComponentSheets {
                     ForEach([Glyph.task, .meeting, .routine, .night, .moss, .urgent, .plan], id: \.self) { GlyphView(glyph: $0) }
                 }
             }
-            Case(caption: "On the current item") {
+            Case(caption: "On what cannot wait, which is drawn in full") {
                 HStack(spacing: 12) { ForEach([Glyph.task, .meeting, .routine], id: \.self) { GlyphView(glyph: $0, size: .lead) } }
             }
-            Case(caption: "The arrow of what folds in place: folded, open") {
+            Case(caption: "The arrow at the end of a line: opens in place, open, opens a page") {
                 HStack(spacing: 16) {
                     RowChevron(turn: .closed)
                     RowChevron(turn: .open)
+                    RowChevron(turn: .page)
                 }
             }
         }
@@ -261,14 +262,14 @@ enum ComponentSheets {
 
     static var button: some View {
         Group {
-            Case(caption: "Primary") { PaneButton(ButtonPresentation("Done", glyph: .done, role: .primary)) }
+            Case(caption: "Primary") { PaneButton(ButtonPresentation("Done", role: .primary)) }
             Case(caption: "A card's action, with what the thing was made from beside it: links that leave the app") {
-                ActionRow(action: ButtonPresentation("Done", glyph: .done, role: .primary), links: h.links)
+                ActionRow(action: ButtonPresentation("Done", role: .primary), links: h.links)
             }
-            Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", glyph: .done, role: .primary, wide: true)) }
+            Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", role: .primary, wide: true)) }
             Case(caption: "Secondary, and outlined") {
                 HStack {
-                    PaneButton(ButtonPresentation("Got it", glyph: .done))
+                    PaneButton(ButtonPresentation("Got it"))
                     PaneButton(ButtonPresentation("Not now", role: .quiet))
                 }
             }
@@ -289,7 +290,7 @@ enum ComponentSheets {
                     IconButton(Symbol.flag, label: "Flag", small: true, look: .pressed) {}
                 }
             }
-            Case(caption: "Disabled") { PaneButton(ButtonPresentation("Save 0 answers", glyph: .done, role: .primary, wide: true, enabled: false)) }
+            Case(caption: "Disabled") { PaneButton(ButtonPresentation("Save 0 answers", role: .primary, wide: true, enabled: false)) }
         }
     }
 
@@ -341,7 +342,7 @@ enum ComponentSheets {
                             body: .routine(RoutineCard(items: [], done: nil, skip: nil)))),
                 ])
             }
-            Case(caption: "A task with no line: its chips stand under its name", carded: false) {
+            Case(caption: "A task with no line is its name alone: its project and its people are in its card", carded: false) {
                 PaneItemsView(items: [
                     .row(bare("t2", "Test the drive caddies", chips: Chips(project: h.lantern))),
                     .row(bare("t3", "Tidy up the hardware shelf", chips: Chips(project: h.lantern, people: [person("maya", "for Maya", "MA")]))),
@@ -367,18 +368,14 @@ enum ComponentSheets {
             Case(caption: "Page: a row that opens a page") {
                 TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today.", stripe: Stripe(.medium), opens: .task("t"))])
             }
-            Case(caption: "Page, in the day: the suggested tasks and the saved plan", carded: false) {
+            Case(caption: "Page, in the day: the saved plan, and the suggested tasks as the day's last line", carded: false) {
                 PaneItemsView(items: [
-                    .row(
-                        Row(
-                            id: "suggested", glyph: .moss, title: "Thirteen suggested tasks to answer",
-                            line: "Four on your priorities. Moss would make twelve tasks.", state: .next, trailing: .page(.suggested),
-                            body: .suggested(PageRowCard(line: "", open: ButtonPresentation("Open the suggested tasks", opens: .suggested))))),
                     .row(
                         Row(
                             id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44. Thirteen tasks. One is left from yesterday.",
                             state: .next, trailing: .page(.plan),
                             body: .plan(PageRowCard(line: "", open: ButtonPresentation("Open the plan", opens: .plan))))),
+                    .line(h.suggestedLine),
                 ])
             }
             Case(caption: "Closed, then open in place", carded: false) {
@@ -399,37 +396,37 @@ enum ComponentSheets {
 
     static var card: some View {
         Group {
-            Case(caption: "The current item: a task", carded: false) {
+            Case(caption: "A task opened in place: why it matters first, then what its card holds", carded: false) {
                 RowView(
                     row: Row(
-                        id: "t-vigil", glyph: .task, title: "Triage the Vigil findings and review the four lockdown PRs",
-                        line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask.", stripe: Stripe(.high),
-                        state: .now, chips: Chips(project: h.security),
+                        id: "t-vigil", glyph: .task, title: "Triage the Vigil findings and review the four lockdown PRs", line: "Was due Wed 18 Nov",
+                        stripe: Stripe(.high), state: .next,
                         trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("t-vigil"))),
-                        body: .task(h.vigilCard)))
+                        body: .task(h.vigilCard))
+                )
+                .environment(opened("row:t-vigil"))
             }
-            Case(caption: "The current item with a long description: its opening words, and a button that shows all of it in place", carded: false) {
-                RowView(row: described(state: .now, brief: true))
+            Case(caption: "A task with a description, closed: its name and why it is in Next", carded: false) {
+                RowView(row: described())
             }
-            Case(caption: "A task with a description, closed: its opening words are its line", carded: false) {
-                RowView(row: described(state: .next))
-            }
-            Case(caption: "The same task opened: all of its description, and the head does not say its opening twice", carded: false) {
-                RowView(row: described(state: .next)).environment(opened("row:task:t-ledger"))
+            Case(caption: "The same task opened: all of its description", carded: false) {
+                RowView(row: described()).environment(opened("row:task:t-ledger"))
             }
             Case(caption: "A routine of several: each item has its tick, and Skip stands beside the button for the rest", carded: false) {
                 RowView(
                     row: Row(
-                        id: "r-evening", glyph: .routine, title: "Evening medication", line: "1 of 3 logged.", state: .now,
+                        id: "r-evening", glyph: .routine, title: "Evening medication", line: "1 of 3 logged.", state: .next,
                         body: .routine(
                             RoutineCard(
                                 items: [
                                     h.dose("e1", "Magnesium", "200 mg", taken: "21:02"), h.dose("e2", "Zinc", "15 mg"),
                                     h.dose("e3", "Probiotic", "1 capsule"),
                                 ],
-                                done: ButtonPresentation("All taken", glyph: .done, role: .primary, wide: true, command: .log(row: "r-evening", done: true)),
+                                done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-evening", done: true)),
                                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-evening", done: false)),
-                                notLogged: "Not logged since 17 October."))))
+                                notLogged: "Not logged since 17 October.")))
+                )
+                .environment(opened("row:r-evening"))
             }
         }
     }
@@ -442,25 +439,19 @@ enum ComponentSheets {
         Start with the one that has no export: [the export page](https://example.com/exports) shows who ran the others.
         """
 
-    /// A task whose description is longer than a line: with a reason of
-    /// its own where it leads, and none where it is a row of the list.
-    static func described(state: Row.State, brief: Bool = false) -> Row {
-        Row(
-            id: "task:t-ledger", glyph: .task, title: "Check the October ledger against the bank export", line: brief ? "Due today." : nil,
-            opening: brief ? nil : "Asked in the finance channel whether the October ledger was checked against the\u{2026}", stripe: Stripe(.medium),
-            state: state, chips: Chips(project: h.lantern),
+    /// A task whose description is longer than a line: its row says why it
+    /// is in Next, and its card holds all of the description.
+    static func described() -> Row {
+        var card = TaskCard(
+            id: "t-ledger", chips: Chips(project: h.lantern), why: "The quarter closes on Friday.", details: ledger,
+            doors: [h.flagDoor(.medium), h.whenDoor], done: ButtonPresentation("Done", role: .primary, command: .done("t-ledger")),
+            moss: h.moss("this task", asks: ["Break it into steps"]))
+        card.links = h.links
+        return Row(
+            id: "task:t-ledger", glyph: .task, title: "Check the October ledger against the bank export", line: "Due today",
+            stripe: Stripe(.medium), state: .next,
             trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("t-ledger"))),
-            body: .task(
-                TaskCard(
-                    id: "t-ledger", chips: Chips(project: h.lantern), details: ledger,
-                    brief: brief
-                        ? Brief(
-                            text:
-                                "Asked in the finance channel whether the October ledger was checked against the bank export, and you said you would look before the quarter closes. The\u{2026}"
-                        ) : nil,
-                    doors: [h.flagDoor(.medium), h.whenDoor],
-                    done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done("t-ledger")),
-                    moss: h.moss("this task", asks: ["Break it into steps"]))))
+            body: .task(card))
     }
 
     /// The view's own state with one thing open in place.
@@ -470,12 +461,19 @@ enum ComponentSheets {
         return state
     }
 
-    static var strip: some View {
+    static var priorities: some View {
         Group {
-            Case(caption: "Standing", carded: false) { StripView(strip: h.strip(suggesting: false)) }
-            Case(caption: "Suggested", carded: false) { StripView(strip: h.strip(suggesting: true)) }
+            Case(caption: "The bar: the date, Projects, and Settings where the system has no menu for it", carded: false) {
+                BarView(bar: h.bar, openSettings: {})
+            }
+            Case(caption: "Standing: one line a flagged project, with what is open on it", carded: false) {
+                PrioritiesView(priorities: h.priorities(suggesting: false))
+            }
+            Case(caption: "Suggested: what Moss would change is said on the line, in its hue", carded: false) {
+                PrioritiesView(priorities: h.priorities(suggesting: true))
+            }
             Case(caption: "Empty", carded: false) {
-                StripView(strip: StripPresentation(date: "Thursday 19 November", dateShort: "Thu 19 Nov", entries: [], empty: "No project is flagged yet."))
+                PrioritiesView(priorities: PrioritiesPresentation(lines: [], empty: "No project is flagged. Flag the ones that matter."))
             }
         }
     }

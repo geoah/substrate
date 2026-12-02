@@ -73,20 +73,19 @@ import TodayCore
     }
 
     /// A meeting is eight minutes away and a morning's routines were not
-    /// logged: the line that says what waits, closed, and opened to the rows
-    /// it holds, one of them opened in turn to be logged.
-    @Test func whatWaitsBeforeAMeetingOpensToItsRows() async throws {
+    /// logged: the meeting stands above Next and ends with Join, nothing is
+    /// folded away, and a routine is opened on the clock to be logged.
+    @Test func aMeetingAboutToStartAndARoutineStillToLogDraw() async throws {
         let unlogged = TodayFixtures.state(at: "07:52") { state in
             for (key, record) in state.linked.records where record.kind == TodayKinds.log { state.linked.records[key] = nil }
         }
         let app = TodayFixtures.present(unlogged, at: "07:52")
-        let lines = app.pane.items.compactMap { item -> ParkedLine? in if case let .parked(line) = item { line } else { nil } }
-        let line = try #require(lines.first)
-        let routine = try #require(line.rows.first { if case .routine = $0.body { true } else { false } })
+        let routines = app.pane.clock.compactMap { item -> Row? in
+            if case let .row(row) = item, case .routine = row.body { row } else { nil }
+        }
+        let routine = try #require(routines.first)
         try await both("waiting-closed", size: CGSize(width: 393, height: 1500)) { DayScreen(app: app) }
-        try await both("waiting-open", size: CGSize(width: 393, height: 2000)) { DayScreen(app: app, opened: ["parked:" + line.id]) }
-        try await write(
-            "waiting-open-routine", DayScreen(app: app, opened: ["parked:" + line.id, "row:" + routine.id]), size: CGSize(width: 393, height: 2300))
+        try await write("waiting-open-routine", DayScreen(app: app, opened: ["row:" + routine.id]), size: CGSize(width: 393, height: 2300))
     }
 
     /// Two doses of a routine were not logged yesterday: the card names
@@ -275,6 +274,7 @@ import TodayCore
         case let .task(id): "task-\(id)"
         case .plan: "plan"
         case .suggested: "suggested"
+        case .openTasks: "tasks"
         }
     }
 
@@ -326,7 +326,7 @@ import TodayCore
     @Test func finishingDraws() async throws {
         guard let working = TodayFixtures.all.first(where: { $0.name == "today-working" }) else { return }
         let began = Date(timeIntervalSince1970: 1_800_000_000)
-        // The first task that is a closed row: it is in view under the current item.
+        // The first task of Next: a closed row, in view.
         guard
             let task = working.app.pane.items.compactMap({ item -> Row? in
                 if case let .row(row) = item, row.id.hasPrefix("task:"), row.state != .now { row } else { nil }

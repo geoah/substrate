@@ -928,11 +928,11 @@ public enum TodayFixtures {
                                 "events": .array(["henrik", "karim"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/henrik"),
                                 "at": ts("08:44"),
                             ],
+                            // Four that overlap in a row are one choice: the standup, then Marcus.
                             [
-                                "events": .array(["standup", "callum"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/standup"),
-                                "at": ts("08:44"),
+                                "events": .array(["standup", "callum", "weekly", "marcus"].map { .string("\(eventKind)/\($0)") }),
+                                "chosen": .string("\(eventKind)/standup+\(eventKind)/marcus"), "at": ts("08:44"),
                             ],
-                            ["events": .array(["weekly", "marcus"].map { .string("\(eventKind)/\($0)") }), "chosen": "both", "at": ts("08:44")],
                             [
                                 "events": .array(["cloud", "audit"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/audit"),
                                 "at": ts("08:44"),
@@ -1124,7 +1124,7 @@ public enum TodayFixtures {
                 ]
             },
             Fixture(name: "today-empty", app: present(TodayApp.State(), at: "11:30"), routes: [.projects, .priorities, .plan]),
-        ]
+        ] + next
     }
 }
 

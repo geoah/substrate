@@ -5,7 +5,7 @@ import TodayCore
 @testable import SubstrateTodayUI
 
 /// Where each thing of the day is drawn. Every item has one place and
-/// keeps it, closed, opened or as the current item, so a change is the same
+/// keeps it, closed, opened or drawn in full, so a change is the same
 /// thing changing and can be seen to happen; a list of closed rows is only
 /// how rows that follow each other look.
 @MainActor
@@ -26,7 +26,7 @@ import TodayCore
         let opened = PaneSlot.slots(of: items, open: ["row:" + Self.id("c"), "meeting:m1"])
         // The same places in the same order, whatever is open.
         #expect(closed.map(\.id) == items.map(\.id) && opened.map(\.id) == items.map(\.id))
-        // The current item stands alone; the closed rows after it read as one list, and the meetings as another.
+        // What is drawn in full stands alone; the closed rows after it read as one list, and the meetings as another.
         #expect(
             closed.map(\.joins) == [
                 Joins(), Joins(below: true), Joins(above: true, below: true), Joins(above: true), Joins(below: true), Joins(above: true),
@@ -41,12 +41,13 @@ import TodayCore
         return row.id
     }
 
-    @Test func whenTheCurrentItemIsFinishedTheNextKeepsItsPlaceAndStandsAlone() {
-        let before = PaneSlot.slots(of: [Self.row("a", .now), Self.row("b"), Self.row("c")], open: [])
-        let after = PaneSlot.slots(of: [Self.row("b", .now), Self.row("c")], open: [])
-        // The row that becomes the current item is the same place: it is seen to grow into it.
+    // No row grows into a current item any more: the day leads with Next, whose rows are all closed lines.
+    @Test func whenARowIsFinishedTheRestKeepTheirPlacesAndCloseUp() {
+        let before = PaneSlot.slots(of: [Self.row("a"), Self.row("b"), Self.row("c")], open: [])
+        let after = PaneSlot.slots(of: [Self.row("b"), Self.row("c")], open: [])
+        // The row that is now first is the same place: the list closes up around what left.
         #expect(before[1].id == after[0].id)
-        #expect(before[1].joins == Joins(below: true) && after[0].joins == Joins() && after[1].joins == Joins())
+        #expect(before[1].joins == Joins(above: true, below: true) && after[0].joins == Joins(below: true) && after[1].joins == Joins(above: true))
     }
 
     @Test func whatIsDoneKeepsOnePlaceForEachRowMeetingAndLine() {
