@@ -61,7 +61,8 @@ public extension TodayFixtures {
         return [
             open(
                 "s-pilot", "Tell Lena which build goes to the pilot", list: "lantern", origin: said("m-s-pilot"), said: at("18:55", day: -1),
-                quote: "Lena asked which build the pilot group gets on Monday."),
+                // The one sentence the task was made with: who asked, when, and her words.
+                quote: "Lena asked you directly on Wednesday 18 November at 18:55: \u{201C}Which build should we give the pilot group on Monday?\u{201D}"),
             checked(
                 "s-pilot", "Lena is waiting for your answer.",
                 [
@@ -102,7 +103,9 @@ public extension TodayFixtures {
             // where Lena is waiting, and "Waiting on…" offers Dana first.
             open(
                 "s-latency", "Send Lena the latency numbers", list: "lantern", origin: said("m-s-latency"), said: at("13:05", day: -1),
-                quote: "Lena asked in the launch channel for the p95 latency of the last two builds."),
+                // It says more than the ask does: where the numbers were last time.
+                quote: "Lena asked in the launch channel for the p95 latency of the last two builds. "
+                    + "Dana pulled the same numbers for the October review, and the dashboard that held them was retired since."),
             checked(
                 "s-latency", "Lena is waiting, and Dana wrote that she is pulling them.",
                 [

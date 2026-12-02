@@ -239,7 +239,16 @@ once the microphone's own tick ended the listening. While the microphone
 listens the field shows what is being heard after what was typed, and Send
 and "Copy and open" are not ready, drawn as over an empty field. A send that
 starts ends any listening for its reply, and nothing heard after it is added.
-While the field has the keyboard, the field, a notice
+The ask is said once on an opened task: where it is
+drawn as a quotation with who said it and when, a description that says
+only that ask (the quotation's words, or the sentence the task was made
+with around them, "Lena asked you on Tuesday: “…”") is not drawn beside
+it, and one that says more stays; where no check quoted the ask, the
+description stays and who and when are not said under it again; an opened
+row's head does not say a reason its card says; who waits is said once on
+an opened suggested task; and a passage the thread already shows under
+"Since then" is not listed again as something the assistant found. The
+assistant's question is new, and stays. While the field has the keyboard, the field, a notice
 that a send was taken back, where the words go and Send stay in view above
 it, as the field grows by a line too: the page scrolls to keep them, there
 is one Send, and pressing it puts the keyboard away. Send becomes a ten

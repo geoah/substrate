@@ -343,9 +343,9 @@ extension DayEngine {
     /// answers; a long press offers the rest (`rowMenu`).
     func nextRow(_ entry: NextEntry) -> NextRow {
         let task = entry.task
-        // Where the reason already says who asked and when, the quoted ask under it does not say it a second time.
-        let asked = entry.rule == .waiting && asking(task).map { $0.at != nil && entry.reason?.hasPrefix($0.who + " asked ") == true } ?? false
         var row: Row
+        // Opened, the row's card may say its reason again: then the head does not (`Row.lineInCard`).
+        var said = false
         if task.isProposed {
             row = heardRow(task, state: .next)
             // What the assistant suggests is led by its mark, where a task's glyph stands, and its stripe is
@@ -357,8 +357,12 @@ extension DayEngine {
             // tick has. It is then a row of what is done today.
             row.trailing = .tick(suggestedTick(task))
             row.menu = rowMenu(task)
-            if asked, case var .heard(item) = row.body {
-                item.reply?.ask.line = nil
+            if case var .heard(item) = row.body {
+                // Who waits is said once in the opened row: by the line over the quoted ask, else by the card's
+                // own line of who waits, and never by the chip of the same person as well.
+                let asked = item.reply.map { $0.ask.quote != nil && $0.ask.line != nil } ?? false
+                said = entry.rule == .waiting && (asked || item.waiting != nil)
+                if said, let person = askedLine(task).person { item.chips.people.removeAll { $0.id == person } }
                 row.body = .heard(item)
             }
         } else {
@@ -366,11 +370,15 @@ extension DayEngine {
             if case var .task(card) = row.body {
                 // Why it matters, where its record says so, is said first on the opened row: the closed one says why it is here.
                 if let why = task.reason { card.why = why }
-                if asked { card.reply?.ask.line = nil }
                 row.body = .task(card)
+                // Who asked and when: over the quoted ask, or in the brief where that is drawn in full.
+                let asked = card.reply.map { $0.ask.quote != nil && $0.ask.line != nil } ?? false
+                let briefed = entry.reason.map { reason in card.brief.map { $0.first && $0.brief.contains(reason) } ?? false } ?? false
+                said = (entry.rule == .waiting && asked) || briefed
             }
         }
         row.line = entry.reason
+        row.lineInCard = said && entry.reason != nil
         row.project = rowProject(task, reason: entry.reason)
         row.step = firstStep(task)
         return NextRow(rule: entry.rule, row: row)

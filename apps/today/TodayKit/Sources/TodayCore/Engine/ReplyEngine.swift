@@ -236,6 +236,9 @@ public extension DayEngine {
         let target = sendTarget(task)
         var card = ReplyCard(id: task.id, ask: ask, question: advice?.question, facts: replyFacts(advice))
         if target != nil || !draft.shown.isEmpty { card.since = replySince(draft) }
+        // A passage the thread already shows under "Since then" is not said again as something found.
+        let shown = draft.shown.map(\.text) + [ask.quote].compactMap { $0 }
+        card.facts.removeAll { fact in shown.contains { DayEngine.holds($0, fact.quote) } }
 
         if let doubt = receipts.last(where: inDoubt) {
             card.state = .doubt
@@ -342,9 +345,14 @@ public extension DayEngine {
         // check quoted word for word is drawn as what was said: the task's description is whoever made the task's.
         let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
         // Who asked and when, as a suggestion's row says it: "Lena, Tue 1 Dec 18:55".
-        let line = [asker(task), askedAt(task).map(dateTime)].compactMap { $0 }.joined(separator: ", ")
+        let who = asker(task)
+        let line = [who, askedAt(task).map(dateTime)].compactMap { $0 }.joined(separator: ", ")
+        // It stands over the quotation. Where a check quoted nothing, the task's description is what says the ask,
+        // and where that names who asked, the line is not drawn under it to say so a second time.
+        let described = task.details.map { text in who.map { DayEngine.holds(text, $0) } ?? false } ?? false
+        let drawn = !line.isEmpty && (quoted != nil || !described)
         // Where nobody is named the line starts with when: "Today 08:05".
-        return ReplyCard.Ask(quote: quoted, line: line.isEmpty ? nil : Words.cap(line), links: day.links(for: task.origin))
+        return ReplyCard.Ask(quote: quoted, line: drawn ? Words.cap(line) : nil, links: day.links(for: task.origin))
     }
 
     internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
@@ -557,11 +565,20 @@ public extension DayEngine {
     /// asked, one that only describes the task, one that says the owner
     /// said something and quotes nothing.
     static func ownWords(in details: String?) -> String? {
-        guard let details else { return nil }
+        guard let framed = details.flatMap(framedWords), framed.frame.hasPrefix("You said") else { return nil }
+        return framed.words
+    }
+
+    /// A description that is the one sentence a task was made with: who
+    /// said it, to whom and when, a colon, and their words in quotation
+    /// marks. "Lena asked you on Tuesday: “Which build goes to the
+    /// pilot?”" is the frame "Lena asked you on Tuesday" and the words in
+    /// the marks. Nil for a description in any other shape, and for one
+    /// that goes on after the closing mark.
+    static func framedWords(in details: String) -> (frame: String, words: String)? {
         let text = Words.prose(details)
-        guard text.hasPrefix("You said") else { return nil }
         let pairs: [Character: Character] = ["\u{201C}": "\u{201D}", "\"": "\"", "\u{2018}": "\u{2019}", "'": "'"]
-        // The first colon that a quotation follows: what stands before it says to whom and when.
+        // The first colon that a quotation follows: what stands before it says who, to whom and when.
         var search = text.startIndex
         while let colon = text[search...].firstIndex(of: ":") {
             search = text.index(after: colon)
@@ -572,9 +589,30 @@ public extension DayEngine {
             while let last = words.last, last.isWhitespace || last == "." { words = words.dropLast() }
             guard words.last == close else { return nil }
             let said = words.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
-            return said.isEmpty ? nil : said
+            let frame = text[..<colon].trimmingCharacters(in: .whitespacesAndNewlines)
+            return said.isEmpty || frame.isEmpty ? nil : (frame, said)
         }
         return nil
+    }
+
+    /// The most words a description may hold beside the quotation and
+    /// still say only the ask: who, to whom and when ("Leo asked you
+    /// directly on Monday 30 November at 17:20").
+    static let frameWords = 14
+
+    /// Whether a task's description says only the ask its reply quotes:
+    /// the quotation's own words, the sentence the task was made with
+    /// around them (`framedWords`), or those words with no more than such
+    /// a frame beside them. A description like that is not drawn beside
+    /// the quotation, which says who, when and the words once. One that
+    /// says more than the quotation does stays.
+    static func saysOnlyTheAsk(_ details: String, _ quote: String) -> Bool {
+        if sameWords(details, quote) { return true }
+        func count(_ text: String) -> Int { text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count }
+        // The sentence it was made with: what it quotes is the quotation, or a part of it.
+        if let framed = framedWords(in: details), count(framed.frame) <= frameWords, holds(quote, framed.words) { return true }
+        // It holds the quotation, and beside it no more than who said it and when.
+        return holds(details, quote) && count(Words.prose(details)) - count(quote) <= frameWords
     }
 
     /// Whether one text holds the words of another, whatever their marks

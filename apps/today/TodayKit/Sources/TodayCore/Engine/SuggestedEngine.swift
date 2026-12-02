@@ -330,8 +330,9 @@ extension DayEngine {
             item.links = []
             if let quote = reply.ask.quote {
                 item.proof = nil
-                // The same words are not drawn twice, as what the suggestion says and as the ask.
-                if let details = task.details, DayEngine.sameWords(details, quote) { (item.quote, item.brief) = (nil, nil) }
+                // The ask is not said twice: what the suggestion says is not drawn where it says only the quotation,
+                // its words or the sentence the task was made with around them.
+                if let details = task.details, DayEngine.saysOnlyTheAsk(details, quote) { (item.quote, item.brief) = (nil, nil) }
                 // The quotation's own line names who said it: where that is who the check says is waiting, it is
                 // said once, by that line.
                 if reply.ask.line != nil, let who = asker(task) {
