@@ -163,7 +163,7 @@ struct SendTests {
         #expect(card.ask.quote == "Which build should we give the pilot group on Monday?" && card.ask.line == "Lena, Wed 18 Nov 18:55")
         #expect(card.ask.links.map(\.title) == ["Slack", "Record"] && card.question == "Which build goes to the pilot: 4.2, or the nightly?")
         #expect(card.since?.lines.map(\.text) == ["No rush tonight. Tomorrow morning is fine.", "The pilot group asked again. Do you know yet?"])
-        #expect(card.since?.lines.map(\.time) == ["Wed 19:20", "Thu 09:02"] && card.since?.lines.map(\.who) == ["Lena Fischer", "Lena Fischer"])
+        #expect(card.since?.lines.map(\.time) == ["Wed 18 Nov 19:20", "today 09:02"] && card.since?.lines.map(\.who) == ["Lena Fischer", "Lena Fischer"])
         #expect(card.since?.note == "Read at 11:30." && card.since?.label == "Since then")
         #expect(
             card.facts.map(\.quote) == ["4.2 passed the soak test on Tuesday. The nightly has not been through it."] && card.facts[0].source == "Slack, #launch"
@@ -987,7 +987,7 @@ struct SendTests {
         #expect(card.doubt?.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
         #expect(card.doubt?.notGone == nil && card.doubt?.checking == false && card.doubt?.check != nil && card.doubt?.link != nil)
         // The message is shown, so the owner sees what the app saw: the one after the kept point, and no other.
-        #expect(card.doubt?.unmatched == [ReplyCard.Line(id: mine.ts, who: "You", time: "Thu 11:32", text: "4.2, as agreed with Tomas.", mine: true)])
+        #expect(card.doubt?.unmatched == [ReplyCard.Line(id: mine.ts, who: "You", time: "today 11:32", text: "4.2, as agreed with Tomas.", mine: true)])
         // "It did not go" by any route does nothing.
         await sender.harness.send(.start(.didNotGo(task: pilot)))
         #expect(startWrites(sender.harness).isEmpty)
@@ -1899,7 +1899,7 @@ struct SendTests {
         await sender.harness.send(.start(.typed(task: "s-auditor", text: "The review is attached.")))
         let card = try #require(await sender.card("s-auditor"))
         #expect(card.state == .writing && card.send == nil && card.goes == nil && card.since == nil && card.field?.text == "The review is attached.")
-        #expect(card.ask.line == "Maya, Thu 19 Nov 08:05")
+        #expect(card.ask.line == "Maya, today 08:05")
         let copy = try #require(card.copy)
         #expect(copy.text == "The review is attached." && copy.note == "This cannot be sent from here. Your words are copied, and Gmail opens.")
         #expect(copy.button.title == "Copy and open" && copy.button.url == "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c30051")
@@ -2155,7 +2155,7 @@ struct SendTests {
         #expect(untold.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
         #expect(
             untold.unmatched == [
-                ReplyCard.Line(id: TodayFixtures.slackTS("11:32"), who: "You", time: "Thu 11:32", text: "4.2, as agreed with Tomas.", mine: true)
+                ReplyCard.Line(id: TodayFixtures.slackTS("11:32"), who: "You", time: "today 11:32", text: "4.2, as agreed with Tomas.", mine: true)
             ])
         #expect(untold.open?.role == .secondary && untold.check != nil && untold.went == nil && untold.notGone == nil && untold.ask == nil)
         // The thread was opened from the row: both answers, as the owner's own word.

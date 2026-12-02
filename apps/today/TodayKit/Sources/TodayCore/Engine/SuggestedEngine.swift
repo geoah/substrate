@@ -47,7 +47,7 @@ extension DayEngine {
         }
         if quiet >= 5 {
             let gone = calendar.date(byAdding: .day, value: 7 - quiet, to: day.startOfToday) ?? now
-            return .init(level: 2, label: "Fading. Gone on \(Words.weekday(gone, calendar)).")
+            return .init(level: 2, label: "Fading. Gone \(dated(gone)).")
         }
         if quiet == 4 { return .init(level: 1, label: "Starts to fade tomorrow.") }
         let age = days(since: heard(task))
@@ -59,7 +59,7 @@ extension DayEngine {
     /// record says when it was said: the time a suggestion was written is
     /// not when anyone said anything.
     func origin(_ task: TaskItem) -> String {
-        var text = task.originAt.map { "Heard \(Words.when($0, now: now, calendar))" } ?? "Suggested \(Words.when(task.createdAt, now: now, calendar))"
+        var text = task.originAt.map { "Heard \(dateTime($0))" } ?? "Suggested \(dateTime(task.createdAt))"
         if let origin = task.origin, let reference = RecordReference(path: origin) {
             text += ", from \(article(kindDisplayName(reference.kind).lowercased()))"
         }
@@ -75,7 +75,7 @@ extension DayEngine {
     /// The line under "Make it a task".
     func taskEffect(_ task: TaskItem) -> String {
         var text = "A task"
-        if let due = task.dueDay { text += " for \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))" }
+        if let due = task.dueDay { text += " for \(due == day.today ? "today" : dated(due.start(in: calendar, hour: 12)))" }
         if let flag = task.flag { text += ", flagged \(flag.word)" }
         return text + "."
     }
@@ -252,7 +252,8 @@ extension DayEngine {
             pending: todo)
         item.links = day.links(for: task.origin)
         item.proof = proof(advice, of: task)
-        item.waiting = advice?.waiting.map { "Waiting on you: \(Words.dot($0))" }
+        // The check's own words, with the day they name written as every line writes one.
+        item.waiting = advice?.waiting.map { "Waiting on you: \(Words.dot(Words.shortDates($0)))" }
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
         item.advised = advisedWords(task)

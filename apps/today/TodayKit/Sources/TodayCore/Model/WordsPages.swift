@@ -14,9 +14,13 @@ extension Words {
         return year == this ? short : "\(short) \(year)"
     }
 
-    /// An instant as a real date and its clock time: "Tue 1 Dec 18:55".
+    /// A moment, as every line of the app says one: a real date and its
+    /// clock time, "Tue 1 Dec 18:55", and for a moment of today "today
+    /// 18:55". Never a weekday alone with a time, never a day named from
+    /// today but today itself, and never today's date beside a time.
     static func stamp(_ date: Date, now: Date, _ calendar: Calendar) -> String {
-        "\(self.date(date, now: now, calendar)) \(clock(date, calendar))"
+        let time = clock(date, calendar)
+        return calendar.isDate(date, inSameDayAs: now) ? "today \(time)" : "\(self.date(date, now: now, calendar)) \(time)"
     }
 
     // MARK: A project's letters

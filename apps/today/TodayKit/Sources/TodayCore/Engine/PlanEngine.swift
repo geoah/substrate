@@ -67,7 +67,8 @@ extension DayEngine {
     func leftItem(_ task: TaskItem) -> PlanPage.Left {
         let chosen = leftChoice(task)
         return PlanPage.Left(
-            id: task.id, title: task.name, line: ["It was due \(dueWord(task)).", task.reason].compactMap { $0 }.joined(separator: " "),
+            // When it was due, as a real date, and why it matters where its record says.
+            id: task.id, title: task.name, line: [dueWords(task).map(Words.dot), task.reason].compactMap { $0 }.joined(separator: " "),
             // Its line says when it was due: its chips are its project and its people.
             chips: Chips(project: chip(task.list), people: people(task)), stripe: stripe(task),
             options: OptionList(

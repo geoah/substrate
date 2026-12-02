@@ -244,7 +244,7 @@ struct StepTests {
         // A done step is crossed out, which says enough: no line under it.
         #expect(sort.done && sort.tick.command == .reopen("s-sort") && sort.tick.role == .primary && sort.line == nil)
         let first = steps.items[1]
-        #expect(!first.done && first.tick.command == .done("s-pr1") && first.tick.command?.finishing == "task:s-pr1" && first.line == "Due today.")
+        #expect(!first.done && first.tick.command == .done("s-pr1") && first.tick.command?.finishing == "task:s-pr1" && first.line == "Due today")
         #expect(first.opens == .task("s-pr1"))
         // Folded, none is drawn; with one step folded, what is under it is not.
         #expect(steps.items.shown(folded: ["task:s-pr4"]).map(\.id) == ["s-sort", "s-pr1", "s-pr2", "s-pr3", "s-pr4"])
@@ -300,7 +300,7 @@ struct StepTests {
         // A done step is crossed out by its filled tick: no second tick leads its line.
         #expect(security.tasks.first { $0.id == "s-sort" }?.done == true && security.tasks.first { $0.id == "s-egress" }?.nesting.depth == 2)
         // A step says only what dates it or flags it: PR 1 is due today; the done one and the rest say nothing.
-        #expect(security.tasks.filter { $0.nesting.depth > 0 }.map(\.line) == [nil, "Due today.", nil, nil, nil, nil])
+        #expect(security.tasks.filter { $0.nesting.depth > 0 }.map(\.line) == [nil, "Due today", nil, nil, nil, nil])
         // Every line ends with its tick, a step's too: open, it finishes it; filled, on one that is done, it takes that back.
         #expect(security.tasks.allSatisfy { $0.tick != nil })
         #expect(security.tasks.first { $0.id == "s-sort" }?.tick?.command == .reopen("s-sort") && vigil.tick?.command == .done("t-vigil"))

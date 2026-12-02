@@ -88,12 +88,12 @@ extension DayEngine {
         if !rest.isEmpty { groups.append(.init(id: "rest", label: "The rest", items: rest)) }
         let quiet = priorities.filter { list in !items.contains { $0.id == list.id } }
         let stale = day.stale.first.map { source in
-            StaleNote("\(source.name) has not synced" + (source.since.map { " since \(Words.dayMonth($0, calendar))" } ?? "") + ".")
+            StaleNote("\(source.name) has not synced" + (source.since.map { " since \(dated($0))" } ?? "") + ".")
         }
         return NightPresentation(
             line: line, unread: read == nil && count > 0, leads: leads, title: leads ? "Read the night" : "The night",
             headline: count == 0 ? nil : mine.isEmpty ? "Nothing needs you." : "\(Words.num(mine.count)) may be yours.",
-            coverage: "Since \(Words.when(nightFrom, now: now, calendar)).", stale: stale, groups: groups,
+            coverage: "Since \(dateTime(nightFrom)).", stale: stale, groups: groups,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
             gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readNight) : nil,
             read: read.map { "Read at \(clock($0))." }, empty: count == 0 ? "Nothing came in since you stopped." : nil)

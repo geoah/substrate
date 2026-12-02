@@ -307,19 +307,12 @@ extension DayEngine {
     func taskLine(_ task: TaskItem) -> TaskLine {
         let line: String
         switch task.status {
-        case .done: line = doneLine(task)
+        case .done: line = doneWords(task)
         case .abandoned: line = "Dropped."
         case .proposed: line = "A suggestion, not answered yet."
         case .open:
-            if todaysTasks.contains(where: { $0.id == task.id }) {
-                line = "Today."
-            } else if let moved = task.notBefore, moved > now {
-                line = "\(Words.cap(Words.day(moved, now: now, calendar)))."
-            } else if let due = task.dueDay {
-                line = "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))."
-            } else {
-                line = "Not today."
-            }
+            // On today, else when it comes back or is due, as a real date and in the words every line says it in.
+            line = todaysTasks.contains(where: { $0.id == task.id }) ? "Today" : comesBack(task) ?? dueWords(task) ?? "Not today"
         }
         let pill: Pill? = task.urgent && task.isOpen ? .urgent : task.isProposed ? .suggested : nil
         return TaskLine(
@@ -327,9 +320,9 @@ extension DayEngine {
             context: stepContext(task), opens: .task(task.id))
     }
 
-    /// The day a record's newest part was said, as a date: "Tuesday 17
-    /// November", never a day named from today.
-    func said(_ at: Date) -> String { Words.longDate(at, calendar) }
+    /// The day a record's newest part was said, as a row says a date:
+    /// "Tue 17 Nov", never a day named from today.
+    func said(_ at: Date) -> String { dated(at) }
 
     /// One link of a dossier as the card draws it: what it is to the
     /// meeting, what it is, the line that proves it, why it matters, the
@@ -416,7 +409,7 @@ extension DayEngine {
                 more: !held.isEmpty && rest > 0 ? "\(Words.num(rest)) more \(rest == 1 ? "is" : "are") not listed." : nil)
         }
         if let checked = dossier.checkedAt {
-            card.checked = isToday(checked) ? "Checked at \(clock(checked))." : "Checked \(Words.when(checked, now: now, calendar))."
+            card.checked = isToday(checked) ? "Checked at \(clock(checked))." : "Checked \(dateTime(checked))."
         }
         return card
     }

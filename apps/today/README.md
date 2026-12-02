@@ -105,8 +105,12 @@ tick is in, so it can be marked done from where it stands, and a suggested
 task's is a task's row; a session's ends with the arrow of what opens in
 place, since it has no tick. Under the name the row says the project it is
 on (its tile and its own name, never the path it is inside) and then the
-reason it is there, in real
-dates and never a day named from today. A row whose reason names the project
+reason it is there. A moment is said one way on every row, card and page:
+its real date and its clock time, "Wed 18 Nov 18:55", "Wed 18 Nov" where it
+has no time, and "today 08:05" for one of today; never a weekday alone with a
+time, a day named from today, or today's date beside a time. What a check
+wrote in its own words has its days written the same way ("since Thu 19
+Nov"). A row whose reason names the project
 already does not name it twice, and one on no project shows its reason alone.
 Its first step is a button with a word, there beside the tick and never in
 its place: it ends the first line under the name, so the name keeps its
@@ -149,7 +153,7 @@ project's page and of a person's, and on the page of every open task
 | 1    | Due today, or was due                                   | "Due today", "Due today at 12:00", "Was due Mon 30 Nov"      |
 | 2    | Someone is waiting, by an advice that was checked       | "Lena asked Tue 1 Dec 18:55", "Lena Brandt, since Tue 1 Dec" |
 | 3    | Owed at a meeting today, by its dossier                 | "For your 15:00 with Tomas"                                  |
-| 4    | A session asked something, or ended with nobody looking | "Asked you something Tue 12:29", "Finished Tue 23:08"        |
+| 4    | A session asked something, or ended with nobody looking | "Asked you something Tue 1 Dec 12:29", "Finished today 09:08" |
 | 5    | Picked in today's plan, typed today, or moved to today  | "On today's plan", "You added it at 09:12", "Moved to today" |
 | 6    | The owner flagged it High                               | "High"                                                       |
 | 7    | Put off twice or more                                   | "Put off twice"                                              |
@@ -464,8 +468,9 @@ then the mark of what the line is, its words, and what ends it.
   "Fri 20 Nov", "Mon 23 Nov": each day is said as its date, and "Today" is
   chosen only for a task that is on today, which choosing it makes true: the
   task is then in Next ("Moved to today"). One with no day says "No day
-  yet", and its page says when it is due as a date, once ("Due Wed 25
-  Nov.").
+  yet", and its page says when it is due as a date, once, in the words a
+  row of Next says it in ("Due Wed 25 Nov", "Due today at 12:00"), as its
+  line on its project's page does.
 - **The assistant is one line on a page.** On a task, a project, a person
   and a meeting, "Ask Moss about this task" is one line that opens the
   thing's conversation; a page holds no box to type in.

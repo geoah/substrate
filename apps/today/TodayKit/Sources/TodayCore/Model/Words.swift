@@ -251,7 +251,9 @@ enum Words {
     }
 
     /// A day named from today: "today", "yesterday", "tomorrow", "Tuesday"
-    /// within a week either way, else "5 November".
+    /// within a week either way, else "5 November". No line of the app
+    /// says a day so (`date`, `stamp`): it is for words sent to the
+    /// assistant, which reads them as a person would.
     static func day(_ date: Date, now: Date, _ calendar: Calendar) -> String {
         let from = calendar.startOfDay(for: now)
         let to = calendar.startOfDay(for: date)
@@ -262,16 +264,6 @@ enum Words {
         case 1: return "tomorrow"
         case -6 ... 6: return weekday(date, calendar)
         default: return dayMonth(date, calendar)
-        }
-    }
-
-    /// "today at 05:09", "on Wednesday at 21:37", "on 22 October".
-    static func when(_ date: Date, now: Date, _ calendar: Calendar) -> String {
-        let named = day(date, now: now, calendar)
-        let time = clock(date, calendar)
-        switch named {
-        case "today", "yesterday", "tomorrow": return "\(named) at \(time)"
-        default: return weekdays.contains(named) ? "on \(named) at \(time)" : "on \(named)"
         }
     }
 

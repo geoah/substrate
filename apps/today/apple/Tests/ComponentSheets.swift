@@ -366,7 +366,7 @@ enum ComponentSheets {
                 PaneItemsView(items: h.tied())
             }
             Case(caption: "Page: a row that opens a page") {
-                TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today.", stripe: Stripe(.medium), opens: .task("t"))])
+                TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today", stripe: Stripe(.medium), opens: .task("t"))])
             }
             Case(caption: "Page, in the day: the saved plan, and the suggested tasks as the day's last line", carded: false) {
                 PaneItemsView(items: [
@@ -424,7 +424,7 @@ enum ComponentSheets {
                                 ],
                                 done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-evening", done: true)),
                                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-evening", done: false)),
-                                notLogged: "Not logged since 17 October.")))
+                                notLogged: "Not logged since Sat 17 Oct.")))
                 )
                 .environment(opened("row:r-evening"))
             }

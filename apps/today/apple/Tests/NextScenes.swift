@@ -47,7 +47,8 @@ extension HandScenes {
             .owed, taskRow("n-budget", "Bring the tooling budget numbers", "For your 14:20 with Tomas", flag: .medium, state: .next),
             step: .open(links[0])),
         next(
-            .session, taskRow("n-export", "Find out why the nightly export doubled in size", "Asked you something Tue 12:29", flag: .medium, state: .next),
+            .session,
+            taskRow("n-export", "Find out why the nightly export doubled in size", "Asked you something Tue 17 Nov 12:29", flag: .medium, state: .next),
             step: .session),
         next(
             .planned,

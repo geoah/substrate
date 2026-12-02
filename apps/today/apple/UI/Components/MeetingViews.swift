@@ -539,7 +539,7 @@ struct RelatedLinkView: View {
         }
     }
 
-    /// ", Tuesday 17 November" after a title, or the date alone.
+    /// ", Tue 17 Nov" after a title, or the date alone.
     private var date: String {
         guard let date = link.date else { return "" }
         return link.title == nil ? date : ", " + date

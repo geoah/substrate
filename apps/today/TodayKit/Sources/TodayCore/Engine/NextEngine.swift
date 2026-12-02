@@ -53,6 +53,46 @@ extension DayEngine {
     /// with its year where that is not this one.
     func dated(_ date: Date) -> String { Words.date(date, now: now, calendar) }
 
+    /// When a task is due, in the one set of words every line says it in,
+    /// Next's reason, a project's page, a step, the plan: "Due today at
+    /// 12:00", and "Was due today at 12:00" once that has passed; "Due
+    /// today"; "Was due Mon 30 Nov"; "Due Fri 20 Nov". Nil for a task that
+    /// is due on no day.
+    func dueWords(_ task: TaskItem) -> String? {
+        if let at = task.dueAt, at < day.startOfTomorrow {
+            guard isToday(at) else { return "Was due \(dated(at))" }
+            return at > now ? "Due today at \(clock(at))" : "Was due today at \(clock(at))"
+        }
+        if let due = task.dueDay {
+            if due == day.today { return "Due today" }
+            return (due < day.today ? "Was due " : "Due ") + dated(due.start(in: calendar, hour: 12))
+        }
+        return task.dueAt.map { "Due \(dated($0))" }
+    }
+
+    /// That the owner typed a task today, and when: "You added it at
+    /// 09:12". One still on its way to the server has no stamp of its own
+    /// yet, and says "You added it today": never the present minute as the
+    /// time of something that happened before it.
+    func addedWords(_ task: TaskItem) -> String {
+        task.createdAt == .distantPast ? "You added it today" : "You added it at \(clock(task.createdAt))"
+    }
+
+    /// When a task that was moved to later comes back: "Comes back today
+    /// at 16:30", "Comes back Thu 3 Dec". Nil for one that is not hidden.
+    func comesBack(_ task: TaskItem) -> String? {
+        guard let moved = task.notBefore, moved > now else { return nil }
+        return isToday(moved) ? "Comes back today at \(clock(moved))" : "Comes back \(dated(moved))"
+    }
+
+    /// When a task was finished: "Done at 11:52" for one of today, a clock
+    /// time as "Sent at 11:43." is; else the moment, "Done Tue 17 Nov
+    /// 11:52"; "Done" where its record does not say when.
+    func doneWords(_ task: TaskItem) -> String {
+        guard let at = task.completedAt else { return "Done" }
+        return isToday(at) ? "Done at \(clock(at))" : "Done \(dateTime(at))"
+    }
+
     /// A meeting after its time in a reason: " with Tomas" where it is
     /// with one other person, else its own title.
     func named(_ meeting: Meeting) -> String {
@@ -74,12 +114,9 @@ extension DayEngine {
     func says(_ rule: NextRule, of task: TaskItem, with facts: NextFacts) -> String? {
         switch rule {
         case .due:
-            if let at = task.dueAt, at < day.startOfTomorrow {
-                guard isToday(at) else { return "Was due \(dated(at))" }
-                return at > now ? "Due today at \(clock(at))" : "Was due today at \(clock(at))"
-            }
-            guard let due = task.dueDay, due <= day.today else { return nil }
-            return due == day.today ? "Due today" : "Was due \(dated(due.start(in: calendar, hour: 12)))"
+            // Due today, or was due: one that is due on a later day is not here for that.
+            let reached = (task.dueAt.map { $0 < day.startOfTomorrow } ?? false) || (task.dueDay.map { $0 <= day.today } ?? false)
+            return reached ? dueWords(task) : nil
         case .waiting:
             // A task the owner is waiting on someone for, in whose thread something was said since: it is the
             // owner's move again, and its row says who wrote ("Dana wrote Thu 3 Dec").
@@ -95,8 +132,7 @@ extension DayEngine {
             return facts.owed[task.id].map { "For your \(clock($0.start))\(named($0))" }
         case .planned:
             if facts.picked.contains(task.path) { return "On today's plan" }
-            // A task still on its way to the server has no stamp of its own yet.
-            if facts.added.contains(task.id) { return "You added it at \(clock(task.createdAt == .distantPast ? now : task.createdAt))" }
+            if facts.added.contains(task.id) { return addedWords(task) }
             if let moved = task.notBefore, isToday(moved), moved <= now { return "Moved to today" }
             return nil
         case .flagged:
@@ -294,7 +330,7 @@ extension DayEngine {
     }
 
     /// A session that needs the owner, as a row of Next: its name, why it
-    /// is here ("Asked you something Tue 12:29", "Finished Tue 23:08"),
+    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08"),
     /// and the button that opens its own page at its host. It is no task
     /// and has no tick: it opens in place to what it asked, the end of its
     /// last answer and the tasks it has.

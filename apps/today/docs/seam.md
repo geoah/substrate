@@ -440,7 +440,7 @@ made from, and sends nothing by itself:
 | `holding(_:)`, `waitingPeople(_:)`        | The `Holding` of an opened task: the line, "Give it to me", and "Waiting on…" with the people it offers, each named as a record names them |
 | `news(_:)`, `quiet(_:)`, `back(_:)`       | Why a task the owner waits on someone for is back: something was said in its thread since ("Andrei wrote Thu 19 Nov", "Something new was said Thu 19 Nov"), or three quiet days passed (rule 8, "No answer from Andrei since Mon 30 Nov"); `back` is the first that holds |
 | `away(_:)`                                | Whether a task is not with the owner now, so not in Next: they wait on someone for it and nothing brought it back, or a session has it |
-| `sessionsBack`, `nextRow(_:)`             | Rule 4's sessions, the ones that asked something or ended unseen and were not put away; and one as a row of Next, whose `line` is the reason, "Asked you something Tue 12:29" |
+| `sessionsBack`, `nextRow(_:)`             | Rule 4's sessions, the ones that asked something or ended unseen and were not put away; and one as a row of Next, whose `line` is the reason, "Asked you something Tue 1 Dec 12:29" |
 | `notWithYou`, `notWithYouLine`            | The page behind "Not with you now", and its one line under Next, "Not with you now, 6"; nil with nothing there |
 | `looksDone(_:)`                           | Whether an open task is offered as done: its check found it so, and the owner has not said since that it is still open |
 | `sentToday`                               | The close's `SentSection`; nil on a day with no receipt                                            |
@@ -524,7 +524,7 @@ other answers. In `doubt` the question, the facts, the field and Send are not dr
 **A session's row** is one type in both places. In Next (`sessionsBack`) `needsYou` is true, `line` is why
 it is there, `question` is what it asked and `open` is filled; the row has no tick, ends with the arrow of
 what opens in place, and its first step is Open, at the session's address. On the page
-(`notWithYou.sessions`) it runs: `line` is "Running since Thu 11:20", `last` is the end of its last
+(`notWithYou.sessions`) it runs: `line` is "Running since today 11:20", `last` is the end of its last
 answer, and `tasks` are the open tasks it has, each with its page; a task named as the session is is not
 said under it a second time.
 
