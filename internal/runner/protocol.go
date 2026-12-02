@@ -67,6 +67,12 @@ import (
 // The three `units.*` calls answer from the repository's unit graph
 // (units.go): no grant gates them, and each charges one call.
 //
+// A `get` call's optional `timeoutMs` is that one read's own bound: a read
+// that has not answered by then is answered `ok: false`, and the body goes
+// on inside its invocation's deadline. Version 8 had no such bound, so a
+// read a body could do without ended the body when it outlasted the
+// invocation, whatever the body had already done.
+//
 // A `call` runs the target function to completion INSIDE the caller's
 // invocation: the parent gates it on `permissions.call` and
 // `permissions.agents` together, charges the caller's call budget, runs the
@@ -90,7 +96,7 @@ import (
 // built it, and one SDK shipping inside this binary cannot. hostpy_test.go is
 // what refuses them drifting, so the frames a reader trusts stay the frames
 // the child serves.
-const ProtocolVersion = 8
+const ProtocolVersion = 9
 
 // The invocation modes.
 const (

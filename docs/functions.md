@@ -59,7 +59,11 @@ trigger, a host call and the call API all address it with.
   the `duration` datatype, an ISO 8601 string (`PT30S`); absent defaults to 5s
   and the loader caps it at 60s. Starting the body's process, at admission or
   when a delivery finds it stopped, is bounded apart: by the larger of
-  `timeout` and 5s, and by two minutes for a PEP 723 body.
+  `timeout` and 5s, and by two minutes for a PEP 723 body. One record read
+  may carry a shorter bound of its own, `host.records.get(kind, id,
+  timeout=2)`, in seconds: a read that has not answered by then raises, and
+  the body goes on. It is for a read the body can do without once its work
+  is done, such as the one behind a link it adds to an answer.
 - Optional **`arguments:`** and **`returns:`** are the flat named IO: a caller's
   arguments are checked before the body runs, the returned value after.
   [Arguments and returns](#arguments-and-returns) is the whole grammar.
@@ -838,7 +842,7 @@ multi-field calls take keyword arguments. The SDK is
 The whole surface:
 
 ```python
-host.records.get(kind, id)                        # the record, or None
+host.records.get(kind, id, timeout=None)          # the record, or None; timeout bounds this one read, in seconds
 host.records.list(kinds, where=None, first=None, after=None, order=None)
 host.records.search(q, kinds, k=None, mode=None)  # hits, with .pending beside them
 host.records.aggregate(body)                      # the aggregate read's result
