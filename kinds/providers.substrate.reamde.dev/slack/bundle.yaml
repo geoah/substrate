@@ -7045,10 +7045,17 @@ data:
             if cursor:
                 params = dict(params, cursor=cursor)
                 continue
-            newest = max(page) if page else None
-            if body.get("has_more") and newest and _stamp(newest) != params.get("oldest"):
-                # `has_more` with no cursor: Slack's other continuation is
-                # the window, from the newest reply this page carried.
+            # `has_more` with no cursor: Slack's other continuation is the
+            # window, from the newest REPLY this page carried. The thread's
+            # first message heads every answer and is older than any window,
+            # so it is never where a window starts; and a window only ever
+            # moves forward, so a page that holds nothing later than its
+            # start is the thread's end, whatever `has_more` says.
+            head = _ts_parts(thread)
+            replies = [at for at in page if at != head]
+            newest = max(replies) if replies else None
+            start = _ts_parts(params.get("oldest"))
+            if body.get("has_more") and newest and (start is None or newest > start):
                 params = {"channel": channel, "ts": thread,
                           "limit": PAGE_LIMIT, "oldest": _stamp(newest)}
                 continue
