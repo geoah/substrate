@@ -114,13 +114,14 @@ extension DayEngine: PageMaking {
                 facts.urgent.insert(list)
                 press(list, 0, task.updatedAt, task.name)
             }
-            if let due = task.dueDay, due < day.today {
-                let at = due.start(in: calendar, hour: 12)
-                press(list, 1, at, "Was due \(Words.date(at, now: now, calendar)): \(task.name)")
-            } else if let due = task.dueAt, isToday(due) {
-                press(list, 2, due, "Due at \(clock(due)): \(task.name)")
+            // When it is due, in the words a row of Next says it in.
+            let due = dueWords(task) ?? "Due"
+            if let day = task.dueDay, day < self.day.today {
+                press(list, 1, day.start(in: calendar, hour: 12), "\(due): \(task.name)")
+            } else if let at = task.dueAt, isToday(at) {
+                press(list, 2, at, "\(due): \(task.name)")
             } else if task.dueDay == day.today {
-                press(list, 2, day.startOfTomorrow, "Due today: \(task.name)")
+                press(list, 2, day.startOfTomorrow, "\(due): \(task.name)")
             }
             waits(task, on: list)
         }
@@ -242,24 +243,15 @@ extension DayEngine: PageMaking {
     /// Nil where it has none of them.
     func pageLine(_ task: TaskItem, moved shown: Bool = true) -> String? {
         switch task.status {
-        case .done:
-            return task.completedAt.map { isToday($0) ? "Done at \(clock($0))." : "Done \(Words.date($0, now: now, calendar))." } ?? "Done."
+        case .done: return doneWords(task)
         case .abandoned: return "Dropped."
         case .proposed: return "A suggestion, not answered yet."
         case .open: break
         }
         if let reason = task.reason { return reason }
-        // A task still on its way to the server has no stamp of its own yet.
-        if day.notes.added.contains(task.id) { return "You added it at \(clock(task.createdAt == .distantPast ? now : task.createdAt))." }
-        if let due = task.dueAt, isToday(due) { return "Due at \(clock(due))." }
-        if let due = task.dueDay {
-            let at = due.start(in: calendar, hour: 12)
-            return due == day.today ? "Due today." : "\(due < day.today ? "Was due" : "Due") \(Words.date(at, now: now, calendar))."
-        }
-        if shown, let moved = task.notBefore, moved > now {
-            return isToday(moved) ? "From \(clock(moved))." : "From \(Words.date(moved, now: now, calendar))."
-        }
-        return nil
+        if day.notes.added.contains(task.id) { return addedWords(task) }
+        // When it is due, in the words a row of Next says it in; else when it comes back.
+        return dueWords(task) ?? (shown ? comesBack(task) : nil)
     }
 
     /// The tick that ends a task's line: open, it finishes the task;
@@ -469,14 +461,14 @@ extension DayEngine: PageMaking {
         let when =
             meeting.end <= now
             ? "over"
-            : meeting.start <= now ? "now" : isToday(meeting.start) ? Words.until(meeting.start, now: now) : Words.day(meeting.start, now: now, calendar)
+            : meeting.start <= now ? "now" : isToday(meeting.start) ? Words.until(meeting.start, now: now) : dated(meeting.start)
         return MeetingPage(
             id: meeting.id, eyebrow: "\(clock(meeting.start)) to \(clock(meeting.end)), \(when)", title: meeting.title, card: meetingCard(meeting))
     }
 
     func taskPage(_ task: TaskItem) -> TaskPage {
         var eyebrow: String?
-        if task.status == .done { eyebrow = task.completedAt.map { "Done at \(clock($0))" } ?? "Done" }
+        if task.status == .done { eyebrow = doneWords(task) }
         if task.status == .abandoned { eyebrow = "Dropped" }
         var card = taskCard(task)
         // The line above the title already says when it was done.

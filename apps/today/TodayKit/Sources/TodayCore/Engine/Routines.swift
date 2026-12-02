@@ -72,7 +72,7 @@ extension DayEngine {
 
     /// One plain line, when nothing has been logged for a week.
     func notLogged(_ row: RoutineRow) -> String? {
-        loggingStopped.map { "Not logged since \(Words.dayMonth($0, calendar))." }
+        loggingStopped.map { "Not logged since \(dated($0))." }
     }
 
     /// What logs a whole row: "Taken" or "Done" for one thing, "All taken"
@@ -319,13 +319,6 @@ extension DayEngine {
         return Row(
             id: item.id, glyph: .routine, title: row.title, line: "From yesterday: \(answer).", state: .done,
             body: .yesterday(yesterdayCard([item])))
-    }
-
-    /// "yesterday", "on Tuesday": the day a task was due.
-    func dueWord(_ task: TaskItem) -> String {
-        guard let due = task.dueDay else { return "yesterday" }
-        let named = Words.day(due.start(in: calendar, hour: 12), now: now, calendar)
-        return Words.weekdays.contains(named) || named.first?.isNumber == true ? "on \(named)" : named
     }
 
     /// The row of the routines yesterday left with nothing logged: there

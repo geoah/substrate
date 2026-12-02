@@ -95,7 +95,7 @@ struct OrderTests {
     @Test func whereLoggingStoppedTheRoutineSaysSoAndYesterdayIsNotAskedAfter() throws {
         let pane = try #require(TodayFixtures.all.first { $0.name == "today-wake-stale" }).app.pane
         guard case let .routine(card) = rows(pane.clock)[0].body else { return #expect(Bool(false)) }
-        #expect(card.notLogged == "Not logged since 17 October.")
+        #expect(card.notLogged == "Not logged since Sat 17 Oct.")
         // Not a month of doses: nothing of yesterday's routines is asked after, and the task that was due is on the plan page.
         #expect(row(pane, "yesterday") == nil)
         #expect(row(pane, "plan")?.line?.hasSuffix("One is left from yesterday.") == true)
@@ -434,7 +434,7 @@ struct SaveCardTests {
         // A suggestion fades by the days nothing new was said about it: heard nine days ago, its thread answered
         // in five days ago, it has two days left.
         let ben = try #require(page.groups[1].items.last)
-        #expect(ben.id == "o-ben" && ben.fade == .init(level: 2, label: "Fading. Gone on Saturday."))
+        #expect(ben.id == "o-ben" && ben.fade == .init(level: 2, label: "Fading. Gone Sat 21 Nov."))
         #expect(page.rule == "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory.")
         // Where no check read its thread, its own words are all there is to count from.
         func fade(_ change: (inout TodayApp.State) -> Void) throws -> SuggestedItem.Fade {
@@ -520,7 +520,7 @@ struct SaveCardTests {
         // sentence is the quoted ask of its reply there, and is drawn once.
         guard case let .task(own) = page("08:30", .task("t-stefan")) else { return #expect(Bool(false)) }
         #expect(own.suggestion?.reply?.ask.quote == stefan.proof && own.suggestion?.proof == nil)
-        #expect(own.suggestion?.waiting == "Waiting on you: Stefan Kovac, since Tuesday 17 November.")
+        #expect(own.suggestion?.waiting == "Waiting on you: Stefan Kovac, since Tue 17 Nov.")
         // Where the suggestion's own words are that sentence, they are the ask and nothing more.
         guard case let .task(same) = page("08:30", .task("p-kenji")) else { return #expect(Bool(false)) }
         #expect(same.suggestion?.reply?.ask.quote == kenji.quote && same.suggestion?.quote == nil && same.suggestion?.proof == nil)
@@ -849,10 +849,10 @@ struct SaveCardTests {
         let page = try suggestedPage("08:30", edit: TodayFixtures.crowd)
         let items = page.items
         // The record names when the words were said: that, and not when the suggestion was written four minutes later.
-        #expect(items.first { $0.id == "p-kenji" }?.origin == "Heard yesterday at 21:37, from a message, with Kenji.")
-        #expect(items.first { $0.id == "p-marcus" }?.origin == "Heard on 22 October, from a message, with Marcus.")
+        #expect(items.first { $0.id == "p-kenji" }?.origin == "Heard Wed 18 Nov 21:37, from a message, with Kenji.")
+        #expect(items.first { $0.id == "p-marcus" }?.origin == "Heard Thu 22 Oct 17:00, from a message, with Marcus.")
         // An older record says only when it was written, and is not called heard.
-        #expect(items.first { $0.id == "b-091" }?.origin == "Suggested today at 07:31.")
+        #expect(items.first { $0.id == "b-091" }?.origin == "Suggested today 07:31.")
         // It fades by when it was said: one written yesterday from words two weeks old is gone tonight.
         let late = try suggestedPage("08:30") { state in
             let key = RecordFold.key(TodayKinds.task, "p-marco")
@@ -860,7 +860,7 @@ struct SaveCardTests {
             state.linked.records[key]?.properties["originAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("15:06", day: -15)))
         }
         let old = try #require(late.items.first { $0.id == "p-marco" })
-        #expect(old.origin == "Heard on 4 November, from a message, with Marco." && old.fade.level == 3)
+        #expect(old.origin == "Heard Wed 4 Nov 15:06, from a message, with Marco." && old.fade.level == 3)
     }
 
     @Test func thePlanListsNoSuggestedTaskAndHasADoorToTheirPage() throws {
@@ -1029,7 +1029,7 @@ struct SaveCardTests {
         #expect(plan.leftTitle == "Left from yesterday" && plan.left.map(\.id) == ["p-vendor"] && !all.contains { $0.id == "p-vendor" })
         let left = try #require(plan.left.first)
         #expect(left.title == "Verify the safety vendor endpoint claims" && left.chips.project?.name == "External API reliability")
-        #expect(left.line == "It was due yesterday. A day late, and the vendors saw last night's errors." && left.chips.pills.isEmpty)
+        #expect(left.line == "Was due Wed 18 Nov. A day late, and the vendors saw last night's errors." && left.chips.pills.isEmpty)
         #expect(left.options.rows.map(\.name) == ["Today", "Tomorrow", "Drop it"] && left.options.selected == nil)
         #expect(plan.barLine.hasSuffix("One from yesterday has no answer yet."))
         #expect(plan.overlaps.count == 3 && plan.overlaps.allSatisfy { $0.options.selected == nil })
@@ -1711,7 +1711,7 @@ struct WriteTests {
         let pane = await harness.presentation.pane
         guard case let .openTasks(open) = await harness.presentation.page(.openTasks) else { return #expect(Bool(false)) }
         let added = try #require(open.groups.flatMap(\.rows).first { $0.id == entry.recordID })
-        #expect(added.stripe == .none && added.line == "You added it at 11:30")
+        #expect(added.stripe == .none && added.line == "You added it today")
         #expect(pane.next.rows.count == 7 && row(pane, "task:" + entry.recordID) == nil && pane.composer.added == nil)
         #expect(pane.answer?.state == .done && pane.answer?.text == "Added as a task. Moss did not see it." && pane.answer?.keep == nil)
         await harness.send(.addUnanswered(told.id))
@@ -2165,7 +2165,7 @@ struct ReadTests {
         guard case let .suggested(suggested) = page("08:30", .suggested, edit: TodayFixtures.crowd) else { return #expect(Bool(false)) }
         // A row's line says who it is with, once: the chips under it leave that person out.
         let odile = try #require(suggested.items.first { $0.id == "b-078" })
-        #expect(odile.asked == "Suggested Thu 19 Nov 07:18, with Odile" && odile.chips.people.isEmpty)
+        #expect(odile.asked == "Suggested today 07:18, with Odile" && odile.chips.people.isEmpty)
         #expect(odile.origin.hasSuffix(", with Odile."))
         let sato = try #require(suggested.items.first { $0.id == "b-065" })
         #expect(sato.asked?.hasSuffix(", with Rsato") == true && sato.origin.hasSuffix(", with Rsato."))
@@ -3068,7 +3068,7 @@ struct DossierTests {
         let yesterday = try card("11:30", "tomas") { state in
             state.linked.records[RecordFold.key(TodayKinds.dossier, "tomas")]?.properties["checkedAt"] = "2026-11-18T21:10:00Z"
         }
-        #expect(yesterday.checked == "Checked yesterday at 21:10.")
+        #expect(yesterday.checked == "Checked Wed 18 Nov 21:10.")
     }
 
     @Test func theCardDrawsWhatTheDossierHoldsInItsOrder() throws {
@@ -3079,7 +3079,7 @@ struct DossierTests {
         #expect(card.related.map(\.pill) == [Pill(.neutral, "Arranged here"), Pill(.neutral, "Previous occurrence"), Pill(.neutral, "Your task")])
         #expect(card.related.map(\.inferred) == [nil, Pill(.caution, "Inferred"), nil])
         let setup = card.related[0]
-        #expect(setup.title == "#eu-ai-act, 6 messages" && setup.date == "Tuesday 17 November")
+        #expect(setup.title == "#eu-ai-act, 6 messages" && setup.date == "Tue 17 Nov")
         #expect(setup.quote == "Thursday at 19:30 works for all of us. Send the invite and I will bring the custody question.")
         #expect(setup.why == "The thread this call was set up in, where Jun said what the group wants settled.")
         // The address the link holds is where it opens, named by its place.
@@ -3089,7 +3089,7 @@ struct DossierTests {
         #expect(setup.remove?.command == .notRelated(meeting: "euai", link: "l-euai-setup"))
         // One with no address of its own opens as a task's origin does: its page once read, else the record.
         let notes = card.related[1]
-        #expect(notes.date == "Thursday 5 November" && notes.links.map(\.title) == ["Google Docs"])
+        #expect(notes.date == "Thu 5 Nov" && notes.links.map(\.title) == ["Google Docs"])
         #expect(notes.links.first?.url == "https://docs.google.com/document/d/checkpointnotes/edit")
         let unread = try self.card("11:30", "euai") { $0.sources = [:] }
         #expect(unread.related[1].links.map(\.title) == ["Record"])
@@ -3111,7 +3111,7 @@ struct DossierTests {
 
     @Test func aMeetingWithOneOtherPersonSaysWhatIsOpenBetweenYouAndWhatOnlyNamesThem() throws {
         let card = try card("11:30", "tomas")
-        #expect(card.related.map(\.pill.word) == ["Same subject"] && card.related[0].date == "Wednesday 18 November")
+        #expect(card.related.map(\.pill.word) == ["Same subject"] && card.related[0].date == "Wed 18 Nov")
         #expect(card.related[0].links.map(\.title) == ["Slack"])
         // The tasks between the two, by the given name; one the dossier names that is not there yet is left out.
         #expect(card.betweenTitle == "Open between you and Tomas" && card.between.map(\.id) == ["p-tomas"])

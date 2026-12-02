@@ -139,7 +139,7 @@ struct SuggestedRowsTests {
         #expect(old.items.first { $0.id == "t-wei" }?.asked == "Wei Zhao, since Thu 19 Nov")
         // With no check at all it says when its words were said, or when it was written where its record says no more.
         let bare = try suggested(edit: TodayFixtures.crowd)
-        #expect(bare.items.first { $0.id == "b-091" }?.asked == "Suggested Thu 19 Nov 07:31" && bare.items.first { $0.id == "b-091" }?.advised == nil)
+        #expect(bare.items.first { $0.id == "b-091" }?.asked == "Suggested today 07:31" && bare.items.first { $0.id == "b-091" }?.advised == nil)
         // Who asked is said as the contact is named in a sentence; someone the task does not name, by the first
         // word of the name as it was written, so every row names a person the same way.
         let other = try suggested { state in
@@ -161,7 +161,7 @@ struct SuggestedRowsTests {
             TodayFixtures.four(&state)
             put(&state, TodayKinds.advice, "f-lena", ["waiting": "Mira Solberg, since Wednesday 18 November"])
         }
-        #expect(apart.items.first { $0.id == "f-lena" }?.waiting == "Waiting on you: Mira Solberg, since Wednesday 18 November.")
+        #expect(apart.items.first { $0.id == "f-lena" }?.waiting == "Waiting on you: Mira Solberg, since Wed 18 Nov.")
     }
 
     @Test func takingMossAnswerForAllWritesNothingUntilSaveAndExactlyTheChosenOnesAfter() async throws {
@@ -350,7 +350,7 @@ struct ProjectsListTests {
         // "3 open, 2 waiting": its own open tasks, a step counted with its task, and each person who waits once.
         #expect(rows["lantern"]?.line == "3 open, 2 waiting" && rows["lantern"]?.pressing == "Marcus is waiting: Send Marcus the projects list")
         // Nobody waits: how many are open, and what is due first.
-        #expect(rows["extapi"]?.line == "2 open" && rows["extapi"]?.pressing == "Due at 12:00: Read the incident write-up")
+        #expect(rows["extapi"]?.line == "2 open" && rows["extapi"]?.pressing == "Due today at 12:00: Read the incident write-up")
         #expect(rows["security"]?.line == "3 open" && rows["security"]?.pressing == "Due today: Review lockdown PR 1")
         // Nothing presses: the count alone. Nothing open: no line at all.
         #expect(rows["admin"]?.line == "3 open" && rows["admin"]?.pressing == nil)
@@ -586,12 +586,12 @@ struct ProjectPageTests {
                 + Array(repeating: 3, count: 9))
         #expect(all.prefix(6).map(\.id) == ["a-01", "a-02", "a-11", "a-12", "a-21", "a-22"])
         // What is due leads its flag, the soonest first; then the ones with no date, the most recent first.
-        #expect(all.prefix(2).map(\.line) == ["Due today.", "Two applicants read the old wording as a refusal."])
+        #expect(all.prefix(2).map(\.line) == ["Due today", "Two applicants read the old wording as a refusal."])
         #expect(all.filter { $0.stripe.flag == .medium }.prefix(3).map(\.id) == ["a-04", "a-13", "a-03"])
         // A line says why the task matters where its record does, else when it is due, as a real date, or until
         // when it is put off; a task with neither says nothing.
-        #expect(all.first { $0.id == "a-04" }?.line == "Was due Mon 16 Nov." && all.first { $0.id == "a-06" }?.line == "Due Thu 26 Nov.")
-        #expect(all.first { $0.id == "a-14" }?.line == "From Tue 1 Dec." && all.first { $0.id == "a-03" }?.line == nil)
+        #expect(all.first { $0.id == "a-04" }?.line == "Was due Mon 16 Nov" && all.first { $0.id == "a-06" }?.line == "Due Thu 26 Nov")
+        #expect(all.first { $0.id == "a-14" }?.line == "Comes back Tue 1 Dec" && all.first { $0.id == "a-03" }?.line == nil)
         // Every line ends with its tick, and no line says only that it is not for today.
         #expect((page.tasks + page.rest).allSatisfy { $0.tick != nil && $0.line?.contains("Not today") != true })
         #expect(all.allSatisfy { $0.tick?.command == .done($0.id) && $0.tick?.iconOnly == true && $0.tick?.glyph == .done })
@@ -606,7 +606,7 @@ struct ProjectPageTests {
             state.drafts.filters.tasks["applications"] = .done
         }
         #expect(done.filter?.value == "Done" && done.tasks.map(\.id) == (1 ... 6).map { "a-done-\($0)" } && done.more == nil)
-        #expect(done.tasks.first?.line == "Done Wed 18 Nov." && done.tasks.allSatisfy { $0.done && $0.glyph == .task && $0.tick?.role == .primary })
+        #expect(done.tasks.first?.line == "Done Wed 18 Nov 11:20" && done.tasks.allSatisfy { $0.done && $0.glyph == .task && $0.tick?.role == .primary })
         // All: the open ones, then the done.
         let every = try project("applications") { state in
             TodayFixtures.thirty(&state)
@@ -711,7 +711,7 @@ struct TaskPageTests {
         // Due on a day ahead, it is still on no day: when it is due is its page's own line, as a date, and is said once.
         let due: (inout TodayApp.State) -> Void = { put(&$0, TodayKinds.task, "t-rollout", ["dueDay": "2026-11-27"]) }
         #expect(try when("t-rollout", edit: due).value == "No day yet")
-        #expect(try task("t-rollout", edit: due).line == "Due Fri 27 Nov.")
+        #expect(try task("t-rollout", edit: due).line == "Due Fri 27 Nov")
         // Moved to one of the days offered: that option. Moved to another: the day itself, as a date with its time.
         #expect(try when("t-rollout") { put(&$0, TodayKinds.task, "t-rollout", ["notBefore": "2026-11-20T00:00:00Z"]) }.value == "Tomorrow, Fri 20 Nov")
         let offsite = try when("t-offsite")

@@ -283,7 +283,7 @@ enum HandScenes {
                     TaskLine(
                         id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "A suggestion, not answered yet.", pill: .suggested,
                         stripe: Stripe(.medium, suggested: true), opens: .task("t-clash")),
-                    TaskLine(id: "t-pr", title: "Review core PR 4127", line: "Today.", opens: .task("t-pr")),
+                    TaskLine(id: "t-pr", title: "Review core PR 4127", line: "Today", opens: .task("t-pr")),
                 ],
                 held: held,
                 checked: "Checked at 06:42.",
@@ -302,19 +302,19 @@ enum HandScenes {
         }
         return [
             MeetingCard.Related(
-                id: "l-arranged", pill: Pill(.neutral, "Arranged here"), title: "Direct messages with Tomas Varga", date: "Wednesday 18 November",
+                id: "l-arranged", pill: Pill(.neutral, "Arranged here"), title: "Direct messages with Tomas Varga", date: "Wed 18 Nov",
                 quote: "Can this slot stop clashing with the other two? It is the second time I ask.",
                 why: "Tomas asked for this slot to move, and you answered that you were fixing it.",
                 links: [SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p1")],
                 remove: remove("l-arranged")),
             MeetingCard.Related(
                 id: "l-previous", pill: Pill(.neutral, "Previous occurrence"), inferred: Pill(.caution, "Inferred"), title: "Tomas, a transcript",
-                date: "Thursday 12 November", quote: "Let us pick the vendor tooling thread up together next week.",
+                date: "Thu 12 Nov", quote: "Let us pick the vendor tooling thread up together next week.",
                 why: "The last 1:1 ended on a thread the two of you meant to pick up.",
                 links: [SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/x")],
                 remove: remove("l-previous")),
             MeetingCard.Related(
-                id: "l-task", pill: Pill(.neutral, "Your task"), title: "Fix the 1:1 clash with Tomas", date: "Wednesday 18 November",
+                id: "l-task", pill: Pill(.neutral, "Your task"), title: "Fix the 1:1 clash with Tomas", date: "Wed 18 Nov",
                 why: "You said you would fix the clash before this meeting.",
                 page: ButtonPresentation("Open the task", role: .quiet, opens: .task("t-clash")), remove: remove("l-task")),
         ]
@@ -324,8 +324,8 @@ enum HandScenes {
     static let held = MeetingCard.Held(
         line: "Four other open items name someone here and are not about this meeting.",
         tasks: [
-            TaskLine(id: "t-offsite", title: "Send Tomas the offsite dates", line: "Wednesday.", opens: .task("t-offsite")),
-            TaskLine(id: "t-budget", title: "Go through the tooling budget with Tomas", line: "30 November.", opens: .task("t-budget")),
+            TaskLine(id: "t-offsite", title: "Send Tomas the offsite dates", line: "Comes back Wed 25 Nov", opens: .task("t-offsite")),
+            TaskLine(id: "t-budget", title: "Go through the tooling budget with Tomas", line: "Comes back Mon 30 Nov", opens: .task("t-budget")),
         ], more: "Two more are not listed.")
 
     static let overlapCard = OverlapCard(
@@ -463,7 +463,7 @@ enum HandScenes {
                 ],
                 done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
-                notLogged: "Not logged since 17 October.")))
+                notLogged: "Not logged since Sat 17 Oct.")))
 
     /// 07:05: waking.
     static let wake = pane(
@@ -595,7 +595,7 @@ enum HandScenes {
     /// selected or marked, and its reason is one quiet line of doubt.
     static let unsureItem: SuggestedItem = {
         var item = suggestedItem(
-            "p-encryption", "Ask about the encryption question", origin: "Heard on Tuesday at 22:29, from a message.", quote: "I will ask, though")
+            "p-encryption", "Ask about the encryption question", origin: "Heard Tue 17 Nov 22:29, from a message.", quote: "I will ask, though")
         item.options.rows = item.options.rows.map { row in
             var row = row
             row.selected = false
@@ -636,16 +636,16 @@ enum HandScenes {
         items: [
             row(
                 droppedItem(
-                    "d-farid", "Answer Farid's question on PR 31", origin: "Heard on 11 November, from a message, with Farid.", answer: "dismiss",
+                    "d-farid", "Answer Farid's question on PR 31", origin: "Heard Wed 11 Nov 10:00, from a message, with Farid.", answer: "dismiss",
                     reason: "It is the reply you already have as a task: the contributor on PR 31 is Farid.",
                     evidence: SuggestedItem.Evidence(
                         label: "You already have this as a task",
                         task: TaskLine(
-                            id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today.", stripe: Stripe(.low), opens: .task("t-contrib"))),
+                            id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today", stripe: Stripe(.low), opens: .task("t-contrib"))),
                     project: project("tally", "Tally", "TA")), asked: "Heard Wed 11 Nov 10:00, with Farid", advised: "Moss: dismiss"),
             row(
                 droppedItem(
-                    "d-casey", "Answer Casey about renaming the account", origin: "Heard yesterday at 15:10, from a mail, with Casey.", answer: "done",
+                    "d-casey", "Answer Casey about renaming the account", origin: "Heard Wed 18 Nov 15:10, from a mail, with Casey.", answer: "done",
                     reason: "Marco finished the rename at 00:42 and told Casey.",
                     evidence: SuggestedItem.Evidence(
                         label: "What shows it is done",
@@ -655,7 +655,7 @@ enum HandScenes {
                         ]), project: nil), asked: "Casey, Wed 18 Nov 15:10", advised: "Moss: already done"),
             row(
                 droppedItem(
-                    "d-standup", "Join the platform standup", origin: "Heard on Monday at 09:02, from a transcript.", answer: "dismiss",
+                    "d-standup", "Join the platform standup", origin: "Heard Mon 16 Nov 09:02, from a transcript.", answer: "dismiss",
                     reason: "It was said to the room, and the standup is on your calendar already.", evidence: nil, project: security),
                 asked: "Heard Mon 16 Nov 09:02", advised: "Moss: dismiss", pick: "notmine"),
         ])
@@ -683,11 +683,11 @@ enum HandScenes {
                 items: [
                     row(
                         suggestedItem(
-                            "p-marcus", "Go through Marcus's list", origin: "Suggested on 22 October, with Marcus.", quote: "I will go over these tomorrow",
+                            "p-marcus", "Go through Marcus's list", origin: "Suggested Thu 22 Oct 17:00, with Marcus.", quote: "I will go over these tomorrow",
                             fade: 3, objection: true, project: nil), asked: "Marcus, Thu 22 Oct 16:00", advised: "Moss: make it a task", pick: "dismiss"),
                     row(
                         suggestedItem(
-                            "p-ticket", "File the IT ticket about permissions", origin: "Heard yesterday at 20:54, from a transcript.", quote: nil,
+                            "p-ticket", "File the IT ticket about permissions", origin: "Heard Wed 18 Nov 20:54, from a transcript.", quote: nil,
                             pick: .other, proof: "Let me file a ticket and talk to IT to see what is going on.",
                             waiting: "Waiting on you: Hao Chen, since Wednesday 18 November."), asked: "Lena, Wed 18 Nov 20:54",
                         advised: "Moss: make it a task"),
@@ -698,11 +698,11 @@ enum HandScenes {
                 items: [
                     row(
                         suggestedItem(
-                            "p-kenji", "Sync with Kenji about the stopped VMs", origin: "Heard yesterday at 21:37, from a message, with Kenji.",
+                            "p-kenji", "Sync with Kenji about the stopped VMs", origin: "Heard Wed 18 Nov 21:37, from a message, with Kenji.",
                             quote: "I will catch **Kenji** in the morning, we are in the same office"), asked: "Heard Wed 18 Nov 21:37, with Kenji"),
                     {
                         var told = toldItem(
-                            "p-origin", "Ask about the encryption question", origin: "Heard on Tuesday at 22:29, from a message.",
+                            "p-origin", "Ask about the encryption question", origin: "Heard Tue 17 Nov 22:29, from a message.",
                             words: "Henrik answered this in the review. Close it, and stop making tasks from that thread.",
                             answer: "I dismissed it. Henrik's answer is in the review notes from Wednesday.")
                         told.asked = "Heard Tue 17 Nov 22:29"
@@ -945,10 +945,10 @@ enum HandScenes {
                 id: "t-api", title: "External API is failing again", line: "The on-call paged you at 11:38.", pill: .urgent, opens: .task("t-api"),
                 tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t-api"))),
             TaskLine(
-                id: "t1", title: "Read the incident write-up", line: "Due at 12:00.", stripe: Stripe(.medium), opens: .task("t1"),
+                id: "t1", title: "Read the incident write-up", line: "Due today at 12:00", stripe: Stripe(.medium), opens: .task("t1"),
                 tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t1"))),
             TaskLine(
-                id: "t2", title: "Book the reliability call with Imran", line: "Due Fri 20 Nov.", opens: .task("t2"),
+                id: "t2", title: "Book the reliability call with Imran", line: "Due Fri 20 Nov", opens: .task("t2"),
                 tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t2"))),
         ],
         suggested: ButtonPresentation("1 suggested, Patrick is waiting", role: .quiet, command: .filter(.suggestedFrom(project: "api")), opens: .suggested),
@@ -973,8 +973,8 @@ enum HandScenes {
 
     static let personPage = PersonPage(
         id: "tomas", badge: badge("TV"), name: "Tomas Varga", sees: "You see Tomas at 14:20.", tasksTitle: "Tasks with Tomas",
-        tasks: [TaskLine(id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "Today.", stripe: Stripe(.medium), opens: .task("t-clash"))],
-        suggested: [suggestedItem("p-pr", "Review core PR 4127", origin: "Tomas sent it on Wednesday with no words.", quote: nil, own: true)],
+        tasks: [TaskLine(id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "Today", stripe: Stripe(.medium), opens: .task("t-clash"))],
+        suggested: [suggestedItem("p-pr", "Review core PR 4127", origin: "Heard Wed 18 Nov 15:06, from a pull request, with Tomas.", quote: nil, own: true)],
         meetings: [MeetingLine(id: "tomas", title: "Tomas", line: "14:20 to 14:40, in 2 h 50.")],
         moss: MossBox(
             subject: .person("tomas"), title: "Ask Moss about Tomas",
@@ -984,7 +984,7 @@ enum HandScenes {
                     id: "a1", heading: "You asked", question: "What is open with Tomas?",
                     text:
                         "Three things. Tomas asked whether your 1:1 could stop clashing with two other meetings, and you said you were fixing it. Tomas sent core PR 4127 with no words, which reads as a review request.",
-                    state: .done, sources: ["What you said, Wed 15:06", "core PR 4127"])
+                    state: .done, sources: ["What you said, Wed 18 Nov 15:06", "core PR 4127"])
             ], placeholder: "Ask or tell Moss about Tomas"))
 
     static let meetingPage = MeetingPage(
@@ -996,7 +996,7 @@ enum HandScenes {
         line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask.", stripe: Stripe(.high),
         card: {
             var card = TaskCard(
-                id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 20:26",
+                id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 17 Nov 20:26",
                 left: TaskCard.Left(heading: "Where you left it, 13:55", text: "Findings sorted to OPS-2041. PR 3 of 4 is half read."),
                 deferred: "Put off three times.", doors: [flagDoor(.high), whenDoor],
                 done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
@@ -1014,7 +1014,7 @@ enum HandScenes {
         leftTitle: "Left from yesterday",
         left: [
             PlanPage.Left(
-                id: "l1", title: "Reply to Stefan on the inventory", line: "It was due yesterday. Halden and Brightwell is Friday at 20:00.",
+                id: "l1", title: "Reply to Stefan on the inventory", line: "Was due Wed 18 Nov. Halden and Brightwell is Friday at 20:00.",
                 chips: Chips(project: lantern, people: [PersonChip(id: "stefan", label: "for Stefan", badge: badge("SK"))]), stripe: Stripe(.high),
                 options: OptionList(
                     .round,
@@ -1023,7 +1023,7 @@ enum HandScenes {
                         option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."), option("drop", "Drop it", "Closed as not done."),
                     ])),
             PlanPage.Left(
-                id: "l2", title: "Book the follow-up visit", line: "It was due on Tuesday.",
+                id: "l2", title: "Book the follow-up visit", line: "Was due Tue 17 Nov.",
                 options: OptionList(
                     .round,
                     [

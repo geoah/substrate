@@ -21,7 +21,7 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     /// Owed at a meeting today, by its dossier: "For your 15:00 with Tomas".
     case owed = 3
     /// A session asked the owner something, or ended unseen: "Asked you
-    /// something Tue 12:29", "Finished Tue 23:08". The row is the
+    /// something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08". The row is the
     /// session's own, and its button opens the session.
     case session = 4
     /// Picked in today's plan, or put on today: "On today's plan".

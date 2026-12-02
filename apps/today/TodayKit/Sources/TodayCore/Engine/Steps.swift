@@ -138,11 +138,6 @@ extension DayEngine {
         return Steps(disclosure: fold, items: Array(items))
     }
 
-    /// "Done at 11:52.", or the day it was done.
-    func doneLine(_ task: TaskItem) -> String {
-        task.completedAt.map { "Done \(isToday($0) ? "at \(clock($0))" : Words.when($0, now: now, calendar))." } ?? "Done."
-    }
-
     /// A task with its steps under it, as lines of a list on a page. A
     /// step's line says only what dates it or flags it.
     func taskBranch(_ task: TaskItem) -> [TaskLine] {

@@ -1193,7 +1193,7 @@ struct OpenTasksTests {
         #expect(rows["h-custody"]?.line == "High" && rows["h-badges"]?.line == "Put off four times")
         // Else its real date: the day it is due, or the day it comes back.
         #expect(rows["h-dryrun"]?.line == "Due Tue 24 Nov" && rows["h-insurance"]?.line == "Due Mon 30 Nov")
-        #expect(rows["h-compost"]?.line == "Comes back Mon 23 Nov" && rows["h-trial"]?.line == "From 16:30 today")
+        #expect(rows["h-compost"]?.line == "Comes back Mon 23 Nov" && rows["h-trial"]?.line == "Comes back today at 16:30")
         // Else nothing.
         #expect(rows["h-photos"]?.line == nil && rows["h-photos"]?.stripe == Stripe.none)
         for row in rows.values {

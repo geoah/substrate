@@ -838,8 +838,8 @@ A task the owner is waiting on someone for comes back by itself, and neither way
   since Mon 30 Nov".
 
 A session that asked something (`waiting`), or that is `finished` or `failed` with no `visitedAt` since it
-last did anything, is a row of Next by rule 4: "Asked you something Tue 12:29", "Finished Tue 23:08" or
-"Failed Tue 23:08", by when it was last active (`at`, else `startedAt`). Its button opens the session's
+last did anything, is a row of Next by rule 4: "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
+23:08" or "Failed today 09:08", by when it was last active (`at`, else `startedAt`). Its button opens the session's
 `url`. One the owner put away at its host (`settledAt`) is shown nowhere and has no task. The app never
 writes a session.
 
@@ -1200,8 +1200,8 @@ that holds for it:
 | 1    | The task's `dueDay` is today or before, or its `dueAt` is before the end of today                               | "Due today", "Due today at 12:00", "Was due Mon 30 Nov" |
 | 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | Who asked and when, where the advice has `asker` and a time (`askedAt`, else the task's `originAt`): "Lena asked Tue 1 Dec 18:55". Else `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
 | 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
-| 4    | A `today/session` that is `waiting`, or `finished` or `failed` with no `visitedAt` since it last did anything, and has no `settledAt`. The row is the session's own, not a task's | "Asked you something Tue 12:29", "Finished Tue 23:08", "Failed Tue 23:08" |
-| 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12", "Moved to today" |
+| 4    | A `today/session` that is `waiting`, or `finished` or `failed` with no `visitedAt` since it last did anything, and has no `settledAt`. The row is the session's own, not a task's | "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08", "Failed today 09:08" |
+| 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12" ("You added it today" while its write is still on its way and it has no stamp), "Moved to today" |
 | 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | "High"                                      |
 | 7    | Its `deferrals` is 2 or more                                                                                    | "Put off twice"                             |
 | 8    | The owner said they are waiting on someone for it (the newest of its `waiting` and `withme` corrections is a `waiting` one), three days or more ago, and nothing was said in its thread since | "No answer from Andrei since Mon 30 Nov"    |

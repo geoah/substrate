@@ -134,7 +134,7 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var id: String
         /// "Lena", or "You".
         public var who: String
-        /// "Tue 12:29".
+        /// "Tue 1 Dec 12:29", "today 09:02".
         public var time: String
         public var text: String
         public var mine: Bool
@@ -566,8 +566,8 @@ public struct SessionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
 
     public var id: String
     public var title: String
-    /// "Asked you something Tue 12:29", "Finished Tue 23:08", "Running
-    /// since Tue 11:20".
+    /// "Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08",
+    /// "Running since today 11:20".
     public var line: String
     /// "Claude Code on studio, in substrate".
     public var place: String?

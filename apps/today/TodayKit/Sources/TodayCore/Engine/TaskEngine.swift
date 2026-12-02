@@ -68,7 +68,7 @@ extension DayEngine {
         if selected == "other", let moved = task.notBefore {
             rows.append(
                 OptionRow(
-                    id: "other", name: Words.stamp(moved, now: now, calendar), line: "It is hidden until then.", selected: true,
+                    id: "other", name: Words.cap(dateTime(moved)), line: "It is hidden until then.", selected: true,
                     command: .setWhen(task: task.id, option: "other")))
         }
         // With nothing chosen the line says so: when it is due is the task's own line, and is not said again here.
@@ -215,16 +215,12 @@ extension DayEngine {
     }
 
     /// Why a task matters now, where a record says so: its reason, when it
-    /// was typed, when it is due.
+    /// was typed, when it is due, each in the words every line says it in
+    /// (`addedWords`, `dueWords`).
     func reason(_ task: TaskItem) -> String? {
         if let reason = task.reason { return reason }
-        // A task still on its way to the server has no stamp of its own yet.
-        if day.notes.added.contains(task.id) { return "You added it at \(clock(task.createdAt == .distantPast ? now : task.createdAt))." }
-        if let due = task.dueAt, isToday(due) { return "Due at \(clock(due))." }
-        if let due = task.dueDay {
-            return due == day.today ? "Due today." : "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))."
-        }
-        return nil
+        if day.notes.added.contains(task.id) { return addedWords(task) }
+        return dueWords(task)
     }
 
     /// A task's one line in a row: why it matters now, else the opening
@@ -257,7 +253,7 @@ extension DayEngine {
             deferred: task.deferrals >= 3 ? "Put off \(Words.low(Words.num(task.deferrals))) times." : nil,
             markedTitle: held ? "Marked urgent, and waiting" : nil, marked: held ? markedBlock(task) : nil, doors: doors,
             done: task.isOpen ? ButtonPresentation("Done", role: .primary, command: .done(task.id)) : nil,
-            said: task.status == .done ? (task.completedAt.map { "Done at \(clock($0))." } ?? "Done.") : nil,
+            said: task.status == .done ? Words.dot(doneWords(task)) : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)

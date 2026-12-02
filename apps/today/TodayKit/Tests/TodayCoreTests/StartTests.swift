@@ -796,7 +796,7 @@ struct FirstStepTests {
         let auditor = try #require(engine.sessionBrief(task(engine, "s-auditor")))
         #expect(
             auditor.brief.contains(
-                "\n\nMaya asked Thu 19 Nov 08:05, in Gmail.\nThe task as it was written down:\n> Answer the auditor about the access review\n\nGmail: "))
+                "\n\nMaya asked today 08:05, in Gmail.\nThe task as it was written down:\n> Answer the auditor about the access review\n\nGmail: "))
         #expect(!auditor.brief.contains("Task: "))
         // No record says who asked: the brief says where it is from and when, and that nobody asked is not said.
         let contract = try #require(engine.sessionBrief(task(engine, "s-contract")))
@@ -961,7 +961,7 @@ struct FirstStepTests {
         #expect(engine.day.returns["\(TodayKinds.task)/t-vigil"]?.text.hasPrefix("Findings sorted") == true)
         // On another day the mark says the day.
         let later = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("09:00", day: 1), calendar: TodayFixtures.calendar))
-        #expect(later.opened(task(later, "s-contract"))?.line == "You opened this on Thu 19 Nov at 14:00")
+        #expect(later.opened(task(later, "s-contract"))?.line == "You opened this Thu 19 Nov 14:00")
     }
 }
 
@@ -1354,13 +1354,13 @@ struct HolderTests {
         // Rule 4: a session that asked something, and one that ended unseen, the latest first. One looked at since is not back.
         let back = engine.sessionsBack
         #expect(back.map(\.id) == ["studio-c3", "studio-b2"])
-        #expect(back.map(\.line) == ["Finished Tue 23:08", "Asked you something Tue 12:29"])
+        #expect(back.map(\.line) == ["Finished Tue 17 Nov 23:08", "Asked you something Tue 17 Nov 12:29"])
         #expect(back[1].question == "Should the old table be kept for one release, or dropped in the same change?" && back.allSatisfy(\.needsYou))
         #expect(back[1].open == ButtonPresentation("Open the session", glyph: .link, role: .primary, url: "https://agents.example.com/s/b2"))
         #expect(back[0].last == "Three roles hold write access they do not use." && back[0].place == "Claude Code on studio")
         // One that failed unseen is back as one that finished is.
         let failed = TodayCoreTests.engine { set(&$0, TodayKinds.session, "studio-c3", ["state": "failed"]) }
-        #expect(failed.sessionsBack.first?.line == "Failed Tue 23:08")
+        #expect(failed.sessionsBack.first?.line == "Failed Tue 17 Nov 23:08")
         // Each is a row of Next under rule 4, and its button opens the session's own address. On a day that holds
         // no task, so the limit of seven cuts none.
         let alone: (inout TodayApp.State) -> Void = { state in
@@ -1370,7 +1370,8 @@ struct HolderTests {
         let rows = pane.next.rows.filter { $0.rule == .session }
         #expect(rows.map(\.id) == ["session:studio-c3", "session:studio-b2"])
         #expect(rows.map(\.row.title) == ["Audit the export job's permissions", "Draft the migration plan"])
-        #expect(rows.map(\.row.line) == ["Finished Tue 23:08", "Asked you something Tue 12:29"] && rows.allSatisfy { $0.row.glyph == .session })
+        #expect(
+            rows.map(\.row.line) == ["Finished Tue 17 Nov 23:08", "Asked you something Tue 17 Nov 12:29"] && rows.allSatisfy { $0.row.glyph == .session })
         #expect(rows[1].step == FirstStep(.open, title: "Open", label: "Open the session", url: "https://agents.example.com/s/b2"))
         guard case let .session(card) = rows[1].row.body else { return #expect(Bool(false)) }
         #expect(card == back[1] && rows[1].step?.leaves == true && rows[1].step?.command == nil)
@@ -1416,7 +1417,7 @@ struct HolderTests {
         // In a session: the ones that run. One that asked or ended is in Next. A task named as its session is not said twice.
         #expect(page.sessions.map(\.id) == ["studio-a1"])
         let session = page.sessions[0]
-        #expect(session.title == "Fix the flaky upload test" && session.line == "Running since Thu 11:20" && !session.needsYou)
+        #expect(session.title == "Fix the flaky upload test" && session.line == "Running since today 11:20" && !session.needsYou)
         #expect(session.place == "Claude Code on studio, in app" && session.last == "Removing the second retry and running the upload suite again.")
         #expect(session.tasks.isEmpty)
         #expect(session.open == ButtonPresentation("Open the session", glyph: .link, role: .secondary, url: "https://agents.example.com/s/a1"))

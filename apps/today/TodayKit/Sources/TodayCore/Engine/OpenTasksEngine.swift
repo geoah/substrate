@@ -56,11 +56,9 @@ extension DayEngine {
     /// due; else nothing. Always a real date.
     func openLine(_ task: TaskItem, with facts: NextFacts) -> String? {
         if away(task), let holder = holderLine(task) { return holder }
-        if let moved = task.notBefore, moved > now { return isToday(moved) ? "From \(clock(moved)) today" : "Comes back \(dated(moved))" }
+        if let back = comesBack(task) { return back }
         if let found = nextReason(task, with: facts) { return found.reason }
-        if let at = task.dueAt { return "Due \(dated(at))" }
-        if let due = task.dueDay { return "Due \(dated(due.start(in: calendar, hour: 12)))" }
-        return nil
+        return dueWords(task)
     }
 
     /// One row of the page. A suggested task's is a task's row with the

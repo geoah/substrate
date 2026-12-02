@@ -206,18 +206,18 @@ public extension DayEngine {
     }
 
     /// The same as rows, each saying why it is back: "Asked you something
-    /// Tue 12:29", "Finished Tue 23:08".
+    /// Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08".
     var sessionsBack: [SessionRow] { sessionsNeeding.map(sessionRow) }
 
     /// What a session's row says first: why it is here. A session that
     /// ended says when it last did anything, which is when it ended.
     func sessionLine(_ session: AgentSession) -> String {
-        func at(_ date: Date?) -> String { date.map { " " + dayTime($0) } ?? "" }
+        func at(_ date: Date?) -> String { date.map { " " + dateTime($0) } ?? "" }
         return switch session.state {
         case .waiting: "Asked you something" + at(session.lastActive)
         case .finished: "Finished" + at(session.lastActive)
         case .failed: "Failed" + at(session.lastActive)
-        case .running: session.startedAt.map { "Running since " + dayTime($0) } ?? "Running"
+        case .running: session.startedAt.map { "Running since " + dateTime($0) } ?? "Running"
         }
     }
 
@@ -342,7 +342,7 @@ public extension DayEngine {
         if let asking = asking(task) {
             if !DayEngine.sameName(asking.who, DayEngine.short(hold.name)) { waiting = "\(asking.who) is waiting on you for it." }
         } else if let said = advice(task)?.waiting {
-            waiting = "Waiting on you: \(Words.dot(said))"
+            waiting = "Waiting on you: \(Words.dot(Words.shortDates(said)))"
         }
         return WaitingRow(
             id: task.id, title: task.name, stripe: stripe(task), line: "\(DayEngine.short(hold.name)), since \(dated(hold.since))", waiting: waiting,

@@ -38,7 +38,7 @@ public struct RoutineCard: Codable, Equatable, Hashable, Sendable {
     public var skip: ButtonPresentation?
     /// "Taken at 07:33."
     public var said: String?
-    /// "Not logged since 17 October.": one plain line when nothing has been
+    /// "Not logged since Sat 17 Oct.": one plain line when nothing has been
     /// logged for long.
     public var notLogged: String?
 
@@ -505,7 +505,7 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String
     public var title: String
-    /// "Heard on Wednesday at 21:37, from a message, with Kenji.", from
+    /// "Heard Wed 18 Nov 21:37, from a message, with Kenji.", from
     /// when it was said; "Suggested …" where the record only says when the
     /// suggestion was written.
     public var origin: String
@@ -782,7 +782,7 @@ public struct MeetingCard: Codable, Equatable, Sendable {
         public var inferred: Pill?
         /// What it is: "#launch, 8 messages", a task's name.
         public var title: String?
-        /// The day its newest part was said: "Tuesday 17 November".
+        /// The day its newest part was said: "Tue 17 Nov".
         public var date: String?
         /// The line that proves the relation, word for word.
         public var quote: String?
@@ -887,7 +887,7 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// `.task`, or `.done` once finished.
     public var glyph: Glyph
     public var title: String
-    /// "Today.", "Friday.", "Done at 11:52.", "A task, not done."
+    /// "Today", "Comes back Fri 20 Nov", "Due Fri 20 Nov", "Done at 11:52".
     public var line: String?
     /// The urgent pill, or Suggested on one the assistant suggests for today.
     public var pill: Pill?

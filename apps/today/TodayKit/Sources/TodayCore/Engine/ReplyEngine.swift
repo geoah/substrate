@@ -19,15 +19,8 @@ public extension ReplyDraft {
 public extension DayEngine {
     // MARK: Times, as this part says them
 
-    /// "Tue 12:29": a weekday and a clock time, with the date where the
-    /// day is more than six away.
-    func dayTime(_ date: Date) -> String {
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
-        return (abs(days) <= 6 ? String(Words.weekday(date, calendar).prefix(3)) : Words.shortDate(date, calendar)) + " " + clock(date)
-    }
-
-    /// "Tue 1 Dec 18:55": a real date and its clock time, as every row
-    /// says one (`Words.stamp`).
+    /// A moment, as every line says one (`Words.stamp`): "Tue 1 Dec
+    /// 18:55", and "today 18:55" for one of today.
     func dateTime(_ date: Date) -> String { Words.stamp(date, now: now, calendar) }
 
     // MARK: Where a reply goes
@@ -350,7 +343,8 @@ public extension DayEngine {
         let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
         // Who asked and when, as a suggestion's row says it: "Lena, Tue 1 Dec 18:55".
         let line = [asker(task), askedAt(task).map(dateTime)].compactMap { $0 }.joined(separator: ", ")
-        return ReplyCard.Ask(quote: quoted, line: line.isEmpty ? nil : line, links: day.links(for: task.origin))
+        // Where nobody is named the line starts with when: "Today 08:05".
+        return ReplyCard.Ask(quote: quoted, line: line.isEmpty ? nil : Words.cap(line), links: day.links(for: task.origin))
     }
 
     internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
@@ -361,7 +355,7 @@ public extension DayEngine {
 
     /// One message of a thread as a line of the row.
     internal func replyLine(_ message: ThreadMessage) -> ReplyCard.Line {
-        ReplyCard.Line(id: message.ts, who: message.mine ? "You" : message.name, time: dayTime(message.at), text: message.text, mine: message.mine)
+        ReplyCard.Line(id: message.ts, who: message.mine ? "You" : message.name, time: dateTime(message.at), text: message.text, mine: message.mine)
     }
 
     internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
@@ -719,7 +713,8 @@ public extension DayEngine {
     func opened(_ task: TaskItem) -> OpenedMark? {
         let last = day.starts.opened.flatMap { $0.task == task.id ? $0.at : nil }
         guard let at = [day.starts.viewed[task.path], last].compactMap({ $0 }).max() else { return nil }
-        let when = isToday(at) ? "at \(clock(at))" : "on \(Words.shortDate(at, calendar)) at \(clock(at))"
+        // Of today it is a clock time, as "Sent at 11:43." is; of another day, the moment as every line says one.
+        let when = isToday(at) ? "at \(clock(at))" : dateTime(at)
         return OpenedMark(line: "You opened this \(when)", at: at, returned: last != nil)
     }
 }
