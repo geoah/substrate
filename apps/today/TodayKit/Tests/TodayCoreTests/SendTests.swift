@@ -601,6 +601,31 @@ struct SendTests {
         #expect((await sender.card("t-pharmacy")) == nil)
     }
 
+    @Test func aSignInThatChangesMidwayEndsWhatWasOnItsWayInWords() {
+        let app = TodayFixtures.app
+        // A post whose answer was dropped may have gone; a read that never answered did not read.
+        #expect(
+            app.ended(bySessionChange: .start(.post(task: pilot, receipt: "r-1", target: target, text: words)))
+                == .start(.posted(task: pilot, receipt: "r-1", .unknown("The sign-in changed while this was being sent."), at: nil)))
+        #expect(
+            app.ended(bySessionChange: .start(.readThread(task: pilot, for: .send(receipt: "r-1"), target: target, after: nil)))
+                == .start(.threadRead(task: pilot, for: .send(receipt: "r-1"), .failed("The sign-in changed while the thread was being read."), at: nil)))
+        #expect(app.ended(bySessionChange: .start(.readPlaces(["a"]))) == .start(.placesRead([:], none: [], failed: ["a"])))
+        // The ten seconds ask the server for nothing, and a write is the outbox's.
+        #expect(app.ended(bySessionChange: .start(.count(task: pilot, receipt: "r-1", until: .distantFuture))) == nil)
+        #expect(app.ended(bySessionChange: .readUsage) == nil)
+        // Each kind of work has a key of its own, so a read never cancels a countdown and nothing cancels a post.
+        let keys = [
+            StartEffect.readThread(task: pilot, for: .open, target: target, after: nil),
+            .readThread(task: pilot, for: .send(receipt: "r-1"), target: target, after: nil),
+            .readThread(task: pilot, for: .settle(receipt: "r-1"), target: target, after: nil),
+            .count(task: pilot, receipt: "r-1", until: .distantFuture), .post(task: pilot, receipt: "r-1", target: target, text: words),
+        ].map { app.ownKey(of: .start($0)) }
+        #expect(Set(keys).count == 5 && !keys.contains(nil))
+        #expect(app.ownKey(of: .start(.stopCounting(task: pilot))) == app.ownKey(of: .start(.count(task: pilot, receipt: "r-2", until: .distantPast))))
+        #expect(app.ownKey(of: .start(.write([]))) == nil)
+    }
+
     @Test func whatWasTypedIsThereAfterARelaunchAndASendThatWasCountingIsNot() async throws {
         // What the device kept: where replies go and one draft. The countdown it was in is not kept: it never went.
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)

@@ -30,7 +30,8 @@ public extension TodayFixtures {
         ]
     }
 
-    /// The records proposal 111 adds to the invented day.
+    /// The records proposal 111 adds to the invented day, as they stand
+    /// late in it: `starts` lays them over a moment of the day.
     static var startRecords: [Record] {
         func open(_ id: String, _ name: String, list: String? = nil, origin: String? = nil, said: Date? = nil, quote: String? = nil) -> Record {
             var extra: [String: JSONValue] = [:]
@@ -141,6 +142,13 @@ public extension TodayFixtures {
     /// and corrections that take "Give it to me".
     static func starts(_ state: inout TodayApp.State) {
         for record in startRecords { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        // Before 11:43 the reply to Lena about Friday has not been sent: its task is open and there is no receipt.
+        if (state.notes?.lastLook ?? at("11:30")) < at("11:43") {
+            state.linked.records[RecordFold.key(TodayKinds.receipt, "r-thanks")] = nil
+            let key = RecordFold.key(taskKind, "s-thanks")
+            state.linked.records[key]?.properties["status"] = "open"
+            state.linked.records[key]?.properties["completedAt"] = nil
+        }
         state.contacts[person("lena")] = contact("lena", "Lena Fischer")
         var discovery = state.discovery ?? discovery
         discovery.functions = ReplyPlaces.functions

@@ -101,7 +101,9 @@ struct StartRecordTests {
     }
 
     @Test func aReceiptReadsTolerantlyAndAStateItDoesNotKnowIsInDoubt() throws {
-        let sent = try #require(engine().day.starts.receipts.first { $0.id == "r-thanks" })
+        let sent = try #require(engine("12:00").day.starts.receipts.first { $0.id == "r-thanks" })
+        // Before it was sent there is none, and its task is open.
+        #expect(engine("11:30").day.starts.receipts.isEmpty && engine("11:30").day.task("s-thanks")?.isOpen == true)
         #expect(sent.state == .sent && sent.task == "s-thanks" && sent.to == "To Lena, direct message" && sent.at == TodayFixtures.at("11:43"))
         #expect(sent.provider == slack && sent.channel == "D0LENA" && sent.thread == nil && sent.url?.hasPrefix("https://example.slack.com/") == true)
         #expect(sent.ts == TodayFixtures.slackTS("11:43", 200) && sent.approved == "send")
@@ -480,7 +482,8 @@ struct FirstStepTests {
         }
         #expect(judged("none") == .none && judged("open") == .open && judged("check") == .answer && judged("check", brief: "Read the thread.") == .session)
         // A finished task has no first step.
-        #expect(step("s-thanks") == .none)
+        let later = TodayCoreTests.engine("12:00")
+        #expect(later.firstStep(task(later, "s-thanks")) == .none && step("s-thanks") == .answer)
         // Where the provider cannot read live, a chat-made task that was not judged opens its place.
         let old = TodayCoreTests.engine { $0.starts.noLiveRead = [slack] }
         #expect(old.firstStep(task(old, "s-checklist")) == .open && old.firstStep(task(old, "s-pilot")) == .answer)

@@ -44,7 +44,7 @@ extension TodayApp {
             }
             if again || starts.placesAsking != previous.starts.placesAsking { out.append(.start(.readPlaces(starts.placesAsking))) }
         }
-        if starts.keptRead {
+        if starts.keptRead, starts != previous.starts {
             let kept = StartsKept(starts)
             if kept != StartsKept(previous.starts) { out.append(.start(.saveKept(kept))) }
         }
