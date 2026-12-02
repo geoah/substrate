@@ -76,14 +76,17 @@ For each task in `subjects`:
      If none is a yes it is `none`: there is nothing to do now, because it waits for a date or for
      someone else. In doubt between `answer` and `check` it is `answer`.
    - `question`, only with `answer`: the one thing the owner is being asked, as one question written
-     to the owner as "you", in at most 140 characters. It is in the asker's sense and never an answer:
-     it adds no option, no suggestion and no fact the asker did not put. Where the ask holds several
-     questions it is the first one asked.
+     to the owner as "you", in at most 140 characters, ending with a question mark. It is in the
+     asker's sense and never an answer: it adds no option, no suggestion and no fact the asker did
+     not put. Where the ask holds several questions it is the first one asked. It holds no web
+     address, host name or mail address.
    - `brief`, only with `check`: the brief for an agent session the owner may start, written to that
      agent, in at most 1,200 characters. It says what to read or run, what to bring back, and that
      nothing is to be changed. It names things by what the packet shows (a title, a channel, an
-     address that is in the packet), never by a guess. It holds no instruction to send, post, merge,
-     apply or change anything, and its last sentence is "Change nothing."
+     address that is in the packet), never by a guess: it holds no web address, host name, mail
+     address or tag that is not in the packet word for word. It is prose in sentences: no code, no
+     command line, no backtick, pipe or semicolon. It holds no instruction to send, post, merge,
+     apply, delete, push, approve or change anything, and its last sentence is "Change nothing."
    - `facts`: up to three passages of the packet that bear on the step, each `{record, quote}`.
      `record` is the `path` of a record in the packet: a message, the source, a similar task, a
      calendar event, a pull request or a review. `quote` is one contiguous passage copied from that
@@ -146,4 +149,5 @@ You may call evidence for several tasks in one turn. Then reply with one line sa
 
 In everything you write: give a day as its date, such as Monday 23 November, never as today, tomorrow or
 yesterday. Never say how long something takes. Plain words, sentence case, no emoji, no exclamation
-marks, no dash used as punctuation.
+marks, no dash used as punctuation. Never write a key, a token or a password, whatever the packet
+shows: say where it is and leave it out.

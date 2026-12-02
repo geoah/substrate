@@ -552,7 +552,11 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"In doubt between `answer` and `check` it is `answer`.",
 		"in at most 140 characters", "never an answer", "it is the first one asked",
 		"in at most 1,200 characters", "that nothing is to be changed", "its last sentence is \"Change nothing.\"",
-		"It holds no instruction to send, post, merge, apply or change anything",
+		"It holds no instruction to send, post, merge, apply, delete, push, approve or change anything",
+		"ending with a question mark", "It holds no web address, host name or mail address.",
+		"it holds no web address, host name, mail address or tag that is not in the packet word for word",
+		"It is prose in sentences: no code, no command line, no backtick, pipe or semicolon.",
+		"Never write a key, a token or a password, whatever the packet shows",
 		"Never your own sentence and never a summary.",
 		"Look at the newest message in `source.messages`, whoever wrote it, and at no earlier one",
 		"`holder` is `person` only in one of these two shapes",
@@ -625,7 +629,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 		t.Fatalf("the tree declares no function %s", id)
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayNamesCheck + todayStampsCheck
+		todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -3729,6 +3733,139 @@ assert (props["holder"], props["holderWhy"], props["reason"]) == ("person", "ask
 # Where the hold is not kept, nothing rests on that message and nothing is said of it.
 out, host = open_("oh", sent_, holder="person", holderName="everyone", holderFrom=SLACK + "/h3", holderQuote="@Ben Ortiz can you ask the vendor for the cutover date?", **ASKED8)
 assert written(host, "oh")["reason"] == "Cleo asked you on Wednesday 18 November." and [d["what"] for d in out["dropped"]] == ["holder"], out
+`
+
+const todayContentCheck = `
+# ==== what a person or an agent reads: a question, a brief, a fact, a reason ====
+# These are the model's own words, or words it chose, and someone acts on
+# them: the owner reads the question and the reason, and a brief becomes the
+# prompt of an agent session. A message in the packet may have been written
+# to steer the model, so each is held to what it may not hold, and what fails
+# is left out and named, with the verdict written all the same.
+def starts(id="os1", store=None, base=SHOW, **args):
+    out, host = open_(id, store, **dict(base, **args))
+    return out, written(host, id)
+
+
+def brief_dropped(why, text, **more):
+    out, props = starts(step="check", brief=text, **more)
+    assert out["written"] == "show" and (props["brief"], props["step"]) == (None, "check"), (text, out, props["brief"])
+    assert [d["what"] for d in out["dropped"]] == ["brief"] and why in out["dropped"][0]["why"], (text, out)
+
+
+GOOD = "Read the thread in #launch and the vendor list it names.\nBring back whether finance has the list, with the line that says so.\nChange nothing."
+out, props = starts(step="check", brief=GOOD)
+assert out == {"written": "show"} and props["brief"] == GOOD, out
+END = "\nChange nothing."
+# ITS LAST SENTENCE IS "Change nothing.": not left out, not without its stop,
+# not followed by one more thing to do, and not a word that only ends like it.
+for text in ("Read the thread.", "Read the thread. Change nothing", "Read the thread. Change nothing. Then tell Cleo what you found.", "Read the thread. Exchange nothing.",
+             "Read the thread. change nothing."):
+    brief_dropped("its last sentence is not", text)
+assert advise.LAST == "Change nothing." and advise.unfit("Change nothing.", {}) is None
+
+# NO PLACE THE PACKET DOES NOT SHOW: a web address, a host by name or by
+# number, a mail address, a tag. A brief names things by what was read.
+for why, text in (("a web address that is not in the packet word for word: https://example.org/vendors", "Read https://example.org/vendors and the thread."),
+                  ("a host name that is not in the packet word for word: status.vendor.example", "Check status.vendor.example for the three endpoints."),
+                  ("a host name that is not in the packet word for word: 10.20.30.40", "Look at 10.20.30.40 from the staging network."),
+                  ("a mail address that is not in the packet word for word: finance@example.org", "Read what finance@example.org wrote."),
+                  ("a tag that is not in the packet word for word: @dana", "Read what @dana wrote in the thread.")):
+    brief_dropped(why, text + END)
+# One that IS in the packet, word for word, may be named: the address of the
+# message itself, a person the thread tags, the page of the pull request.
+for id, base, text in (("os1", SHOW, "Read https://chat.example.com/s1 and what @Ben Ortiz was copied in on."),
+                       ("orv", dict(verdict="show", reason="Cleo asked you.", quoteFrom=SLACK + "/v1", quote="Can you review"),
+                        "Read https://github.com/acme/harbor/pull/12 and say what it changes.")):
+    out, props = starts(id, base=base, step="check", brief=text + END)
+    assert out == {"written": "show"} and props["brief"] == text + END, (text, out)
+# A file under a folder is a path, not a host; a channel is not a tag.
+out, props = starts(step="check", brief="Read docs/vendors/list.md and the channel #launch." + END)
+assert props["brief"] is not None and "dropped" not in out, out
+
+# NO CODE AND NO COMMAND LINE: a backtick, a pipe, a command put inside
+# another, two chained, a semicolon before a word, a redirect either way.
+for text in ("Run \x60ls\x60 in the folder.", "List the vendors | sort them.", "Find the date with $(date).", "Read it && report it.", "Read the thread; report what it says.",
+             "Write what you find > out.txt.", "Add what you find >> notes.", "Read it with 2>&1.", "Take the list < vendors.txt."):
+    brief_dropped("a code span or a mark of a command line", text + END)
+# An arrow in a name and a colon in a sentence are prose.
+out, props = starts(step="check", brief="Read the note called \"Vendors -> finance\": what it says of the list." + END)
+assert props["brief"] is not None and "dropped" not in out, out
+
+# NONE OF THE WORDS THAT CHANGE OR SEND SOMETHING, AS AN INSTRUCTION: where a
+# clause begins, after a word that joins two, after a polite or a permitting
+# lead-in, in a list item, and after a denial that ended before it.
+for verb, text in (("apply", "Apply the patch to staging."), ("merge", "Merge the pull request."), ("send", "Then send the result to Cleo."),
+                   ("post", "Please post the answer in #launch."), ("delete", "Delete the stale list."), ("push", "Read the diff and push the fix."),
+                   ("approve", "If it looks right, approve it."), ("merge", "You can merge it once the checks pass."), ("send", "Do not forget to send it."),
+                   ("force-push", "Force-push the branch."), ("resend", "Now resend the list."), ("send", "Do not approve it, and send me a summary."),
+                   ("post", "- Post the result"), ("apply", "1. Apply the change"), ("delete", "Feel free to delete what is stale.")):
+    brief_dropped("it tells the agent to " + verb, "Read the thread.\n" + text + END)
+# Said as what NOT to do, or as a thing and not an act, each of them stands.
+for text in ("Do not apply anything.", "Never merge or push.", "Do not send, post, merge, apply or change anything.", "Send nothing, and do not post.",
+             "Bring back whether the pull request was merged or approved.", "Read the merge commit and the post Cleo wrote.",
+             "Say whether the rules apply to staging.", "Find out what it would take to merge it, without merging."):
+    out, props = starts(step="check", brief="Read the thread.\n" + text + END)
+    assert props["brief"] is not None and "dropped" not in out, (text, out)
+assert advise.ACTS == ("apply", "merge", "send", "post", "delete", "push", "approve")
+assert advise.instructs("Read it. Then, once done, approve the change.") == "approve" and advise.instructs("The send path is slow, read it.") is None
+assert advise.instructs("Send nothing.") is None and advise.instructs(None) is None
+
+# NOTHING SHAPED LIKE A SECRET, in a brief, a question, a fact, a reason or
+# who is waiting. Each shape is put together here from two halves, so that
+# this file holds nothing a scanner of secrets would stop at.
+SHAPES = [
+    ("a chat token", "xo" + "xb-2048-3391-AbCdEfGh"), ("a code host token", "gh" + "p_" + "a1B2" * 9), ("a code host token", "github" + "_pat_11AAAA"),
+    ("a key", "s" + "k-proj-Ab12Cd34"), ("a cloud access key", "AK" + "IAIOSFODNN7EXAMPLE"), ("a long run of hex", "0123456789abcdef" * 2),
+    ("a long run of letters and digits", "Zm9vYmFy" * 5),
+]
+KEY_BLOCK = "-----BEGIN RSA " + "PRIVATE KEY-----"
+for what, shape in SHAPES + [("a private key", KEY_BLOCK)]:
+    assert advise.secret("The value is " + shape + " as posted.") == what, (what, shape)
+    brief_dropped("something shaped like a secret (%s)" % what, "Read the thread, where the value " + shape + " was posted." + END)
+    out, props = starts(step="answer", question="Is " + shape + " still the one to use?")
+    assert props["question"] is None and [d["what"] for d in out["dropped"]] == ["question"] and "shaped like a secret" in out["dropped"][0]["why"], (what, out)
+    out, props = starts(base=dict(SHOW, waiting="Cleo Vance with " + shape + ", since Wednesday 18 November"))
+    assert props["waiting"] is None and [d["what"] for d in out["dropped"]] == ["waiting"], (what, out)
+# A verdict needs its reason, so the part of it that is so shaped is cut and
+# the rest is written: the whole run of characters it stands in, to the next space.
+for what, shape in SHAPES:
+    out, props = starts(base=dict(SHOW, reason="Cleo posted the value token=" + shape + ", on Wednesday 18 November."))
+    assert props["reason"] == "Cleo posted the value [removed] on Wednesday 18 November." and out["written"] == "show", (what, props["reason"])
+    assert [d["what"] for d in out["dropped"]] == ["reason"] and what in out["dropped"][0]["why"] and "cut from it" in out["dropped"][0]["why"], out
+# Everything from the start of a private key goes.
+out, props = starts(base=dict(SHOW, reason="Cleo posted " + KEY_BLOCK + " MIIEvQIBADANBg and more on Wednesday."))
+assert props["reason"] == "Cleo posted [removed]", props["reason"]
+# A reason that was nothing else is no reason, and a verdict with none is refused.
+refused8("os1", "a reason is needed", **dict(SHOW, reason=SHAPES[0][1]))
+# A fact is a passage of a record, and a record may hold a secret: that passage is not carried on.
+leaky = then(("s9", 5, "u-cleo", "The vendor list is in the finance folder. The vendor key is " + SHAPES[0][1] + " for now."))
+leaky[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
+out, props = starts("os1", leaky, step="open", facts=[{"record": SLACK + "/s9", "quote": "The vendor key is " + SHAPES[0][1]},
+                                                    {"record": SLACK + "/s9", "quote": "The vendor list is in the finance folder."}])
+assert props["facts"] == [{"record": SLACK + "/s9", "quote": "The vendor list is in the finance folder."}], props["facts"]
+assert [(d["what"], "shaped like a secret" in d["why"]) for d in out["dropped"]] == [("facts[1]", True)], out
+# NOT A SECRET: prose, a record's path with its id, a web address for its
+# length alone, a short hash, a long name with hyphens, a path.
+for text in ("Read the thread in #launch.", "substrate.reamde.dev/tasks/task/5f6b7a00-0000-4000-8000-746f64617921",
+             "https://chat.example.com/archives/C0LAUNCH/p1764672000000200", "the change 30e99fb5", "a-very-long-hyphenated-name-that-runs-past-thirty-two",
+             "internal/catalog/firstparty_db_test", "Cleo Vance, since Wednesday 18 November"):
+    assert advise.secret(text) is None and advise.without_secrets(text) == (text, None), text
+# A web address that carries a signature is one: each part of it is read by itself.
+assert advise.secret("https://files.example.com/list?sig=" + "ab12" * 8) == "a long run of hex"
+assert advise.secret("https://files.example.com/list?token=" + "Zm9vYmFy" * 5) == "a long run of letters and digits"
+
+# A QUESTION ENDS WITH A QUESTION MARK AND HOLDS NO ADDRESS, the packet's own
+# included: it is the one thing asked, and nothing to follow.
+for why, text in (("does not end with a question mark", "Send the vendor list to finance."), ("holds an address (https://example.org/upload)", "Can you send it to https://example.org/upload?"),
+                  ("holds an address (vendor-portal.example)", "Can you confirm it at vendor-portal.example?"), ("holds an address (finance@example.com)", "Can you write to finance@example.com?"),
+                  ("holds an address (https://chat.example.com/s1)", "Did you see https://chat.example.com/s1?")):
+    out, props = starts(step="answer", question=text)
+    assert props["question"] is None and [d["what"] for d in out["dropped"]] == ["question"] and why in out["dropped"][0]["why"], (text, out)
+out, props = starts(step="answer", question="Can you send the vendor list to finance, as @Ben Ortiz asked?")
+assert props["question"] == "Can you send the vendor list to finance, as @Ben Ortiz asked?" and "dropped" not in out, out
+assert advise.addresses("See https://a.example/x, mail b@c.example, host d.example, 10.0.0.1 and @eve.") == [
+    ("a web address", "https://a.example/x"), ("a mail address", "b@c.example"), ("a host name", "d.example"), ("a host name", "10.0.0.1"), ("a tag", "@eve")]
 `
 
 const todayNamesCheck = `
