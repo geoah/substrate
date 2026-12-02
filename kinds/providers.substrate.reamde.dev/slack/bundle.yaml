@@ -6634,6 +6634,16 @@ data:
 # origin, and writes no record: the sync stays the only hand that shapes a
 # mirror row (decision record 0125).
 #
+# WHAT A READ WITHOUT `threadTs` SEES is the conversation's TOP LEVEL, which
+# is all Slack's history holds: a reply in a thread is not there. So a person
+# who asks at the top level and adds to it in a thread under their own
+# message is invisible to such a read, and a caller that decides a send on
+# "nothing newer was said" would be wrong. `message` names the one message
+# whose thread is read as well, its replies answered in order among the
+# top-level messages. Replies in any OTHER thread are still not read: a
+# top-level message that has some says so (`replyCount`, `latestReply`),
+# where it is itself later than `after`.
+#
 # WHY IT EXISTS BESIDE THE MIRROR. A caller about to post in a person's name
 # has to know what the thread holds NOW. The mirror is as old as the last
 # walk, and a first reply to a parent more than a day behind its
@@ -6656,11 +6666,13 @@ data:
   authority: providers.substrate.reamde.dev
   package: slack
   description: >-
-    Read one Slack conversation from Slack now, as the connected user, or
-    one thread of it when threadTs is given. Returns the newest messages later
-    than an optional time, oldest first, each with who wrote it and whether
-    that is the connected user, and the instant it read through. It writes
-    no record. The token needs Slack's history scope for the kind of conversation.
+    Read one Slack conversation from Slack now, as the connected user: one
+    thread of it when threadTs is given, else its top level, with the thread
+    under one named message when message is given. Returns the newest messages
+    later than an optional time, oldest first, each with who wrote it and
+    whether that is the connected user, and the instant it read through. It
+    writes no record. The token needs Slack's history scope for the kind of
+    conversation.
   runtime: python
   timeout: PT30S
   effect: read
@@ -6675,8 +6687,14 @@ data:
       type: string
       description: >-
         the ts of the thread's first message, to read that thread; leave it
-        out to read the conversation's own messages. A reply's ts reads the
-        thread the reply is in
+        out to read the conversation's top level, where a reply in a thread
+        is not. A reply's ts reads the thread the reply is in
+    - name: message
+      type: string
+      description: >-
+        the ts of one message whose thread is read with the top level, where
+        no threadTs is given: its replies are answered in order among the
+        top-level messages. No other thread is read
     - name: after
       type: string
       description: >-
@@ -6694,8 +6712,8 @@ data:
       required: true
       description: >-
         the messages, oldest first, each {ts, at, user: {id, name}, mine,
-        text, raw}: mine where the connected user wrote it, text with tags
-        and links as their names, raw as Slack holds it
+        text, raw}, with threadTs in a thread and replyCount and latestReply
+        on a top-level message that has replies
     - name: through
       type: string
       required: true
@@ -6728,8 +6746,9 @@ data:
     toward https on a slack.com host, or loopback (the test seam). Every call
     is a GET with the token in the Authorization header: `auth.test` first,
     which says whose token it is, then `conversations.replies` for a thread
-    and `conversations.history` otherwise. A Slack refusal (`ok: false`)
-    fails the read with a sentence saying
+    and `conversations.history` for the top level, with `conversations.replies`
+    for the thread under `message` where one is named. A Slack refusal
+    (`ok: false`) fails the read with a sentence saying
     what to do, and the error still carries Slack's own code, as a
     `missing_scope` carries the `needed` and `provided` scopes.
 
@@ -7119,6 +7138,39 @@ data:
         return found, True, served
 
 
+    def _with_thread(call, channel, message, after, limit, tops, cut):
+        """The top level merged with the one thread `message` names: the
+        messages by their time, whether older ones were left behind, and
+        the time `through` may not pass where that is short of the newest
+        message, else None.
+
+        TWO READS ARE NOT ONE MOMENT. The top level was read first, so a
+        top-level message said after that read and before the thread's
+        newest reply would stand unseen in front of it, and a caller that
+        asks next for what is later than `through` would never be shown it.
+        Where the thread holds something newer than the top level does, the
+        top level is therefore read once more. Whatever that second read
+        holds newer still is answered, and `through` stays at the newest
+        reply: the thread is not known to be read past it."""
+        replies, _ = _read_thread(call, channel, message, after)
+        replies = {at: msg for at, msg in replies.items()
+                   if after is None or at > after}
+        proved = None
+        if replies and (not tops or max(replies) > max(tops)):
+            tops, cut, _ = _read_history(call, channel, after, limit)
+            if tops and max(tops) > max(replies):
+                proved = max(replies)
+        if cut and tops:
+            # Older top-level messages were left behind. A reply older than
+            # the oldest one read goes with them: answered, it would stand
+            # in the list with top-level messages missing after it.
+            floor = min(tops)
+            replies = {at: msg for at, msg in replies.items() if at > floor}
+        found = dict(tops)
+        found.update(replies)
+        return found, cut, proved
+
+
     # ---------------------------------------------------- who, and the words
 
     MENTION_RE = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
@@ -7279,9 +7331,15 @@ data:
         args = input.get("args") or {}
         channel = str(args.get("channel") or "").strip()
         thread = str(args.get("threadTs") or "").strip()
+        message = str(args.get("message") or "").strip()
         if not channel:
             raise ValueError("Say which Slack conversation to read: the "
                              "channel argument is required.")
+        if message and _ts_parts(message) is None:
+            raise ValueError(
+                "`message` is the ts of a message (such as "
+                "1747674390.000100): the one whose thread is read with the "
+                "conversation.")
         after = _after(args.get("after"))
         try:
             limit = int(args.get("limit") or LIMIT)
@@ -7320,11 +7378,15 @@ data:
         # First: a token Slack no longer takes fails here, in the token's
         # own words, before anything is read with it.
         owner = _owner(call)
+        proved = None
         if thread:
             found, served = _read_thread(call, channel, thread, after)
             cut = False
         else:
             found, cut, served = _read_history(call, channel, after, limit)
+            if message:
+                found, cut, proved = _with_thread(
+                    call, channel, message, after, limit, found, cut)
         # In a thread this is also what leaves its first message out when
         # `after` is given and that message is not later than it.
         times = sorted(at for at in found if after is None or at > after)
@@ -7347,6 +7409,15 @@ data:
                    "raw": str(msg.get("text") or "")}
             if msg.get("thread_ts"):
                 one["threadTs"] = str(msg["thread_ts"])
+            # A top-level message's replies are in its thread, which only
+            # `threadTs` or `message` reads: the message itself says that
+            # there are some, and when the last one came.
+            count = msg.get("reply_count")
+            if isinstance(count, int) and not isinstance(count, bool) \
+                    and count > 0 and msg.get("thread_ts") in (None, "", msg.get("ts")):
+                one["replyCount"] = count
+                if msg.get("latest_reply"):
+                    one["latestReply"] = str(msg["latest_reply"])
             if msg.get("subtype"):
                 one["subtype"] = str(msg["subtype"])
             out.append(one)
@@ -7355,7 +7426,7 @@ data:
         # and that is all it knows; and with no `after` either, a little
         # before Slack's own stamp on the answer.
         if times:
-            through = times[-1]
+            through = times[-1] if proved is None else proved
         elif after is not None:
             through = after
         else:

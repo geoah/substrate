@@ -7,6 +7,7 @@ package providertest
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -150,6 +151,130 @@ func scriptHistory(f *fakeSlack, channel string, msgs []map[string]any, page int
 		writeJSON(w, out)
 		return true
 	}
+}
+
+// slackConv is one conversation the fake answers both conversations.history
+// and conversations.replies for, out of a single list, the way Slack does:
+// history holds the top level alone, since a reply is in its thread, newest
+// first and inside (oldest, latest); a thread's first message heads every
+// replies answer and says how many replies it has and when the last came; a
+// reply's ts answers that one message, a message with no thread answers
+// itself, and a ts the conversation does not hold is `thread_not_found`.
+type slackConv struct {
+	msgs []map[string]any
+	// page bounds a history answer below the limit asked (0 for none), with
+	// what is left behind a cursor.
+	page int
+	// served, where set, runs after each answer with the method it was for,
+	// under the fake's lock: a case says something between two requests of
+	// one read with it.
+	served func(method string)
+}
+
+// say adds messages to the conversation. From `served` it runs under the
+// fake's lock; anywhere else no request is in flight.
+func (c *slackConv) say(msgs ...map[string]any) { c.msgs = append(c.msgs, msgs...) }
+
+// under is the replies in the thread under ts, oldest first.
+func (c *slackConv) under(ts string) []map[string]any {
+	var out []map[string]any
+	for _, m := range c.msgs {
+		if m["thread_ts"] == ts && m["ts"] != ts {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return strings.Compare(a["ts"].(string), b["ts"].(string))
+	})
+	return out
+}
+
+// shaped is a top-level message as Slack sends it: one with replies carries
+// their count, the ts of the last and its own ts as its thread's.
+func (c *slackConv) shaped(m map[string]any) map[string]any {
+	replies := c.under(m["ts"].(string))
+	if len(replies) == 0 {
+		return m
+	}
+	out := maps.Clone(m)
+	out["thread_ts"], out["reply_count"] = m["ts"], len(replies)
+	out["latest_reply"] = replies[len(replies)-1]["ts"]
+	return out
+}
+
+func scriptConversation(f *fakeSlack, channel string, msgs ...map[string]any) *slackConv {
+	c := &slackConv{msgs: msgs}
+	answer := func(w http.ResponseWriter, method string, body map[string]any) bool {
+		body["ok"] = true
+		writeJSON(w, body)
+		if c.served != nil {
+			c.served(method)
+		}
+		return true
+	}
+	f.script["conversations.history"] = func(w http.ResponseWriter, q url.Values) bool {
+		if q.Get("channel") != channel {
+			return false
+		}
+		var top []map[string]any
+		for _, m := range c.msgs {
+			ts := m["ts"].(string)
+			if thread, _ := m["thread_ts"].(string); thread != "" && thread != ts {
+				continue
+			}
+			if o := q.Get("oldest"); o != "" && ts <= o {
+				continue
+			}
+			if l := q.Get("latest"); l != "" && ts >= l {
+				continue
+			}
+			top = append(top, c.shaped(m))
+		}
+		slices.SortFunc(top, func(a, b map[string]any) int {
+			return strings.Compare(b["ts"].(string), a["ts"].(string))
+		})
+		start, _ := strconv.Atoi(q.Get("cursor"))
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 {
+			limit = 100
+		}
+		if c.page > 0 {
+			limit = min(limit, c.page)
+		}
+		start = min(start, len(top))
+		end := min(start+limit, len(top))
+		out := map[string]any{"has_more": end < len(top), "messages": top[start:end]}
+		if end < len(top) {
+			out["response_metadata"] = map[string]any{"next_cursor": strconv.Itoa(end)}
+		}
+		return answer(w, "conversations.history", out)
+	}
+	f.script["conversations.replies"] = func(w http.ResponseWriter, q url.Values) bool {
+		if q.Get("channel") != channel {
+			return false
+		}
+		var asked map[string]any
+		for _, m := range c.msgs {
+			if m["ts"] == q.Get("ts") {
+				asked = m
+			}
+		}
+		if asked == nil {
+			writeJSON(w, map[string]any{"ok": false, "error": "thread_not_found"})
+			return true
+		}
+		if thread, _ := asked["thread_ts"].(string); thread != "" && thread != asked["ts"] {
+			return answer(w, "conversations.replies", map[string]any{"has_more": false, "messages": []map[string]any{asked}})
+		}
+		out := []map[string]any{c.shaped(asked)}
+		for _, m := range c.under(asked["ts"].(string)) {
+			if m["ts"].(string) > q.Get("oldest") {
+				out = append(out, m)
+			}
+		}
+		return answer(w, "conversations.replies", map[string]any{"has_more": false, "messages": out})
+	}
+	return c
 }
 
 // slackRead calls readmessages, which may write nothing, and returns its
@@ -338,6 +463,200 @@ func TestSlackReadMessagesWalksAThreadToItsEnd(t *testing.T) {
 		}
 		wantRead(t, "the newest two of five", slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent, "limit": 2}), true, want[3:]...)
 	}
+}
+
+// TestSlackReadMessagesReadsTheThreadUnderANamedMessage: a read with no
+// `threadTs` reads the top level of the conversation, where a reply in a
+// thread is not, so someone who asks at the top level and then adds to their
+// question in a thread under it is answered with nothing new. `message` names
+// that one message: its thread's replies later than `after` are read too and
+// answered in order among the top-level messages, each saying which thread it
+// is in, and a top-level message with replies says how many and when the
+// last came. The unfixed body had no way to see the reply at all.
+func TestSlackReadMessagesReadsTheThreadUnderANamedMessage(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	slackSetup(t, ds, f)
+	read := func(what string, input map[string]any, more bool, ts ...string) map[string]any {
+		t.Helper()
+		out := slackRead(t, ds, input)
+		wantRead(t, what, out, more, ts...)
+		return out
+	}
+	calls := func() (int, int) {
+		return f.callsTo("conversations.history"), f.callsTo("conversations.replies")
+	}
+
+	// A direct conversation: the question at the top level, and the asker's
+	// second thought in a thread under their own message.
+	const q, more = "1700000100.000100", "1700000200.000100"
+	scriptConversation(f, "D1", slackMessage(q, "U1"), slackReplyBy(more, "U1", q))
+	read("the top level alone, after the question", map[string]any{"channel": "D1", "after": q}, false)
+	said := read("with the question named", map[string]any{"channel": "D1", "after": q, "message": q}, false, more)
+	if got := readMessages(t, said)[0]; got["threadTs"] != q || got["text"] != "message "+more {
+		t.Fatalf("the reply in the thread is %v, want it to say it is in the thread of %s", got, q)
+	}
+	if said["through"] != "2023-11-14T22:16:40.0001Z" {
+		t.Fatalf("through is %v, want the reply's instant", said["through"])
+	}
+	whole := readMessages(t, read("with the question named and no after", map[string]any{"channel": "D1", "message": q}, false, q, more))
+	if whole[0]["replyCount"] != float64(1) || whole[0]["latestReply"] != more || whole[0]["threadTs"] != q {
+		t.Fatalf("the question is %v, want it to say it has 1 reply, the last at %s", whole[0], more)
+	}
+	if _, ok := whole[1]["replyCount"]; ok {
+		t.Fatalf("a reply says it has replies: %v", whole[1])
+	}
+
+	// A busier one: a second top-level message with a thread of its own, and
+	// replies under the question on both sides of it.
+	const a, r1, n, x1, r2 = "1700000200.000200", "1700000300.000100", "1700000400.000100", "1700000450.000100", "1700000500.000100"
+	conv := scriptConversation(f, "D1",
+		slackMessage(q, "U1"), slackMessage(a, slackOwner), slackReplyBy(r1, "U1", q),
+		slackMessage(n, "U1"), slackReplyBy(x1, "U1", a), slackReplyBy(r2, "U1", q))
+	read("the top level alone", map[string]any{"channel": "D1", "after": q}, false, a, n)
+	h, r := calls()
+	merged := readMessages(t, read("the top level and the question's thread", map[string]any{"channel": "D1", "after": q, "message": q}, false, a, r1, n, r2))
+	for i, want := range []map[string]any{
+		{"threadTs": a, "replyCount": float64(1), "latestReply": x1, "mine": true},
+		{"threadTs": q, "mine": false},
+		{"mine": false},
+		{"threadTs": q, "mine": false},
+	} {
+		for _, key := range []string{"threadTs", "replyCount", "latestReply", "mine"} {
+			if got, has := merged[i][key]; got != want[key] || has != (want[key] != nil) {
+				t.Fatalf("message %d says %s is %v, want %v: %v", i, key, got, want[key], merged[i])
+			}
+		}
+	}
+	// The thread held the newest message, so the top level was read once
+	// more: a top-level message said between the two reads would otherwise
+	// sit unseen in front of the newest reply.
+	if h2, r2n := calls(); h2-h != 2 || r2n-r != 1 {
+		t.Fatalf("the read took %d history and %d replies calls, want the top level, the thread, and the top level again", h2-h, r2n-r)
+	}
+	read("the newest two of both", map[string]any{"channel": "D1", "after": q, "message": q, "limit": 2}, true, n, r2)
+	read("the whole of both", map[string]any{"channel": "D1", "message": q}, false, q, a, r1, n, r2)
+	read("the other thread", map[string]any{"channel": "D1", "after": q, "message": a}, false, a, n, x1)
+
+	// A reply names the thread it is in, a message with no thread is no
+	// error, and `threadTs` reads its thread alone whatever `message` says.
+	read("a reply's ts as the message", map[string]any{"channel": "D1", "after": q, "message": r1}, false, a, r1, n, r2)
+	h, r = calls()
+	read("a message with no thread", map[string]any{"channel": "D1", "after": q, "message": n}, false, a, n)
+	if h2, r2n := calls(); h2-h != 1 || r2n-r != 1 {
+		t.Fatalf("a message with no thread took %d history and %d replies calls, want one of each", h2-h, r2n-r)
+	}
+	h, _ = calls()
+	read("threadTs beside message", map[string]any{"channel": "D1", "threadTs": a, "message": q}, false, a, x1)
+	if h2, _ := calls(); h2 != h {
+		t.Fatalf("a read with threadTs asked the top level %d times", h2-h)
+	}
+
+	// The top level holds the newest message: one read of each is the whole
+	// answer, and `through` is that message's instant.
+	const z = "1700000600.000100"
+	conv.say(slackMessage(z, slackOwner))
+	h, r = calls()
+	out := read("the top level newest", map[string]any{"channel": "D1", "after": q, "message": q}, false, a, r1, n, r2, z)
+	if h2, r2n := calls(); h2-h != 1 || r2n-r != 1 {
+		t.Fatalf("the read took %d history and %d replies calls, want one of each", h2-h, r2n-r)
+	}
+	if out["through"] != "2023-11-14T22:23:20.0001Z" {
+		t.Fatalf("through is %v, want the newest message's instant", out["through"])
+	}
+
+	// A `message` that is no ts refuses before any request, and one the
+	// conversation does not hold is Slack's refusal.
+	before := len(f.seenPaths())
+	_, _, err := ds.CallFunction(context.Background(), substrate.ActorPerson, slackReadFn, map[string]any{"channel": "D1", "message": "the question"})
+	if err == nil || !strings.Contains(err.Error(), "`message` is the ts of a message") || len(f.seenPaths()) != before {
+		t.Fatalf("a message that is no ts: %v, after %d requests", err, len(f.seenPaths())-before)
+	}
+	_, _, err = ds.CallFunction(context.Background(), substrate.ActorPerson, slackReadFn, map[string]any{"channel": "D1", "message": "1700000999.000100"})
+	if err == nil || !strings.Contains(err.Error(), "thread_not_found") {
+		t.Fatalf("a message the conversation does not hold: %v", err)
+	}
+}
+
+// TestSlackReadMessagesMissesNothingBetweenItsTwoReads: the top level and the
+// named message's thread are two requests, a moment apart. What is said
+// between them is answered, and `through` never passes a time one of the two
+// has not read to, so a caller that asks next for what is later than
+// `through` is not kept from a message for good.
+func TestSlackReadMessagesMissesNothingBetweenItsTwoReads(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	slackSetup(t, ds, f)
+	const q, between, reply, late = "1700000100.000100", "1700000150.000100", "1700000200.000100", "1700000300.000100"
+	input := map[string]any{"channel": "D1", "after": q, "message": q}
+
+	// Said at the top level after the top level was read, and before the
+	// reply the thread read then finds.
+	conv := scriptConversation(f, "D1", slackMessage(q, "U1"), slackReplyBy(reply, "U1", q))
+	first := true
+	conv.served = func(method string) {
+		if method == "conversations.history" && first {
+			first = false
+			conv.say(slackMessage(between, "U1"))
+		}
+	}
+	out := slackRead(t, ds, input)
+	wantRead(t, "a top-level message said between the two reads", out, false, between, reply)
+	if out["through"] != "2023-11-14T22:16:40.0001Z" {
+		t.Fatalf("through is %v, want the reply's instant", out["through"])
+	}
+
+	// Said at the top level after BOTH were read, later than the newest
+	// reply: the second read of the top level finds it and answers it, and
+	// `through` stays at the reply, the last time both are known to reach.
+	conv = scriptConversation(f, "D1", slackMessage(q, "U1"), slackReplyBy(reply, "U1", q))
+	conv.served = func(method string) {
+		if method == "conversations.replies" {
+			conv.served = nil
+			conv.say(slackMessage(late, "U1"))
+		}
+	}
+	out = slackRead(t, ds, input)
+	wantRead(t, "a top-level message said after the thread was read", out, false, reply, late)
+	if out["through"] != "2023-11-14T22:16:40.0001Z" {
+		t.Fatalf("through is %v, want the newest reply's instant: the thread is not known to be read past it", out["through"])
+	}
+	next := slackRead(t, ds, map[string]any{"channel": "D1", "after": out["through"], "message": q})
+	wantRead(t, "the read after that through", next, false, late)
+	if next["through"] != "2023-11-14T22:18:20.0001Z" {
+		t.Fatalf("the next through is %v, want the late message's instant", next["through"])
+	}
+}
+
+// TestSlackReadMessagesLeavesNoGapBehindACutTopLevel: where the top level was
+// cut, a reply older than the oldest top-level message read is left out with
+// what is behind the cut, and `more` says so. Answering it would put a reply
+// in the list with top-level messages missing after it.
+func TestSlackReadMessagesLeavesNoGapBehindACutTopLevel(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	slackSetup(t, ds, f)
+	// Twelve top-level messages, one a page, so the read stops at its page
+	// limit with the two oldest unread; a reply under the first on each side
+	// of the cut.
+	var msgs []map[string]any
+	var top []string
+	for i := range 12 {
+		ts := "17000" + strconv.Itoa(10100+i*100) + ".000100"
+		msgs, top = append(msgs, slackMessage(ts, "U1")), append(top, ts)
+	}
+	const behind, inside = "1700010250.000100", "1700010550.000100"
+	msgs = append(msgs, slackReplyBy(behind, "U1", top[0]), slackReplyBy(inside, "U1", top[0]))
+	conv := scriptConversation(f, "D1", msgs...)
+	conv.page = 1
+	want := slices.Concat(top[2:5], []string{inside}, top[5:])
+	wantRead(t, "ten pages of one", slackRead(t, ds, map[string]any{"channel": "D1", "message": top[0]}), true, want...)
 }
 
 // TestSlackReadMessagesNeverMovesAThreadsWindowBack: a Slack that says

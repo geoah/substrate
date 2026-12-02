@@ -1654,9 +1654,35 @@ wait for a walk, such as one about to post in a thread: the mirror is as old
 as the last sync, and a first reply to a parent more than a day behind its
 conversation's newest message never reaches it. It takes `channel` (a
 mirrored conversation's `conversationId`), an optional `threadTs` to read one
-thread, an optional `after`, and a `limit` (30 unless given, 100 at most).
-`threadTs` is the `ts` of the thread's first message; a reply's `ts` reads
-the thread the reply is in. It answers:
+thread, an optional `message`, an optional `after`, and a `limit` (30 unless
+given, 100 at most). `threadTs` is the `ts` of the thread's first message; a
+reply's `ts` reads the thread the reply is in.
+
+What a read sees depends on which of the two it is given:
+
+- **With `threadTs`**, that one thread: its first message and every reply.
+- **Without `threadTs`**, the conversation's top level and nothing else.
+  Slack keeps a reply in its thread and not in the conversation's history,
+  so a reply in a thread is not answered, whoever wrote it and however new
+  it is. In a direct conversation that matters: someone who asks at the top
+  level and then adds to the question in a thread under their own message
+  has said something this read does not show.
+- **Without `threadTs` and with `message`**, the top level plus the one
+  thread under the message `message` names (a `ts`): that thread's replies
+  later than `after` are answered in order among the top-level messages. A
+  caller answering a message at the top level names that message here. A
+  message that has no thread is not an error, and reads as the top level
+  alone; a reply's `ts` names the thread the reply is in; a `ts` the
+  conversation does not hold is Slack's `thread_not_found`. `message` is not
+  read where `threadTs` is given.
+
+Replies in every other thread stay unread. A top-level message that has
+replies says so on itself, with `replyCount` and `latestReply`, but only a
+top-level message later than `after` is answered at all, so a new reply
+under an older message other than `message` is not seen by this read. The
+mirror holds it after the next sync.
+
+It answers:
 
 ```json
 {"messages": [{"ts": "1747659019.940409",
@@ -1696,14 +1722,20 @@ the thread the reply is in. It answers:
   recognises it by `mine` and by where its `ts` falls (later than the
   newest message it had read, and the `ts` `postmessage` answered where it
   has one), and compares `raw` with what it sent only as a second check.
-- `threadTs` is on a message that is in a thread, and `subtype` on one Slack
-  gave a subtype (a join, a bot's post).
+- `threadTs` is on a message that is in a thread, the thread's first message
+  included once it has a reply, and `subtype` on one Slack gave a subtype (a
+  join, a bot's post).
+- `replyCount` and `latestReply` are on a top-level message that has
+  replies: how many, and the `ts` of the last, as a string. Its replies are
+  in the answer only where the read is of that thread.
 - `through` is the newest message's instant. When no message is later than
   `after` it is `after` itself, as an instant: the read found nothing later,
   and that is all it knows. With no `after` and no message at all it is five
   seconds before the `Date` of Slack's answer, which is on Slack's clock as
   message times are; an answer that carries no `Date` is then refused. It is
-  never this server's clock, which may run ahead of Slack's.
+  never this server's clock, which may run ahead of Slack's. A read that
+  names `message` is two requests a moment apart, and `through` never passes
+  a time one of them has not read to (below).
 - `more` is true when older messages later than `after` were left out to
   keep to the limit.
 
@@ -1718,10 +1750,23 @@ function follows it to its end, by cursor or, where Slack says `has_more`
 without one, by time, from the newest reply the page carried. That window
 only moves forward: a page that holds no reply later than its start is the
 thread's end, whatever `has_more` says. A thread still not at its end after
-ten calls is refused, since part of a thread is not an answer. A conversation is read with
-`conversations.history`, newest first, asking for one message more than the
-limit and sending no `oldest`: one call answers however many messages are
-later than `after`, and the extra message is what says there are more.
+ten calls is refused, since part of a thread is not an answer. A
+conversation's top level is read with `conversations.history`, newest first,
+asking for one message more than the limit and sending no `oldest`: one call
+answers however many messages are later than `after`, and the extra message
+is what says there are more.
+
+With `message`, the top level is read first and the thread after it, and the
+two are merged by `ts`. They are not one moment: a top-level message said
+after the first request and before the thread's newest reply would stand
+unseen in front of that reply, and a caller asking next for what is later
+than `through` would never be shown it. So where the thread holds something
+newer than the top level does, the top level is read once more. If that
+second read holds something newer still, it is answered too and `through`
+stays at the newest reply's instant, the last time both are known to reach;
+a read after that `through` answers the newer message again. Where the top
+level was cut to keep to the limit, a reply older than the oldest top-level
+message read is left out with what is behind the cut, and `more` is true.
 
 Who the token's user is, is asked of Slack on every call: `auth.test` is the
 function's first request, and `mine` is decided by the user it names. The
