@@ -45,7 +45,8 @@ WHAT IT ASSERTS, and why each one is worth a run:
    16. backlog    with a `replies` backlog bigger than a run's budget, a new
                   message in a mirrored channel lands within that one run
    17. write      `postmessage` posts through the config's token: the form it
-                  sends, its output, no record written, Slack's refusal
+                  sends, its output with the message's permalink, no record
+                  written, Slack's refusal
                   and a `missing_scope` refusal naming the needed and
                   provided scopes surfaced, an apiBase off
                   slack.com refused unsent, and an agent calling it as a
@@ -63,6 +64,13 @@ WHAT IT ASSERTS, and why each one is worth a run:
                   never read, a delete, a 429 that ends the batch's calls; a
                   repeated event_id runs once, a foreign team_id is ignored,
                   and no history cursor or account stamp moves
+   20. read       `readmessages` reads one thread and one conversation from
+                  Slack at the moment of the call: oldest first, each message
+                  with its author's mirrored name and whether the account's
+                  user wrote it, cut by `after` as a ts or as an instant and
+                  by the limit, the requests it sent, no record written,
+                  Slack's refusals surfaced and an apiBase off slack.com
+                  refused unsent
 
 Run against `raw/slack` (MODE=seed) two families of check relax, and only
 two; both are commented "SEED:" at the site and described in
@@ -1906,11 +1914,27 @@ def main():
 
     section("19. live events land on the mirror and move no cursor")
     live_events()
+
+    section("20. readmessages reads from Slack and writes nothing")
+    readmessages()
     return finish()
 
 
 POST_FN = P + "/postmessage"
 POST_ROUTE = "/api/chat.postMessage"
+
+
+def permalink(channel, ts, thread_ts=""):
+    """A message's link as the sync composes it: the workspace's host out of
+    auth.test's `url`, the conversation and the ts, and the thread it is in
+    where it is a reply."""
+    host = urllib.parse.urlsplit(
+        (load("GET_api_auth.test.json") or {}).get("url") or "").hostname
+    link = "https://%s/archives/%s/p%s" % (host, channel,
+                                           str(ts).replace(".", "", 1))
+    if thread_ts and thread_ts != ts:
+        link += "?thread_ts=" + thread_ts
+    return link
 
 
 def postmessage():
@@ -1942,8 +1966,10 @@ def postmessage():
                                  "threadTs": parent})
     ok(st == 200, "a threaded reply answered %s: %s" % (st, error_text(reply)[:300]))
     out = (reply or {}).get("output") or {} if st == 200 else {}
-    ok(out == {"channel": channel, "ts": rec.get("ts")},
-       "the reply's output is %r, want the recording's channel and ts" % out)
+    ok(out == {"channel": channel, "ts": rec.get("ts"),
+               "permalink": permalink(channel, rec.get("ts"), parent)},
+       "the reply's output is %r, want the recording's channel and ts and the "
+       "permalink the sync composes for them" % out)
     ok((reply or {}).get("effects") == 0,
        "postmessage wrote %r records; it writes none" % (reply or {}).get("effects"))
     sent = w.requests("POST", POST_ROUTE)
@@ -2033,7 +2059,9 @@ def postmessage():
     answers = json.loads((RECORDINGS / "POST_api_chat.postMessage.json")
                          .read_text()).get("__responses") or [rec]
     tr = run["toolResult"] if isinstance(run["toolResult"], dict) else {}
-    ok(tr.get("output") == {"channel": channel, "ts": answers[-1].get("ts")}
+    ok(tr.get("output") == {"channel": channel, "ts": answers[-1].get("ts"),
+                            "permalink": permalink(channel, answers[-1].get("ts"),
+                                                   parent)}
        and tr.get("effects") == 0,
        "the agent's tool result is %r" % run["toolResult"])
     sent = w.requests("POST", POST_ROUTE)[before:]
@@ -2512,6 +2540,243 @@ def live_events():
        % [q.get("query") for q in reads][:3])
     note("live events: %d reactions.get calls, %d conversationsync rows "
          "unchanged" % (len(reads), len(sync_before)))
+
+
+READ_FN = P + "/readmessages"
+REPLIES_ROUTE = "/api/conversations.replies"
+HISTORY_ROUTE = "/api/conversations.history"
+
+
+def ts_instant(ts):
+    """A Slack ts as the RFC 3339 text the engine prints for an instant."""
+    whole, _, frac = str(ts).partition(".")
+    frac = (frac + "000000")[:6].rstrip("0")
+    return (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(int(whole)))
+            + ("." + frac if frac else "") + "Z")
+
+
+def readmessages():
+    """The bundle's read of Slack at the moment of the call: a callable that
+    asks for one thread or one conversation with the config's token and writes
+    no record. Its requests are its own (no `include_all_metadata`, and for a
+    conversation one message more than the limit and no `oldest`), so the set
+    holds recordings named for them, cut from the walk's (fixtures/README.md).
+    The channel, the thread and the times are read out of those names, and
+    every message expected is the recording's own."""
+    if not MOCK or SEED:
+        seed_note("readmessages is driven against the mock only")
+        return
+    from writecall import Writes, error_text
+    w = Writes(SERVER, TOKEN, MOCK)
+    w.reset()
+    owner = (load("GET_api_auth.test.json") or {}).get("user_id")
+    # A person's name as the mirror holds it, by the user kind's own rule.
+    names = {}
+    for r in records(USER):
+        p = props(r)
+        prof = p.get("profile") if isinstance(p.get("profile"), dict) else {}
+        name = (prof.get("displayName") or p.get("realName")
+                or prof.get("realName") or p.get("name"))
+        if p.get("userId") and name:
+            names[p["userId"]] = name
+    mirrored = len(records(MESSAGE))
+
+    def read(args):
+        st, reply = w.call(READ_FN, args)
+        if not ok(st == 200, "readmessages %r answered %s: %s"
+                  % (args, st, error_text(reply)[:300])):
+            return None
+        ok((reply or {}).get("effects") == 0,
+           "readmessages wrote %r records; it writes none"
+           % (reply or {}).get("effects"))
+        return (reply or {}).get("output") or {}
+
+    def served(route):
+        """The requests one route took, each as (query pairs, entry)."""
+        return [(dict(urllib.parse.parse_qsl(e.get("query") or "")), e)
+                for e in w.requests("GET", route)]
+
+    def check(what, out, want, more):
+        """`out` holds exactly the recorded messages `want`, oldest first,
+        each as its recording and the mirror say it."""
+        if out is None:
+            return
+        want = sorted(want, key=lambda m: m["ts"])
+        got = out.get("messages") or []
+        if not ok([g.get("ts") for g in got] == [m["ts"] for m in want],
+                  "%s: the messages are %r, want %r"
+                  % (what, [g.get("ts") for g in got], [m["ts"] for m in want])):
+            return
+        ok(out.get("more") is more, "%s: more is %r, want %r"
+           % (what, out.get("more"), more))
+        if want:
+            ok(out.get("through") == ts_instant(want[-1]["ts"]),
+               "%s: through is %r, want the newest message's instant %s"
+               % (what, out.get("through"), ts_instant(want[-1]["ts"])))
+        for g, m in zip(got, want):
+            uid, who = m.get("user") or "", g.get("user") or {}
+            ok(g.get("at") == ts_instant(m["ts"]),
+               "%s: %s is at %r, want %s" % (what, m["ts"], g.get("at"),
+                                             ts_instant(m["ts"])))
+            ok(g.get("mine") is (uid == owner),
+               "%s: %s by %s says mine is %r" % (what, m["ts"], uid, g.get("mine")))
+            ok(who.get("id") == uid and who.get("name") == names.get(uid, uid),
+               "%s: %s is by %r, want %s named %r"
+               % (what, m["ts"], who, uid, names.get(uid, uid)))
+            raw, text = m.get("text") or "", g.get("text") or ""
+            ok(not MENTION_RE.search(text) and "&amp;" not in text,
+               "%s: the text of %s still carries a Slack tag: %r"
+               % (what, m["ts"], text[:120]))
+            for tagged in MENTION_RE.findall(raw):
+                ok(tagged not in names or "@" + names[tagged] in text,
+                   "%s: %s tags %s and its text does not name them: %r"
+                   % (what, m["ts"], tagged, text[:120]))
+            if raw and "<" not in raw and "&" not in raw:
+                ok(text == raw, "%s: the text of %s is %r, want %r"
+                   % (what, m["ts"], text[:80], raw[:80]))
+            if not raw:
+                ok(bool(text) == bool(m.get("attachments") or m.get("files")),
+                   "%s: %s has no text of its own and answers %r"
+                   % (what, m["ts"], text[:80]))
+
+    # ---- one thread: whole, its newest two, and after one of its replies
+    threads = sorted(
+        f.name for f in RECORDINGS.glob(
+            "GET_api_conversations.replies__channel-*_limit-200_ts-*.json")
+        if "include_all_metadata" not in f.name and "oldest-" not in f.name)
+    if not ok(threads, "the set holds no thread recorded as readmessages asks "
+                       "for one"):
+        return
+    channel = re.search(r"channel-([A-Z0-9]+)", threads[0]).group(1)
+    thread = (load(threads[0]) or {}).get("messages") or []
+    if not ok(len(thread) > 3, "the thread recording holds %d messages"
+              % len(thread)):
+        return
+    parent = thread[0]["ts"]
+    ok(any(m.get("user") == owner for m in thread)
+       and any(m.get("user") != owner for m in thread),
+       "the thread holds no message of the account's user beside someone "
+       "else's, so `mine` proves nothing")
+    ok(any(MENTION_RE.search(m.get("text") or "") for m in thread),
+       "the thread tags nobody, so the names in its text prove nothing")
+
+    whole = read({"channel": channel, "threadTs": parent})
+    check("the whole thread", whole, thread, False)
+    ok(all(g.get("threadTs") == parent for g in (whole or {}).get("messages") or []),
+       "a message of the thread does not carry threadTs %s" % parent)
+    sent = served(REPLIES_ROUTE)
+    ok(len(sent) == 1 and sent[0][1].get("file") == threads[0]
+       and sent[0][1].get("match") == "exact",
+       "the thread was read with %r" % [(e.get("query"), e.get("match"),
+                                         e.get("file")) for _q, e in sent])
+    if sent:
+        ok(sent[0][0] == {"channel": channel, "ts": parent, "limit": "200"},
+           "the thread read asked Slack for %r" % sent[0][0])
+        ok(str(sent[0][1].get("auth") or "").startswith("Bearer xoxp-"),
+           "the token rode the Authorization header (%r)" % sent[0][1].get("auth"))
+    ok(not w.requests("GET", "/api/auth.test"),
+       "the read asked auth.test whose token it is, and the account's user "
+       "already says")
+    check("the newest two of the thread",
+          read({"channel": channel, "threadTs": parent, "limit": 2}),
+          sorted(thread, key=lambda m: m["ts"])[-2:], True)
+
+    cut = sorted(f.name for f in RECORDINGS.glob(
+        "GET_api_conversations.replies__channel-%s_limit-200_oldest-*_ts-%s.json"
+        % (channel, parent)))
+    if ok(cut, "the set holds no recording of the thread after one of its "
+               "replies"):
+        after = re.search(r"oldest-(\d+\.\d+)", cut[0]).group(1)
+        later = [m for m in thread if m["ts"] > after]
+        ok(later and len(later) < len(thread) - 1,
+           "%d of the thread's %d messages are later than %s, so the cut "
+           "proves nothing" % (len(later), len(thread), after))
+        # The same moment as Slack writes it and as the engine prints it.
+        for form in (after, ts_instant(after)):
+            w.reset()
+            check("the thread after %s" % form,
+                  read({"channel": channel, "threadTs": parent, "after": form}),
+                  later, False)
+            sent = served(REPLIES_ROUTE)
+            ok(len(sent) == 1 and sent[0][1].get("file") == cut[0]
+               and sent[0][0].get("oldest") == after,
+               "after %s the thread was read with %r"
+               % (form, [e.get("query") for _q, e in sent]))
+
+    # ---- one conversation: its newest messages, asked for without `oldest`
+    pages = {}
+    for f in RECORDINGS.glob("GET_api_conversations.history__channel-*_limit-*.json"):
+        m = re.fullmatch(r"GET_api_conversations\.history__channel-([A-Z0-9]+)"
+                         r"_limit-(\d+)\.json", f.name)
+        if m:
+            pages.setdefault(m.group(1), {})[int(m.group(2))] = f.name
+    conv = next((c for c, by in sorted(pages.items())
+                 if 31 in by and len(by) > 1), None)
+    if ok(conv, "the set holds no conversation recorded as readmessages asks "
+                "for one: a page of 31 and a shorter one"):
+        every = sorted((load(pages[conv][31]) or {}).get("messages") or [],
+                       key=lambda m: m["ts"])
+        ok(5 < len(every) <= 30, "the conversation recording holds %d messages"
+           % len(every))
+        w.reset()
+        check("the conversation", read({"channel": conv}), every, False)
+        sent = served(HISTORY_ROUTE)
+        ok(len(sent) == 1 and sent[0][0] == {"channel": conv, "limit": "31"},
+           "a read of thirty asked Slack for %r, want one message more than "
+           "the limit and no oldest" % [q_ for q_, _e in sent])
+        few = min(n for n in pages[conv] if n != 31) - 1
+        check("the newest %d of the conversation" % few,
+              read({"channel": conv, "limit": few}), every[-few:], True)
+        mark = every[-5]["ts"]
+        w.reset()
+        check("the conversation after %s" % mark,
+              read({"channel": conv, "after": mark}), every[-4:], False)
+        sent = served(HISTORY_ROUTE)
+        ok(len(sent) == 1 and "oldest" not in sent[0][0],
+           "after %s the conversation was read with %r"
+           % (mark, [q_ for q_, _e in sent]))
+
+    # ---- Slack's refusals reach the caller, with Slack's own code
+    args = {"channel": channel, "threadTs": parent}
+    for what, rule, words in (
+            ("a thread that is gone",
+             {"status": [200], "body": {"ok": False, "error": "thread_not_found"}},
+             ["thread_not_found"]),
+            ("a token without the scope",
+             {"status": [200], "body": {"ok": False, "error": "missing_scope",
+                                        "needed": "channels:history",
+                                        "provided": "chat:write"}},
+             ["missing_scope", "needed channels:history", "provided chat:write"]),
+            ("a rate limit", {"status": [429], "headers": {"Retry-After": "3"}},
+             ["Try again in 3 seconds"])):
+        w.faults([dict(rule, match="GET " + REPLIES_ROUTE)])
+        st, reply = w.call(READ_FN, args)
+        ok(st >= 400 and all(word in error_text(reply) for word in words),
+           "%s did not reach the caller as %r: %s %s"
+           % (what, words, st, error_text(reply)[:300]))
+    w.reset()
+
+    # ---- what refuses before any request: an `after` that is no time, and
+    # an apiBase off slack.com. The base it had is put back, not cleared.
+    st, reply = w.call(READ_FN, dict(args, after="yesterday"))
+    ok(st >= 400 and "neither a Slack ts" in error_text(reply),
+       "an `after` that is no time answered %s %s" % (st, error_text(reply)[:200]))
+    cfg = "/api/v1/%s/default" % os.environ.get("CONFIG_KIND", P + "/config")
+    had = props(api("GET", cfg)[1] or {}).get("apiBase")
+    st, _ = api("PATCH", cfg, {"properties": {"apiBase": "https://slack.example.com"}})
+    if ok(st < 400, "could not point apiBase off Slack: %s" % st):
+        st, reply = w.call(READ_FN, args)
+        ok(st >= 400 and "not a pinned origin" in error_text(reply),
+           "an apiBase off slack.com did not refuse: %s %s"
+           % (st, error_text(reply)[:200]))
+        api("PATCH", cfg, {"properties": {"apiBase": had}})
+    ok(not w.requests("GET", REPLIES_ROUTE) and not w.requests("GET", HISTORY_ROUTE),
+       "a call that refuses unsent still reached the mock")
+    ok(len(records(MESSAGE)) == mirrored,
+       "the reads moved the mirror from %d messages to %d"
+       % (mirrored, len(records(MESSAGE))))
+    note("readmessages: a thread of %d and a conversation read from the mock, "
+         "nothing written" % len(thread))
 
 
 def finish():
