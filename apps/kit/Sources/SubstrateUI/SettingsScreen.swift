@@ -22,24 +22,34 @@ public struct SettingsScreen: View {
 }
 
 /// One section of a settings presentation, for a form that draws rows of
-/// the app's own beside the kit's.
-public struct SettingsSectionView: View {
+/// the app's own beside the kit's: `rows` are drawn under the section's
+/// own, in the same section, before its footer.
+public struct SettingsSectionView<Rows: View>: View {
     let section: SettingsSection
     let send: (SettingsCommand) -> Void
+    let rows: Rows
 
-    public init(_ section: SettingsSection, send: @escaping (SettingsCommand) -> Void) {
+    public init(_ section: SettingsSection, send: @escaping (SettingsCommand) -> Void, @ViewBuilder rows: () -> Rows) {
         self.section = section
         self.send = send
+        self.rows = rows()
     }
 
     public var body: some View {
         Section {
             ForEach(section.rows) { row in SettingsRowView(row: row, send: send) }
+            rows
         } header: {
             if let title = section.title { Text(title) }
         } footer: {
             if let footer = section.footer { Text(footer) }
         }
+    }
+}
+
+extension SettingsSectionView where Rows == EmptyView {
+    public init(_ section: SettingsSection, send: @escaping (SettingsCommand) -> Void) {
+        self.init(section, send: send) { EmptyView() }
     }
 }
 
