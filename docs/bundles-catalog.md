@@ -1664,6 +1664,7 @@ the thread the reply is in. It answers:
                "user": {"id": "U0ADA0WNER1", "name": "Ada"},
                "mine": true,
                "text": "@Ben The handover rolls up into the second pass.",
+               "raw": "<@U0BEN0WNER2> The handover rolls up into the second pass.",
                "threadTs": "1747649835.282909"}],
  "through": "2025-05-19T12:50:19.940409Z",
  "more": false}
@@ -1686,6 +1687,15 @@ the thread the reply is in. It answers:
   themselves. Text a person typed reads as they typed it. A message with no
   text of its own answers the summary of its first attachment, else the
   names of its files.
+- `raw` is the message's text exactly as Slack holds it, with its tags, its
+  link labels and the characters it escapes untouched, and empty for a
+  message with no text of its own.
+  `text` is for a person to read and is not a safe way to tell one message
+  from another: a tag and the same words typed decode alike, and a labelled
+  link loses its address. A caller that wants to know its own post
+  recognises it by `mine` and by where its `ts` falls (later than the
+  newest message it had read, and the `ts` `postmessage` answered where it
+  has one), and compares `raw` with what it sent only as a second check.
 - `threadTs` is on a message that is in a thread, and `subtype` on one Slack
   gave a subtype (a join, a bot's post).
 - `through` is the newest message's instant. When no message is later than

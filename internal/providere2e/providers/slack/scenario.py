@@ -2624,6 +2624,9 @@ def readmessages():
                "%s: %s is by %r, want %s named %r"
                % (what, m["ts"], who, uid, names.get(uid, uid)))
             raw, text = m.get("text") or "", g.get("text") or ""
+            ok(g.get("raw") == raw,
+               "%s: the raw of %s is %r, want the recording's own text %r"
+               % (what, m["ts"], str(g.get("raw"))[:80], raw[:80]))
             ok(not MENTION_RE.search(text) and "&amp;" not in text,
                "%s: the text of %s still carries a Slack tag: %r"
                % (what, m["ts"], text[:120]))

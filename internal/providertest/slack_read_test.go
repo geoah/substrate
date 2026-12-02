@@ -617,6 +617,34 @@ func TestSlackReadMessagesReadsTagsAndLinksAsNames(t *testing.T) {
 	if who["id"] != "B1" || who["name"] != "Deploys" || msgs[1]["mine"] != false || msgs[1]["subtype"] != "bot_message" {
 		t.Fatalf("a bot post is %v", msgs[1])
 	}
+
+	// Beside the decoded text, each message carries `raw`: its text exactly
+	// as Slack holds it, tags, labels and entities untouched. A message with
+	// no text of its own holds none, whatever `text` reads from what it
+	// carries.
+	if msgs[0]["raw"] != tagged["text"] || msgs[1]["raw"] != "shipped" {
+		t.Fatalf("raw is %q and %q, want each message's text as Slack sent it", msgs[0]["raw"], msgs[1]["raw"])
+	}
+	for i := 2; i < 4; i++ {
+		if raw, ok := msgs[i]["raw"].(string); !ok || raw != "" {
+			t.Fatalf("message %d has no text of its own and its raw is %#v, want an empty string", i, msgs[i]["raw"])
+		}
+	}
+
+	// Why a caller cannot know its own post by the decoded text: a tag and
+	// the same words typed read alike, and a link with a label loses its address.
+	tag := slackMessage("1700000050.000100", "U1")
+	tag["text"] = "<@U1> see <https://example.com/doc|the doc>"
+	typed := slackMessage("1700000060.000100", "U1")
+	typed["text"] = "@User U1 see the doc"
+	scriptHistory(f, "C1", []map[string]any{tag, typed}, 0, false)
+	msgs = readMessages(t, slackRead(t, ds, map[string]any{"channel": "C1"}))
+	if msgs[0]["text"] != msgs[1]["text"] {
+		t.Fatalf("a tag and the same words typed decode to %q and %q; the case needs them alike", msgs[0]["text"], msgs[1]["text"])
+	}
+	if msgs[0]["raw"] != tag["text"] || msgs[1]["raw"] != typed["text"] {
+		t.Fatalf("raw is %q and %q, want what tells the two apart", msgs[0]["raw"], msgs[1]["raw"])
+	}
 }
 
 // TestSlackReadMessagesSaysSlacksRefusal: a refusal fails the read with a

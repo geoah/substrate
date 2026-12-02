@@ -6694,8 +6694,8 @@ data:
       required: true
       description: >-
         the messages, oldest first, each {ts, at, user: {id, name}, mine,
-        text}: mine is true where the connected user wrote it, and text reads
-        Slack's tags and links as their names
+        text, raw}: mine where the connected user wrote it, text with tags
+        and links as their names, raw as Slack holds it
     - name: through
       type: string
       required: true
@@ -7255,8 +7255,8 @@ data:
         """Slack's mrkdwn with its tags and links read as their names: a
         person as "@Name", a channel as "#name", a link as its label or else
         its address, then the three entities Slack escapes. What a person
-        typed comes back as they typed it, which is what lets a caller find
-        its own message again."""
+        typed comes back as they typed it. It is for reading, and no way to
+        know one message from another: `raw` is beside it for that."""
         def one(m):
             target, _, label = m.group(1).partition("|")
             if target.startswith("@"):
@@ -7339,7 +7339,12 @@ data:
             one = {"ts": str(msg.get("ts")), "at": _iso(at),
                    "user": _author(msg, users),
                    "mine": bool(msg.get("user")) and str(msg.get("user")) == owner,
-                   "text": _plain(_words(msg), users, rooms)}
+                   "text": _plain(_words(msg), users, rooms),
+                   # The text as Slack holds it. `text` is for a person to
+                   # read and loses what tells two messages apart: a tag
+                   # and the same words typed read alike, and a labelled
+                   # link drops its address.
+                   "raw": str(msg.get("text") or "")}
             if msg.get("thread_ts"):
                 one["threadTs"] = str(msg["thread_ts"])
             if msg.get("subtype"):
