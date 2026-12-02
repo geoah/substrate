@@ -466,6 +466,11 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	if got := values(property("preparation", "checks")); !slices.Equal(got, []string{"suggested", "open"}) {
 		t.Errorf("preparation.checks takes %v", got)
 	}
+	// A check of open tasks says which of three sorts it is, so each is
+	// counted against its own limit a day.
+	if got := values(property("preparation", "why")); !slices.Equal(got, []string{"moved", "unchecked", "refresh"}) {
+		t.Errorf("preparation.why takes %v", got)
+	}
 	if p := property("preference", "recipe"); p["type"] != "text" {
 		t.Errorf("preference.recipe is %v, want text", p["type"])
 	}
@@ -2667,9 +2672,8 @@ def written_at(row, at):
 # Seven that no check ever read: two said this week, four the day's list
 # would show for another reason (flagged high, due, on today's plan, moved to
 # today), and one that is only old. Then the ones a check read: four whose
-# place moved since, one whose thread moved before its check, one whose check
-# is a day old, and two said three weeks ago whose checks are two and five
-# days old.
+# place moved since, one whose thread moved before its check, one checked two
+# days ago, and two whose checks are eight and nine days old.
 NOTE8 = "ada.example.com/notes/note"
 open_tasks = {t["id"]: t for t in [
     held("r1", "2026-11-19T22:00:00Z", ref(NOTE8, "n-r1"), "2026-11-19T10:00:00Z"),
@@ -2696,7 +2700,7 @@ open_tasks["closed"] = record(TASK, "closed", "2026-11-20T08:00:00Z", status="do
 open_advice = {a["id"]: a for a in [
     read_at("mv-thread", "2026-11-21T09:30:00Z"), read_at("mv-dm", "2026-11-21T08:00:00Z"), read_at("mv-mail", "2026-11-21T07:00:00Z"),
     read_at("mv-note", "2026-11-21T06:00:00Z"), read_at("quiet", "2026-11-21T11:00:00Z"),
-    read_at("stale-new", "2026-11-20T11:00:00Z"), read_at("fresh-old", "2026-11-19T12:00:00Z"), read_at("stale-old", "2026-11-16T12:00:00Z"),
+    read_at("stale-new", "2026-11-13T11:00:00Z"), read_at("fresh-old", "2026-11-19T12:00:00Z"), read_at("stale-old", "2026-11-12T12:00:00Z"),
 ]}
 OLD_NOTE = "2026-11-01T09:00:00Z"
 places = {
@@ -2720,6 +2724,7 @@ places = {
 # The one that moved by itself: a tracker item written after its check.
 places[NOTE8]["n-moved"] = written_at(record(NOTE8, "n-moved", OLD_NOTE, at=OLD_NOTE, title="Closed since", state="closed"), "2026-11-21T10:30:00Z")
 PLANNED = {"d20261121": record(PLAN, "d20261121", "2026-11-21T07:00:00Z", day="2026-11-21", picked=[ref(TASK, "pl")])}
+# A check of an hour ago, written before a batch said its sort: it read tasks no check had read.
 ASKED_OPEN = {"o-was": record(PREPARATION, "o-was", "2026-11-21T11:00:00Z", reason="check", checks="open", day="2026-11-21", subjects=[ref(TASK, "lately")])}
 
 
@@ -2731,34 +2736,45 @@ def open_day(tasks=None, advice=None, asked=None, **kinds):
     return store
 
 
+def paths(*ids):
+    return [TASK + "/" + i for i in ids]
+
+
 host = Host(open_day())
 out = prepare.main(fire(NOON), host)["output"]["asked"]
 props = asks(host)[0]
-# One batch of four, under an id of its own sort, that says what it names.
+# One batch of four, under an id of its own sort, that says what it names and why.
 assert len(out) == 1 and out[0].startswith("o") and props["reason"] == "check" and props["checks"] == "open" and props["day"] == "2026-11-21", (out, props)
-assert props["subjects"] == [TASK + "/" + i for i in ("r1", "r2", "f1", "d1")], props["subjects"]
-assert prepare.MAX_OPEN_CHECK == 4 and prepare.MAX_OPEN_BATCHES == 12
+# WHAT MOVED COMES FIRST: a thread that moved this morning is asked about at
+# this fire, whatever else waits. The oldest check first.
+assert props["why"] == "moved" and props["subjects"] == paths("mv-note", "mv-dm", "mv-thread", "mv-mail"), props
+assert prepare.MAX_OPEN_CHECK == 4 and prepare.SORTS == ("moved", "unchecked", "refresh") and prepare.MAX_A_DAY == {"moved": 12, "unchecked": 20, "refresh": 4}
 # The ask says these are open tasks and which rules apply, and names itself.
 first_line = props["ask"].split("\n")[0]
 assert first_line.startswith("Check 4 open tasks the owner already took on") and "never merge or drop" in first_line, first_line
-assert TASK + "/r1: Task r1" in props["ask"] and props["ask"].endswith("\nPass preparation %s to every tool call." % out[0]), props["ask"]
+assert TASK + "/mv-note: Task mv-note" in props["ask"] and props["ask"].endswith("\nPass preparation %s to every tool call." % out[0]), props["ask"]
 assert host.effects.staged[0][4] == {"if_absent": True}, host.effects.staged
-# THE ORDER. First what the day's list of what is next would show (said within
-# two weeks, flagged high, due, on today's plan, moved to today), then the
-# rest. In each: never checked, the most lately said first; then the ones
-# whose place moved; then the ones whose check is old; the oldest check first.
+# THE THREE SORTS, EACH IN ITS ORDER. In each, first what the day's list of
+# what is next would show (said within two weeks, flagged high, due, on
+# today's plan, moved to today), then the rest. The unchecked the most lately
+# said first; the moved and the ones whose check is old, the oldest check first.
 full = Host(open_day(asked={}))
 tasks_, origins_ = prepare._open_tasks(full)
 assert set(t["id"] for t in tasks_) == set(open_tasks) - {"typed", "closed"} and len(origins_) == len(tasks_) == 16, (sorted(origins_), len(tasks_))
-ordered = prepare.open_to_check(full, tasks_, origins_, open_advice, {TASK + "/lately"}, {TASK + "/pl"}, prepare._zone("Europe/London"),
+sorted_ = prepare.open_to_check(full, tasks_, origins_, open_advice, {TASK + "/lately"}, {TASK + "/pl"}, prepare._zone("Europe/London"),
                                 datetime.date(2026, 11, 21), instant(NOON))
-assert [t["id"] for t in ordered] == ["r1", "r2", "f1", "d1", "pl", "nb", "mv-note", "mv-dm", "mv-thread", "stale-new",
-                                      "old1", "mv-mail", "stale-old"], [t["id"] for t in ordered]
+assert {why: [t["id"] for t in sorted_[why]] for why in sorted_} == {
+    "moved": ["mv-note", "mv-dm", "mv-thread", "mv-mail"], "unchecked": ["r1", "r2", "f1", "d1", "pl", "nb", "old1"],
+    "refresh": ["stale-new", "stale-old"]}, {why: [t["id"] for t in sorted_[why]] for why in sorted_}
+# CHECKED AGAIN ONLY WHEN ITS PLACE MOVED, OR WHEN ITS CHECK IS SEVEN DAYS OLD.
 # Not asked about: one whose thread moved before its own check read it, one
-# said three weeks ago whose check is two days old (four days is its bound),
-# one a check named an hour ago, one made from nothing and one that is closed.
-assert not {"quiet", "fresh-old", "lately", "typed", "closed"} & {t["id"] for t in ordered}
-assert prepare.RECHECK_OPEN == datetime.timedelta(days=1) and prepare.RECHECK_OLD == datetime.timedelta(days=4) and prepare.OLD == datetime.timedelta(days=14)
+# checked two days ago (a day is not old, and neither are four), one a check
+# named an hour ago, one made from nothing and one that is closed.
+assert not {"quiet", "fresh-old", "lately", "typed", "closed"} & {t["id"] for why in sorted_ for t in sorted_[why]}
+assert prepare.RECHECK_OPEN == datetime.timedelta(days=7) and prepare.OLD == datetime.timedelta(days=14) and not hasattr(prepare, "RECHECK_OLD")
+edge = dict(open_advice, **{"fresh-old": read_at("fresh-old", "2026-11-14T12:00:01Z"), "stale-old": read_at("stale-old", "2026-11-14T12:00:00Z")})
+assert [t["id"] for t in prepare.open_to_check(full, tasks_, origins_, edge, set(), set(), prepare._zone("Europe/London"), datetime.date(2026, 11, 21),
+                                               instant(NOON))["refresh"]] == ["stale-new", "stale-old"]
 # What the day would show, by what the task says of itself.
 shows = lambda t, picked=(): prepare.next_shows(full, t, set(picked), prepare._zone("Europe/London"), datetime.date(2026, 11, 21), instant(NOON))
 assert shows(open_tasks["f1"]) and shows(open_tasks["d1"]) and shows(open_tasks["nb"]) and shows(open_tasks["r2"]) and not shows(open_tasks["old1"])
@@ -2782,66 +2798,244 @@ assert prepare.MOVED_READ == 200 and not [g for g in host.records.gets if g[0] i
 # a mail is its thread, and a tracker item has none.
 assert [prepare.place(places[SLACK][i]) for i in ("T2", "T1", "R2", "D1")] == [SLACK + "/T1", SLACK + "/T1", SLACK + "/R2", SLACK_ROOM + "/d-ben"]
 assert prepare.place(places[MAIL]["M1"]) == THREAD + "/th-x" and prepare.place(places[NOTE8]["n-moved"]) is None
-went = lambda *ids: prepare.moved(Host(open_day()), [(open_tasks[i], places[open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[0]][open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[2]],
-                                                    instant(open_advice[i]["properties"]["checkedThrough"])) for i in ids])
+origin_of = lambda i: places[open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[0]][open_tasks[i]["properties"]["origin"]["ref"].rpartition("/")[2]]
+went = lambda *ids, store=None: prepare.moved(Host(open_day() if store is None else store),
+                                              [(open_tasks[i], origin_of(i), instant(open_advice[i]["properties"]["checkedThrough"])) for i in ids])
 assert went("mv-thread", "mv-dm", "mv-mail", "mv-note", "quiet", "fresh-old") == {"mv-thread", "mv-dm", "mv-mail", "mv-note"}
 # Each is held to its own check, not to the oldest among them.
 assert went("quiet", "mv-mail") == {"mv-mail"} and went("quiet") == set() and went("fresh-old") == set()
 # An origin that could not be read is not said to have moved, and nothing is read for it.
 alone = Host(open_day())
 assert prepare.moved(alone, [(open_tasks["mv-thread"], None, instant("2026-11-21T09:30:00Z"))]) == set() and alone.listed == [], alone.listed
+# WHERE THAT READ COMES BACK FULL, WHAT IT DID NOT REACH COUNTS AS MOVED. It
+# answers the newest messages, so many at most. With room for two it answers
+# the replies of 10:45 and 10:00 and never reaches the mail of 09:00. The
+# mail's thread was checked at 07:00, before the oldest message it answered,
+# so what was said there since was not read: it counts as moved. The place
+# checked at 11:00, after everything the read answered, does not.
+prepare.MOVED_READ = 2
+assert went("mv-thread", "mv-mail", "quiet") == {"mv-thread", "mv-mail"}
+# Short of full, the read reached back to every check: nothing counts that was not read to have moved.
+prepare.MOVED_READ = 5
+late = dict(open_advice, **{"mv-mail": read_at("mv-mail", "2026-11-21T09:30:00Z")})
+assert prepare.moved(Host(open_day()), [(open_tasks[i], origin_of(i), instant(late[i]["properties"]["checkedThrough"])) for i in ("mv-thread", "mv-mail", "quiet")]) == {"mv-thread"}
+# A place past the ones one read names cannot be asked about, so it counts as moved too.
+prepare.MAX_PLACES = 1
+assert went("quiet", "mv-thread") == {"mv-thread"} and went("mv-thread", "quiet") == {"mv-thread", "quiet"}
+prepare.MOVED_READ, prepare.MAX_PLACES = 200, 250
 
 # A second fire in the same quarter hour is the same record. The next fire
-# passes over the four a check has just named.
+# passes over the four a check has just named, and nothing else has moved:
+# it asks about the ones no check ever read.
 host = Host(open_day())
 assert prepare.main(fire("2026-11-21T12:10:00Z"), host)["output"]["asked"] == out
-was_open = dict(ASKED_OPEN, **{out[0]: record(PREPARATION, out[0], NOON, reason="check", checks="open", day="2026-11-21",
-                                              subjects=[ref(TASK, i) for i in ("r1", "r2", "f1", "d1")])})
+was_open = dict(ASKED_OPEN, **{out[0]: record(PREPARATION, out[0], NOON, reason="check", checks="open", why="moved", day="2026-11-21",
+                                              subjects=[ref(TASK, i) for i in ("mv-note", "mv-dm", "mv-thread", "mv-mail")])})
 host = Host(open_day(asked=was_open))
 second = prepare.main(fire("2026-11-21T12:15:00Z"), host)["output"]["asked"]
-assert len(second) == 1 and second != out and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("pl", "nb", "mv-note", "mv-dm")], asks(host)
+assert len(second) == 1 and second != out and (asks(host)[0]["why"], asks(host)[0]["subjects"]) == ("unchecked", paths("r1", "r2", "f1", "d1")), asks(host)
 
 # AFTER THE SUGGESTIONS, IN A BATCH OF THEIR OWN: one fire asks for six
 # suggestions and for four open tasks, as two records, never one of both.
 both = dict(open_tasks, **{i: t for i, t in tasks.items() if i != "open"})
 host = Host(open_day(tasks=both, advice=dict(open_advice, **advice)))
 out2 = prepare.main(fire(NOON), host)["output"]["asked"]
-assert [i[0] for i in out2] == ["c", "o"] and [a["checks"] for a in asks(host)] == ["suggested", "open"], out2
+assert [i[0] for i in out2] == ["c", "o"] and [a["checks"] for a in asks(host)] == ["suggested", "open"] and "why" not in asks(host)[0], out2
 assert len(asks(host)[0]["subjects"]) == 6 and len(asks(host)[1]["subjects"]) == 4, asks(host)
 assert not set(asks(host)[0]["subjects"]) & set(asks(host)[1]["subjects"])
 # The tasks a check named lately are read once a fire, for both sorts of check.
 assert len([r for r in host.records.reads if r[0] == (PREPARATION,) and r[1] == {"reason": {"eq": "check"}}]) == 1, host.records.reads
 
-# TWELVE SUCH BATCHES A DAY. The day's own records are counted before
-# anything else is read: with twelve written nothing more is asked, and
-# nothing of the open tasks is read; with eleven one more is; and the batches
-# of another day, or of suggestions, are not counted.
-def batches(n, day_="2026-11-21", checks="open"):
-    return {"o%02d" % i: record(PREPARATION, "o%02d" % i, "2026-11-20T23:%02d:00Z" % i, reason="check", checks=checks, day=day_, subjects=[]) for i in range(n)}
+# EACH SORT HAS ITS OWN LIMIT A DAY: twelve batches of what moved, twenty of
+# what no check read, four of what is old. The day's own records are counted
+# before anything else is read. A sort that is spent gives way to the next.
+def batches(*spent, day_="2026-11-21", checks="open"):
+    """The day's checks so far: (how many, of which sort, when the last was written) each."""
+    out = {}
+    for n, why, last in spent:
+        for i in range(n):
+            at = prepare._instant(instant(last) - datetime.timedelta(minutes=15 * (n - 1 - i)))
+            properties = dict(reason="check", checks=checks, day=day_, subjects=[])
+            if why:
+                properties["why"] = why
+            out["o-%s-%02d" % (why, i)] = record(PREPARATION, "o-%s-%02d" % (why, i), at, **properties)
+    return out
 
 
-host = Host(open_day(asked=batches(12)))
-assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.listed == [] and host.effects.staged == [], (host.listed, host.effects.staged)
-for spent in (batches(11), batches(12, day_="2026-11-20"), batches(12, checks="suggested")):
-    host = Host(open_day(asked=spent))
+def asked_now(spent, **more):
+    host = Host(open_day(asked=spent, **more))
     got = prepare.main(fire(NOON), host)["output"]["asked"]
-    assert len(got) == 1 and got[0].startswith("o"), (sorted(spent)[:1], got)
+    return host, [(a["why"], [s_.rpartition("/")[2] for s_ in a["subjects"]]) for a in asks(host)], got
+
+
+assert asked_now(batches((11, "moved", "2026-11-21T08:00:00Z")))[1] == [("moved", ["mv-note", "mv-dm", "mv-thread", "mv-mail"])]
+# What moved is spent: the fire asks about what no check ever read instead.
+assert asked_now(batches((12, "moved", "2026-11-21T08:00:00Z")))[1] == [("unchecked", ["lately", "r1", "r2", "f1"])]
+assert asked_now(batches((12, "moved", "2026-11-21T08:00:00Z"), (19, "unchecked", "2026-11-21T08:00:00Z")))[1] == [("unchecked", ["lately", "r1", "r2", "f1"])]
+# Both spent: the ones whose check is seven days old, the oldest check first among the ones the day would show.
+SPENT = ((12, "moved", "2026-11-21T08:00:00Z"), (20, "unchecked", "2026-11-21T08:00:00Z"))
+assert asked_now(batches(*SPENT))[1] == [("refresh", ["stale-new", "stale-old"])]
+# A check written before a batch said its sort counts as one of tasks no check had read.
+assert asked_now(batches((12, "moved", "2026-11-21T08:00:00Z"), (20, None, "2026-11-21T08:00:00Z")))[1] == [("refresh", ["stale-new", "stale-old"])]
+# TWO BATCHES OF OLD CHECKS ARE AT LEAST TWO HOURS APART, and there are four a day.
+assert asked_now(batches(*SPENT, (1, "refresh", "2026-11-21T10:00:00Z")))[1] == [("refresh", ["stale-new", "stale-old"])]
+host, got, _ = asked_now(batches(*SPENT, (1, "refresh", "2026-11-21T10:00:01Z")))
+assert got == [] and host.listed == [] and host.effects.staged == [], (got, host.listed)
+host, got, _ = asked_now(batches(*SPENT, (4, "refresh", "2026-11-21T06:00:00Z")))
+assert got == [] and host.listed == [] and host.effects.staged == [], (got, host.listed)
+assert prepare.REFRESH_APART == datetime.timedelta(hours=2)
+# While what moved and what no check read still have room, a refresh that is not due costs them nothing.
+assert asked_now(batches((1, "refresh", "2026-11-21T11:30:00Z")))[1] == [("moved", ["mv-note", "mv-dm", "mv-thread", "mv-mail"])]
+# The batches of another day, and of suggestions, are not counted.
+for other in (batches(*SPENT, (4, "refresh", "2026-11-20T06:00:00Z"), day_="2026-11-20"), batches(*SPENT, (4, "refresh", "2026-11-21T06:00:00Z"), checks="suggested")):
+    assert asked_now(other)[1] == [("moved", ["mv-note", "mv-dm", "mv-thread", "mv-mail"])]
 # The day is the owner's: at noon UTC it is already the 22nd in Auckland,
 # whose batches are counted and not London's.
-far = open_day(asked=batches(12))
+far = open_day(asked=batches(*SPENT, (4, "refresh", "2026-11-21T06:00:00Z")))
 far[PREFERENCE] = {"default": record(PREFERENCE, "default", "2026-11-01T00:00:00Z", timezone="Pacific/Auckland")}
 host = Host(far)
-assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1 and asks(host)[0]["day"] == "2026-11-22", asks(host)
+assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1 and (asks(host)[0]["day"], asks(host)[0]["why"]) == ("2026-11-22", "moved"), asks(host)
+# One read counts all of it, whatever the day already took.
+count, room, named = prepare.spent_today(Host(open_day(asked=batches((3, "moved", "2026-11-21T08:00:00Z"), (2, "refresh", "2026-11-21T11:00:00Z")))),
+                                         datetime.date(2026, 11, 21), instant(NOON))
+assert count == {"moved": 3, "unchecked": 0, "refresh": 2} and room == {"moved": True, "unchecked": True, "refresh": False} and named == {}, (count, room, named)
 
-# A REPOSITORY WITHOUT THE CHAT OR THE MAIL: the tasks are still asked about,
-# when they have no check and when their check is old. An origin of a kind
-# this repository does not hold is not there to read, so nothing is said to
-# have moved, nothing is read for it, and nothing fails or is logged.
+# A TASK WHOSE CHECK NEVER WRITES DOES NOT COME FIRST FOR EVER. Two of the
+# day's preparations named it and no advice was written since: it waits
+# until the next day. One try is not two; an advice written after the second
+# clears it; and yesterday's tries are yesterday's.
+def tried(*times, day_="2026-11-21", ids=("r1",)):
+    return {"o-try-%d" % n: record(PREPARATION, "o-try-%d" % n, at, reason="check", checks="open", why="unchecked", day=day_,
+                                   subjects=[ref(TASK, i) for i in ids]) for n, at in enumerate(times)}
+
+
+first_four = lambda spent, advice_=None: asked_now(dict(batches((12, "moved", "2026-11-21T05:00:00Z")), **spent), **({ADVICE: advice_} if advice_ else {}))[1]
+assert first_four(tried("2026-11-21T08:15:00Z")) == [("unchecked", ["lately", "r1", "r2", "f1"])]
+assert first_four(tried("2026-11-21T06:00:00Z", "2026-11-21T08:15:00Z")) == [("unchecked", ["lately", "r2", "f1", "d1"])]
+assert first_four(tried("2026-11-20T06:00:00Z", "2026-11-20T08:15:00Z", day_="2026-11-20")) == [("unchecked", ["lately", "r1", "r2", "f1"])]
+assert prepare.MAX_TRIES == 2
+# A task that a check did read, and that was named twice since with nothing
+# written, waits too: its place moved, and it is passed over until tomorrow.
+assert asked_now(tried("2026-11-21T09:45:00Z", "2026-11-21T09:50:00Z", ids=("mv-thread", "mv-note")))[1] == [("moved", ["mv-dm", "mv-mail"])]
+# Named twice BEFORE its check wrote: those tries were answered.
+assert asked_now(tried("2026-11-21T05:00:00Z", "2026-11-21T05:30:00Z", ids=("mv-thread", "mv-note")))[1] == [("moved", ["mv-note", "mv-dm", "mv-thread", "mv-mail"])]
+
+# ---- prepare: a whole day, fire by fire -------------------------------------------------
+def a_day(store, date, answers, moves=(), fires=96):
+    """Every fire of one day of the owner's, a quarter hour apart (London in
+    winter: their day is UTC's). After each fire the preparations it asked
+    for are in the store as the engine would have written them, and answers
+    writes what the checker would for each batch of open tasks. The moves are
+    records said at a time of that day. Answers the day's batches of open
+    tasks: (when, which sort, the tasks named)."""
+    log = []
+    for n in range(fires):
+        at = instant(date + "T00:00:00Z") + datetime.timedelta(minutes=15 * n)
+        stamp = prepare._instant(at)
+        for when, row in moves:
+            if instant(when) <= at:
+                store[row["kind"]].setdefault(row["id"], row)
+        host = Host(store)
+        prepare.main(fire(stamp), host)
+        for op, kind, id, props, how in host.effects.staged:
+            if id in store[PREPARATION]:
+                continue
+            store[PREPARATION][id] = record(PREPARATION, id, stamp, **props)
+            if props.get("checks") == "open":
+                named_ = [s_.rpartition("/")[2] for s_ in props["subjects"]]
+                log.append((stamp[11:16], props["why"], named_))
+                answers(store, named_, prepare._instant(at + datetime.timedelta(minutes=1)))
+    return log
+
+
+def answered(but=()):
+    """A checker that writes an advice for every task it is asked about, but for the ones named."""
+    def answers(store, ids, at):
+        for id in ids:
+            if id not in but:
+                store[ADVICE][id] = read_at(id, at, step="none")
+    return answers
+
+
+def notes_for(tasks_):
+    return {t["properties"]["origin"]["ref"].rpartition("/")[2]: written_at(record(NOTE8, t["properties"]["origin"]["ref"].rpartition("/")[2], OLD_NOTE, at=OLD_NOTE), OLD_NOTE)
+            for t in tasks_ if t["properties"]["origin"]["ref"].startswith(NOTE8)}
+
+
+# AN ORDINARY DAY. Thirty tasks no check ever read, said one a day over the
+# last month; one more, the newest, whose check never writes; twenty checked
+# eight days ago; and one made from a thread, checked last night, where
+# someone writes at 10:01.
+fresh_ = [held("u%02d" % i, "2026-11-%02dT08:00:00Z" % (20 - i) if i < 20 else "2026-10-%02dT08:00:00Z" % (51 - i), ref(NOTE8, "n-u%02d" % i)) for i in range(30)]
+never = held("stuck", "2026-11-20T20:00:00Z", ref(NOTE8, "n-stuck"))
+aged = [held("x%02d" % i, "2026-10-%02dT08:00:00Z" % (i + 1), ref(NOTE8, "n-x%02d" % i)) for i in range(20)]
+thread_task = held("thr", "2026-11-19T08:00:00Z", ref(SLACK, "W1"), "2026-11-19T08:00:00Z")
+whole = {t["id"]: t for t in fresh_ + [never] + aged + [thread_task]}
+whole_advice = {t["id"]: read_at(t["id"], "2026-11-13T%02d:00:00Z" % (i % 20)) for i, t in enumerate(aged)}
+whole_advice["thr"] = read_at("thr", "2026-11-20T20:00:00Z")
+story = day(LONDON, whole, whole_advice)
+story.update({NOTE8: notes_for(whole.values()), PLAN: {},
+              SLACK: {"W1": written_at(said("W1", "2026-11-19T08:00:00Z", "u-cleo", "Ada, can you take the rota?", "c-launch"), "2026-11-19T08:00:00Z")}})
+ten = [("2026-11-21T10:01:00Z", said("W2", "2026-11-21T10:01:00Z", "u-cleo", "Any news on the rota?", "c-launch", parent=ref(SLACK, "W1")))]
+log = a_day(story, "2026-11-21", answered(but=("stuck",)), ten)
+by_sort = lambda log, why: [(at, ids) for at, sort, ids in log if sort == why]
+# WHAT NO CHECK READ IS READ FIRST, FOUR AT EVERY FIRE: thirty-one tasks in
+# the first eight fires of the day, the ones the day would show before the rest.
+first_read = by_sort(log, "unchecked")
+assert [at for at, _ in first_read][:8] == ["00:00", "00:15", "00:30", "00:45", "01:00", "01:15", "01:30", "01:45"], first_read
+assert first_read[0][1] == ["stuck", "u00", "u01", "u02"] and sum(len(ids) for _, ids in first_read[:8]) == 31, first_read
+# THE ONE WHOSE CHECK NEVER WRITES is named twice, two hours apart, and then
+# waits for the next day: it does not come first at every fire.
+assert [at for at, sort, ids in log if "stuck" in ids] == ["00:00", "02:00"], [entry for entry in log if "stuck" in entry[2]]
+# THE OLD CHECKS ARE REFRESHED A FEW AT A TIME: four batches, two hours
+# apart, the oldest check first; the four left over wait for tomorrow.
+again = by_sort(log, "refresh")
+assert [at for at, _ in again] == ["02:15", "04:15", "06:15", "08:15"] and [len(ids) for _, ids in again] == [4, 4, 4, 4], again
+assert again[0][1] == ["x00", "x01", "x02", "x03"] and len({i for _, ids in again for i in ids}) == 16, again
+# THE THREAD THAT MOVED AT TEN IS LOOKED AT AT THE NEXT FIRE, not the next night.
+assert by_sort(log, "moved") == [("10:15", ["thr"])], by_sort(log, "moved")
+# And that is the whole day: fourteen runs of the checker for fifty-two tasks.
+assert len(log) == 14 and sorted({i for _, _, ids in log for i in ids}) == sorted(set(whole) - {"x16", "x17", "x18", "x19"}), len(log)
+# THE NEXT DAY the one that failed is tried again, and the old checks left over are refreshed.
+log2 = a_day(story, "2026-11-22", answered(but=("stuck",)), ten)
+assert log2[:2] == [("00:00", "unchecked", ["stuck"]), ("00:15", "refresh", ["x16", "x17", "x18", "x19"])], log2[:2]
+assert [at for at, sort, ids in log2 if "stuck" in ids] == ["00:00", "02:00"] and len(log2) == 3, log2
+# A day on which nothing is new and nothing moves asks for nothing.
+quiet_store = day(LONDON, whole, dict(story[ADVICE], stuck=read_at("stuck", "2026-11-22T09:00:00Z")))
+quiet_store.update({NOTE8: story[NOTE8], PLAN: {}, SLACK: story[SLACK]})
+assert a_day(quiet_store, "2026-11-23", answered()) == []
+
+# A DAY AT EVERY LIMIT. A hundred tasks no check ever read, and sixty more,
+# each made from a thread of its own and checked last night, in all of which
+# someone writes at 00:20. What moved takes every fire from 00:30 until its
+# twelve batches are spent; then what no check read, until its twenty are;
+# and the rest of the day asks for nothing. Thirty-two runs, never more.
+many_new = [held("m%03d" % i, "2026-11-20T%02d:%02d:00Z" % (i // 60, i % 60), ref(NOTE8, "n-m%03d" % i)) for i in range(100)]
+chatty = [held("c%02d" % i, "2026-11-19T08:%02d:00Z" % i, ref(SLACK, "C%02d" % i), "2026-11-19T08:%02d:00Z" % i) for i in range(60)]
+crowd = {t["id"]: t for t in many_new + chatty}
+busy = day(LONDON, crowd, {t["id"]: read_at(t["id"], "2026-11-20T20:%02d:00Z" % i) for i, t in enumerate(chatty)})
+busy.update({NOTE8: notes_for(crowd.values()), PLAN: {},
+             SLACK: {"C%02d" % i: written_at(said("C%02d" % i, "2026-11-19T08:%02d:00Z" % i, "u-cleo", "Ada, item %d?" % i, "c-launch"), "2026-11-19T08:%02d:00Z" % i) for i in range(60)}})
+replies = [("2026-11-21T00:20:00Z", said("C%02d-r" % i, "2026-11-21T00:20:00Z", "u-cleo", "Any news?", "c-launch", parent=ref(SLACK, "C%02d" % i))) for i in range(60)]
+log = a_day(busy, "2026-11-21", answered(), replies)
+counted = {why: len(by_sort(log, why)) for why in prepare.SORTS}
+assert counted == {"moved": 12, "unchecked": 20, "refresh": 0} and len(log) == 32, counted
+assert [sort for _, sort, _ in log[:3]] == ["unchecked", "unchecked", "moved"] and [at for at, _ in by_sort(log, "moved")] == [
+    "00:30", "00:45", "01:00", "01:15", "01:30", "01:45", "02:00", "02:15", "02:30", "02:45", "03:00", "03:15"], log[:16]
+assert log[-1][0] == "07:45" and all(len(ids) == 4 for _, _, ids in log) and len({i for _, _, ids in log for i in ids}) == 128, log[-1]
+# The twelve whose place moved and were not reached, and the twenty not yet read, are the next day's first.
+log2 = a_day(busy, "2026-11-22", answered(), replies)
+assert [sort for _, sort, _ in log2] == ["moved"] * 3 + ["unchecked"] * 5 and log2[0][0] == "00:00" and log2[-1][0] == "01:45", log2
+
+# A REPOSITORY WITHOUT THE CHAT OR THE MAIL: the tasks are still asked about.
+# An origin of a kind this repository does not hold is not there to read, so
+# nothing is said to have moved there, nothing is read for it, and nothing
+# fails or is logged. The tracker item that was written since its check moved.
 bare_ = open_day(asked={})
 del bare_[SLACK], bare_[MAIL]
 host = Host(bare_)
 got = prepare.main(fire(NOON), host)["output"]["asked"]
-assert len(got) == 1 and asks(host)[0]["subjects"] == [TASK + "/" + i for i in ("lately", "r1", "r2", "f1")] and host.lines == [], (asks(host), host.lines)
+assert len(got) == 1 and (asks(host)[0]["why"], asks(host)[0]["subjects"]) == ("moved", paths("mv-note")) and host.lines == [], (asks(host), host.lines)
 assert len(host.listed) == 1, host.listed
 # With the chat and no mail, the one read names the chat's kind alone.
 chat_only = open_day(asked={})
@@ -2850,7 +3044,7 @@ host = Host(chat_only)
 prepare.main(fire(NOON), host)
 assert host.listed[1]["filter"]["kinds"] == [SLACK] and host.listed[1]["filter"]["referencing"]["refs"] == sorted([SLACK + "/T1", SLACK_ROOM + "/d-ben", SLACK + "/R2"]), host.listed[1]
 assert host.lines == [], host.lines
-# Nothing waits: nothing is asked, and the day's cap is not spent on an empty batch.
+# Nothing waits: nothing is asked, and no limit is spent on an empty batch.
 calm = {i: open_tasks[i] for i in ("quiet", "fresh-old", "typed", "closed")}
 host = Host(open_day(tasks=calm, asked={}))
 assert prepare.main(fire(NOON), host) == {"output": {"asked": []}} and host.effects.staged == [], host.effects.staged

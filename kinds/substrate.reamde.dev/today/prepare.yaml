@@ -34,32 +34,57 @@
 #
 # AN OPEN TASK IS CHECKED TOO, WITHIN LIMITS (today 8). A task the owner
 # took on that names what it was made from is asked about in batches of its
-# own, after the suggestions: at most four tasks a batch, one such batch a
-# fire, and twelve such batches a day, counted off the day's own
-# preparation records. One is asked about when it has no checked advice;
-# when its place moved since the check read it; or when its check is older
-# than a day, or than four days once the task is older than two weeks. The
-# ones the day's list of what is next would show come first (flagged high,
-# due, on today's plan, said within two weeks), then the rest; in each, the
-# ones never checked, then the ones whose place moved, then the ones whose
-# check is old. A check says which it names in `checks`, and an id that
-# starts `o`, so what the two cost is counted apart.
+# own, after the suggestions: at most four tasks a batch and one such batch
+# a fire. It is checked once, and again only when its place moved or when
+# its check is seven days old. So a batch is of one of three sorts, taken in
+# this order, each with a limit a day of the owner's that is counted off the
+# day's own preparation records:
+#
+#   moved      the tasks whose place moved since their check read it. Any
+#              fire, twelve batches a day, the oldest check first
+#   unchecked  the tasks no check ever read. Any fire, twenty batches a
+#              day, the most lately said first
+#   refresh    the tasks whose check is seven days old. Four batches a day,
+#              at least two hours apart, the oldest check first
+#
+# In each sort the ones the day's list of what is next would show come
+# first (flagged high, due, on today's plan, said within two weeks). A
+# check says which tasks it names in `checks` and which sort in `why`, and
+# its id starts `o`, so what each costs is counted apart.
+#
+# Until its review the day's twelve batches were all spent in the first
+# hours after the owner's midnight, so a thread that moved at ten was not
+# looked at until the next night, and a check a day old was asked again, so
+# each day's checks all came due together the next day.
+#
+# A TASK WHOSE CHECK NEVER WRITES DOES NOT COME FIRST FOR EVER. One that two
+# of the day's preparations named with no advice written since waits until
+# the next day, whatever its sort.
 #
 # WHAT MOVED IS ONE READ, HOWEVER MANY TASKS WAIT. The read that lists the
 # open tasks carries each one's origin beside it, so the origin's own last
 # write (a tracker item closed, a pull request merged) costs no read. What
 # was said since is one reverse read for all of them: the newest messages
 # that point at any of their threads, direct conversations or mail threads,
-# after the oldest check among them. A place past the read's two hundred
-# newest messages is found by its check growing old instead.
+# after the oldest check among them. Where that read comes back full it did
+# not reach back to every check: a place whose check is older than the
+# oldest message it answered counts as moved, since what was said there in
+# between was not read.
 #
 # WHAT A DAY COSTS IN RUNS. One run of the preparer per meeting that changed
 # or was never checked, and one more for a meeting checked hours before it
 # starts. One run of the checker per fire while a suggestion waits, six
 # tasks a run, so a hundred open suggestions are about seventeen runs a day;
-# and at most twelve more for open tasks, four tasks a run.
+# and at most thirty-six more for open tasks, four tasks a run (twelve,
+# twenty and four of the three sorts): 144 checks of an open task a day at
+# the very most, and on a day when nothing is new and little moves, a few.
+# A replay over real open tasks measured about 3,000 tokens in and 3,000
+# out for one task whose packet is small, and up to 12,000 in for a long
+# mail thread: so a day at every limit is about 430,000 tokens in and as
+# many out, and up to 1.7 million in were every packet a long mail thread.
 # One run of the urgent checker for each urgent mark an automation sets.
-# Each agent runs against its own daily cap, never the owner's assistant's.
+# Each agent runs against its own daily cap, never the owner's assistant's,
+# and the checker's trigger is held when its cap is spent.
 #
 # ASKING TWICE IS ONE RECORD. Every id is derived from what is asked (the
 # occurrence and the event's time, title, people and text; the day, the quarter hour and the
@@ -103,8 +128,8 @@ data:
     by writing preparation records: one for each meeting of theirs in the
     next 24 hours that has no dossier checked since the event last changed,
     one batch of suggested tasks to check at each fire, one batch of open
-    tasks to check at each fire up to twelve a day, and one per urgent mark
-    an automation sets. It calls no model.
+    tasks to check at each fire within three limits a day, and one per urgent
+    mark an automation sets. It calls no model.
   runtime: python
   timeout: PT20S
   effect: write
@@ -124,7 +149,7 @@ data:
     meeting of the owner's in the next 24 hours that needs one (at most
     MAX_MEETINGS), one for a batch of suggested tasks to check (at most
     MAX_CHECK), and one for a batch of open tasks to check (at most
-    MAX_OPEN_CHECK, and MAX_OPEN_BATCHES of them a day). A record delivery
+    MAX_OPEN_CHECK, of one sort, within that sort's limit a day). A record delivery
     names one calendar event that changed, which is asked for at once where
     it is such a meeting, or one task whose urgent mark nobody has checked.
     Every ask names what it is about.
@@ -181,17 +206,25 @@ data:
     # quarter hour, a batch of suggestions and a batch of open tasks each.
     MAX_LATELY = 20
 
-    # Open tasks are checked in batches of their own: so many tasks a batch,
-    # one batch a fire, and so many batches a day of the owner's.
+    # Open tasks are checked in batches of their own: so many tasks a batch
+    # and one batch a fire, of one sort. Each sort has its limit of batches
+    # a day of the owner's, and is taken in this order: the tasks whose
+    # place moved, the ones no check ever read, the ones whose check is old.
     MAX_OPEN_CHECK = 4
-    MAX_OPEN_BATCHES = 12
+    SORTS = ("moved", "unchecked", "refresh")
+    MAX_A_DAY = {"moved": 12, "unchecked": 20, "refresh": 4}
+    # Two batches of old checks are at least this far apart.
+    REFRESH_APART = datetime.timedelta(hours=2)
     # The newest open tasks that name an origin that are looked at.
     MAX_OPEN = 200
-    # An open task's check is made again when it is this old, and this old
-    # once the task itself was said longer ago than OLD.
-    RECHECK_OPEN = datetime.timedelta(days=1)
-    RECHECK_OLD = datetime.timedelta(days=4)
+    # An open task's check is made again when it is this old. Nothing else
+    # but its place moving asks for another.
+    RECHECK_OPEN = datetime.timedelta(days=7)
+    # A task said within this long is one the day's list would show.
     OLD = datetime.timedelta(days=14)
+    # The preparations of one day that may name a task with no advice
+    # written since: after that many it waits until the next day.
+    MAX_TRIES = 2
     # The newest messages one read of what moved answers, and the places it
     # names (a reverse read names 256 at most).
     MOVED_READ = 200
@@ -596,7 +629,13 @@ data:
         it. `waiting` is each task with its origin and how far its check
         read. An origin written since has moved. For the rest ONE read
         answers, whatever their number: the newest messages that point at
-        any of their places, after the oldest check among them."""
+        any of their places, after the oldest check among them.
+
+        That read answers MOVED_READ messages at most, the newest. Where
+        it comes back full it did not reach back to every check: a place
+        whose check is older than the oldest message answered counts as
+        moved, since what was said there in between was not read. So does
+        a place past the MAX_PLACES one read names."""
         out, places, kinds = set(), {}, set()
         for task, origin, through in waiting:
             if origin is None:
@@ -609,17 +648,28 @@ data:
             if where and (where in places or len(places) < MAX_PLACES):
                 places.setdefault(where, []).append((task["id"], through))
                 kinds.add(origin["kind"])
+            elif where:
+                out.add(task["id"])
         if not places:
             return out
         oldest = min(through for held in places.values() for _, through in held)
         page = _read(host, "what was said since", host.list, first=MOVED_READ, orderBy="at:desc", filter={
             "kinds": sorted(kinds), "referencing": {"refs": sorted(places)}, "properties": {"at": {"gt": _instant(oldest)}}})
-        for row in (page or {}).get("records") or []:
+        rows = (page or {}).get("records") or []
+        reached = None
+        for row in rows:
             props = row.get("properties") or {}
             at = _at(host, props.get("at"))
+            if at is not None and (reached is None or at < reached):
+                reached = at
             for name in ("parent", "root", "channel", "thread"):
                 for id, through in places.get(_ref(props.get(name)), ()):
                     if at is not None and at > through:
+                        out.add(id)
+        if len(rows) >= MOVED_READ:
+            for held in places.values():
+                for id, through in held:
+                    if reached is None or through < reached:
                         out.add(id)
         return out
 
@@ -643,35 +693,49 @@ data:
         return now - _said(host, task) <= OLD
 
 
-    def open_to_check(host, tasks, origins, advice, lately, picked, zone, today, now):
-        """The open tasks to check now, in order. One is asked about when
-        no check ever read it; when its place moved since its check read
-        it; or when its check is older than RECHECK_OPEN (RECHECK_OLD once
-        the task was said longer ago than OLD). First the ones the day's
-        list of what is next would show, then the rest; in each, the ones
-        never checked, the most lately said first, then the ones whose
-        place moved, then the ones whose check is old, each the oldest
-        check first."""
-        fresh, old, waiting = [], [], []
+    def open_to_check(host, tasks, origins, advice, lately, picked, zone, today, now, named=None):
+        """The open tasks to check now, by sort, each in order. A task is
+        `unchecked` when no check ever read it; `moved` when its place
+        moved since its check read it; `refresh` when its check is
+        RECHECK_OPEN old and its place did not move. A task whose check is
+        younger than that and whose place is where it was is asked about
+        by nobody.
+
+        In each sort the ones the day's list of what is next would show
+        come first; then the unchecked the most lately said first, and the
+        other two the oldest check first.
+
+        A task a check named within ASKED_WITHIN waits (`lately`). And one
+        that MAX_TRIES of the day's preparations named with no advice
+        written since waits until the next day: `named` is, by the task's
+        path, when each of the day's checks of open tasks named it."""
+        unchecked, waiting = [], []
         for task in tasks:
             path = "%s/%s" % (TASK, task["id"])
             if path in lately:
                 continue
             props = (advice.get(task["id"]) or {}).get("properties") or {}
             checked = _at(host, props.get("checkedAt"))
+            tries = [at for at in (named or {}).get(path, ()) if at is not None and (checked is None or at > checked)]
+            if len(tries) >= MAX_TRIES:
+                continue
             if checked is None:
-                fresh.append(task)
-            elif now - checked > (RECHECK_OLD if now - _said(host, task) > OLD else RECHECK_OPEN):
-                old.append((checked, task))
+                unchecked.append(task)
             else:
                 origin = origins.get(_ref((task.get("properties") or {}).get("origin")))
                 waiting.append((task, origin, _at(host, props.get("checkedThrough")) or checked, checked))
         gone = moved(host, [entry[:3] for entry in waiting]) if waiting else set()
-        order = [(0, (EPOCH - _said(host, task)).total_seconds(), task) for task in fresh]
-        order += [(1, (checked - EPOCH).total_seconds(), task) for task, _, _, checked in waiting if task["id"] in gone]
-        order += [(2, (checked - EPOCH).total_seconds(), task) for checked, task in old]
-        order.sort(key=lambda entry: (0 if next_shows(host, entry[2], picked, zone, today, now) else 1, entry[0], entry[1], entry[2].get("id") or ""))
-        return [task for _, _, task in order]
+
+        def shown(task):
+            return 0 if next_shows(host, task, picked, zone, today, now) else 1
+
+        def oldest_first(pairs):
+            return [task for _, task in sorted(pairs, key=lambda pair: (shown(pair[1]), (pair[0] - EPOCH).total_seconds(), pair[1].get("id") or ""))]
+        return {
+            "moved": oldest_first([(checked, task) for task, _, _, checked in waiting if task["id"] in gone]),
+            "unchecked": sorted(unchecked, key=lambda task: (shown(task), (EPOCH - _said(host, task)).total_seconds(), task.get("id") or "")),
+            "refresh": oldest_first([(checked, task) for task, _, _, checked in waiting if task["id"] not in gone and now - checked >= RECHECK_OPEN]),
+        }
 
 
     def open_ask(tasks):
@@ -683,25 +747,49 @@ data:
         return "\n".join(lines)
 
 
+    def spent_today(host, day, now):
+        """What the day's checks of open tasks already took: how many
+        batches of each sort, whether a sort has room for one more at this
+        fire, and when each task was named. Read off the day's own
+        preparation records, in one read."""
+        count, named, last = dict.fromkeys(SORTS, 0), {}, None
+        for record in _all(host, [PREPARATION], {"checks": {"eq": "open"}, "day": {"eq": day.isoformat()}}, limit=sum(MAX_A_DAY.values())):
+            props = record.get("properties") or {}
+            # A check written before a batch said its sort read tasks no check had read.
+            why = props.get("why") if props.get("why") in SORTS else "unchecked"
+            count[why] += 1
+            at = _at(host, record.get("createdAt"))
+            if why == "refresh" and at is not None and (last is None or at > last):
+                last = at
+            for subject in props.get("subjects") or []:
+                named.setdefault(_ref(subject), []).append(at)
+        room = {why: count[why] < MAX_A_DAY[why] for why in SORTS}
+        room["refresh"] = room["refresh"] and (last is None or now - last >= REFRESH_APART)
+        return count, room, named
+
+
     def _open_checks(host, day, zone, now, asked, memo):
-        """One batch of open tasks to check, unless the day's batches are
-        spent. The cap is read off the day's own preparation records, before
-        anything else is, so a day that is spent costs one read a fire."""
-        spent = _all(host, [PREPARATION], {"checks": {"eq": "open"}, "day": {"eq": day.isoformat()}}, limit=MAX_OPEN_BATCHES)
-        if len(spent) >= MAX_OPEN_BATCHES:
+        """One batch of open tasks to check, of the first sort that has
+        tasks waiting and room left in its day. The limits are read off
+        the day's own preparation records, before anything else is, so a
+        fire with no room in any sort costs one read."""
+        _, room, named = spent_today(host, day, now)
+        if not any(room.values()):
             return
         tasks, origins = _open_tasks(host)
         if not tasks:
             return
         plan = _read(host, PLAN, host.records.get, PLAN, "d" + day.strftime("%Y%m%d"))
         picked = {_ref(pick) for pick in ((plan or {}).get("properties") or {}).get("picked") or []}
-        batch = open_to_check(host, tasks, origins, _advice(host, tasks), _lately(host, now, memo), picked, zone, day, now)[:MAX_OPEN_CHECK]
-        if not batch:
+        waiting = open_to_check(host, tasks, origins, _advice(host, tasks), _lately(host, now, memo), picked, zone, day, now, named)
+        why = next((why for why in SORTS if room[why] and waiting[why]), None)
+        if why is None:
             return
+        batch = waiting[why][:MAX_OPEN_CHECK]
         ids = sorted(t["id"] for t in batch)
         quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
         asked.append(_ask(host, "o" + _digest(day.isoformat(), quarter, *ids), day, "check", open_ask(batch),
-                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="open"))
+                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="open", why=why))
 
 
     # ---- an urgent mark ---------------------------------------------------------

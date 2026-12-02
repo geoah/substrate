@@ -27,7 +27,7 @@
 #   prepare      works out what has not been prepared yet and asks for it,
 #                as `preparation` records: one per meeting of the owner's in
 #                the next 24 hours, a batch of suggested tasks to check, a
-#                batch of open tasks to check within a cap a fire and a
+#                batch of open tasks to check within limits a fire and a
 #                day, an urgent mark. It calls no model itself.
 #   gather       reads what one meeting rests on: candidates found by hard
 #                signals, each with its own words. Reads only.
@@ -74,8 +74,9 @@
 # `model` input, so preparing a day never spends what the owner's chats are
 # bought with. A normal day is one run of the preparer per meeting that is
 # new or changed, one run of the checker per quarter hour while a suggested
-# task waits for a check, at most twelve more for open tasks, and one of the
-# urgent checker per urgent mark an
+# task waits for a check, a few more for open tasks (thirty-six a day at
+# the very most: twelve for what moved, twenty for what no check read, four
+# for what is a week old), and one of the urgent checker per urgent mark an
 # automation sets (prepare.yaml). All read what other people wrote, so none
 # holds a write on a task, a list or a change request, and the two that
 # write what the owner's day shows (the preparer and the checker) hold no
@@ -151,10 +152,12 @@ data:
   #
   # 8 (2026-12-02): the day says what to work on and where each thing starts
   # (proposal 111). Open tasks that name an origin are checked too, in
-  # batches of their own after the suggestions: four tasks a batch, one batch
-  # a fire, twelve a day, the ones the day would show first, each when it has
-  # no check, when its place moved (one read for all of them), or when its
-  # check is a day old (four once the task is two weeks old). For an open
+  # batches of their own after the suggestions: four tasks a batch and one
+  # batch a fire, of one of three sorts with a limit a day each. What moved
+  # since its check (one read for all of them), twelve batches a day; what no
+  # check ever read, twenty; and what was checked seven days ago, four, two
+  # hours apart. In each the ones the day would show first, and a task that
+  # two of the day's checks named with nothing written waits a day. For an open
   # task `advise` takes show, unsure, or settled on three grounds (the
   # owner's own later message, the origin itself closed, the owner's own
   # review of a pull request the origin is or names), refuses merge and drop,
@@ -171,8 +174,8 @@ data:
   # by a reader on their machine) and `receipt` (what was sent from the day
   # planner in their name, written by the app). `correction.reason` gains
   # `withme`; `preference` gains `recipe` and `sessionStart`; `preparation`
-  # gains `checks`, and a check of open tasks an id that starts `o`. The
-  # checker's deadline is 300 seconds, from 240.
+  # gains `checks` and `why`, and a check of open tasks an id that starts
+  # `o`. The checker's deadline is 300 seconds, from 240.
   version: 8
 ---
 # ---- the bundle document: the install unit ------------------------------------

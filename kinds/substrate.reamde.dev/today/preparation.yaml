@@ -15,11 +15,17 @@
 # stored remain valid.
 #
 # A CHECK SAYS WHICH TASKS IT NAMES (today 8). Open tasks are checked in
-# batches of their own, under a cap a fire and a day that `prepare` holds by
+# batches of their own, under limits a fire and a day that `prepare` holds by
 # counting these records, and what the two sorts of check cost is counted
 # apart by the same property: `checks`, with the id's first letter saying it
 # again. A check written before version 8 carries none and named
 # suggestions.
+#
+# AND A CHECK OF OPEN TASKS SAYS WHY IT NAMES THEM: `why` is `moved` (their
+# place moved since their check read it), `unchecked` (no check ever read
+# them) or `refresh` (their check is seven days old). Each sort has its own
+# limit of batches a day, twelve, twenty and four, counted off these records
+# by `day`, `checks` and `why`.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preparation
@@ -80,6 +86,16 @@ data:
           label: Suggested tasks
         - value: open
           label: Open tasks
+    why:
+      type: enum
+      description: for a check of open tasks, why it names them
+      values:
+        - value: moved
+          label: Their place moved since their check
+        - value: unchecked
+          label: No check ever read them
+        - value: refresh
+          label: Their check is seven days old
     event:
       type: string
       description: for a meeting, the event's path as a window read gives

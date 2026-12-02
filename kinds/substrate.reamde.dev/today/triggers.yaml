@@ -6,7 +6,7 @@
 # No trigger fires on a suggested task arriving: suggestions arrive all day,
 # and a run of a model for each would cost more than its check is worth. The
 # quarter-hourly pass asks for a check of six at a time, and of four open
-# tasks at a time, up to twelve such batches a day (today 8).
+# tasks at a time, within the limits a day that `prepare` holds (today 8).
 #
 # The record triggers on a task and on a calendar event name the tasks
 # package's and the google provider's kinds, which this package cannot
