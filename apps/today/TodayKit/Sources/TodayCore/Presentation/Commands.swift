@@ -139,16 +139,19 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Suggested tasks (a draft, then Save)
 
-    /// The owner's pick for one suggested task. Nothing takes effect.
+    /// The owner's pick for one suggested task. Nothing takes effect. The
+    /// answer picked again takes the pick back: none is chosen for the owner.
     case suggest(String, SuggestedAnswer)
-    /// Save, under a project's suggestions on their page or under one
-    /// drawn alone: the ones it draws, by id, and nothing it does not draw
-    /// is answered. `words` is what was typed under "Other", by task: the
-    /// view's until now, as every typed text is.
+    /// "Take Moss's answer for all 12": the assistant's answer is picked
+    /// for each of these that has no pick yet. A draft like any pick:
+    /// nothing is written.
+    case suggestAdvised([String])
+    /// Save: the bar at the bottom of the suggested tasks' page, which
+    /// names exactly the ones an answer was chosen for, or the button
+    /// under one drawn alone. Nothing it does not name is answered.
+    /// `words` is what was typed under "Other", by task: the view's until
+    /// now, as every typed text is.
     case saveSuggested([String], words: [String: String])
-    /// The rest of a project's suggestions are drawn: the page shows six
-    /// of a group until this. The group's id is the list's, or `none`.
-    case showSuggested(group: String)
 
     // MARK: The plan (a draft, then Save)
 
@@ -258,6 +261,13 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A row of the app's own settings: when the assistant prepares, and
     /// how long an urgent mark nobody checked waits.
     case settings(SettingsCommand)
+
+    // MARK: A page's filter (a choice, at once)
+
+    /// What a page's list is narrowed to: the suggested tasks' project,
+    /// which projects are listed, which of a project's tasks. It writes
+    /// nothing.
+    case filter(PageFilter)
 
     // MARK: The app
 

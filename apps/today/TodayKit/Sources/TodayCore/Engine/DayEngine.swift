@@ -28,8 +28,8 @@ public struct DayEngine: Sendable {
 
     /// The initials each project is drawn by. Two projects never share
     /// them: the flagged ones choose first, in flag order, then the rest by
-    /// name, and one whose initials are taken is drawn by the first two
-    /// letters of its first word.
+    /// name, and one whose initials are taken is drawn by two letters of
+    /// its own that no project before it took (`Words.letters`).
     static func initials(_ lists: [ListItem]) -> [String: String] {
         let order = lists.sorted {
             (!$0.active ? 1 : 0, $0.flag?.rank ?? 3, $0.name.lowercased(), $0.id) < (!$1.active ? 1 : 0, $1.flag?.rank ?? 3, $1.name.lowercased(), $1.id)
@@ -37,11 +37,7 @@ public struct DayEngine: Sendable {
         var taken: Set<String> = []
         var out: [String: String] = [:]
         for list in order {
-            var mine = Words.initials(list.name, last: false)
-            if taken.contains(mine) {
-                let other = Words.firstTwo(list.name)
-                if !taken.contains(other) { mine = other }
-            }
+            let mine = Words.letters(list.name, taken: taken)
             taken.insert(mine)
             out[list.id] = mine
         }

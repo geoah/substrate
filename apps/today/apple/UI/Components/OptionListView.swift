@@ -24,11 +24,13 @@ struct OptionListView: View {
 
     var body: some View {
         VStack(spacing: 2) {
+            // One grid down the list: where some rows have an icon, a row with none keeps its room.
+            let room = list.rows.compactMap(\.icon).first
             ForEach(list.rows) { row in
                 Button {
                     pane.send(row.command)
                 } label: {
-                    OptionRowView(row: row, mark: list.mark, choice: list.mark == .round ? choice : nil)
+                    OptionRowView(row: row, mark: list.mark, choice: list.mark == .round ? choice : nil, room: row.icon == nil ? room : nil)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(row.selected ? .isSelected : [])
@@ -51,6 +53,9 @@ struct OptionRowView: View {
     /// Where one option at most is chosen, the fill of the chosen row is
     /// the same fill in every row of the list: it moves to the next choice.
     var choice: Namespace.ID?
+    /// An icon of the list's other rows, where this row has none: its room
+    /// is kept, so every name of the list starts on one line.
+    var room: Icon?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -59,6 +64,7 @@ struct OptionRowView: View {
             OptionMark(mark: mark, selected: row.selected)
             if let stripe = row.stripe { FlagSwatch(stripe: stripe).padding(.top, 1) }
             if let icon = row.icon { IconView(icon: icon, size: .chip).padding(.top, 1) }
+            if let room { IconView(icon: room, size: .chip).padding(.top, 1).hidden().accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
                 WrapLayout(spacing: 8) {
                     Text(row.name)
@@ -78,6 +84,10 @@ struct OptionRowView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // A filter's row ends with how many it holds, in the name's own line.
+            if let count = row.count {
+                Text(count).font(sizes.text.option.monospacedDigit()).foregroundStyle(.inkSecond).fixedSize()
+            }
         }
         .padding(sizes.gap)
         .frame(minHeight: sizes.target)

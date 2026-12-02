@@ -73,61 +73,6 @@ struct UnderTime<Content: View>: View {
     }
 }
 
-/// A project's timeline: each day said once, under it each place its lines
-/// came from said once, and under that the lines, each with its clock time.
-/// It is one list of headings and lines, so a line that arrives, or one
-/// whose source is read and named, moves the others and is not swapped
-/// for them.
-struct ProjectTimelineView: View {
-    @Environment(\.sizes) private var sizes
-    var groups: [ProjectPage.TimelineGroup]
-
-    private enum Entry: Identifiable {
-        case day(id: String, label: String, first: Bool)
-        case source(id: String, label: String)
-        case line(TimelineLine)
-
-        var id: String {
-            switch self {
-            case let .day(id, _, _): "day:" + id
-            case let .source(id, _): "source:" + id
-            case let .line(line): "line:" + line.id
-            }
-        }
-    }
-
-    private var entries: [Entry] {
-        var out: [Entry] = []
-        for (index, group) in groups.enumerated() {
-            out.append(.day(id: group.id, label: group.label, first: index == 0))
-            for section in group.sections {
-                if let source = section.source { out.append(.source(id: section.id, label: source)) }
-                out += section.lines.map(Entry.line)
-            }
-        }
-        return out
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(entries) { entry in
-                switch entry {
-                case let .day(_, label, first):
-                    Text(label).font(sizes.text.button).foregroundStyle(.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, first ? 4 : 16)
-                        .accessibilityAddTraits(.isHeader)
-                        .transition(.face)
-                case let .source(_, label):
-                    NoteText(label).padding(.top, 10).accessibilityAddTraits(.isHeader).transition(.face)
-                case let .line(line):
-                    TimelineLineView(line: line).padding(.top, 6).transition(.arrive)
-                }
-            }
-        }
-    }
-}
-
 /// The night: always the first item of the timeline. Folded it is one line
 /// with the moon glyph; it opens in place to what happened since the day
 /// before ended, by project.

@@ -195,7 +195,7 @@ enum HandScenes {
 
     static func moss(_ about: String, asks: [String], exchanges: [AnswerCard] = []) -> MossBox {
         MossBox(
-            subject: .task("t-vigil"), title: "Moss, about \(about)",
+            subject: .task("t-vigil"), title: "Ask Moss about \(about)",
             asks: asks.map { ButtonPresentation($0, command: .ask(.task("t-vigil"), $0)) }, exchanges: exchanges,
             placeholder: "Ask or tell Moss about \(about)")
     }
@@ -549,74 +549,115 @@ enum HandScenes {
         return item
     }()
 
-    /// What the assistant would drop: one a task already is, one a later
-    /// message shows done, and one that is not the owner's.
-    static let dropped = SuggestedPage.Dropped(
-        title: "Moss would drop three suggestions",
-        items: [
-            droppedItem(
-                "d-farid", "Answer Farid's question on PR 31", origin: "Heard on 11 November, from a message, with Farid.", answer: "dismiss",
-                reason: "It is the reply you already have as a task: the contributor on PR 31 is Farid.",
-                evidence: SuggestedItem.Evidence(
-                    label: "You already have this as a task",
-                    task: TaskLine(id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today.", stripe: Stripe(.low), opens: .task("t-contrib"))),
-                project: project("tally", "Tally", "TA")),
-            droppedItem(
-                "d-casey", "Answer Casey about renaming the account", origin: "Heard yesterday at 15:10, from a mail, with Casey.", answer: "done",
-                reason: "Marco finished the rename at 00:42 and told Casey.",
-                evidence: SuggestedItem.Evidence(
-                    label: "What shows it is done",
-                    links: [
-                        SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p2"),
-                        SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/y"),
-                    ]), project: nil),
-            droppedItem(
-                "d-standup", "Join the platform standup", origin: "Heard on Monday at 09:02, from a transcript.", answer: "dismiss",
-                reason: "It was said to the room, and the standup is on your calendar already.", evidence: nil, project: security,
-                pick: "notmine"),
-        ],
-        save: SaveRow(
-            button: ButtonPresentation(
-                "Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["d-farid", "d-casey", "d-standup"], words: [:]))))
+    /// A suggestion as a row of its page: nothing selected until the
+    /// owner chooses (`pick`), with the row's own lines.
+    static func row(_ item: SuggestedItem, asked: String, advised: String? = nil, pick: String? = nil) -> SuggestedItem {
+        var item = item
+        let names = ["task": "make it a task", "done": "already done", "dismiss": "dismiss", "notmine": "not mine", "other": "other"]
+        item.options.rows = item.options.rows.map { row in
+            var row = row
+            row.selected = row.id == pick
+            return row
+        }
+        item.other = pick == "other" ? item.other : nil
+        item.pending = pick != nil
+        item.save = nil
+        item.asked = asked
+        item.advised = advised
+        item.chosen = pick.flatMap { names[$0] }.map { "Your answer: \($0)" }
+        return item
+    }
 
-    /// The suggested tasks' page: a flagged project's group with one answered in words, what is on no project,
-    /// and what the assistant would drop.
+    /// What the assistant would drop, as the page's last group: one a task
+    /// already is, one a later message shows done, and one that is not the
+    /// owner's, which the owner answered their own way.
+    static let dropped = SuggestedPage.Group(
+        id: "suggested:dropped", title: "Moss would drop", count: "3", closed: true,
+        take: ButtonPresentation("Take Moss's answer for 2 of 3", role: .secondary, command: .suggestAdvised(["d-farid", "d-casey"])),
+        items: [
+            row(
+                droppedItem(
+                    "d-farid", "Answer Farid's question on PR 31", origin: "Heard on 11 November, from a message, with Farid.", answer: "dismiss",
+                    reason: "It is the reply you already have as a task: the contributor on PR 31 is Farid.",
+                    evidence: SuggestedItem.Evidence(
+                        label: "You already have this as a task",
+                        task: TaskLine(
+                            id: "t-contrib", title: "Reply to a contributor on PR 31", line: "Today.", stripe: Stripe(.low), opens: .task("t-contrib"))),
+                    project: project("tally", "Tally", "TA")), asked: "Heard Wed 11 Nov 10:00, with Farid", advised: "Moss: dismiss"),
+            row(
+                droppedItem(
+                    "d-casey", "Answer Casey about renaming the account", origin: "Heard yesterday at 15:10, from a mail, with Casey.", answer: "done",
+                    reason: "Marco finished the rename at 00:42 and told Casey.",
+                    evidence: SuggestedItem.Evidence(
+                        label: "What shows it is done",
+                        links: [
+                            SourceLink(id: "source", title: "Slack", label: "Open in Slack", url: "https://example.slack.com/archives/D0/p2"),
+                            SourceLink(id: "record", title: "Record", label: "Open the record in Substrate", url: "https://substrate.example.com/data/y"),
+                        ]), project: nil), asked: "Casey, Wed 18 Nov 15:10", advised: "Moss: already done"),
+            row(
+                droppedItem(
+                    "d-standup", "Join the platform standup", origin: "Heard on Monday at 09:02, from a transcript.", answer: "dismiss",
+                    reason: "It was said to the room, and the standup is on your calendar already.", evidence: nil, project: security),
+                asked: "Heard Mon 16 Nov 09:02", advised: "Moss: dismiss", pick: "notmine"),
+        ])
+
+    /// The suggested tasks' page: someone is waiting for two, Moss would
+    /// make a task of two more, one of them answered in the owner's words,
+    /// and what it would drop is the last group, closed.
     static let suggestedPage = SuggestedPage(
-        line: "Four on your priorities. Moss would make twelve tasks and drop three.",
-        rule: "Not answered, a suggestion fades after a week and is gone after two. What was said stays in memory.",
+        rule: "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory.",
+        filter: Door(
+            id: "project", label: "Project", value: "All projects",
+            options: OptionList(
+                .round,
+                [
+                    OptionRow(id: "all", name: "All projects", selected: true, count: "7", command: .filter(.suggested(project: nil))),
+                    OptionRow(
+                        id: "security", name: "Security hardening", icon: .tile(tile("SH")), count: "4", command: .filter(.suggested(project: "security"))),
+                    OptionRow(id: "tally", name: "Tally", icon: .tile(tile("TA")), count: "1", command: .filter(.suggested(project: "tally"))),
+                    OptionRow(id: "none", name: "On no project", count: "2", command: .filter(.suggested(project: "none"))),
+                ])),
         groups: [
             SuggestedPage.Group(
-                id: "security", tile: tile("SH"), name: "Security hardening", count: "3 suggested", stripe: Stripe(.high), opens: .project("security"),
+                id: "suggested:waiting", title: "Someone is waiting", count: "2",
+                take: ButtonPresentation("Take Moss's answer for all 2", role: .secondary, command: .suggestAdvised(["p-marcus", "p-ticket"])),
                 items: [
-                    suggestedItem(
-                        "p-kenji", "Sync with Kenji about the stopped VMs", origin: "Heard yesterday at 21:37, from a message, with Kenji.",
-                        quote: "I will catch **Kenji** in the morning, we are in the same office", project: nil,
-                        people: [PersonChip(id: "kenji", label: "for Kenji", badge: badge("KM"))]),
-                    suggestedItem(
-                        "p-ticket", "File the IT ticket about permissions", origin: "Heard yesterday at 20:54, from a transcript.", quote: nil,
-                        pick: .other, project: nil, proof: "Let me file a ticket and talk to IT to see what is going on.",
-                        waiting: "Waiting on you: Hao Chen, since Wednesday 18 November."),
-                ],
-                more: ButtonPresentation("Show the other 4", role: .secondary, command: .showSuggested(group: "security")),
-                told: [
-                    toldItem(
-                        "p-origin", "Ask about the encryption question", origin: "Heard on Tuesday at 22:29, from a message.",
-                        words: "Henrik answered this in the review. Close it, and stop making tasks from that thread.",
-                        answer: "I dismissed it. Henrik's answer is in the review notes from Wednesday.")
-                ],
-                save: SaveRow(
-                    button: ButtonPresentation(
-                        "Save 2 answers", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-kenji", "p-ticket"], words: [:])))),
+                    row(
+                        suggestedItem(
+                            "p-marcus", "Go through Marcus's list", origin: "Suggested on 22 October, with Marcus.", quote: "I will go over these tomorrow",
+                            fade: 3, objection: true, project: nil), asked: "Marcus, Thu 22 Oct 16:00", advised: "Moss: make it a task", pick: "dismiss"),
+                    row(
+                        suggestedItem(
+                            "p-ticket", "File the IT ticket about permissions", origin: "Heard yesterday at 20:54, from a transcript.", quote: nil,
+                            pick: .other, proof: "Let me file a ticket and talk to IT to see what is going on.",
+                            waiting: "Waiting on you: Hao Chen, since Wednesday 18 November."), asked: "Lena, Wed 18 Nov 20:54",
+                        advised: "Moss: make it a task"),
+                ]),
             SuggestedPage.Group(
-                id: "none", tile: nil, name: "On no project", count: "1 suggested",
+                id: "suggested:task", title: "Moss would make a task", count: "1",
+                take: ButtonPresentation("Take Moss's answer", role: .secondary, command: .suggestAdvised(["p-kenji"])),
                 items: [
-                    suggestedItem(
-                        "p-marcus", "Go through Marcus's list", origin: "Suggested on 22 October, with Marcus.", quote: "I will go over these tomorrow",
-                        fade: 3, pick: .dismiss, objection: true, project: nil)
-                ],
-                save: SaveRow(
-                    button: ButtonPresentation("Save 1 answer", glyph: .done, role: .primary, wide: true, command: .saveSuggested(["p-marcus"], words: [:])))),
-        ], dropped: dropped)
+                    row(
+                        suggestedItem(
+                            "p-kenji", "Sync with Kenji about the stopped VMs", origin: "Heard yesterday at 21:37, from a message, with Kenji.",
+                            quote: "I will catch **Kenji** in the morning, we are in the same office"), asked: "Heard Wed 18 Nov 21:37, with Kenji"),
+                    {
+                        var told = toldItem(
+                            "p-origin", "Ask about the encryption question", origin: "Heard on Tuesday at 22:29, from a message.",
+                            words: "Henrik answered this in the review. Close it, and stop making tasks from that thread.",
+                            answer: "I dismissed it. Henrik's answer is in the review notes from Wednesday.")
+                        told.asked = "Heard Tue 17 Nov 22:29"
+                        told.advised = "With Moss"
+                        return told
+                    }(),
+                ]),
+            SuggestedPage.Group(
+                id: "suggested:unsure", title: "Moss is not sure", count: "1", items: [row(unsureItem, asked: "Heard Tue 17 Nov 22:29")]),
+            dropped,
+        ],
+        save: SaveBar(
+            line: "Two are dismissed.",
+            save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
     /// 08:30: the suggested tasks.
     static let gate = pane(
@@ -773,84 +814,77 @@ enum HandScenes {
             ]))
 
     static let projects = ProjectsPage(
-        priorities: [
+        filter: Door(
+            id: "show", label: "Show", value: "Needs you",
+            options: OptionList(
+                .round,
+                [
+                    OptionRow(id: "needs", name: "Needs you", selected: true, count: "3", command: .filter(.projects(.needs))),
+                    OptionRow(id: "open", name: "With open tasks", count: "9", command: .filter(.projects(.open))),
+                    OptionRow(id: "flagged", name: "Flagged", count: "6", command: .filter(.projects(.flagged))),
+                    OptionRow(id: "all", name: "All", count: "14", command: .filter(.projects(.all))),
+                    OptionRow(id: "closed", name: "Closed with open work", count: "1", command: .filter(.projects(.closed))),
+                ])),
+        lines: [
             ProjectLine(
-                id: "api", tile: tile("EA"), name: "External API reliability", line: "Today: the incident write-up. Done: the vendor check at 10:40.",
+                id: "api", tile: tile("EA"), name: "External API reliability", line: "2 open", pressing: "External API is failing again", pill: .urgent,
                 stripe: Stripe(.high)),
             ProjectLine(
-                id: "security", tile: tile("SH"), name: "Security hardening", line: "Today: the Vigil triage and the IT ticket.",
-                news: "New at 11:12. Kenji replied: the VMs can stay stopped until Monday.", stripe: Stripe(.high)),
-            ProjectLine(id: "hiring", tile: tile("HI"), name: "Hiring", line: "Today: Lin's score. The hiring debrief at 16:00.", stripe: Stripe(.medium)),
-        ],
-        others: [
-            ProjectLine(id: "home", tile: tile("HO"), name: "Home", line: "Two parcels coming"),
-            ProjectLine(id: "paper", tile: tile("PA"), name: "Paperwork", line: "12 open, none dated", pill: .stale),
+                id: "security", tile: tile("SH"), name: "Security hardening", line: "9 open, 1 waiting",
+                pressing: "Kenji is waiting: Sync about the stopped VMs",
+                stripe: Stripe(.high),
+                nesting: Nesting(
+                    disclosure: Disclosure(
+                        key: "project:security", count: "One project inside", show: "Show projects inside", hide: "Hide projects inside", short: "1"))),
+            ProjectLine(
+                id: "lockdown", tile: tile("CL"), name: "Cluster lockdown", line: "1 open", nesting: Nesting(under: ["project:security"]), compact: true),
+            ProjectLine(
+                id: "hiring", tile: tile("HI"), name: "Hiring", line: "3 open", pressing: "Was due Mon 16 Nov: Enter your score for Lin",
+                stripe: Stripe(.medium)),
         ])
 
     static let projectPage = ProjectPage(
         id: "api", tile: tile("EA"), name: "External API reliability", flag: flagControl(.high),
         summary: "For 35 minutes overnight about one request in five failed. A release was rolled back and it has been steady since.",
-        stale: nil,
-        urgent: TaskLine(id: "t-api", title: "External API is failing again", line: "The on-call paged you at 11:38.", pill: .urgent, opens: .task("t-api")),
-        moss: MossBox(
-            subject: .project("api"), title: "Moss, about External API reliability",
-            asks: [
-                ButtonPresentation("What should I do next here?", command: .ask(.project("api"), "next")),
-                ButtonPresentation("Draft the reliability update for Patrick", command: .ask(.project("api"), "draft")),
-                ButtonPresentation("What changed this week?", command: .ask(.project("api"), "changed")),
-            ], placeholder: "Ask or tell Moss about External API reliability"),
+        filter: Door(
+            id: "tasks", label: "Tasks", value: "Open",
+            options: OptionList(
+                .round,
+                [
+                    OptionRow(id: "open", name: "Open", selected: true, count: "3", command: .filter(.tasks(project: "api", .open))),
+                    OptionRow(id: "done", name: "Done", count: "1", command: .filter(.tasks(project: "api", .done))),
+                    OptionRow(id: "all", name: "All", count: "4", command: .filter(.tasks(project: "api", .all))),
+                ])),
         tasks: [
-            TaskLine(id: "t1", title: "Read the incident write-up", line: "Today.", stripe: Stripe(.medium), opens: .task("t1")),
             TaskLine(
-                id: "t2", title: "Book the reliability call with Imran", line: "Friday.", pill: .suggested, stripe: Stripe(.high, suggested: true),
-                opens: .task("t2")),
-        ],
-        done: [
+                id: "t-api", title: "External API is failing again", line: "The on-call paged you at 11:38.", pill: .urgent, opens: .task("t-api"),
+                tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t-api"))),
             TaskLine(
-                id: "t3", glyph: .done, title: "Verify the safety vendor endpoint claims", line: "Done at 10:40.", stripe: Stripe(.high), opens: .task("t3"))
+                id: "t1", title: "Read the incident write-up", line: "Due at 12:00.", stripe: Stripe(.medium), opens: .task("t1"),
+                tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t1"))),
+            TaskLine(
+                id: "t2", title: "Book the reliability call with Imran", line: "Due Fri 20 Nov.", opens: .task("t2"),
+                tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t2"))),
         ],
-        suggested: [suggestedItem("p-api", "Send Patrick the reliability update", origin: "Patrick asked on Wednesday at 22:04.", quote: nil, own: true)],
+        suggested: ButtonPresentation("1 suggested, Patrick is waiting", role: .quiet, command: .filter(.suggestedFrom(project: "api")), opens: .suggested),
+        happened: "What happened, Thu 19 Nov",
         timeline: [
-            ProjectPage.TimelineGroup(
-                id: "coming", label: "Coming up",
-                sections: [
-                    .init(id: "coming:", lines: [TimelineLine(id: "l3", time: "19:30", text: "Reliability sync with the vendors.", opens: .meeting("vendors"))])
-                ]),
-            ProjectPage.TimelineGroup(
-                id: "night", label: "Overnight",
-                sections: [
-                    .init(
-                        id: "night:Slack, #api-alerts", source: "Slack, #api-alerts",
-                        lines: [
-                            TimelineLine(
-                                id: "l1", time: "03:47", who: "The on-call", text: "rolled back the 02:50 release and it recovered.", links: links),
-                            TimelineLine(id: "l2", time: "03:12", text: "About one request in five began to fail.", links: links),
-                        ]),
-                    // Not read yet: the place alone, and the record as its one link.
-                    .init(
-                        id: "night:GitHub", source: "GitHub",
-                        lines: [TimelineLine(id: "l4", time: "02:50", text: "A release went out.", links: [links[1]])]),
-                ]),
-            ProjectPage.TimelineGroup(
-                id: "day-2026-11-18", label: "Yesterday",
-                sections: [
-                    // Written from no record: first in its day, with no label over it and no link under it.
-                    .init(id: "day-2026-11-18:", lines: [TimelineLine(id: "l6", time: "10:40", who: "You", text: "finished: verify the vendor claims.")]),
-                    .init(
-                        id: "day-2026-11-18:Gmail", source: "Gmail",
-                        lines: [
-                            TimelineLine(
-                                id: "l5", time: "16:40",
-                                text: "The vendors were told a release was planned for the night, and two of them asked for the window in writing.",
-                                links: [
-                                    SourceLink(
-                                        id: "source", title: "Gmail", label: "Open in Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2"),
-                                    links[1],
-                                ])
-                        ]),
-                ]),
+            TimelineLine(
+                id: "l1", time: "03:47", who: "The on-call", text: "rolled back the 02:50 release and it recovered.",
+                links: [SourceLink(id: "source", title: "Slack, #api-alerts", label: "Open in Slack", url: links[0].url)], day: "Thu 19 Nov"),
+            TimelineLine(
+                id: "l2", time: "03:12", text: "About one request in five began to fail.",
+                links: [SourceLink(id: "source", title: "Slack, #api-alerts", label: "Open in Slack", url: links[0].url)]),
+            // Not read yet: the record as its one link.
+            TimelineLine(id: "l4", time: "02:50", text: "A release went out.", links: [links[1]]),
+            // Written from no record: no link under it.
+            TimelineLine(id: "l6", time: "10:40", who: "You", text: "finished: verify the vendor claims.", day: "Wed 18 Nov"),
+            TimelineLine(
+                id: "l5", time: "09:40",
+                text: "The vendors were told a release was planned for the night, and two of them asked for the window in writing.",
+                links: [SourceLink(id: "source", title: "Gmail", label: "Open in Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2")]),
         ],
-        meetings: [MeetingLine(id: "vendors", title: "Reliability sync", line: "19:30 to 20:00, in 8 h.")])
+        moss: MossBox(subject: .project("api"), title: "Ask Moss about this project", placeholder: "Ask or tell Moss about this project"))
 
     static let personPage = PersonPage(
         id: "tomas", badge: badge("TV"), name: "Tomas Varga", sees: "You see Tomas at 14:20.", tasksTitle: "Tasks with Tomas",
@@ -858,7 +892,7 @@ enum HandScenes {
         suggested: [suggestedItem("p-pr", "Review core PR 4127", origin: "Tomas sent it on Wednesday with no words.", quote: nil, own: true)],
         meetings: [MeetingLine(id: "tomas", title: "Tomas", line: "14:20 to 14:40, in 2 h 50.")],
         moss: MossBox(
-            subject: .person("tomas"), title: "Moss, about Tomas",
+            subject: .person("tomas"), title: "Ask Moss about Tomas",
             asks: [ButtonPresentation("What is open with Tomas?", command: .ask(.person("tomas"), "open"))],
             exchanges: [
                 AnswerCard(

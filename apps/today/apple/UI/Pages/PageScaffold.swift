@@ -12,46 +12,63 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// Nil where the page stands beside the day and has nowhere to go back to.
     var back: (() -> Void)?
     /// False where the page is several cards, each drawn by its content:
-    /// the suggested tasks, a save card for each project.
+    /// the suggested tasks, a title card and then its rows on the ground.
     var carded = true
+    /// The one control at the right of the bar where it is the page's own
+    /// and no button of the presentation's: a project's flag. What it
+    /// opens stands at the top of the page, so it is handed the way there.
+    var control: ((_ top: @escaping () -> Void) -> AnyView)?
     @ViewBuilder var content: () -> Content
-    /// What is fixed at the bottom: the field, or the plan's Save.
+    /// What is fixed at the bottom: the field, or the page's Save.
     @ViewBuilder var bottom: () -> Bottom
 
     @Environment(\.words) private var words
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private static var top: String { "page:top" }
+
+    private var barred: Bool { back != nil || trailing != nil || control != nil }
 
     var body: some View {
-        ScrollView {
-            Group {
-                if carded {
-                    VStack(alignment: .leading, spacing: 12, content: content).card()
-                } else {
-                    VStack(alignment: .leading, spacing: sizes.gap, content: content)
+        ScrollViewReader { proxy in
+            ScrollView {
+                Group {
+                    if carded {
+                        VStack(alignment: .leading, spacing: 12, content: content).card()
+                    } else {
+                        VStack(alignment: .leading, spacing: sizes.gap, content: content)
+                    }
+                }
+                .padding(.horizontal, sizes.side)
+                .padding(.top, barred ? 10 : sizes.columnTop)
+                .padding(.bottom, 16)
+                .id(Self.top)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if barred {
+                    bar {
+                        withAnimation(Motion.panel(still: still)) { proxy.scrollTo(Self.top, anchor: .top) }
+                    }
                 }
             }
-            .padding(.horizontal, sizes.side)
-            .padding(.top, back == nil && trailing == nil ? sizes.columnTop : 10)
-            .padding(.bottom, 16)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // With nothing fixed there (a page beside the day) the fade would be the inset's whole content, and
+                // its ground would be laid over the page.
+                if Bottom.self != EmptyView.self { bottom().edgeFade(.bottom) }
+            }
+            .edgeFade(.top)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if back != nil || trailing != nil { bar }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // With nothing fixed there (a page beside the day) the fade would be the inset's whole content, and
-            // its ground would be laid over the page.
-            if Bottom.self != EmptyView.self { bottom().edgeFade(.bottom) }
-        }
-        .edgeFade(.top)
     }
 
     /// The bar stands on the ground itself (`GroundBar`), so nothing shows
     /// through its buttons.
-    private var bar: some View {
+    private func bar(top: @escaping () -> Void) -> some View {
         HStack {
             if let back { IconButton(Symbol.back, label: words.back, action: back) }
             Spacer()
             if let trailing { PaneButton(trailing) }
+            if let control { control(top) }
         }
         // In a window on an iPad the system's window controls sit where the back button would: it stands beside them.
         .containerCornerOffset(.leading, sizeToFit: true)
