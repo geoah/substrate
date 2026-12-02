@@ -6,17 +6,16 @@ import TodayCore
 /// in, the filter as one line that opens its list in place, and the tasks
 /// grouped by project. A project's head opens the project; a task's words
 /// open the task, and its tick finishes it, after the countdown every tick
-/// has. What is typed is the view's alone: nothing is sent for it.
+/// has. While something is typed the list is every open task that matches,
+/// whatever the filter, so the filter steps aside. What is typed is the
+/// view's alone: nothing is sent for it.
 struct OpenTasksPageView: View {
-    @Environment(\.sizes) private var sizes
     var page: OpenTasksPage
 
-    @Environment(PaneViewState.self) private var state
-    @Environment(\.colorScheme) private var scheme
     @State private var typed: String
-    @FocusState private var focused: Bool
 
-    private static let filterID = "door:opentasks:filter"
+    /// What keeps the filter's list open or closed.
+    static let filterID = "door:opentasks:show"
 
     /// - Parameter typed: what stands in the field at first, for a drawing.
     init(page: OpenTasksPage, typed: String = "") {
@@ -24,53 +23,18 @@ struct OpenTasksPageView: View {
         _typed = State(initialValue: typed)
     }
 
+    private var searching: Bool { !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         PageTitle(icon: .glyph(.task), title: page.title)
-        search
-        DoorView(door: page.filter, open: state.open(Self.filterID))
-            .onChange(of: page.filter.options.selected?.id) { _, _ in
-                // A choice takes effect at once: it is seen filled, then its list closes over what it left.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(450))
-                    if state.isOpen(Self.filterID) { state.toggle(Self.filterID) }
-                }
-            }
-        let groups = page.shown(matching: typed)
-        if let empty = page.empty {
-            PageText(empty, quiet: true)
-        } else if groups.isEmpty {
-            PageText(page.noMatch, quiet: true)
+        SearchFieldView(field: page.search, text: $typed)
+        if !searching { FilterDoor(door: page.filter, id: Self.filterID) }
+        let groups = page.shown(typed: typed)
+        if groups.isEmpty {
+            if let words = searching ? page.search.none : page.empty { PageText(words, quiet: true) }
         } else {
             ForEach(groups) { OpenTasksGroupView(group: $0).transition(.arrive) }
         }
-    }
-
-    /// The field: a bed with the glass of what narrows a list before its
-    /// words, and the way to empty it at its end while it holds something.
-    private var search: some View {
-        HStack(spacing: 8) {
-            Image(systemName: Symbol.search.systemName)
-                .font(sizes.font(.subheadline, weight: .semibold))
-                .foregroundStyle(.inkSecond)
-                .accessibilityHidden(true)
-            TextField(page.search, text: $typed)
-                .font(sizes.text.field)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                #if os(iOS)
-            .textInputAutocapitalization(.never)
-                #endif
-                .frame(minHeight: sizes.target)
-            if !typed.isEmpty {
-                IconButton(Symbol.dismiss, label: page.clear, small: true) { typed = "" }.transition(.opacity)
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, typed.isEmpty ? 14 : 0)
-        .background(TodayLook.bed(scheme), in: Capsule())
-        .writes(focused)
     }
 }
 

@@ -87,7 +87,7 @@ extension GalleryTests {
         let tall = CGSize(width: 393, height: 6600)
         try await gallery.both("next-tasks-long", size: tall) { DayScreen(app: full, path: [.openTasks]) }
         try await gallery.write(
-            "next-tasks-filter-open", DayScreen(app: full, path: [.openTasks], opened: ["door:opentasks:filter"]), size: OffscreenDrawing.phone)
+            "next-tasks-filter-open", DayScreen(app: full, path: [.openTasks], opened: [OpenTasksPageView.filterID]), size: OffscreenDrawing.phone)
         let waiting = try Self.fixture("today-next-waiting")
         try await gallery.both("next-tasks-waiting", size: CGSize(width: 393, height: 1200)) { DayScreen(app: waiting, path: [.openTasks]) }
         try await gallery.write("next-tasks-empty-day", DayScreen(app: try Self.fixture("today-next-empty"), path: [.openTasks]), size: OffscreenDrawing.phone)

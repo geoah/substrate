@@ -5,43 +5,11 @@ import SubstrateCore
 // many are open on a project, which a priority's line says.
 
 extension DayEngine {
-    /// What the page of open tasks may be narrowed to. One is chosen, and
-    /// the choice takes effect at once.
-    enum OpenFilter: String, CaseIterable {
-        case all, waiting, flagged, none, closed
-
-        var name: String {
-            switch self {
-            case .all: "All"
-            case .waiting: "Someone is waiting"
-            case .flagged: "Flagged projects"
-            case .none: "No project"
-            case .closed: "Closed projects"
-            }
-        }
-
-        /// What choosing it shows, said under its name.
-        var line: String {
-            switch self {
-            case .all: "Every open task, by project."
-            case .waiting: "The ones a check found someone waiting on you for."
-            case .flagged: "The ones on a project you flagged."
-            case .none: "The ones on no project."
-            case .closed: "The ones on a project that is closed."
-            }
-        }
-
-        /// Said in place of the groups when it leaves none.
-        var empty: String {
-            switch self {
-            case .all: "No task is open."
-            case .waiting: "No open task has someone waiting."
-            case .flagged: "No open task is on a flagged project."
-            case .none: "Every open task is on a project."
-            case .closed: "No open task is on a closed project."
-            }
-        }
-    }
+    /// Said in place of the groups when a filter lists none.
+    static let openEmpty: [OpenTasksFilter: String] = [
+        .all: "No task is open.", .waiting: "No open task has someone waiting.", .flagged: "No open task is on a flagged project.",
+        .none: "Every open task is on a project.", .closed: "No open task is on a closed project.",
+    ]
 
     /// Every open task that stands by itself: all of them but the steps of
     /// a task that is itself open, which stand under that task on its page.
@@ -61,7 +29,7 @@ extension DayEngine {
         return out
     }
 
-    func passes(_ task: TaskItem, _ filter: OpenFilter, with facts: NextFacts) -> Bool {
+    func passes(_ task: TaskItem, _ filter: OpenTasksFilter, with facts: NextFacts) -> Bool {
         switch filter {
         case .all: true
         case .waiting: says(.waiting, of: task, with: facts) != nil
@@ -88,13 +56,14 @@ extension DayEngine {
             stripe: stripe(task), tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)))
     }
 
-    /// The filter the page stands at: the owner's choice, else all.
-    var openFilter: OpenFilter { day.drafts.openTasks.flatMap(OpenFilter.init(rawValue:)) ?? .all }
+    /// The filter of the page, as the device holds it: every open task
+    /// until another is chosen.
+    var openFilter: OpenTasksFilter { day.drafts.filters.openTasks ?? .all }
 
-    var openTasksPage: OpenTasksPage {
-        let facts = nextFacts
-        let filter = openFilter
-        let shown = openTasks.filter { passes($0, filter, with: facts) }
+    /// Open tasks in their groups: the flagged projects first in flag
+    /// order, then the others by the name they are drawn under, then what
+    /// is on no project, then the closed projects that still hold one.
+    func openGroups(_ tasks: [TaskItem], with facts: NextFacts) -> [OpenTasksPage.Group] {
         // Within a project: what a rule of Next names first, in Next's order, then the rest by flag and the most recent.
         func order(_ task: TaskItem) -> (Int, Int, Int, Int, Double, String) {
             if let found = nextReason(task, with: facts) {
@@ -105,7 +74,7 @@ extension DayEngine {
         }
         var byList: [String: [TaskItem]] = [:]
         var loose: [TaskItem] = []
-        for task in shown {
+        for task in tasks {
             if let list = day.list(task.list) { byList[list.id, default: []].append(task) } else { loose.append(task) }
         }
         func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted { order($0) < order($1) }.map { openRow($0, with: facts) } }
@@ -123,13 +92,26 @@ extension DayEngine {
         let closed = named(day.lists.filter { list in !list.active && byList[list.id] != nil })
         var groups = (flagged + others).map(group)
         if !loose.isEmpty { groups.append(OpenTasksPage.Group(id: OpenTasksPage.noProject, tile: nil, name: "On no project", rows: rows(loose))) }
-        groups += closed.map(group)
-        let options = OpenFilter.allCases.map { option in
-            OptionRow(id: option.rawValue, name: option.name, line: option.line, selected: option == filter, command: .showOpenTasks(option.rawValue))
+        return groups + closed.map(group)
+    }
+
+    var openTasksPage: OpenTasksPage {
+        let facts = nextFacts
+        let chosen = openFilter
+        let open = openTasks
+        var listed: [OpenTasksFilter: [TaskItem]] = [:]
+        for filter in OpenTasksFilter.allCases { listed[filter] = open.filter { passes($0, filter, with: facts) } }
+        let rows = OpenTasksFilter.allCases.map { filter in
+            OptionRow(
+                id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed[filter]?.count ?? 0),
+                command: .filter(.openTasks(filter)))
         }
+        let everything = openGroups(open, with: facts)
+        let shown = listed[chosen] ?? []
         return OpenTasksPage(
-            filter: Door(id: "filter", label: "Showing", value: "\(filter.name), \(shown.count)", options: OptionList(.round, options)),
-            groups: groups, empty: shown.isEmpty ? filter.empty : nil)
+            filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)),
+            groups: chosen == .all ? everything : openGroups(shown, with: facts), everything: everything,
+            empty: shown.isEmpty ? DayEngine.openEmpty[chosen] : nil)
     }
 
     /// "All open tasks, 80": one line under Next, which opens their page.

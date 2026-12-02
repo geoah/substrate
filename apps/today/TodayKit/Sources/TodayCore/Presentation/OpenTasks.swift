@@ -2,9 +2,10 @@ import Foundation
 
 /// Every open task, as a page: grouped by project, the flagged projects
 /// first in flag order, then the others by name, then what is on no
-/// project, then the closed projects that still hold one. A filter opens in
-/// place as one list, and a field over the groups narrows them as it is
-/// typed in: what is typed is the view's, and `shown(matching:)` answers it.
+/// project, then the closed projects that still hold one. Narrowed as every
+/// page is: a filter that opens in place as one list, and a field that
+/// narrows the tasks as it is typed in. What is typed is the view's, and
+/// `shown(typed:)` answers it.
 public struct OpenTasksPage: Codable, Equatable, Sendable {
     /// One open task: its tick, its name, and one line of why or when,
     /// where there is either. A tap on its words opens its page.
@@ -67,50 +68,46 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
 
     /// "All open tasks".
     public var title: String
-    /// The filter, as a line that opens its list in place: "Showing", what
-    /// is shown and how many ("All, 80"), and its options, one of them
-    /// selected. A choice takes effect at once.
+    /// "Show": All, Someone is waiting, Flagged projects, No project,
+    /// Closed projects, each with how many it lists. It opens in place,
+    /// and a choice takes effect at once.
     public var filter: Door
-    /// "Search open tasks": the field's words while it is empty.
-    public var search: String
-    /// "Clear": what the button that empties the field is called.
-    public var clear: String
-    /// The groups the filter leaves, in their order.
+    /// The field that narrows the tasks as it is typed in.
+    public var search: SearchField
+    /// The groups the filter lists, in their order.
     public var groups: [Group]
-    /// Said in place of the groups when the filter leaves none: "No task
+    /// Every open task in its group, whatever the filter: what the search
+    /// looks through.
+    public var everything: [Group]
+    /// Said in place of the groups when the filter lists none: "No task
     /// is open.", "No open task has someone waiting."
     public var empty: String?
-    /// Said in place of the groups when what is typed matches none.
-    public var noMatch: String
 
     public init(
-        title: String = "All open tasks", filter: Door, search: String = "Search open tasks", clear: String = "Clear", groups: [Group],
-        empty: String? = nil, noMatch: String = "No open task matches."
+        title: String = "All open tasks", filter: Door,
+        search: SearchField = SearchField(placeholder: "Search open tasks", none: "No open task matches."), groups: [Group],
+        everything: [Group]? = nil, empty: String? = nil
     ) {
         self.title = title
         self.filter = filter
         self.search = search
-        self.clear = clear
         self.groups = groups
+        self.everything = everything ?? groups
         self.empty = empty
-        self.noMatch = noMatch
     }
 
-    /// The groups as they are drawn while `typed` stands in the field: the
-    /// rows whose name holds every word typed, in any order and whatever
-    /// its case or accents, and every row of a project whose own name
-    /// holds them. A group left with no row is not drawn. Nothing typed
-    /// leaves them as they are.
-    public func shown(matching typed: String) -> [Group] {
-        let words = typed.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return groups }
-        func holds(_ text: String) -> Bool {
-            words.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
-        return groups.compactMap { group in
-            if group.id != Self.noProject, holds(group.name) { return group }
+    /// The groups drawn for what is typed in the search field: the
+    /// filter's own while nothing is typed, else, of every open task
+    /// whatever the filter, the rows whose name holds each word typed, and
+    /// every row of a project whose own name holds them. A group left with
+    /// no row is not drawn.
+    public func shown(typed: String) -> [Group] {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return groups }
+        return everything.compactMap { group in
+            if group.id != Self.noProject, SearchField.matches(group.name, typed: typed) { return group }
             var kept = group
-            kept.rows = group.rows.filter { holds($0.title) }
+            kept.rows = group.rows.filter { SearchField.matches($0.title, typed: typed) }
             return kept.rows.isEmpty ? nil : kept
         }
     }

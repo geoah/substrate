@@ -548,7 +548,7 @@ struct OpenTasksTests {
         let page = try page()
         let rows = page.groups.flatMap(\.rows)
         #expect(page.title == "All open tasks" && rows.count == 80 && Set(rows.map(\.id)).count == 80)
-        #expect(page.filter.label == "Showing" && page.filter.value == "All, 80" && page.empty == nil)
+        #expect(page.filter.label == "Show" && page.filter.value == "All" && page.filter.options.selected?.count == "80" && page.empty == nil)
         // Most say nothing: no date, no flag, nobody waiting.
         #expect(rows.filter { $0.line == nil }.count == 51)
         // Next still holds seven, and the day's line says how many are open.
@@ -602,60 +602,87 @@ struct OpenTasksTests {
         #expect(all.filter.options.mark == .round)
         #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Flagged projects", "No project", "Closed projects"])
         #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false])
-        #expect(all.filter.options.rows.map(\.command) == ["all", "waiting", "flagged", "none", "closed"].map { .showOpenTasks($0) })
-        #expect(all.filter.options.rows.allSatisfy { $0.line?.isEmpty == false })
+        // It is narrowed as every page is: each row sends the one filter command, and says how many it lists.
+        #expect(all.filter.options.rows.map(\.command) == OpenTasksFilter.allCases.map { .filter(.openTasks($0)) })
+        #expect(all.filter.options.rows.map(\.count) == ["80", "4", "40", "14", "2"])
+        #expect(all.filter.options.rows.allSatisfy { $0.line == nil })
 
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30", edit: TodayFixtures.heavy)
-        func shown(_ filter: String) async throws -> OpenTasksPage {
-            await harness.send(.showOpenTasks(filter))
+        func shown(_ filter: OpenTasksFilter) async throws -> OpenTasksPage {
+            await harness.send(.filter(.openTasks(filter)))
             guard case let .openTasks(page) = await harness.presentation.page(.openTasks) else { throw CancellationError() }
             return page
         }
-        let waiting = try await shown("waiting")
-        #expect(waiting.filter.value == "Someone is waiting, 4" && waiting.filter.options.selected?.id == "waiting")
+        let waiting = try await shown(.waiting)
+        #expect(waiting.filter.value == "Someone is waiting" && waiting.filter.options.selected?.id == "waiting")
         #expect(waiting.groups.flatMap(\.rows).map(\.id) == ["h-ingrid", "p-marcus", "t-wei", "p-tomas"])
-        let flagged = try await shown("flagged")
-        #expect(flagged.filter.value == "Flagged projects, 40" && flagged.groups.map(\.name).last == "Home › Kitchen renovation")
-        let loose = try await shown("none")
-        #expect(loose.filter.value == "No project, 14" && loose.groups.map(\.id) == [OpenTasksPage.noProject])
-        let closed = try await shown("closed")
-        #expect(closed.filter.value == "Closed projects, 2" && closed.groups.map(\.name) == ["Office move"])
+        let flagged = try await shown(.flagged)
+        #expect(flagged.filter.value == "Flagged projects" && flagged.groups.map(\.name).last == "Home › Kitchen renovation")
+        #expect(flagged.groups.flatMap(\.rows).count == 40)
+        let loose = try await shown(.none)
+        #expect(loose.filter.value == "No project" && loose.groups.map(\.id) == [OpenTasksPage.noProject] && loose.groups[0].rows.count == 14)
+        let closed = try await shown(.closed)
+        #expect(closed.filter.value == "Closed projects" && closed.groups.map(\.name) == ["Office move"])
         // It is what the device holds, written nowhere, and "all" clears it.
-        #expect(await harness.state.drafts.openTasks == "closed")
+        #expect(await harness.state.drafts.filters.openTasks == .closed)
         #expect(writes(harness).isEmpty)
-        let back = try await shown("all")
-        #expect(back.filter.value == "All, 80" && back.groups.count == 17)
-        #expect(await harness.state.drafts.openTasks == nil)
-        // A filter that leaves none says so in the groups' place.
+        let back = try await shown(.all)
+        #expect(back.filter.value == "All" && back.groups.count == 17)
+        #expect(await harness.state.drafts.filters.openTasks == nil)
+        // A filter that lists none says so in the groups' place.
         let quiet = try page(edit: { state in
             TodayFixtures.quiet(&state)
-            state.drafts.openTasks = "waiting"
+            state.drafts.filters.openTasks = .waiting
         })
-        #expect(quiet.groups.isEmpty && quiet.empty == "No open task has someone waiting." && quiet.filter.value == "Someone is waiting, 0")
+        #expect(quiet.groups.isEmpty && quiet.empty == "No open task has someone waiting." && quiet.filter.options.selected?.count == "0")
         let nothing = try page(edit: only([]))
-        #expect(nothing.groups.isEmpty && nothing.empty == "No task is open." && nothing.filter.value == "All, 0")
+        #expect(nothing.groups.isEmpty && nothing.empty == "No task is open." && nothing.filter.options.selected?.count == "0")
+        // The choice is kept with every page's filter, and choosing All again is the same as never choosing.
+        var filters = Filters()
+        filters.take(.openTasks(.flagged))
+        #expect(filters.openTasks == .flagged)
+        #expect(try JSONDecoder().decode(Filters.self, from: JSONEncoder().encode(filters)) == filters)
+        filters.take(.openTasks(.all))
+        #expect(filters == Filters())
     }
 
     @Test func theSearchFieldNarrowsTheRowsAsItIsTypedIn() throws {
         let page = try page()
-        #expect(page.search == "Search open tasks" && page.noMatch == "No open task matches.")
-        #expect(page.shown(matching: "") == page.groups && page.shown(matching: "   ") == page.groups)
+        #expect(page.search == SearchField(placeholder: "Search open tasks", none: "No open task matches."))
+        #expect(page.shown(typed: "") == page.groups && page.shown(typed: "   ") == page.groups)
         // Every word typed, in any order and whatever its case.
-        #expect(page.shown(matching: "northfield rack").flatMap(\.rows).map(\.id) == ["h-rack"])
-        #expect(page.shown(matching: "RACK order").flatMap(\.rows).map(\.id) == ["h-rack"])
+        #expect(page.shown(typed: "northfield rack").flatMap(\.rows).map(\.id) == ["h-rack"])
+        #expect(page.shown(typed: "RACK order").flatMap(\.rows).map(\.id) == ["h-rack"])
         // A project's own name shows all of its rows, under its head.
-        let tally = page.shown(matching: "tally")
+        let tally = page.shown(typed: "tally")
         #expect(tally.map(\.name) == ["Tally"] && tally[0].rows.count == 4)
         // A part of a word matches as it is typed, in every group that holds it, and a group left with no row is not drawn.
-        let part = page.shown(matching: "renat")
+        let part = page.shown(typed: "renat")
         #expect(part.map(\.name) == ["Hiring"] && part[0].rows.map(\.id) == ["h-bands"])
-        #expect(page.shown(matching: "zebra crossing").isEmpty)
+        #expect(page.shown(typed: "zebra crossing").isEmpty)
         // Accents do not have to be typed.
         let accented = try self.page(edit: only([task("j", name: "Read the article João sent")]))
-        #expect(accented.shown(matching: "joao").flatMap(\.rows).map(\.id) == ["j"] && accented.shown(matching: "JOÃO").count == 1)
+        #expect(accented.shown(typed: "joao").flatMap(\.rows).map(\.id) == ["j"] && accented.shown(typed: "JOÃO").count == 1)
         // "On no project" is not a project's name to search by.
-        #expect(page.shown(matching: "no project").flatMap(\.rows).isEmpty)
+        #expect(page.shown(typed: "no project").flatMap(\.rows).isEmpty)
+    }
+
+    @Test func theSearchLooksThroughEveryOpenTaskWhateverTheFilter() throws {
+        // Narrowed to who is waiting, the page lists four tasks; what is typed still finds any of the eighty, as
+        // the projects' search finds any project: "No open task matches." is then true of all of them.
+        let waiting = try page(edit: { state in
+            TodayFixtures.heavy(&state)
+            state.drafts.filters.openTasks = .waiting
+        })
+        #expect(waiting.groups.flatMap(\.rows).count == 4 && waiting.everything.flatMap(\.rows).count == 80)
+        #expect(waiting.shown(typed: "") == waiting.groups)
+        #expect(waiting.shown(typed: "northfield rack").flatMap(\.rows).map(\.id) == ["h-rack"])
+        #expect(!waiting.groups.flatMap(\.rows).contains { $0.id == "h-rack" })
+        #expect(waiting.shown(typed: "zebra crossing").isEmpty)
+        // With every task listed, what the search looks through is what is listed.
+        let all = try page()
+        #expect(all.everything == all.groups)
     }
 
     @Test func itIsReachedByALinkOfTheAppsOwnScheme() throws {
@@ -674,7 +701,7 @@ struct OpenTasksTests {
         await load(harness, "11:30", edit: TodayFixtures.heavy)
         await harness.send(.done("h-photos"))
         guard case let .openTasks(page) = await harness.presentation.page(.openTasks) else { return #expect(Bool(false)) }
-        #expect(page.filter.value == "All, 79" && !page.groups.flatMap(\.rows).contains { $0.id == "h-photos" })
+        #expect(page.filter.options.selected?.count == "79" && !page.groups.flatMap(\.rows).contains { $0.id == "h-photos" })
         #expect(await harness.presentation.pane.next.lines.last?.title == "All open tasks, 79")
     }
 }

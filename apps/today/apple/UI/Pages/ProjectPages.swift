@@ -17,7 +17,6 @@ struct ProjectsPageView: View {
     /// already in view.
     var titled = true
 
-    @Environment(PaneViewState.self) private var state
     /// What is typed is the view's: the page says which lines it matches.
     @State private var typed: String
 
@@ -33,7 +32,7 @@ struct ProjectsPageView: View {
     var body: some View {
         if titled { PageTitle(title: page.title) }
         SearchFieldView(field: page.search, text: $typed)
-        if !searching { DoorView(door: page.filter, open: state.open(Self.filterID)) }
+        if !searching { FilterDoor(door: page.filter, id: Self.filterID) }
         let shown = page.shown(typed: typed)
         if shown.isEmpty {
             if let words = searching ? page.search.none : page.empty { PageText(words, quiet: true) }
@@ -46,8 +45,9 @@ struct ProjectsPageView: View {
     static let filterID = "door:projects:show"
 }
 
-/// The field over a list that narrows it as it is typed in: a magnifier,
-/// the words, and a way to clear them once there are some.
+/// The field over a list that narrows it as it is typed in, on every page
+/// that has one: the glass of what narrows a list before its words, and the
+/// way to empty it at its end while it holds something.
 struct SearchFieldView: View {
     var field: SearchField
     @Binding var text: String
@@ -59,7 +59,7 @@ struct SearchFieldView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(sizes.font(.subheadline, weight: .semibold)).foregroundStyle(.inkSecond)
+            Image(systemName: Symbol.search.systemName).font(sizes.font(.subheadline, weight: .semibold)).foregroundStyle(.inkSecond)
                 .accessibilityHidden(true)
             TextField(field.placeholder, text: $text)
                 .font(sizes.text.body)
@@ -68,17 +68,12 @@ struct SearchFieldView: View {
                 .writes(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
+                #if os(iOS)
+            .textInputAutocapitalization(.never)
+                #endif
                 .accessibilityLabel(field.placeholder)
             if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").font(sizes.font(.body)).foregroundStyle(.inkSecond)
-                        .frame(width: sizes.target, height: sizes.target)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(words.close)
+                IconButton(Symbol.dismiss, label: words.clear, small: true) { text = "" }.transition(.opacity)
             }
         }
         .padding(.leading, sizes(14))
@@ -276,7 +271,7 @@ struct ProjectPageView: View {
                 ProjectDescription(text: all ? summary : page.brief?.text ?? summary, cut: !all && page.brief != nil)
             }
         }
-        if let filter = page.filter { DoorView(door: filter, open: state.open("door:project:\(page.id):tasks")) }
+        if let filter = page.filter { FilterDoor(door: filter, id: "door:project:\(page.id):tasks") }
         if !page.tasks.isEmpty { TaskLines(lines: page.tasks) }
         if let empty = page.empty { PageText(empty, quiet: true) }
         if hasLines {

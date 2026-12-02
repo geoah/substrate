@@ -12,13 +12,11 @@ import TodayCore
 struct SuggestedPageView: View {
     var page: SuggestedPage
 
-    @Environment(PaneViewState.self) private var state
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PageTitle(icon: .glyph(.moss), title: page.title)
             NoteText(page.rule)
-            if let filter = page.filter { DoorView(door: filter, open: state.open(Self.filterID)) }
+            if let filter = page.filter { FilterDoor(door: filter, id: Self.filterID) }
             if let empty = page.empty { PageText(empty, quiet: true) }
         }
         .card()

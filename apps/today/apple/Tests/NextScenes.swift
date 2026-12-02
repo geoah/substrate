@@ -125,19 +125,21 @@ extension HandScenes {
         OpenTasksPage.Row(id: id, title: title, line: line, context: context, pill: pill, stripe: Stripe(flag), tick: emptyTick(id))
     }
 
-    static func openFilter(_ chosen: String, _ value: String) -> Door {
-        let rows = [
-            ("all", "All", "Every open task, by project."), ("waiting", "Someone is waiting", "The ones a check found someone waiting on you for."),
-            ("flagged", "Flagged projects", "The ones on a project you flagged."), ("none", "No project", "The ones on no project."),
-            ("closed", "Closed projects", "The ones on a project that is closed."),
-        ]
+    static func openFilter(_ chosen: OpenTasksFilter) -> Door {
+        let counts: [OpenTasksFilter: String] = [.all: "12", .waiting: "1", .flagged: "6", .none: "3", .closed: "1"]
         return Door(
-            id: "filter", label: "Showing", value: value,
-            options: OptionList(.round, rows.map { option($0.0, $0.1, $0.2, selected: $0.0 == chosen) }))
+            id: "show", label: "Show", value: chosen.name,
+            options: OptionList(
+                .round,
+                OpenTasksFilter.allCases.map { filter in
+                    OptionRow(
+                        id: filter.rawValue, name: filter.name, selected: filter == chosen, count: counts[filter],
+                        command: .filter(.openTasks(filter)))
+                }))
     }
 
     static let openTasksPage = OpenTasksPage(
-        filter: openFilter("all", "All, 12"),
+        filter: openFilter(.all),
         groups: [
             OpenTasksPage.Group(
                 id: "api", tile: tile("EA"), name: "External API reliability", stripe: Stripe(.high), opens: .project("api"),

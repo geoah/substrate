@@ -43,6 +43,8 @@ public struct PageLabels: Codable, Equatable, Hashable, Sendable {
 public struct ControlWords: Codable, Equatable, Hashable, Sendable {
     public var back = "Back"
     public var close = "Close"
+    /// The button that empties a search field.
+    public var clear = "Clear"
     public var send = "Send"
     public var add = "Add"
     public var dictate = "Dictate"

@@ -47,6 +47,31 @@ public enum TasksFilter: String, Codable, Hashable, Sendable, CaseIterable {
     }
 }
 
+/// Which open tasks the page of all of them lists.
+public enum OpenTasksFilter: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Every open task.
+    case all
+    /// The ones a check found someone waiting on the owner for.
+    case waiting
+    /// The ones on a project the owner flagged.
+    case flagged
+    /// The ones on no project.
+    case none
+    /// The ones on a project that is closed.
+    case closed
+
+    /// The option's name.
+    public var name: String {
+        switch self {
+        case .all: "All"
+        case .waiting: "Someone is waiting"
+        case .flagged: "Flagged projects"
+        case .none: "No project"
+        case .closed: "Closed projects"
+        }
+    }
+}
+
 /// One choice of a filter, as its row sends it.
 public enum PageFilter: Codable, Hashable, Sendable {
     /// The suggested tasks of one project: a list's id, `none` for what is
@@ -59,11 +84,12 @@ public enum PageFilter: Codable, Hashable, Sendable {
     case projects(ProjectsFilter)
     /// A project's tasks, by the list's id.
     case tasks(project: String, TasksFilter)
+    case openTasks(OpenTasksFilter)
 }
 
 /// The filters as the device holds them while the app is open. A filter
 /// nobody chose is its page's first: every suggestion, the projects that
-/// need the owner, a project's open tasks.
+/// need the owner, a project's open tasks, every open task.
 public struct Filters: Codable, Equatable, Sendable {
     /// The project the suggested tasks are narrowed to: a list's id, or
     /// `none` for what is on no project. It lasts one visit: each time
@@ -77,6 +103,7 @@ public struct Filters: Codable, Equatable, Sendable {
     public var projects: ProjectsFilter?
     /// By the list's id.
     public var tasks: [String: TasksFilter] = [:]
+    public var openTasks: OpenTasksFilter?
 
     public init() {}
 
@@ -86,6 +113,7 @@ public struct Filters: Codable, Equatable, Sendable {
         arriving = try values.decodeIfPresent(Bool.self, forKey: .arriving) ?? false
         projects = try values.decodeIfPresent(ProjectsFilter.self, forKey: .projects)
         tasks = try values.decodeIfPresent([String: TasksFilter].self, forKey: .tasks) ?? [:]
+        openTasks = try values.decodeIfPresent(OpenTasksFilter.self, forKey: .openTasks)
     }
 
     /// The filter a choice leaves.
@@ -95,6 +123,7 @@ public struct Filters: Codable, Equatable, Sendable {
         case let .suggestedFrom(project): (suggested, arriving) = (project, true)
         case let .projects(filter): projects = filter
         case let .tasks(project, filter): tasks[project] = filter == .open ? nil : filter
+        case let .openTasks(filter): openTasks = filter == .all ? nil : filter
         }
     }
 
@@ -124,9 +153,11 @@ public struct SaveBar: Codable, Equatable, Hashable, Sendable {
 
 /// The field over a list that narrows it as it is typed in. What is typed
 /// is the view's; the page says which of its lines match
-/// (`ProjectsPage.shown(typed:)`).
+/// (`ProjectsPage.shown(typed:)`, `OpenTasksPage.shown(typed:)`), and looks
+/// through everything it can reach, whatever its filter: "none matches" is
+/// then true of all of it.
 public struct SearchField: Codable, Equatable, Hashable, Sendable {
-    /// "Search projects".
+    /// "Search projects", "Search open tasks".
     public var placeholder: String
     /// "No project is called that.", where nothing matches what is typed.
     public var none: String

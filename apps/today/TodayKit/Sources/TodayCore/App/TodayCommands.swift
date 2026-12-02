@@ -362,10 +362,6 @@ public extension TodayApp {
             let after = engine.steps.children[id]?.compactMap { day.task($0)?.position }.max()
             wrote(writes.step(typed, of: task, id: writes.writes.newID(), after: after))
 
-        // MARK: All open tasks
-        case let .showOpenTasks(filter):
-            drafts.openTasks = DayEngine.OpenFilter(rawValue: filter).flatMap { $0 == .all ? nil : $0.rawValue }
-
         // MARK: Urgent
         case let .urgent(id, choice):
             guard let task = day.task(id), task.urgent else { break }

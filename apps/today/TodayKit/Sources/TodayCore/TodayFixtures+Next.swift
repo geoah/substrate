@@ -168,7 +168,7 @@ public extension TodayFixtures {
             fixture("today-next-full", at: "11:30", routes: [.openTasks], edit: heavy),
             fixture("today-next-waiting", at: "11:30", routes: [.openTasks]) { state in
                 heavy(&state)
-                state.drafts.openTasks = "waiting"
+                state.drafts.filters.openTasks = .waiting
             },
             fixture("today-next-empty", at: "11:30", routes: [.openTasks], edit: quiet),
         ]

@@ -140,8 +140,9 @@ struct OptionMark: View {
     }
 }
 
-/// A line of an open task that opens its option list in place: "Flag",
-/// "Project", "When". Its chevron points down, and up while it is open.
+/// A line that opens its option list in place: an open task's "Flag",
+/// "Project" and "When", and a page's filter (`FilterDoor`). Its chevron
+/// points down, and up while it is open.
 struct DoorView: View {
     @Environment(\.sizes) private var sizes
     var door: Door
@@ -186,6 +187,27 @@ struct DoorView: View {
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
+    }
+}
+
+/// A page's filter: the line that says what the page lists, which opens
+/// its one list in place (`DoorView`). A choice takes effect at once: it is
+/// seen filled, then the list closes over what it left.
+struct FilterDoor: View {
+    var door: Door
+    /// What keeps the filter's list open or closed.
+    var id: String
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        DoorView(door: door, open: state.open(id))
+            .onChange(of: door.options.selected?.id) { _, _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    if state.isOpen(id) { state.toggle(id) }
+                }
+            }
     }
 }
 

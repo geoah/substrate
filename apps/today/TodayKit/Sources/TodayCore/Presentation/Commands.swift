@@ -20,7 +20,7 @@ public enum TodayRoute: Codable, Hashable, Sendable {
     case task(String)
     /// The plan of the day.
     case plan
-    /// The suggested tasks, grouped by project.
+    /// The suggested tasks, one row each.
     case suggested
     /// Every open task, grouped by project.
     case openTasks
@@ -207,12 +207,6 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// Where an unfinished thing flagged High goes, when the assistant asks.
     case moveTo(task: String, option: String)
 
-    // MARK: All open tasks (a choice, at once)
-
-    /// What the page of open tasks is narrowed to: an option of its
-    /// filter (`all`, `waiting`, `flagged`, `none`, `closed`).
-    case showOpenTasks(String)
-
     // MARK: Urgent (a choice, at once)
 
     case urgent(task: String, UrgentChoice)
@@ -273,8 +267,8 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     // MARK: A page's filter (a choice, at once)
 
     /// What a page's list is narrowed to: the suggested tasks' project,
-    /// which projects are listed, which of a project's tasks. It writes
-    /// nothing.
+    /// which projects are listed, which of a project's tasks, which open
+    /// tasks. It writes nothing.
     case filter(PageFilter)
 
     // MARK: The app
