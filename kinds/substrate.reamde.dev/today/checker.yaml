@@ -15,18 +15,22 @@
 #   advise    takes the verdict, checks in code that what it rests on is in
 #             that packet, and writes the advice (advise.yaml)
 #
-# `prepare` asks again when the task changes and at least once a day.
+# `prepare` asks again for a suggestion when the task changes and at least
+# once a day, and for an open task when its place moves or its check is
+# seven days old.
 #
 # AN OPEN TASK IS CHECKED TOO, AND WHAT IS SHOWN SAYS HOW IT STARTS (today
 # 8). For a task the owner took on the verdict is show, unsure, or settled
 # on one of three grounds; for whatever it shows, the checker also proposes
 # the first step (answer, check, open or none), the one question the owner
 # is being asked, a brief for an agent session, up to three quoted facts,
-# and who has it where the owner handed it on. Each of those is defined in
-# the prompt as a test to apply, in a fixed order, so that two readings of
-# one packet agree; `advise` keeps each only where code can check it, and
-# drops what fails without failing the verdict, so none of them costs a
-# second call. The turns and the tool calls a check needs are therefore
+# and who has it where the last message of its thread shows that someone
+# else does. Each of those is defined in the prompt as a test to apply, in a
+# fixed order, so that two readings of one packet agree; `advise` keeps each
+# only where code can check it, and drops what fails without failing the
+# verdict, so none of them costs a second call. What the prompt gives as an
+# example and states as a limit is run through that code by a test
+# (todayPromptCheck in kinds/today_test.go), so the two cannot drift. The turns and the tool calls a check needs are therefore
 # what they were (one evidence and one advise a task, and two more advise
 # where one is refused): six suggestions still fit. The deadline is longer
 # than it was (300 seconds, from 240), since one advise now carries a

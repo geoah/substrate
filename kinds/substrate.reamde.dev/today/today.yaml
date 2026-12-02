@@ -176,6 +176,22 @@ data:
   # `withme`; `preference` gains `recipe` and `sessionStart`; `preparation`
   # gains `checks` and `why`, and a check of open tasks an id that starts
   # `o`. The checker's deadline is 300 seconds, from 240.
+  # Also 8, from the review before the merge and a replay of the checker over
+  # real open tasks: who has a task is told by the newest message of its
+  # thread alone, in code, in one of two shapes that `advice.holderWhy` names
+  # (the owner asked a named person, or someone said they are on it), only
+  # for an open task that is shown; `waiting` never names the person the
+  # owner waits on; a message's author is named as the mirror has the
+  # person, not by a chat handle; a task looks done only by a review that
+  # approves or asks for changes, on a pull request the task is about and
+  # the owner did not write, or by an origin whose state says closed now; a
+  # question, a brief, a fact and a reason are held to what they may not
+  # hold (a brief ends "Change nothing.", names no place the packet does not
+  # show, holds no command line and no instruction to change or send, and
+  # nothing shaped like a secret is written); a tracker item or a pull
+  # request is quoted by its title or its text; an open task that still
+  # carries a suggestion's advice is checked as one never read; and a reason
+  # that rests on a message an app sent in the owner's name says so.
   version: 8
 ---
 # ---- the bundle document: the install unit ------------------------------------

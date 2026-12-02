@@ -144,8 +144,9 @@ SUBSTRATECTL_CONFIG="$TODAY_DEV_CTL" bin/substratectl get substrate.reamde.dev/t
 ```
 
 A check of suggested tasks has an id that starts `c` and `checks: suggested`;
-one of open tasks starts `o`, says `checks: open`, names at most four, and
-there are at most twelve of those a day.
+one of open tasks starts `o`, says `checks: open` and why in `why` (`moved`,
+`unchecked` or `refresh`), names at most four, and each of the three sorts
+has its own limit a day (twelve, twenty and four).
 
 ## Asking the assistant
 

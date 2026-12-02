@@ -163,23 +163,63 @@ Found by a review of the code before it was merged, and held by tests in `kinds/
 
 ## What version 8 adds
 
-- **Open tasks are checked too**, in batches of their own: four tasks a batch, one batch a fire, twelve a
-  day, after the suggestions. For an open task the verdict is `show`, `unsure`, or `settled` on one of
-  three grounds, each strictly after the task was said: a later message of the owner's own with the line
-  quoted, the origin itself closed, a review of the owner's own on a pull request the origin is or
-  names. `merge` and `drop` are refused, and no `answer` is written.
+- **Open tasks are checked too**, in batches of their own after the suggestions: four tasks a batch and
+  one batch a fire, of one of three sorts with a limit a day each (`why` on the preparation). What moved
+  since its check, twelve batches; what no check ever read, twenty; what was checked seven days ago,
+  four, two hours apart. For an open task the verdict is `show`, `unsure`, or `settled` on one of three
+  grounds, each strictly after the task was said: a later message of the owner's own with the line
+  quoted, the origin itself closed and still closed, a review of the owner's own that approves or asks
+  for changes on a pull request the task is about. `merge` and `drop` are refused, and no `answer` is
+  written.
 - **An advice says how the thing starts**: `step` (`answer`, `check`, `open`, `none`), with a `question`
   for `answer`, a `brief` for `check`, and up to three quoted `facts`.
 - **And who has it**: `asker` and `askedAt`, read off the message the task was made from by code, and
-  `holder` with `holderName`, `holderSince`, `holderQuote` and `holderFrom` where the owner asked a named
-  person for it and that person has been silent since.
-- **What fails beside a verdict is dropped, never refused.** `advise` checks each of those against the
+  `holder` with `holderName`, `holderSince`, `holderQuote`, `holderFrom` and `holderWhy` where the last
+  message of the thread shows that someone else does: the owner asked a named person for it (`asked`),
+  or someone said they are on it (`taken`).
+- **What fails beside a verdict is left out, never refused.** `advise` checks each of those against the
   packet and writes the verdict whatever it keeps of them, so none costs a second call.
-- **A suggestion may be settled by the owner's own review** of a pull request its origin is or names.
-- The packet gains `pulls`, `ownCorrections`, `sentByApp` on the owner's messages an app posted, and
-  `source.completeFrom`.
-- `today/preparation` gains `checks`; `today/correction.reason` gains `withme`; `today/preference`
-  gains `recipe` and `sessionStart`; two kinds are new, `today/session` and `today/receipt`.
+- **A suggestion may be settled by the owner's own review** of a pull request the task is about.
+- The packet gains `pulls`, `ownCorrections`, `sentByApp` on the owner's messages an app posted,
+  `tagged` on a message that tags people, `source.completeFrom`, and for an origin that is no thread
+  its `title` and its `state` now.
+- `today/preparation` gains `checks` and `why`; `today/correction.reason` gains `withme`;
+  `today/preference` gains `recipe` and `sessionStart`; two kinds are new, `today/session` and
+  `today/receipt`.
+
+### What its review tightened
+
+A reviewer read version 8 before it was merged, and its checker was replayed, read only, over real open
+tasks. What changed, each held by a test in `kinds/today_test.go`
+([records.md](records.md#what-to-work-on-and-where-each-thing-starts-version-8) has each rule in full):
+
+- **Who has a task is told by the last message of its thread, in code.** The first check let through a
+  promise ("I'll ask Andrei"), a question back to the asker, a group, a person who answered under
+  another form of their name, and a hold that outlived a later message; and it could not say that a
+  colleague who wrote "I am looking into this" has it. Now a hold stands only on the newest message of
+  the thread, only for an open task that is shown, in one of two shapes (`holderWhy`).
+- **`waiting` means one thing**: who waits on the owner. A line that names the person the owner is
+  waiting on is left out.
+- **A person is named as the mirror has them**, and by a chat handle only where it has no name.
+- **Looks done needs more.** A review counts when it approves or asks for changes, only on a pull
+  request the task is about (not one named in what a mail quotes, or in a later message), never on one
+  the owner wrote. An origin counts as closed when its state says so now, not by a closing time it kept
+  from before it was opened again.
+- **A question, a brief, a fact and a reason are held to what they may not hold**: a brief ends "Change
+  nothing.", names no place the packet does not show, holds no command line and no instruction to
+  change or send anything; a question ends with a question mark and holds no address; none of them
+  holds anything shaped like a secret.
+- **A tracker item or a pull request is quoted by its title or its text**, and a refusal says whether
+  the record named or the words quoted did not stand.
+- **Open tasks are paced.** As built, a day's twelve batches were spent in the first hours after
+  midnight and a thread that moved at ten waited for the next night. Now what moved has its own limit
+  and comes first at every fire, a check is refreshed after seven days and not after one, and a task
+  whose check never writes waits a day after two tries.
+- **Advice from before is no check of an open task.** A task that still carries a suggestion's advice
+  (an `answer`, a verdict to merge or drop, or no `step` from before the upgrade) is checked as one
+  never read, and a reader ignores, on an open task, any advice that carries `answer`.
+- **A message an app posted in the owner's name still counts**, for looks done and for a hold: the
+  owner's own agent reports in their name. The reason written to the owner then says an app sent it.
 
 ## How a suggested task is checked
 
@@ -202,15 +242,16 @@ named alike for the same person); `corrections` (the owner's last ten, each with
 was about); and `incomplete`, which lists in words what of the read is missing or cut ("thread: 40
 earlier replies not shown", "the origin could not be read"). Since version 8 also `pulls` (the pull
 requests the origin is or names, each with the owner's own reviews since the task was said) and
-`ownCorrections` (what the owner said about this very task).
+`ownCorrections` (what the owner said about this very task). Whoever wrote a message is named as the
+mirror has the person, and by a chat handle only where it has no name.
 
 What `advise` writes, by verdict:
 
 | Verdict   | It needs                                                                                                                                                                                                                                                                                                                                                                              |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `show`    | `quote` and `quoteFrom`: the sentence that makes it the owner's, one contiguous passage of the record `quoteFrom` names, which is a message of the source or the source itself                                                                                                                                                                                                        |
+| `show`    | `quote` and `quoteFrom`: the sentence that makes it the owner's, one contiguous passage of the record `quoteFrom` names, which is a message of the source or the source itself. A source that is no thread (a tracker item, a pull request) is quoted by its title or by its text, and `quoteFrom` may then be left out (version 8)                                                     |
 | `unsure`  | A reason, and nothing else. Whose it is, or whether it was done, cannot be told                                                                                                                                                                                                                                                                                                       |
-| `settled` | `evidence`, one of: a message of the thread strictly later than the one the task was made from, with the line of it that answers as `quote`; a calendar event of the packet made strictly after the task was said; the source itself, where it is a tracker item closed at or after the task was said; a similar task that is `done`; since version 8 a review of the owner's own in `pulls`. A time that is missing on either side refuses |
+| `settled` | `evidence`, one of: a message of the thread strictly later than the one the task was made from, with the line of it that answers as `quote`; a calendar event of the packet made strictly after the task was said; the source itself, where it is a tracker item closed at or after the task was said and, since version 8, still closed by what it says of its state; a similar task that is `done`; since version 8 a review of the owner's own in `pulls` that approves or asks for changes. A time that is missing on either side refuses |
 | `merge`   | `mergeInto`: a similar task that is `open`, or one that is `proposed` and was said strictly earlier than this one, so two suggestions cannot merge into each other                                                                                                                                                                                                                    |
 | `drop`    | `quote` and `quoteFrom`, as `show` needs them: the sentence that shows it is someone else's, or that nothing is asked                                                                                                                                                                                                                                                                  |
 
@@ -229,7 +270,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `mergeInto`      | reference at `lifecycle`              | For `merge`: the task it is the same as                                                                                                                                          |
 | `quote`          | string                                | The sentence the verdict rests on, word for word: for `show`, `drop`, and a `settled` that names a later message                                                                 |
 | `quoteFrom`      | reference, any                        | The record the quote is from                                                                                                                                                     |
-| `waiting`        | string                                | For `show`: who is waiting and since when, such as "Ana Lima, since Monday 23 November"                                                                                          |
+| `waiting`        | string                                | For `show`: who is waiting on the owner and since when, such as "Ana Lima, since Monday 23 November". Never someone the owner is waiting on (version 8)                         |
 | `checkedAt`      | datetime                              | When it was checked                                                                                                                                                              |
 | `checkedThrough` | datetime                              | How far the read of the sources went                                                                                                                                             |
 | `quietSince`     | datetime                              | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
@@ -272,7 +313,8 @@ own words.
 `reason` gains `meeting` and `check`. Added: `event` (string: the event's path) and `slot` (datetime)
 for a meeting. `morning` and `advice` are no longer written. The `ask` of a meeting and of a check ends
 with the record's own id, which the agent passes to every tool call. Since version 8 a check says which
-tasks it names in `checks` (`suggested` or `open`), and its `ask` says which rules apply.
+tasks it names in `checks` (`suggested` or `open`), a check of open tasks says why in `why` (`moved`,
+`unchecked` or `refresh`), and its `ask` says which rules apply.
 
 ## The urgent checker
 

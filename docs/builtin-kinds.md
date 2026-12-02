@@ -216,13 +216,13 @@ without `tasks` those parts stay empty.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, whether their day is prepared for them, and what a brief for an agent session carries (`recipe`, `sessionStart`). |
 | `plan`        | One day's plan as the owner saved it, with the id `d<YYYYMMDD>`: what they picked, how overlapping meetings were settled, and where unfinished things went. |
-| `advice`      | The verdict on one task, suggested or open (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked; since version 8 also how it starts (`step`, with a `question` or a `brief`, and quoted `facts`), who asked, and who has it. Its id is the task's. |
+| `advice`      | The verdict on one task, suggested or open (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked; since version 8 also how it starts (`step`, with a `question` or a `brief`, and quoted `facts`), who asked, and who has it and why (`holderWhy`: the owner asked them, or they said they have it). Its id is the task's. |
 | `digest`      | What happened on one project since the owner last looked: the latest thing in a sentence, and each item with its time. Its id is the project's.         |
 | `reviewmark`  | How far the owner has read one project's news. Its id is the project's.                                                                                 |
 | `dossier`     | What belongs on one meeting: what it is for, at most three records it rests on, each with the line that proves it, and what to raise. Its id is the occurrence's. |
 | `returnpoint` | Where the owner left one record: a note, the last look, or that it arrived unopened. Its id is that record's.                                           |
 | `rule`        | A rule the owner keeps about what reaches them: what it matches, and whether to hold, raise, skip or mark it urgent.                                    |
-| `preparation` | One thing that was asked to be prepared, written by `prepare`: the day, the reason and the ask in full, and for a check whether it names suggested tasks or open ones (`checks`). |
+| `preparation` | One thing that was asked to be prepared, written by `prepare`: the day, the reason and the ask in full, and for a check whether it names suggested tasks or open ones (`checks`), and for open ones why (`why`: their place moved, no check read them, or their check is seven days old). |
 | `urgentcheck` | The urgent checker's verdict on one urgent mark an automation set: whether the task can wait, and why. Its id is the task's.                            |
 | `correction`  | What the owner said was wrong with something that was suggested, or what to do instead, in their words or as the option they chose, with the record it is about. |
 | `session`     | One of the owner's agent sessions, as the agent host on their machine has it: its name, whether it runs, waits for them or has ended, what it last said and the places it works on. A reader on that machine writes it; its id is the host's name and the session's. |
@@ -257,15 +257,19 @@ other meeting or task than that record names.
   for one batch of at most six suggested tasks
   to check a fire, first the ones with no advice and then the ones whose
   advice is a day old or older than the task's last change; since version 8
-  for one batch of at most four open tasks that name an origin a fire, and
-  twelve such batches a day (the ones the day would show first: flagged
-  high, due, on today's plan, said within two weeks), each when it has no
-  check, when its place moved since its check, or when its check is a day
-  old, four days once the task is two weeks old; and for each
+  for one batch of at most four open tasks that name an origin a fire, of
+  one of three sorts with a limit a day each: the ones whose place moved
+  since their check (twelve batches a day), the ones no check ever read
+  (twenty), and the ones whose check is seven days old (four, two hours
+  apart). In each the ones the day would show first: flagged high, due, on
+  today's plan, said within two weeks. A task that two of the day's checks
+  named with nothing written waits a day, and one that still carries a
+  suggestion's advice counts as never read. And for each
   urgent mark an automation sets. What moved is one read for all the open
   tasks of a fire: the newest messages that point at their threads,
   conversations and mail threads, the origins themselves riding on the read
-  that lists the tasks. It asks for nothing until an app has
+  that lists the tasks; where it comes back full, a place it did not reach
+  counts as moved. It asks for nothing until an app has
   written the owner's `preference`, and nothing while its
   `assistantPrepares` is false.
 - `gather` and `admit`, for a meeting. `gather` reads and writes nothing:
@@ -281,19 +285,26 @@ other meeting or task than that record names.
   writes nothing: it answers the whole of what the task was made from, with
   what was said after (the newest end of a long thread, and what is not
   shown said in `incomplete`), the calendar since and similar tasks; since
-  version 8 the pull requests the origin is or names with the owner's own
+  version 8 the pull requests the task is about (the origin, or one its own
+  words or the task's name or description name) with the owner's own
   reviews, the task's own corrections, and for an open task its
-  conversation up to now.
+  conversation up to now. Whoever wrote a message is named as the mirror
+  has the person, and by a chat handle only where it has no name.
   `advise` takes a verdict, refuses one that rests on nothing in that
   packet, and writes the `advice`: a verdict to settle, merge or drop names
   or quotes what it rests on, `unsure` says it cannot be told, and a
   re-check that cannot confirm an earlier verdict to drop turns it to
   `unsure`. An open task is the owner's already: it is shown, unsure, or
   settled on one of three grounds (a later message of the owner's own, the
-  origin itself closed, a review of the owner's own on a pull request the
-  origin is or names), never merged or dropped. How a thing starts and who
-  has it are checked in code too, and what fails is left out without
-  failing the verdict.
+  origin itself closed and still closed, a review of the owner's own that
+  approves or asks for changes on a pull request the task is about), never
+  merged or dropped. How a thing starts and who has it are checked in code
+  too, and what fails is left out without failing the verdict: a task is
+  with someone else only by the last message of its thread, where the owner
+  asked a named person for it or someone said they are on it; a brief ends
+  "Change nothing." and holds no command line, no place the packet does not
+  show and no instruction to change or send anything; and nothing shaped
+  like a secret is written.
 - `preparer`, an agent the trigger `today-preparer-on-preparation` runs on
   each new `preparation` for a meeting, with the record as its message. Its
   only tools are `gather` and `admit`, and it writes only `dossier`.
