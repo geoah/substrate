@@ -525,6 +525,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 				// `prepare` reads one row for each of forty whole conversations
 				// since its second review, and its budget grew by that and a little.
 				todayRef + "/prepare": {130, 3600}, todayRef + "/evidence": {160, 3000}, todayRef + "/advise": {8, 8},
+				// Called by hand, `stamporigin` reads every live task made from a
+				// meeting (today 9); a delivery still reads three records.
+				todayRef + "/stamporigin": {300, 1200},
 			}
 			if w, ok := want[d.ID]; ok && d.Kind == vocabulary.DocFunction {
 				if budgets["calls"] != w[0] || budgets["rows"] != w[1] {
@@ -538,8 +541,12 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 			}
 		}
 	}
-	if version != 8 {
-		t.Errorf("the today package is at version %v, want 8", version)
+	// Version 9 adds no property to any kind: what it changes is what the
+	// functions read and keep (a room is not a person, and a meeting's time
+	// is the meeting's), which the bodies' own cases hold. So every shape
+	// this test names is as version 8 left it.
+	if version != 9 {
+		t.Errorf("the today package is at version %v, want 9", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()

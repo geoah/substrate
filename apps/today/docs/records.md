@@ -290,7 +290,9 @@ The package also holds:
   `urgentHeldAt` with `urgentHeldReason`, on the task, only while its mark is still unchecked, and nothing
   else.
 - **Function `stamporigin`**, when a `tasks/task` names an `origin` and carries no `originAt`: it writes
-  the origin's own `at` on the task as `originAt`, and nothing else
+  the origin's own `at` on the task as `originAt`, and nothing else. Since version 9 it is also asked
+  for every change to a task made from a meeting's transcript, whose time is when the meeting began
+  and never when its notes were made
   ([below](#when-a-tasks-words-were-said-originat)).
 - **The assistant's standing instructions**, as twelve `llm/instruction` records with ids that start `today-`
   and `source: import`, for where the owner talks to their assistant. `today-correct` and `today-dates` are
@@ -466,6 +468,12 @@ What the app draws of a dossier:
    or drop, the refusal turns it to `unsure` ("The earlier advice could not be confirmed on
    re-check.").
 
+   **A room is not a person, and "someone in a room" is not the owner** (version 9,
+   [below](#a-meetings-words-are-whose-the-record-says-version-9)). For a suggestion made from a
+   meeting, a `show` or a `drop` that rests on what a room said, or on a step the notes give to
+   someone in a room, is written as `unsure` with who the record gives it to, and the answer says
+   `corrected`.
+
 ### `today/advice` (id: the task's id)
 
 Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added in version 5, all optional:
@@ -476,7 +484,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `mergeInto`      | reference at `lifecycle`       | For `merge`: the task it is the same as                                                                                                                           |
 | `quote`          | string                         | The sentence the verdict rests on, word for word: for `show`, `drop`, and a `settled` that names a later message                                                  |
 | `quoteFrom`      | reference, any                 | The record the quote is from                                                                                                                                      |
-| `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November"                                                                                       |
+| `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November". Since version 9 only someone a record shows asking: who wrote a message of the thread, or speaks under their own name in the meeting |
 | `checkedAt`      | datetime                       | When it was checked                                                                                                                                               |
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
 | `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
@@ -499,6 +507,56 @@ What the app draws of an advice:
   ([what the app must do](relevance.md#what-the-app-must-do)).
 - A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
+
+## A meeting's words are whose the record says (version 9)
+
+Two lines of the owner's own day were untrue, and version 9 is what holds them. It adds no property to any
+kind: an app reads the same records, and finds them truer.
+
+**A room is not a person.** A meeting's transcript labels each turn with who spoke, and some labels are a
+room, a site or a device with several people in it ("Lantern (Lisbon, 2)"). Its notes give next steps to
+"Someone in" a room. The record cannot say who in a room spoke, and the owner may have sat there. On the
+owner's day three suggestions made from such steps were shown as things they took on, each with a named
+person waiting, who was a guess: the task's maker heard a room agree and wrote 'You said to …'.
+
+- **The packet says who speaks.** For a task made from a transcript `evidence` answers `source.speakers`
+  (who speaks, as the record labels them, with `mine` on the owner's own name and `room` on a label that is
+  no person), `source.rooms` (every room the record names, also one its notes only give a step to),
+  `source.day` (the day the meeting was held, in the owner's zone) and `task.quoted` (under whose label the
+  words the task itself quotes stand in the record).
+- **How a room is told.** A label is a room where the notes say "someone in" it; where the meeting's
+  invitation books a room of that name (a calendar's resource); or where it ends in round brackets that
+  read as a place (a digit, as a room number, a floor or a seat count has; two parts with a dash between;
+  a word for a place) and its name is nobody's whom the meeting lists. "Dana Reyes (Orchard Ltd)" is a
+  person: a company is no place. So is "Ben Ortiz (Porto, 3)" where Ben Ortiz is invited. Where brackets
+  read as a place and nobody of that name is listed, it is taken for a room.
+- **What `advise` does with it, for a suggestion.** A `show` or a `drop` whose quote stands only under a
+  room's label, or only in steps given to someone in a room, is not refused but written as `unsure`, with
+  one sentence of who the record gives it to ('The notes of Wednesday 18 November give this step to
+  "Someone in Lantern (Lisbon, 2)", not you by name.') and nothing beside it: no quote, nobody waiting, no
+  step. The answer says `corrected`. So is a `show` on a task whose own quoted words are a room's and
+  nowhere the owner's, whatever other line the checker quotes: a model cannot quote its way round a room.
+- **What stands.** A quote in a turn under the owner's own name, a step the notes give them by name, and a
+  room's words that name the owner (someone in it asked them, and nobody is named as asking). A task the
+  owner took on is theirs by their own word, and is shown as before.
+- **A room is never who waits and never who has a task.** A `waiting` line or a `holder` that names one is
+  left out and named in `dropped`.
+- **For a suggestion that is not shown, no `step`, `question` or `facts` is kept**: each presumes it is
+  the owner's.
+
+**Nobody is written as waiting without a record that shows who asked.** A `waiting` line is the model's,
+and the name in it may be the task's own guess. Everyone it names (what stands before its first comma, or
+before "since", parted at "and") is someone the packet shows speaking or sending: who wrote a message of
+the thread, never a bot or an app, or who speaks under their own name in the meeting. A group, someone a
+thread only tags or mentions, and a name only the task's own words give are left out and named in
+`dropped`, and the verdict stands. A tracker item and a pull request show nobody asking, so a task made
+from one says nobody waits.
+
+**A thing said in a meeting carries when the meeting began**
+([`originAt`](#when-a-tasks-words-were-said-originat)).
+
+What an app draws does not change in kind: a suggestion whose advice says `unsure` is a plain suggestion
+with its reason ("Moss is not sure: …"), and one with no `waiting` is never a row of "someone is waiting".
 
 ## What to work on and where each thing starts (version 8)
 
@@ -1028,6 +1086,26 @@ reader that counts from it says "heard yesterday" of words a week old. So:
   nothing where the origin is gone, has no `at`, or is later than the task itself (a meeting next week that
   someone asked the owner to prepare for is not when the matter was said). The origin's own `createdAt` is
   never used: that is when a mirror wrote the row down.
+- **A meeting's notes are not when it was said** (version 9). A transcript's own `at` is when its
+  document was made: on the owner's day from a few minutes to more than an hour after the meeting began,
+  so every suggestion made from one said it was heard at the minute its notes were filed, when the
+  meeting was over. For an origin that is a transcript (a kind named `transcript`) the time is the start
+  of the meeting it names (`meeting`), read off that event. Where it names none, where the event is gone
+  or has no start, and where the event starts later than the document was made, there is no time, rather
+  than the document's: the app then says when the task was suggested. A line's own offset in the
+  transcript is not used: a task does not say which line it was made from, and the offsets count from when
+  the recording began, which the record does not say.
+- **And a stamp its maker wrote with the notes' own time is corrected.** The suggestions of that day
+  arrived with `originAt` on them: their maker copies the transcript's `at`. So the trigger also passes
+  every change to a task whose origin is a transcript, and where its `originAt` is the transcript's own
+  `at`, to the second, the function rewrites it with the meeting's start, or clears it where there is
+  none. Any other stamp is its maker's own and is left alone.
+- **Called by hand, with no delivery, it looks at every live task made from a meeting**: `substratectl
+  function call substrate.reamde.dev/today/stamporigin --input '{}'`. A trigger delivers what changes, so
+  the tasks stamped before version 9 keep the notes' time until they next change, or until this is run.
+  It reads the tasks that are suggested or open and name an origin, the newest 600, and answers what it
+  stamped, rewrote and cleared. A second run finds nothing to do. Each rewrite changes a suggestion, so
+  its check is asked for again at the next fires.
 - **An `originAt` after now is not believed** by `fade`, and reads as the creation time.
 - **A day in a name or a description is its date.** What a writer puts into a record is read on a later
   day, so "tomorrow", "yesterday" and a weekday alone are wrong by the time they are read. The preparer's

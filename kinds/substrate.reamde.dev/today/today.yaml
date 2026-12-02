@@ -37,12 +37,15 @@
 #   preparer     an agent, run by a trigger on a `preparation` for a
 #                meeting. Its only tools are gather and admit.
 #   evidence     reads what one task rests on, suggested or open: the
-#                whole of what it was made from, with what was said after.
-#                Reads only.
+#                whole of what it was made from, with what was said after,
+#                and for a meeting who speaks in it and which of its
+#                speakers are rooms. Reads only.
 #   advise       checks the checker's verdict on a task in code and writes
 #                the advice. A verdict that fails is refused; what it
 #                carries beside itself (how the thing starts, who has it)
-#                is left out where it fails, and the verdict stands.
+#                is left out where it fails, and the verdict stands. One
+#                that rests on what a room said in a meeting is written as
+#                unsure.
 #   checker      an agent, run by a trigger on a `preparation` for a check.
 #                Its only tools are evidence and advise.
 #   urgentchecker  an agent, run by a trigger on a `preparation` for an
@@ -57,7 +60,9 @@
 #                latest. It also deletes preparations older than three days.
 #   stampurgent  stamps a task with the urgent checker's verdict on its mark.
 #   stamporigin  stamps a task that names its origin with when that was said,
-#                where its maker left `originAt` out.
+#                where its maker left `originAt` out: for a meeting's
+#                transcript, when the meeting began, never when its notes
+#                were made, and a stamp that is the notes' time is corrected.
 #
 # The four function bodies and the three prompts are kept as files in
 # `src/` and embedded into the manifests by `src/embed.py`.
@@ -210,7 +215,37 @@ data:
   # waits to be read; and the person the owner waits on is told as loosely
   # as names are written, with `ownerSays.unknown` where the name is
   # nobody's who wrote there.
-  version: 8
+  #
+  # 9 (2026-12-02): two faults of truth, found on the owner's own day the
+  # evening before the app that draws these lines was released. NO KIND
+  # GAINS OR LOSES A PROPERTY: what changes is what the functions read and
+  # keep, the checker's prompt, one trigger's guard, and one function's
+  # budget and timeout.
+  # A room is not a person. A meeting's transcript labels some speakers as
+  # rooms, and its notes give steps to "Someone in" a room; three
+  # suggestions were shown as the owner's, each with a guessed person
+  # waiting, from a room's words. `evidence` says who speaks and which
+  # labels are rooms (`source.speakers`, `source.rooms`, `source.day`,
+  # `task.quoted`). For a suggestion `advise` writes a show or a drop that
+  # rests on a room's words, or on a step given to someone in a room, as
+  # `unsure` with who the record gives it to, and answers `corrected`; a
+  # task the owner took on is theirs by their own word and is shown as
+  # before. For a suggestion that is not shown no step, question or fact
+  # is kept. A room is never who waits or who has a task.
+  # Nobody is written as waiting without a record that shows who asked:
+  # everyone a `waiting` line names wrote a message of the thread, or
+  # speaks under their own name in the meeting. A name only the task's own
+  # words give is left out.
+  # A thing said in a meeting carries when the meeting began. A
+  # transcript's own `at` is when its notes were made. `stamporigin` writes
+  # the start of the meeting the transcript names, or nothing; its trigger
+  # passes every change to a task made from a transcript, so a stamp its
+  # maker wrote with the notes' own time is rewritten, or cleared where no
+  # meeting is known; and called by hand with no delivery it does so for
+  # every live task made from a meeting (its read budget is 300 calls and
+  # 1200 rows, from 4 and 4, and its timeout sixty seconds, from ten).
+  # `evidence` and `gather` say the meeting's start the same way.
+  version: 9
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)
