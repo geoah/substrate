@@ -65,7 +65,7 @@ extension DayEngine {
     /// The owner's priorities in the day: one line a flagged project, each
     /// with what is open on it. The ones that ask something of the owner
     /// first, then the rest, each in flag order; at most four drawn and
-    /// the rest behind "3 more". Nil in a repository with no project to
+    /// the rest behind "3 more projects". Nil in a repository with no project to
     /// flag.
     /// - Parameter next: the things in Next: a project one of them is on
     ///   says "needs you" in place of how many are open.
@@ -97,7 +97,7 @@ extension DayEngine {
         let shown = ordered.count > DayEngine.prioritiesShown + 1 ? DayEngine.prioritiesShown : ordered.count
         let rest = Array(ordered.dropFirst(shown))
         return PrioritiesPresentation(
-            lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more",
+            lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more \(rest.count == 1 ? "project" : "projects")",
             empty: lines.isEmpty ? "No project is flagged. Flag the ones that matter." : nil)
     }
 
@@ -294,7 +294,7 @@ extension DayEngine {
     var suggestedLine: DayLine? {
         let (waiting, dropping) = (toAnswer.count, wouldDrop.count)
         guard waiting + dropping > 0 else { return nil }
-        let title = waiting > 0 ? "Suggested tasks, \(waiting)" : "Moss would drop \(dropping) \(dropping == 1 ? "suggestion" : "suggestions")"
+        let title = waiting > 0 ? Words.counted("Suggested tasks", waiting) : "Moss would drop \(dropping) \(dropping == 1 ? "suggestion" : "suggestions")"
         return DayLine(id: "suggested", glyph: .moss, title: title, hint: DayEngine.suggestedHint, opens: .page(.suggested))
     }
 

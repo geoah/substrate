@@ -558,7 +558,7 @@ struct SaveCardTests {
         // The pill stays on Moss's option whatever the owner picks.
         #expect(dropped.items.map { $0.options.rows.first { $0.suggested }?.id } == ["dismiss", "done", "dismiss"])
         #expect(picked.save.save.title == "Save 2 answers" && picked.save.save.enabled == true)
-        #expect(picked.save.line == "One becomes a task and one is closed as done.")
+        #expect(picked.save.line == "1 becomes a task and 1 is closed as done.")
         await harness.send(try #require(picked.save.save.command))
         let written = Dictionary(uniqueKeysWithValues: writes(harness).flatMap(\.entries).map { ($0.recordID, $0.properties) })
         #expect(written == ["p-casey": ["status": "done"], "o-maya": ["status": "open", "prioritySetBy": "owner"]])
@@ -677,7 +677,7 @@ struct SaveCardTests {
         await harness.send(.suggest("p-origin", .task))
         #expect(writes(harness).isEmpty, "a pick writes nothing")
         guard case let .suggested(page) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(page.save.save.title == "Save 3 answers" && page.save.line == "Two become tasks and one is closed as done.")
+        #expect(page.save.save.title == "Save 3 answers" && page.save.line == "2 become tasks and 1 is closed as done.")
         await harness.send(try #require(page.save.save.command))
         let written = writes(harness).flatMap(\.entries)
         // The three chosen, and none of the ten others, whatever Moss would do with them.
@@ -721,7 +721,7 @@ struct SaveCardTests {
         // With no advice nothing is marked and no answer can be taken; nothing is selected anywhere.
         #expect(page.groups[1].take == nil && page.groups[1].items.allSatisfy { $0.advised == nil && !$0.options.rows.contains { $0.suggested } })
         #expect(page.items.allSatisfy { $0.options.selected == nil && !$0.pending })
-        #expect(page.groups[0].take?.title == "Take Moss's answer for all 2")
+        #expect(page.groups[0].take?.title == "Take Moss's answer for both")
 
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
         await load(harness, "08:30", edit: TodayFixtures.crowd)
@@ -730,7 +730,7 @@ struct SaveCardTests {
         await harness.send(try #require(page.groups[0].take?.command))
         guard case let .suggested(drawn) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(drawn.groups[1].items.map(\.id) == page.groups[1].items.map(\.id), "a pick moves nothing")
-        #expect(drawn.save.save.title == "Save 4 answers" && drawn.save.line == "Three become tasks and one is dismissed.")
+        #expect(drawn.save.save.title == "Save 4 answers" && drawn.save.line == "3 become tasks and 1 is dismissed.")
         await harness.send(try #require(drawn.save.save.command))
         // Exactly the four chosen are written, of 113.
         let written = writes(harness).flatMap(\.entries)
@@ -763,7 +763,7 @@ struct SaveCardTests {
         await harness.send(.suggest("p-tomas", .task))
         await harness.send(.suggest("o-ben", .task))
         guard case let .suggested(chosen) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(chosen.save.save.title == "Save 3 answers" && chosen.save.line == "Two become tasks and one goes to Moss in your words.")
+        #expect(chosen.save.save.title == "Save 3 answers" && chosen.save.line == "2 become tasks and 1 goes to Moss in your words.")
         guard case let .saveSuggested(ids, _)? = chosen.save.save.command else { return #expect(Bool(false)) }
         #expect(Set(ids) == ["p-marco", "p-tomas", "o-ben"])
         await harness.send(.saveSuggested(ids, words: ["p-marco": " Marco asked about the offsite, not what I drink. Ask him the dates. "]))

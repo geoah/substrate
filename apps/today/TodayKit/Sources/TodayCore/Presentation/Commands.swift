@@ -167,7 +167,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The owner's pick for one suggested task. Nothing takes effect. The
     /// answer picked again takes the pick back: none is chosen for the owner.
     case suggest(String, SuggestedAnswer)
-    /// "Take Moss's answer for all 12": the assistant's answer is picked
+    /// "Take Moss's answer for all 12" ("for both" of two): the assistant's answer is picked
     /// for each of these that has no pick yet. A draft like any pick:
     /// nothing is written.
     case suggestAdvised([String])

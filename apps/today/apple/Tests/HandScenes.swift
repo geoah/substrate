@@ -680,7 +680,7 @@ enum HandScenes {
         groups: [
             SuggestedPage.Group(
                 id: "suggested:waiting", title: "Someone is waiting", count: "2",
-                take: ButtonPresentation("Take Moss's answer for all 2", role: .secondary, command: .suggestAdvised(["p-marcus", "p-ticket"])),
+                take: ButtonPresentation("Take Moss's answer for both", role: .secondary, command: .suggestAdvised(["p-marcus", "p-ticket"])),
                 items: [
                     row(
                         suggestedItem(
@@ -716,7 +716,7 @@ enum HandScenes {
             dropped,
         ],
         save: SaveBar(
-            line: "Two are dismissed.",
+            line: "2 are dismissed.",
             save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
     /// 08:30: the plan is not saved yet, and the suggested tasks wait behind the day's last line.

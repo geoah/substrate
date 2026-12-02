@@ -144,6 +144,6 @@ extension DayEngine {
     /// ones that wait for an answer. Nil where there is neither.
     var openTasksLine: DayLine? {
         let count = listedTasks.count
-        return count == 0 ? nil : DayLine(id: "opentasks", glyph: .task, title: "All open tasks, \(count)", opens: .page(.openTasks))
+        return count == 0 ? nil : DayLine(id: "opentasks", glyph: .task, title: Words.counted("All open tasks", count), opens: .page(.openTasks))
     }
 }

@@ -425,7 +425,7 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
         /// drop. No row of it is drawn, and nothing of it is offered,
         /// until it is opened.
         public var closed: Bool
-        /// "Take Moss's answer for all 12": picks the assistant's answer
+        /// "Take Moss's answer for all 12", "for both" of two: picks the assistant's answer
         /// on every row of the group that has none chosen, and writes
         /// nothing. Nil where the assistant has no answer for any row left.
         public var take: ButtonPresentation?

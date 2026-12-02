@@ -27,10 +27,9 @@ struct SuggestedPageView: View {
     static let filterID = "door:suggested:project"
 }
 
-/// One group of suggestions: its head, which says what the group is, and
-/// how many it holds where neither its button nor a single row says so,
-/// the button that takes the assistant's answer for all of them, and its
-/// rows. The group the assistant would drop is closed
+/// One group of suggestions: its head, which says what the group is and
+/// how many it holds, the button that takes the assistant's answer for
+/// all of them, and its rows. The group the assistant would drop is closed
 /// until its head is pressed, and draws nothing under it until then. The
 /// head stands on the grid of the rows under it, as "Next" does over its
 /// rows in the day: its words start where a row's glyph does, and what
@@ -80,8 +79,8 @@ struct SuggestedGroupView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            // How many it holds, where nothing under the head says so: not the button, and not one row alone.
-            if let count = group.count, !(shown && (group.take != nil || group.items.count < 2)) {
+            // How many it holds, on every head: one group never shows a count while the next shows none.
+            if let count = group.count {
                 Text(count).font(sizes.text.footnote.weight(.medium).monospacedDigit()).foregroundStyle(.inkSecond).fixedSize()
             }
         }

@@ -281,9 +281,7 @@ extension DayEngine {
                 taking.isEmpty
                 ? nil
                 : ButtonPresentation(
-                    open.count == 1
-                        ? "Take Moss's answer"
-                        : taking.count == open.count ? "Take Moss's answer for all \(taking.count)" : "Take Moss's answer for \(taking.count) of \(open.count)",
+                    DayEngine.takeWords(taking: taking.count, of: open.count),
                     role: .secondary, command: .suggestAdvised(taking.map(\.id)))
             return SuggestedPage.Group(
                 id: group.id, title: group.title, count: open.isEmpty ? nil : String(open.count), closed: group == .dropped, take: take, items: items)
@@ -301,19 +299,29 @@ extension DayEngine {
             empty: groups.isEmpty ? (chosen == nil ? "Nothing suggested is waiting for an answer." : "Nothing suggested here is waiting for an answer.") : nil)
     }
 
-    /// What the Save will do, in one sentence: "Twelve become tasks, one is
-    /// closed as done and two are dismissed." While nothing is chosen, how
-    /// to choose.
+    /// A group's button that takes the assistant's answer for its rows:
+    /// alone for one row, "for both" for two, "for all 8" from three, and
+    /// "for 3 of 8" where some of them have an answer already.
+    static func takeWords(taking: Int, of open: Int) -> String {
+        if open == 1 { return "Take Moss's answer" }
+        guard taking == open else { return "Take Moss's answer for \(taking) of \(open)" }
+        return open == 2 ? "Take Moss's answer for both" : "Take Moss's answer for all \(open)"
+    }
+
+    /// What the Save will do, in one sentence, its numbers in digits as
+    /// the button under it has them ("Save 15 answers"): "12 become tasks,
+    /// 1 is closed as done and 2 are dismissed." While nothing is chosen,
+    /// how to choose.
     func savingLine(_ answered: [TaskItem]) -> String {
         var counts = [0, 0, 0, 0]
         for task in answered { if let pick = pick(task) { counts[pick.counted] += 1 } }
         func part(_ count: Int, _ one: String, _ many: String) -> String? {
-            count == 0 ? nil : count == 1 ? "one \(one)" : "\(Words.low(Words.num(count))) \(many)"
+            count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
         }
         let parts = [
             part(counts[0], "becomes a task", "become tasks"), part(counts[1], "is closed as done", "are closed as done"),
             part(counts[2], "is dismissed", "are dismissed"), part(counts[3], "goes to Moss in your words", "go to Moss in your words"),
         ].compactMap { $0 }
-        return parts.isEmpty ? "Choose an answer on any row. Nothing is written until you save." : Words.cap(Words.list(parts)) + "."
+        return parts.isEmpty ? "Choose an answer on any row. Nothing is written until you save." : Words.list(parts) + "."
     }
 }

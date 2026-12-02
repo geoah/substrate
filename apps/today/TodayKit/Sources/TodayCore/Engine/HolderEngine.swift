@@ -370,6 +370,6 @@ public extension DayEngine {
     /// page. Nil with nothing there.
     var notWithYouLine: DayLine? {
         let count = notWithYou.count
-        return count == 0 ? nil : DayLine(id: "notwithyou", glyph: .away, title: "Not with you now, \(count)", opens: .page(.notWithYou))
+        return count == 0 ? nil : DayLine(id: "notwithyou", glyph: .away, title: Words.counted("Not with you now", count), opens: .page(.notWithYou))
     }
 }

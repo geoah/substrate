@@ -846,7 +846,7 @@ struct NextTests {
     @Test func whatLooksDoneIsOneLineThatOpensToRowsWithTheirEvidenceAndAnEmptyTick() throws {
         let pane = pane("11:30", edit: TodayFixtures.settled)
         let line = try #require(pane.next.lines.first)
-        #expect(line.id == "looksdone" && line.title == "3 look done")
+        #expect(line.id == "looksdone" && line.title == "Tasks that look done, 3")
         guard case let .looksDone(rows) = line.opens else { return #expect(Bool(false), "it opens in place") }
         // The most recent first.
         #expect(rows.map(\.id) == ["d-rota", "d-invite", "d-quota"])
@@ -868,7 +868,7 @@ struct NextTests {
             TodayFixtures.settled(&state)
             for id in ["d-rota", "d-invite"] { state.linked.records[RecordFold.key(TodayKinds.advice, id)] = nil }
         }
-        #expect(one.next.lines.first?.title == "1 looks done")
+        #expect(one.next.lines.first?.title == "Tasks that look done, 1")
         #expect(!TodayCoreTests.pane("11:30").next.lines.contains { $0.id == "looksdone" })
     }
 
@@ -938,11 +938,11 @@ struct NextTests {
     @Test func tickingOneThatLooksDoneFinishesItAndTheLineCountsWhatIsLeft() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30", edit: TodayFixtures.settled)
-        #expect(await harness.presentation.pane.next.lines.first?.title == "3 look done")
+        #expect(await harness.presentation.pane.next.lines.first?.title == "Tasks that look done, 3")
         await harness.send(.done("d-rota"))
         #expect(writes(harness).flatMap(\.entries).first { $0.recordID == "d-rota" }?.properties?["status"] == "done")
         let pane = await harness.presentation.pane
-        #expect(pane.next.lines.first?.title == "2 look done")
+        #expect(pane.next.lines.first?.title == "Tasks that look done, 2")
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
         #expect(earlier.rows.contains { $0.id == "task:d-rota" && $0.state == .done })
     }
@@ -950,7 +950,7 @@ struct NextTests {
     @Test func stillOpenIsTheOwnersWordAndTheTaskIsOfferedAsDoneNoMoreUntilALaterCheck() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30", edit: TodayFixtures.settled)
-        // Each row under "3 look done" has its two answers: the empty tick, and "Still open", a button with its word.
+        // Each row under "Tasks that look done, 3" has its two answers: the empty tick, and "Still open", a button with its word.
         guard case let .looksDone(rows)? = await harness.presentation.pane.next.lines.first?.opens else { return #expect(Bool(false)) }
         #expect(rows.map(\.still) == rows.map { ButtonPresentation("Still open", role: .quiet, command: .start(.stillOpen(task: $0.id))) })
         // Pressed, it writes his word as a correction of that task, and from that moment it is not offered as done.
@@ -960,7 +960,7 @@ struct NextTests {
         #expect(
             written.first?.properties == ["subject": ["ref": .string("\(TodayKinds.task)/d-invite")], "text": "Still open", "reason": "stillopen"])
         var pane = await harness.presentation.pane
-        #expect(pane.next.lines.first?.title == "2 look done")
+        #expect(pane.next.lines.first?.title == "Tasks that look done, 2")
         guard case let .looksDone(left)? = pane.next.lines.first?.opens else { return #expect(Bool(false)) }
         #expect(left.map(\.id) == ["d-rota", "d-quota"])
         // It is an open task like any other again: nothing was done to it, and it is where the open tasks are.
@@ -1010,7 +1010,7 @@ struct NextTests {
         let pane = pane("11:30", edit: TodayFixtures.heavy)
         // Under Next: what looks done, then every open task. A line another part adds stands between the two.
         #expect(pane.next.lines.map(\.id) == ["looksdone", "opentasks"])
-        #expect(pane.next.lines.map(\.title) == ["3 look done", "All open tasks, 80"])
+        #expect(pane.next.lines.map(\.title) == ["Tasks that look done, 3", "All open tasks, 80"])
         #expect(pane.next.lines[1].opens == .page(.openTasks))
         // No count stands twice on one screen: every line of the day says its own, and no other thing says it.
         var counts: [String] = pane.next.lines.map(\.title)
@@ -1112,7 +1112,7 @@ struct NextTests {
         // Seven flagged projects: four lines, and the card's last line stands for the other three.
         let heavy = try priorities("11:30", edit: TodayFixtures.heavy)
         #expect(heavy.lines.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "Security hardening"])
-        #expect(heavy.more == "3 more" && heavy.rest.map(\.name) == ["Hiring", "GitHub orgs", "Kitchen renovation"])
+        #expect(heavy.more == "3 more projects" && heavy.rest.map(\.name) == ["Hiring", "GitHub orgs", "Kitchen renovation"])
         #expect(heavy.all == heavy.lines + heavy.rest)
         // The ones that need the owner are drawn before a higher flag that does not: nothing of Next is on the
         // High projects of the quiet day, and a task is due today on a Low one.
@@ -1122,10 +1122,10 @@ struct NextTests {
             state.linked.records[RecordFold.key(tiles.kind, tiles.id)] = tiles
         }
         #expect(low.lines.first?.name == "Kitchen renovation" && low.lines.first?.needsYou == true && low.lines.first?.stripe.flag == .low)
-        #expect(low.lines.dropFirst().map(\.stripe.flag) == [.high, .high, .high] && low.more == "3 more")
+        #expect(low.lines.dropFirst().map(\.stripe.flag) == [.high, .high, .high] && low.more == "3 more projects")
         // What the assistant suggests asks something of the owner too: it is not folded away behind what does not.
         let morning = try priorities("08:20") { _ in }
-        #expect(morning.all.count == 7 && morning.lines.count == 4 && morning.more == "3 more")
+        #expect(morning.all.count == 7 && morning.lines.count == 4 && morning.more == "3 more projects")
         let asking = morning.all.prefix { $0.needsYou || $0.suggestion != nil }
         #expect(asking.contains { $0.id == "ghorgs" } && asking.contains { $0.id == "security" })
         #expect(morning.lines.contains { $0.id == "ghorgs" } && morning.lines.contains { $0.id == "security" })
@@ -1139,7 +1139,7 @@ struct NextTests {
             }
         }
         #expect(try flagged(5).lines.count == 5 && flagged(5).more == nil && flagged(5).rest.isEmpty)
-        #expect(try flagged(6).lines.count == 4 && flagged(6).more == "2 more" && flagged(4).more == nil)
+        #expect(try flagged(6).lines.count == 4 && flagged(6).more == "2 more projects" && flagged(4).more == nil)
     }
 }
 

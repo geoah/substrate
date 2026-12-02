@@ -27,7 +27,7 @@ extension HandScenes {
             reason: "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov.", tick: emptyTick("d-rota")),
     ]
 
-    static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "3 look done", opens: .looksDone(looksDone))
+    static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "Tasks that look done, 3", opens: .looksDone(looksDone))
     static let openTasksLine = DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 80", opens: .page(.openTasks))
     static let suggestedLine = DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 4", opens: .page(.suggested))
 
