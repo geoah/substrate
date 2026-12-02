@@ -79,11 +79,15 @@ struct DayScreen<Notices: View>: View {
     ///   - selected: the row of Next that is selected at first, as the day
     ///     names it ("row:task:t-vendor"), for a gallery.
     ///   - asking: the conversation open at first, for a gallery.
+    ///   - seeking: the part of a page that a first step asked for, for a
+    ///     gallery: the page is drawn with that part brought into view.
+    ///   - writing: a field of a card holds the keyboard, for a gallery:
+    ///     the day's own field has stepped aside.
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
-        send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
-        @ViewBuilder notices: @escaping () -> Notices
+        seeking: StartPart? = nil, writing: Bool = false, send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in },
+        openSettings: (() -> Void)? = nil, @ViewBuilder notices: @escaping () -> Notices
     ) {
         self.app = app
         self.send = send
@@ -93,6 +97,8 @@ struct DayScreen<Notices: View>: View {
         state.path = path
         state.opened = opened
         state.selected = selected
+        state.sought = seeking
+        state.writing = writing
         if let finishing {
             for command in finishing.commands { state.draw(command, began: finishing.began, at: finishing.at) }
         }
@@ -756,11 +762,12 @@ extension DayScreen where Notices == EmptyView {
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
-        send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
+        seeking: StartPart? = nil, writing: Bool = false, send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in },
+        openSettings: (() -> Void)? = nil
     ) {
         self.init(
             app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, selected: selected, asking: asking,
-            send: send, openSettings: openSettings
+            seeking: seeking, writing: writing, send: send, openSettings: openSettings
         ) {
             EmptyView()
         }

@@ -45,6 +45,9 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 .id(Self.top)
             }
             .scrollDismissesKeyboard(.interactively)
+            // What a first step is taken in comes into view when asked for, and a reply stays in view over the
+            // keyboard while it is written (`ScrollPlace`).
+            .scrollPlace(proxy)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if barred {
                     bar {

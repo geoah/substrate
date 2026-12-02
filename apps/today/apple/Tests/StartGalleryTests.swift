@@ -154,6 +154,29 @@ extension GalleryTests {
             size: CGSize(width: 393, height: 3200))
     }
 
+    /// The reply while its field has the keyboard: a frame as short as
+    /// the room a phone has above its keyboard, with the page brought to
+    /// where the field's keyboard brings it. The field with two lines of
+    /// words, where they go and Send are all in the frame, on the task's
+    /// page and in its opened row; and so are the countdown with its Stop,
+    /// and the line that says why a send was taken back. A Mac has no
+    /// keyboard to draw: the frame is short by its height.
+    @Test func theReplyStaysInViewOverTheKeyboard() async throws {
+        let over = CGSize(width: 393, height: 480)
+        let instant = TodayFixtures.at("11:30").addingTimeInterval(3)
+        for name in ["reply-writing", "reply-counting", "reply-withdrawn"] {
+            let scene = try #require(TodayFixtures.replyStates.first { $0.name == name })
+            let app = Self.startDay("11:30", scene.edit)
+            try await gallery.both("start-\(name)-keyboard-page", size: over) {
+                DayScreen(app: app, path: [.task("s-pilot")], seeking: .reply("s-pilot"), writing: true).environment(\.drawnAt, instant)
+            }
+            try await gallery.write(
+                "start-\(name)-keyboard-row",
+                DayScreen(app: app, opened: ["row:task:s-pilot"], seeking: .reply("s-pilot"), writing: true).environment(\.drawnAt, instant),
+                size: over)
+        }
+    }
+
     /// "Instead of a reply": one picked, and "Wrong, and why" with its field.
     @Test func theAnswersThatAreNoReplyDraw() async throws {
         for (name, answer) in [("not-now", ReplyAnswer.notNow), ("wrong", .wrong)] {

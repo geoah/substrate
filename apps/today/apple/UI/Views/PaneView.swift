@@ -66,6 +66,8 @@ struct PaneView<Header: View>: View {
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            // A reply written in an opened row stays in view over the keyboard (`ScrollPlace`).
+            .scrollPlace(proxy)
             .onChange(of: pane.composer.added) { _, added in
                 // The task the field just made, where Next holds it: the day scrolls to its row.
                 guard let row = added.map({ "row:" + $0 }), pane.items.contains(where: { $0.id == row }) else { return }

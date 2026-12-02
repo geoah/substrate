@@ -33,6 +33,79 @@ extension EnvironmentValues {
     @Entry var drawnAt: Date?
 }
 
+// MARK: Where a step is taken
+
+/// A part of an opened task that a first step is taken in (`StartPart`),
+/// drawn under a name the scroll view around it can find, with a little
+/// room under it so it never stands flush against a keyboard or the
+/// window's edge. It comes into view when a step asks for it
+/// (`PaneViewState.sought`): at once where its page arrives with the
+/// request, so the page is first seen there, and as a move where the page
+/// was standing already. And while its field has the keyboard it is the
+/// part its scroll view keeps in view (`ScrollPlace`).
+private struct StartPlace: ViewModifier {
+    var part: StartPart
+    /// Its field has the keyboard.
+    var typing: Bool
+    /// The edge shown where the scroll view is too low for all of it.
+    var edge: UnitPoint
+
+    @Environment(PaneViewState.self) private var state: PaneViewState?
+    @Environment(\.scrollPlace) private var place
+    @State private var height: CGFloat = 0
+    /// It has been on the screen: a request that comes now moves it.
+    @State private var standing = false
+
+    /// Under the part, inside what is brought into view.
+    static let room: CGFloat = 12
+
+    private func marked(_ height: CGFloat) -> ScrollPlace.Part {
+        ScrollPlace.Part(id: part.anchor, height: height + Self.room, edge: edge)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: { new in
+                height = new
+                // It grew by a line with the keyboard up: the scroll view shows the new line as its content grows.
+                if typing { place?.keep(marked(new)) }
+            }
+            // What the scroll view brings into view: the part with the room under it, as an unseen mark behind
+            // it. The part's own layout is as it was, and what follows it stands where it stood.
+            .background(alignment: .top) {
+                Color.clear.frame(height: height + Self.room).id(part.anchor).accessibilityHidden(true)
+            }
+            .onChange(of: typing) { _, now in
+                guard let place else { return }
+                if now {
+                    place.keep(marked(height))
+                    // With no keyboard to come up (a Mac, a keyboard of keys), this is what shows it.
+                    place.bring(marked(height), animation: state?.scrolls)
+                } else {
+                    place.release(part.anchor)
+                }
+            }
+            .onDisappear { place?.release(part.anchor) }
+            .task(id: state?.sought) {
+                let arrived = !standing
+                standing = true
+                guard let state, state.sought == part, let place else { return }
+                place.bring(marked(height), animation: arrived ? nil : state.scrolls)
+                state.sought = nil
+            }
+    }
+}
+
+extension View {
+    /// Names a part of an opened task that a first step is taken in, and
+    /// keeps it in view while its field has the keyboard (`StartPlace`).
+    func startPlace(_ part: StartPart, typing: Bool = false, edge: UnitPoint = .bottom) -> some View {
+        modifier(StartPlace(part: part, typing: typing, edge: edge))
+    }
+}
+
 // MARK: The reply
 
 /// A reply, opened, in the order the owner acts: the ask as a quotation,
@@ -47,6 +120,8 @@ struct ReplyCardView: View {
     var card: ReplyCard
 
     @Environment(\.pane) private var pane
+    /// The reply's field has the keyboard.
+    @State private var typing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -59,15 +134,22 @@ struct ReplyCardView: View {
             } else {
                 // What helps to write it stands over the field, and is gone with the field.
                 if card.question != nil || !card.facts.isEmpty { ReplyFoundView(card: card) }
-                if let field = card.field { ReplyFieldView(task: card.id, field: field) }
-                if let notice = card.notice {
-                    Text(notice)
-                        .font(sizes.text.second.weight(.medium))
-                        .foregroundStyle(.urgentWords)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.unfold)
+                // What a reply is written and sent with is one part of the card: the field, why the last send
+                // did not go, where the words go, and Send or its countdown. While the field has the keyboard
+                // all of it stays in view over the keyboard, so nobody types without seeing where the words go
+                // or has to put the keyboard away to send them.
+                VStack(alignment: .leading, spacing: 12) {
+                    if let field = card.field { ReplyFieldView(task: card.id, field: field, typing: $typing) }
+                    if let notice = card.notice {
+                        Text(notice)
+                            .font(sizes.text.second.weight(.medium))
+                            .foregroundStyle(.urgentWords)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.unfold)
+                    }
+                    ReplySendView(card: card)
                 }
-                ReplySendView(card: card)
+                .startPlace(.reply(card.id), typing: typing)
                 if let answers = card.answers { ReplyAnswersView(task: card.id, answers: answers) }
             }
         }
@@ -204,6 +286,9 @@ struct ReplyFieldView: View {
     @Environment(\.sizes) private var sizes
     var task: String
     var field: ReplyCard.Field
+    /// Told when the field takes the keyboard and when it gives it up:
+    /// what stands around the field is then kept in view with it.
+    var typing: Binding<Bool> = .constant(false)
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
@@ -254,6 +339,7 @@ struct ReplyFieldView: View {
         }
         .animation(.snappy(duration: 0.2), value: dictation.active)
         .onChange(of: focused) { _, now in
+            typing.wrappedValue = now
             if !now { keep() }
         }
         // On their way, the words are the core's: it gives them back to the field if the send is taken back.
@@ -261,6 +347,7 @@ struct ReplyFieldView: View {
             if locked { state.words[PaneViewState.replyKey(task)] = nil }
         }
         .onDisappear {
+            typing.wrappedValue = false
             dictation.cancel()
             keep()
         }
@@ -607,6 +694,8 @@ struct SessionBriefView: View {
             if copied { SavedLine(brief.copied).transition(.unfold) }
             NoteText(brief.note)
         }
+        // Where Start a session is taken: its text is read from its first line.
+        .startPlace(.brief(brief.id), edge: .top)
     }
 
     /// The text as it is sent: every character, with no Markdown drawn.

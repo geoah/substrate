@@ -38,6 +38,10 @@ final class PaneViewState {
     /// How a panel moves when something here opens, closes or is finished.
     var motion: Animation { Motion.panel(still: reduced) }
 
+    /// How a page or the day moves to a part of itself that was asked for:
+    /// as a panel moves, and at once where the device asks for less motion.
+    var scrolls: Animation? { reduced ? nil : motion }
+
     // MARK: The pages opened, and the row of Next that is selected
 
     /// The pages opened, the last on top: navigation is the views' own.
@@ -60,6 +64,13 @@ final class PaneViewState {
     /// How many times a row was selected: the screen then gives the page
     /// column back from a conversation that stands over it.
     private(set) var picked = 0
+
+    /// The part of its page that a first step taken in a selected row
+    /// asked for, until the page has brought it into view: the reply's
+    /// field for Answer, the brief for Start a session. The row is in one
+    /// column and its page in another, so the row says it here and the
+    /// page's own part reads it.
+    var sought: StartPart?
 
     /// The screen says which rows a tap selects, each time they change.
     func selecting(_ rows: [String]) {
@@ -375,6 +386,27 @@ final class PaneViewState {
     func tick(_ id: String) {
         withAnimation(motion) {
             if ticked.contains(id) { ticked.remove(id) } else { ticked.insert(id) }
+        }
+    }
+}
+
+/// The part of an opened task that a first step is taken in: what the
+/// step's button brings into view on the task's page, and what stays in
+/// view while its field has the keyboard.
+enum StartPart: Hashable, Sendable {
+    /// The reply to what the task was made from: its field, where the
+    /// words go and its Send. By the task's id.
+    case reply(String)
+    /// The brief for an agent session, with what starts one. By the
+    /// task's id.
+    case brief(String)
+
+    /// What its place is drawn under, for the scroll view around it
+    /// (`ScrollPlace`).
+    var anchor: String {
+        switch self {
+        case let .reply(task): "start:reply:" + task
+        case let .brief(task): "start:brief:" + task
         }
     }
 }
