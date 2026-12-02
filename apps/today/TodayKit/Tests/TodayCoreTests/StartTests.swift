@@ -257,6 +257,77 @@ struct ReplyPlaceTests {
         #expect(ReplyPlaces.place(of: message("m", ts: "1795106400.000100", in: "c0launch", parent: "missing"), with: related) == nil)
     }
 
+    /// Every kind of place a task is made from, and where a reply to it goes: finding by finding of the review,
+    /// a reply that lands in another place than the row said is the one fault the owner cannot take back.
+    @Test func eachKindOfPlaceIsAnsweredWhereItStands() throws {
+        func target(_ record: Record) -> ReplyTarget? { ReplyPlaces.place(of: record, with: related).map { ReplyTarget($0, person: "Lena") } }
+        // A direct message: in the conversation itself, under no message.
+        var to = try #require(target(message("m", ts: "1795114500.000100", in: "d0lena", type: "im")))
+        #expect(to.channel == "D0LENA" && to.thread == nil && to.words == "To Lena, direct message")
+        // A group message: the same.
+        to = try #require(target(message("m", ts: "1795114500.000100", in: "g0leads", type: "mpim")))
+        #expect(to.channel == "G0LEADS" && to.thread == nil && to.words == "In the group message")
+        // A message in a channel: in a thread under the message itself.
+        to = try #require(target(message("m", ts: "1795106400.000100", in: "c0launch", type: "channel")))
+        #expect(to.channel == "C0LAUNCH" && to.thread == "1795106400.000100" && to.words == "In the thread in #launch")
+        // A reply inside a thread in a channel: in that thread, under its first message.
+        to = try #require(target(message("m", ts: "1795106400.000100", in: "c0launch", type: "channel", parent: "first")))
+        #expect(to.channel == "C0LAUNCH" && to.thread == "1795100000.000100" && to.words == "In the thread in #launch")
+        // A reply inside a thread in a direct conversation: in that thread, and never loose in the conversation.
+        var beside = related
+        beside["\(messageKind)/dm-first"] = message("dm-first", ts: "1795110000.000100", in: "d0lena", type: "im", parent: "dm-first")
+        let inDirect = message("m", ts: "1795114500.000100", in: "d0lena", type: "im", parent: "dm-first")
+        to = ReplyTarget(try #require(ReplyPlaces.place(of: inDirect, with: beside)), person: "Lena")
+        #expect(to.channel == "D0LENA" && to.thread == "1795110000.000100" && to.words == "To Lena, in the thread of your direct messages")
+        // A thread whose first message is not mirrored: the thread the message's own address names.
+        let unmirrored = message(
+            "m", ts: "1795106400.000100", in: "c0launch", type: "channel", parent: "missing",
+            permalink: "https://example.slack.com/archives/C0LAUNCH/p1795106400000100?thread_ts=1795100000.000100")
+        #expect(target(unmirrored)?.thread == "1795100000.000100")
+        // The same where the record names no parent at all: the address still says which thread it is in.
+        let loose = message(
+            "m", ts: "1795114500.000100", in: "d0lena", type: "im",
+            permalink: "https://example.slack.com/archives/D0LENA/p1795114500000100?thread_ts=1795110000.000100")
+        #expect(target(loose)?.thread == "1795110000.000100" && target(loose)?.words == "To Lena, in the thread of your direct messages")
+        let looseInChannel = message(
+            "m", ts: "1795106400.000100", in: "c0launch", type: "channel",
+            permalink: "https://example.slack.com/archives/C0LAUNCH/p1795106400000100?thread_ts=1795100000.000100")
+        #expect(target(looseInChannel)?.thread == "1795100000.000100")
+        // An address that names no thread, or one that is no message id, leaves it outside a thread.
+        let plain = message("m", ts: "1795114500.000100", in: "d0lena", type: "im", permalink: "https://example.slack.com/archives/D0LENA/p1795114500000100")
+        #expect(target(plain)?.thread == nil)
+        let odd = message(
+            "m", ts: "1795114500.000100", in: "d0lena", type: "im", permalink: "https://example.slack.com/archives/D0LENA/p1?thread_ts=yesterday")
+        #expect(target(odd)?.thread == nil)
+    }
+
+    @Test func aConversationOfUnknownKindTakesNoReplyFromHere() throws {
+        var beside = related
+        // Nothing says what these are: no type on the message, no flag on the conversation.
+        for (id, record) in [conversation("c0unknown", ["name": "mystery"]), conversation("d0bare", [:]), conversation("g0bare", [:])] {
+            beside[id] = record
+        }
+        // Treated as a channel, a direct message would be answered in a thread under the message. So: no place, and
+        // the row offers "Copy and open".
+        #expect(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "c0unknown"), with: beside) == nil)
+        // Slack's own id says a conversation of two (D) and one of several (G) where nothing else does.
+        let direct = try #require(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "d0bare"), with: beside))
+        #expect(direct.kind == .direct && direct.replyThread == nil && direct.name == nil)
+        let group = try #require(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "g0bare"), with: beside))
+        #expect(group.kind == .group && group.replyThread == nil)
+        // What the records say stands over the letter: a private channel of the old kind has a G id.
+        beside["\(conversationKind)/g0old"] = conversation("g0old", ["name": "ops-private", "isGroup": true]).1
+        let old = try #require(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "g0old"), with: beside))
+        #expect(old.kind == .channel && old.replyThread == "1795114500.000100" && old.name == "#ops-private")
+        // And the engine then has no target for it: the reply's words are copied.
+        let engine = engine { state in
+            state.starts.places[TodayFixtures.said("m-s-pilot")] = nil
+            state.starts.placesNone.insert(TodayFixtures.said("m-s-pilot"))
+        }
+        let card = try #require(engine.reply(task(engine, "s-pilot")))
+        #expect(engine.sendTarget(task(engine, "s-pilot")) == nil && card.send == nil && card.copy?.button.title == "Copy and open")
+    }
+
     @Test func whatCannotBeAddressedHasNoPlace() {
         // The conversation could not be read, the message names no id of its own, or it is no chat message at all.
         #expect(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "d0gone", type: "im"), with: related) == nil)

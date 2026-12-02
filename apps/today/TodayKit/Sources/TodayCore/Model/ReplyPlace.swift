@@ -139,34 +139,62 @@ public enum ReplyPlaces {
     }
 
     /// The place of a message, or nil where a reply cannot be addressed:
-    /// the conversation's id is not known, or the message is in a thread
-    /// whose first message is not known.
+    /// the conversation's id is not known, what the conversation is cannot
+    /// be told, or the message is in a thread whose first message is not
+    /// known.
     public static func place(of record: Record, with related: [String: Record] = [:]) -> ReplyPlace? {
         guard let provider = provider(ofKind: record.kind), let ts = record["ts"]?.text, isTS(ts) else { return nil }
         let conversation = record["channel"]?.referencePath.flatMap { related[$0] }
         guard let id = conversation?["conversationId"]?.text, !id.isEmpty else { return nil }
+        // What the conversation is decides whether a reply goes under the message or beside it. Taken for a
+        // channel, a direct message would be answered in a thread nobody opened: one that cannot be told has
+        // no place, and its words are copied.
+        guard let kind = kind(of: record, in: conversation, id: id) else { return nil }
         var thread: String?
         if let parent = record["parent"]?.referencePath {
             if parent == "\(record.kind)/\(record.id)" {
                 thread = ts
             } else if let first = related[parent]?["ts"]?.text, isTS(first) {
                 thread = first
-            } else if let named = threadInPermalink(record), isTS(named) {
+            } else if let named = threadInPermalink(record) {
                 // The first message is not mirrored yet. The provider composes the message's address from the same
                 // thread it names, so the address says it.
                 thread = named
             } else {
                 return nil
             }
+        } else if let named = threadInPermalink(record) {
+            // No parent on the record at all: the address is then the one thing that says the message is in a thread.
+            thread = named
         }
-        let group = SourcePages.slackGroup(record, with: related)
-        let kind: ReplyPlace.Kind =
-            switch group {
-            case "Direct message": .direct
-            case "Group message": .group
-            default: .channel
+        return ReplyPlace(
+            provider: provider, conversation: id, ts: ts, thread: thread, kind: kind,
+            name: kind == .channel ? SourcePages.slackGroup(record, with: related) : nil)
+    }
+
+    /// What a conversation is: by Slack's word for it on the message, else
+    /// by what the conversation's own record says, else by its id, which
+    /// starts with D for a conversation of two and G for one of several.
+    /// Nil where none of them says: any other id is a channel's in most
+    /// workspaces, which is no ground to answer under a message.
+    static func kind(of record: Record, in conversation: Record?, id: String) -> ReplyPlace.Kind? {
+        for type in [record["channelType"]?.text, conversation?["channelType"]?.text] {
+            switch type?.lowercased() {
+            case "im": return .direct
+            case "mpim": return .group
+            case "channel", "group": return .channel
+            default: continue
             }
-        return ReplyPlace(provider: provider, conversation: id, ts: ts, thread: thread, kind: kind, name: kind == .channel ? group : nil)
+        }
+        if conversation?["isIm"]?.bool == true { return .direct }
+        if conversation?["isMpim"]?.bool == true { return .group }
+        // A private channel of the old kind is `isGroup`, with a G id of its own.
+        if conversation?["isChannel"]?.bool == true || conversation?["isGroup"]?.bool == true { return .channel }
+        switch id.first {
+        case "D": return .direct
+        case "G": return .group
+        default: return nil
+        }
     }
 
     /// A message's id in its conversation, as Slack writes one: seconds, a dot, six digits.
@@ -175,9 +203,10 @@ public enum ReplyPlaces {
         return parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
     }
 
-    /// The thread a message's own address names (`?thread_ts=`).
+    /// The thread a message's own address names (`?thread_ts=`), where
+    /// that is a message's id.
     static func threadInPermalink(_ record: Record) -> String? {
         guard let text = record["permalink"]?.text, let parts = URLComponents(string: text) else { return nil }
-        return parts.queryItems?.first { $0.name == "thread_ts" }?.value
+        return parts.queryItems?.first { $0.name == "thread_ts" }?.value.flatMap { isTS($0) ? $0 : nil }
     }
 }
