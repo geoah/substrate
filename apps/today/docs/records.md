@@ -728,7 +728,8 @@ patches to `unknown` the ones of those it finds still `sending`: the app closed 
 Another device's `sending` receipt is left alone then. Any receipt still `sending` five minutes after a
 device first saw it is patched to `unknown` by that device: by its own clock, and never by the receipt's
 `at`, which is its sender's. When it first saw each is kept on the device (`seen` in `today-starts.json`),
-so the five minutes do not begin again with every launch.
+so the five minutes do not begin again with every launch. A post of its own that a device gives up on,
+fifteen minutes after its read with no answer, is patched to `unknown` in that same tick.
 
 **Clearing and signing out.** Clearing what the device kept, and signing out, forget what was typed and
 not sent, where replies go, the place opened last, the ids of the device's own sends and when it first saw

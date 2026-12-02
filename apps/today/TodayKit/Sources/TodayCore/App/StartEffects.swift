@@ -175,6 +175,12 @@ extension TodayApp {
                 settle(reference.recordID, wanted)
             }
         case let .looked(at, _, _), let .ticked(at):
+            // A post of this run given up on in this tick, after its fifteen minutes: this run knows that nobody
+            // heard of it again, and its receipt says so now.
+            for task in previous.starts.replies.keys.sorted() {
+                guard case let .posting(sending)? = previous.starts.replies[task]?.phase, starts.replies[task]?.phase.sending == nil else { continue }
+                settle(sending.receipt, StartWrites.unknown("The send was never heard of again."))
+            }
             // Whoever was sending it is gone: no send takes this long. By this device's clock alone, from when it
             // first saw the receipt; and still only a mark that the reply may have gone, which nothing rests on
             // but a look at the thread.

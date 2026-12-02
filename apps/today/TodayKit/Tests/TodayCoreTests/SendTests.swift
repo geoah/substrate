@@ -1563,9 +1563,18 @@ struct SendTests {
         // A send of this run, on its way, is never one of them, however long it takes.
         var live = await Sender.make()
         await live.open()
-        _ = try await live.upToThePost()
+        let own = try await live.upToThePost()
         await live.harness.deliver(.ticked(live.zero.addingTimeInterval(600)))
         #expect(await live.harness.state.starts.sendingSeen.isEmpty && marks(live).isEmpty)
+        // Given up on after its fifteen minutes, its receipt says so in that same tick: this run knows nobody
+        // heard of it again, and waits for no five minutes more to say it.
+        live.harness.clearTrace()
+        await live.harness.deliver(.ticked(live.zero.addingTimeInterval(902)))
+        #expect(marks(live) == [own])
+        #expect(live.writes.first?.entries.first?.properties == ["state": "unknown", "error": "The send was never heard of again."])
+        _ = await live.hand(live.writes)
+        await live.harness.deliver(.ticked(live.zero.addingTimeInterval(1300)))
+        #expect(marks(live) == [own], "once")
         // What an earlier build kept reads with none.
         #expect(try JSONDecoder().decode(StartsKept.self, from: Data(#"{"reading":2,"sends":["r"]}"#.utf8)).seen.isEmpty)
     }
