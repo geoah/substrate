@@ -12,7 +12,9 @@ name; where the checker's sentence does not, that is added to it here.
 `waiting` MEANS ONE THING: who waits ON the owner, and since when. It is kept for show alone, and
 never where it names the person the owner seems to be waiting on (`holder`), by any part of their
 name, which says the opposite; and not at all while the owner's own word is that they are waiting on
-someone who has not written since.
+someone who has not written since. AND IT NEEDS A RECORD THAT SHOWS WHO ASKED (today 9): everyone
+it names wrote a message of the thread, or speaks under their own name in the meeting. A room, a
+group and a name only the task's own words give are left out, and named in `dropped`.
 
 WHO HAS A TASK IS THE OWNER'S WORD, AND WHAT IS WRITTEN HERE IS A SUGGESTION. The packet gives that
 word as `ownerSays`: the newer of "Waiting on <name>" and "Give it to me". `holder` and its five
@@ -1192,7 +1194,14 @@ def not_waiting(args, packet, kept, waiting, host):
     any part of their name, nor the person a hold was passed for and not kept, unless that person
     is who asked for the task: whoever asked is waiting on the owner for as long as the task is
     the owner's. And while the owner's own word is that they are waiting on someone who has not
-    written since, no line says that anyone waits on the owner: by their word it is the other way."""
+    written since, no line says that anyone waits on the owner: by their word it is the other way.
+
+    AND NOBODY IS WRITTEN AS WAITING WITHOUT A RECORD THAT SHOWS WHO ASKED (today 9). The line is
+    the model's, and a name in it may be the task's own guess: on the owner's day a person was
+    written as waiting who had said nothing in the meeting at all. So everyone the line names
+    (`who_waits`) is someone the packet shows speaking or sending (`shown_asking`): who wrote a
+    message of the thread, or who speaks under their own name in the meeting. A room, a group, a
+    person someone only mentions and a name only the task gives are nobody to wait."""
     word = packet.get("ownerSays") if isinstance(packet.get("ownerSays"), dict) else {}
     if word.get("reason") == WAITING and not word.get("answered"):
         return "the owner said they are waiting on %s, who has not written since: nobody is written as waiting on the owner while that stands" % (
@@ -1211,7 +1220,30 @@ def not_waiting(args, packet, kept, waiting, host):
         for name in (args.get("holderName"), _whose(message) if message is not None and not message.get("mine") else ""):
             if _speaks_of(name, waiting) and not (asker and _alike(name, asker)):
                 return "it names the person passed as the one the owner waits on: `waiting` is who waits on the owner, and nobody else"
+    names, people = who_waits(waiting), shown_asking(packet)
+    if not names or not all(any(_goes_by(name, person) for person in people) for name in names):
+        return ("it names someone the packet does not show asking: a person is written as waiting only where a message of theirs is in the "
+                "thread, or where they speak under their own name in the meeting. A name the task's own words give is a reader's guess")
     return None
+
+
+def shown_asking(packet):
+    """The people a packet shows speaking or sending, the owner apart: whoever wrote a message of
+    the thread, never a bot or an app, and whoever speaks under their own name in a meeting, never
+    a room. A tracker item and a pull request show nobody: who asked is not in the packet."""
+    source = packet.get("source") or {}
+    people = [_whose(m) for m in source.get("messages") or [] if not m.get("mine") and not m.get("bot") and _whose(m)]
+    return people + [bare(s["label"]) for s in source.get("speakers") or []
+                     if isinstance(s, dict) and isinstance(s.get("label"), str) and not s.get("room") and not s.get("mine")]
+
+
+def _goes_by(name, person):
+    """Whether a name a line gives may be this person's: every word of the shorter is a word of the
+    longer, or begins one, or is begun by one, so "Ben" and "Benjamin Ortiz" are one and "Ben Ortiz"
+    is not "Ben Lund". A word of one letter is no name."""
+    one, other = _words(name), _words(person)
+    short, long = (one, other) if len(one) <= len(other) else (other, one)
+    return bool(short) and all(len(a) > 1 and any(a == b or (len(b) > 1 and (a.startswith(b) or b.startswith(a))) for b in long) for a in short)
 
 
 def by_app(reason, packet, props, kept):
