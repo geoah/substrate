@@ -204,8 +204,9 @@ public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable 
 
 /// A project's page: where it is, its name, what it says of itself, and
 /// its open tasks. Under them one line each for what else it holds, and
-/// only where it holds it: the tasks past the first ten, its suggestions,
-/// the projects inside it, what happened on it, and the assistant.
+/// only where it holds it: the tasks past the first ten, its meetings
+/// today, its suggestions, the projects inside it, what happened on it,
+/// and the assistant.
 public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
@@ -238,6 +239,13 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     /// Said in place of the tasks where the filter lists none: "Nothing is
     /// open here." A sentence, under no heading.
     public var empty: String?
+    /// "2 meetings today": the meetings still ahead today that a task of
+    /// the project is tied to by its dossier. It opens in place to
+    /// `coming`.
+    public var meetings: String?
+    /// Those meetings in order of their start, each a line that opens its
+    /// page.
+    public var coming: [MeetingLine]
     /// "1 suggested, Lena is waiting": the suggested tasks' page, narrowed
     /// to this project.
     public var suggested: ButtonPresentation?
@@ -259,8 +267,8 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String, tile: Tile, name: String, within: ButtonPresentation? = nil, flag: FlagControl, summary: String? = nil, brief: Brief? = nil,
         filter: Door? = nil, tasks: [TaskLine] = [], rest: [TaskLine] = [], more: String? = nil, empty: String? = nil,
-        suggested: ButtonPresentation? = nil, inside: String? = nil, projects: [ProjectLine] = [], happened: String? = nil,
-        timeline: [TimelineLine] = [], moss: MossBox? = nil
+        meetings: String? = nil, coming: [MeetingLine] = [], suggested: ButtonPresentation? = nil, inside: String? = nil,
+        projects: [ProjectLine] = [], happened: String? = nil, timeline: [TimelineLine] = [], moss: MossBox? = nil
     ) {
         self.id = id
         self.tile = tile
@@ -274,6 +282,8 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
         self.rest = rest
         self.more = more
         self.empty = empty
+        self.meetings = meetings
+        self.coming = coming
         self.suggested = suggested
         self.inside = inside
         self.projects = projects
@@ -287,7 +297,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
 public struct MeetingLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
-    /// "14:20 to 14:50, on now."
+    /// "14:20 to 14:50.", "14:20 to 14:50, on now."
     public var line: String
     public var opens: TodayRoute
 

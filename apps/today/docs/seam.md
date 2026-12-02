@@ -18,8 +18,8 @@ own against the kit.
   are the line of what looks done (`line:<DayLine.id>`), a suggestion's row (`suggested:row:<id>`), a page's
   filter (`door:suggested:project`, `door:projects:show`, `door:project:<id>:tasks`,
   `door:opentasks:filter`), and on a project's page its flag's options (`project:<id>`), its whole
-  description (`summary:<id>`) and each line under its tasks (`project:more:<id>`, `project:inside:<id>`,
-  `project:happened:<id>`). The row whose `state` is `.now`, which is what cannot wait and nothing else, is
+  description (`summary:<id>`) and each line under its tasks (`project:more:<id>`,
+  `project:meetings:<id>`, `project:inside:<id>`, `project:happened:<id>`). The row whose `state` is `.now`, which is what cannot wait and nothing else, is
   drawn open with no close button.
 - **What is typed.** The text of "Add or ask", until it is sent; what is typed in the projects' search
   field, which is never sent (`ProjectsPage.shown(typed:)` answers with the lines it leaves); and what
@@ -108,7 +108,7 @@ keeps.
 | `Nesting`, `Disclosure`                                      | Where a line of a tree stands: the folds it is drawn under (`under`), its depth and its `indent`, and the fold of what it holds, with its count ("2 of 5 steps") and its names ("Show steps", "Hide steps") |
 | `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn open (its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
 | `ProjectsPage`, `ProjectLine`, `SearchField`                 | The list of projects: its `filter` (a `Door`), its `search` field, the `lines` the filter lists and `everything`, which the search looks through ([below](#the-list-of-projects)). A line says how many tasks are open and how many people wait (`line`, "9 open, 1 waiting") and its most pressing open thing (`pressing`) |
-| `ProjectPage`                                                | A project's page, in the order drawn: `within` (its path), its name, `summary` and `brief`, the tasks' `filter`, `tasks` and `rest`, then one line each for `more`, `suggested`, `inside`, `happened` and `moss` ([below](#a-projects-page)) |
+| `ProjectPage`                                                | A project's page, in the order drawn: `within` (its path), its name, `summary` and `brief`, the tasks' `filter`, `tasks` and `rest`, then one line each for `more`, `meetings`, `suggested`, `inside`, `happened` and `moss` ([below](#a-projects-page)) |
 | `SuggestedPage`, `SuggestedPage.Group`, `SaveBar`            | The suggested tasks as a page: its `filter` by project, its `groups` in the order they are answered, each a title, a `count`, the button that takes the assistant's answer (`take`) and its rows, and the page's one `save` ([below](#the-suggested-tasks-page)). The last group, what the assistant would drop, is `closed` |
 | `Filters`, `PageFilter`, `ProjectsFilter`, `TasksFilter`     | What a page lists, which the core keeps: `filter(_:)` carries a `PageFilter` (the suggested tasks' project, chosen on their page or asked for by a project's page in opening it; the projects' filter; a project's tasks) |
 | `PlanPage.Left`                                              | A task yesterday left, the first section of the plan page: its own list, nothing selected until chosen  |
@@ -145,8 +145,8 @@ whose meeting has ended is none. A view draws, in this order, each part only whe
    counts, `more`. With no tasks the line is words alone.
 7. `join` and the event's own page (`links`), then `checked`, the quietest line, and the assistant's box.
 
-`DayEngine.tasks(of:)` is the only way a task is tied to a meeting anywhere else (a project's "Coming up",
-the plan's "Meetings today"): the tasks its dossier's links name and the ones `between`.
+`DayEngine.tasks(of:)` is the only way a task is tied to a meeting anywhere else (a project's "2 meetings
+today", the plan's "Meetings today"): the tasks its dossier's links name and the ones `between`.
 
 ## Meetings that share time
 
@@ -314,10 +314,12 @@ the assistant's answer and its option carries the Suggested pill.
    the first ten, each followed by its steps and ending with its `tick`. Open tasks are in the order of
    what is urgent, the owner's flags, then their dates; done ones the newest first. `empty` says so where
    there is none.
-4. One line each, a hairline between them: `more` ("20 more open", opening `rest` in place), `suggested`
-   ("1 suggested, Lena is waiting", a button that sends `filter(.suggestedFrom(project:))` and opens the
-   suggested tasks' page, narrowed to the project for that visit), `inside` ("2 projects inside", opening `projects` in place), and `happened`
-   ("What happened, Thu 19 Nov", opening `timeline` in place).
+4. One line each, a hairline between them: `more` ("20 more open", opening `rest` in place), `meetings`
+   ("2 meetings today", opening `coming` in place: the meetings still ahead today that a task of the
+   project is tied to by its dossier, each a `MeetingLine` that opens its page), `suggested` ("1
+   suggested, Lena is waiting", a button that sends `filter(.suggestedFrom(project:))` and opens the
+   suggested tasks' page, narrowed to the project for that visit), `inside` ("2 projects inside", opening
+   `projects` in place), and `happened` ("What happened, Thu 19 Nov", opening `timeline` in place).
 5. `moss`, one line that opens the project's conversation.
 
 ## Asking the assistant

@@ -2,7 +2,8 @@ import Foundation
 import SubstrateCore
 
 // The pages: the priorities, the list of projects, a project, a person, a
-// meeting, a task and the plan. Each is made on demand from the day.
+// meeting, a task, the plan, the suggested tasks and every open task. Each
+// is made on demand from the day.
 
 extension DayEngine: PageMaking {
     public func page(_ route: TodayRoute) -> PagePresentation {
@@ -349,15 +350,27 @@ extension DayEngine: PageMaking {
         let above = lists.parents[list.id].flatMap(day.list)
         let inside = (projects.children[list.id] ?? []).compactMap(day.list)
         let timeline = timeline(list, done: mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) })
+        // The meetings still ahead today that a task of the project is tied to by its dossier: no meeting is
+        // joined to a project by who is in it.
+        let coming = todaysMeetings.filter { meeting in meeting.end > now && tasks(of: meeting).contains { $0.list == list.id } }
         return ProjectPage(
             id: list.id, tile: tile(list), name: list.name,
             within: above.map { ButtonPresentation(pathName($0) + " \u{203A}", role: .quiet, opens: .project($0.id)) }, flag: priorityControl(list),
             summary: described?.text, brief: described?.brief, filter: filter, tasks: first.flatMap(pageBranch), rest: later.flatMap(pageBranch),
-            more: later.isEmpty ? nil : "\(later.count) more\(noun)", empty: empty, suggested: suggestedDoor(list, facts: facts),
+            more: later.isEmpty ? nil : "\(later.count) more\(noun)", empty: empty,
+            meetings: coming.isEmpty ? nil : "\(coming.count) \(coming.count == 1 ? "meeting" : "meetings") today",
+            coming: coming.map(meetingLine), suggested: suggestedDoor(list, facts: facts),
             inside: inside.isEmpty ? nil : "\(inside.count) \(inside.count == 1 ? "project" : "projects") inside",
             projects: inside.flatMap { projectBranch($0, under: list.id, facts: facts, compact: true) },
             happened: timeline.first?.day.map { "What happened, \($0)" }, timeline: timeline,
             moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]))
+    }
+
+    /// A meeting of today as a line that opens its page: its name, and
+    /// when it is, in real times.
+    func meetingLine(_ meeting: Meeting) -> MeetingLine {
+        MeetingLine(
+            id: meeting.id, title: meeting.title, line: "\(clock(meeting.start)) to \(clock(meeting.end))" + (meeting.start <= now ? ", on now." : "."))
     }
 
     /// "1 suggested, Lena is waiting": the suggested tasks of one project,
@@ -441,8 +454,7 @@ extension DayEngine: PageMaking {
                 line.tick = tick(task)
                 return line
             }, tasksEmpty: open.isEmpty ? "No open task involves \(person.short)." : nil,
-            suggested: mine.filter(\.isProposed).compactMap(listedSuggestion),
-            meetings: meetings.map { MeetingLine(id: $0.id, title: $0.title, line: "\(clock($0.start)) to \(clock($0.end)).") },
+            suggested: mine.filter(\.isProposed).compactMap(listedSuggestion), meetings: meetings.map(meetingLine),
             moss: mossBox(
                 .person(person.path), about: person.short, named: person.short,
                 asks: ["What is open between us?", "Draft a message to \(person.short)"]))

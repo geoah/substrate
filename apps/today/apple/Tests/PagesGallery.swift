@@ -179,6 +179,11 @@ extension GalleryTests {
         // A closed project that still holds open tasks.
         let closed = PageDrawing(app: app, route: .project("officemove"))
         try await both("pages-long-project-closed", size: CGSize(width: 393, height: 1200)) { closed.screen }
+        // A project a meeting of today is tied to by a task of it: one line, closed and opened in place.
+        var meets = PageDrawing(app: try Self.fixture("today-working"), route: .project("euai"))
+        try await both("pages-long-project-meetings", size: CGSize(width: 393, height: 1300)) { meets.screen }
+        meets.opened = [ProjectPageView.meetingsID("euai")]
+        try await both("pages-long-project-meetings-open", size: CGSize(width: 393, height: 1300)) { meets.screen }
     }
 
     // MARK: A task, a person, a meeting

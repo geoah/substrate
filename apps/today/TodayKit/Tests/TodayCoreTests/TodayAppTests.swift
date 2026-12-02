@@ -2562,6 +2562,34 @@ struct DigestSourceTests {
         #expect(bastion.happened == nil && bastion.timeline.isEmpty)
     }
 
+    @Test func aProjectsMeetingsTodayAreOneLineOfItsPage() throws {
+        // The 19:30 call's dossier ties a task of the project to it: one line says so, and opens in place to the
+        // meeting, which opens its own page.
+        let euai = try project("11:30", "euai")
+        #expect(euai.meetings == "1 meeting today" && euai.coming.map(\.id) == ["euai"])
+        #expect(euai.coming.first?.line == "19:30 to 20:00." && euai.coming.first?.opens == .meeting("euai"))
+        #expect(euai.coming.first?.title == "EU AI Act, Sprout, checkpoints")
+        // While it is on it says so, and once it is over the line is gone. The day finishes the task at 16:52, and a
+        // finished task ties no meeting to its project: here it is still open at the call.
+        let open: (inout TodayApp.State) -> Void = { state in
+            let key = RecordFold.key(TodayKinds.task, "p-dataplatform")
+            state.linked.records[key]?.properties["status"] = "open"
+            state.linked.records[key]?.properties["completedAt"] = nil
+        }
+        #expect(try project("19:45", "euai", edit: open).coming.first?.line == "19:30 to 20:00, on now.")
+        let over = try project("20:05", "euai", edit: open)
+        #expect(over.meetings == nil && over.coming.isEmpty)
+        #expect(try project("19:45", "euai").meetings == nil, "the task it was tied by is done")
+        // Who is in a meeting ties no project to it: Henrik's has no dossier, and his proposal's project no meeting.
+        let bastion = try project("11:30", "bastion")
+        #expect(bastion.meetings == nil && bastion.coming.isEmpty)
+        // Two are said as two, in the order they start: the 1:1 with Tomas is tied to a task that is put on the project.
+        let two = try project("11:30", "euai") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "p-tomas")]?.properties["list"] = .string("\(TodayKinds.list)/euai")
+        }
+        #expect(two.meetings == "2 meetings today" && two.coming.map(\.id) == ["tomas", "euai"])
+    }
+
     @Test func aLineWrittenFromNoRecordHasNoLink() throws {
         let security = try project("08:00", "security")
         #expect(outline(security) == ["Thu 19 Nov | 02:03 | Slack, #security-ops", "Wed 18 Nov | 17:25 | Slack, #security-ops"])

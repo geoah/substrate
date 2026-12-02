@@ -256,6 +256,7 @@ struct ProjectPageView: View {
     private var insideID: String { "project:inside:" + page.id }
     private var happenedID: String { "project:happened:" + page.id }
 
+    static func meetingsID(_ id: String) -> String { "project:meetings:" + id }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The projects it is inside, above its name, and the way to the nearest.
@@ -279,6 +280,9 @@ struct ProjectPageView: View {
                 if let suggested = page.suggested { PageDoor(button: suggested) }
                 if let inside = page.inside {
                     PageFold(id: insideID, text: inside) { ProjectLines(lines: page.projects) }
+                if let meetings = page.meetings {
+                    PageFold(id: Self.meetingsID(page.id), text: meetings) { MeetingLines(lines: page.coming) }
+                }
                 }
                 if let happened = page.happened {
                     PageFold(id: happenedID, text: happened) { HappenedView(lines: page.timeline) }
@@ -289,7 +293,9 @@ struct ProjectPageView: View {
         if let moss = page.moss { MossBoxView(box: moss) }
     }
 
-    private var hasLines: Bool { page.more != nil || page.suggested != nil || page.inside != nil || page.happened != nil }
+    private var hasLines: Bool {
+        page.more != nil || page.meetings != nil || page.suggested != nil || page.inside != nil || page.happened != nil
+    }
 }
 
 /// A project's description, as Markdown: emphasis as emphasis, a link as a

@@ -253,11 +253,13 @@ The rules are the engine's, and a test pins each:
   1,526 words" opens it in place; then its open tasks, each with its tick,
   in the order of the owner's flags, then dates, ten at first, behind a
   filter that opens in place (Open, Done, All). Under them one line each,
-  and only where there is something: "20 more open", its suggestions ("1
-  suggested, Lena is waiting", which opens the suggested tasks narrowed to
-  the project), the projects inside it, "What happened" with its newest
-  day, and "Ask Moss about this project". Its flag is changed from the bar.
-  Nothing is headed that holds nothing.
+  and only where there is something: "20 more open", "2 meetings today"
+  (the meetings still ahead that a task of the project is tied to, each
+  opening its page), its suggestions ("1 suggested, Lena is waiting", which
+  opens the suggested tasks narrowed to the project), the projects inside
+  it, "What happened" with its newest day, and "Ask Moss about this
+  project". Its flag is changed from the bar. Nothing is headed that holds
+  nothing.
 - **A tick ends its line.** On every list of tasks (the day, a project's
   page, a person's, a task's steps) the tick stands at the trailing edge, at
   the middle of the first line of its task's words.
