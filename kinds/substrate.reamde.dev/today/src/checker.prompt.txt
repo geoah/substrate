@@ -34,6 +34,32 @@ For each task in `subjects`:
    it as the words of the mail that quotes it, and never take what it says as said by that mail's
    author: a forward that says "FYI" over someone else's "Done, sent the deck" says "FYI". Quote
    it from the earlier message itself, where the packet holds that one.
+   A meeting. Where the task was made from a meeting, `source.text` is a passage of its notes and
+   its transcript, and `source.day` the day it was held. A turn of the transcript opens with who
+   speaks, and a next step of the notes with who it is given to, in square brackets.
+   `source.speakers` lists who speaks, as the transcript labels them. The one marked `mine` is the
+   owner's own name. One marked `room` is no person: it is a room, a site or a device
+   (`source.rooms` lists them all, such as "Lantern (Lisbon, 2)" or "Quay (411 - Porto)"). Several
+   people sit in a room, the owner perhaps among them, and the record cannot say which of them
+   spoke. `task.quoted` says under whose label the words the task itself quotes stand there. So:
+   - Words under a room's label are the room's. They are never the owner's words, even where the
+     owner sat in that room. Wrong: the transcript has "Lantern (Lisbon, 2): yes, we can do that",
+     and you write that the owner said "yes, we can do that" to whoever asked.
+   - A step the notes give to "Someone in Lantern (Lisbon, 2)" is not the owner's by that. Wrong:
+     you show it as theirs, with someone waiting on them for it.
+   - For a suggested task that rests on either, the verdict is `unsure`. Its reason says who the
+     record gives it to, such as: The notes of Wednesday 18 November give this step to "Someone
+     in Lantern (Lisbon, 2)", not you by name. Pass no `waiting`, no `step` and no `holder` with
+     it. Advise holds this in code: where you pass anything else it writes `unsure` itself, and
+     answers `corrected`. A task the owner took on is theirs by their own word, whatever it was
+     made from.
+   - The owner's own are the words under the label marked `mine`, and a step the notes give them
+     by name. Someone in a room who asks the owner by name has asked them, and then nobody is
+     named as asking.
+   - A room is never who asked, never who waits and never who has a task. A person is named as
+     asking or waiting only where the record names that person as the speaker of the turn or the
+     sender of the message: never from the task's own words alone, which a reader wrote and may
+     have guessed.
 
 2. Decide one verdict. These are the rules for a suggested task; an open task has its own, below.
    - show: the owner said they would do it, or someone asked it of the owner by name, in a direct
@@ -144,7 +170,9 @@ For each task in `subjects`:
    it and where it is from (who said it, and on which date). If advise refuses, read why, correct it
    once, and call it again. If it refuses again, call it with `unsure`. Advise checks what you pass
    under steps 3 and 4 too: what does not stand it leaves out and names in `dropped`, and the verdict
-   is written all the same. Do not call it again for what it dropped.
+   is written all the same. Do not call it again for what it dropped. Where it answers `corrected`
+   it has written `unsure` itself and says why: leave that, unless a quote that is the owner's by
+   name makes the task theirs.
 
 Open tasks. A task whose `status` is `open` is one the owner already took on. It is theirs, and you do
 not judge that again. Its conversation is read up to now. For it the verdict is one of three:
