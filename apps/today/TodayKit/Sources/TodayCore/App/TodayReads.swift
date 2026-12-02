@@ -80,9 +80,12 @@ enum TodayReads {
             for kind in (try? await client.implementors(of: trait)) ?? [] where Discovery.isRange(kind.definition) { calendars.insert(kind.identity) }
         }
         found.calendars = calendars.sorted()
-        // The provider functions a reply goes through: a function the repository does not hold answers 404.
+        // The provider functions a reply goes through. Only the server's own not-found says the repository does
+        // not hold one, which the read answers as no record. Any other failure fails the whole of this, as a
+        // declaration's failed read does: it is then asked again, and one lost connection is never kept for six
+        // hours as "this repository cannot send", which would make every Send a "Copy and open".
         var functions: [String] = []
-        for function in ReplyPlaces.functions where (try? await client.record(TodayKinds.function, function)) != nil { functions.append(function) }
+        for function in ReplyPlaces.functions where try await client.record(TodayKinds.function, function) != nil { functions.append(function) }
         found.functions = functions
         return found
     }

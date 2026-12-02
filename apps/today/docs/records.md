@@ -553,7 +553,9 @@ A task's place is its origin's page at the source, else the first pull request i
   design first gave the read, is another provider's with another contract: the app neither looks for it
   nor calls it, and a repository that holds it without `readmessages` sends nothing from here. Discovery
   reads each function's declaration (`substrate.reamde.dev/core/function`), and keeps the ones found with
-  the kinds;
+  the kinds. A function is absent only where the server says its declaration is not there: a read that
+  fails any other way (the server is busy, the connection drops) fails the whole of discovery, which is
+  asked again, and is never kept as "this repository cannot send";
 - no call has found the read missing since the app opened: the server's own `not_found` for the function
   itself. A read that fails because a message is gone ([below](#the-order-of-a-send)) is not that.
 
