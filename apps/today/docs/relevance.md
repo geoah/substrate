@@ -1,13 +1,14 @@
 # What belongs on a meeting and on a suggestion
 
-The contract between the `today` package (version 8) and the app for what is attached to a meeting and
+The contract between the `today` package (version 9) and the app for what is attached to a meeting and
 what is said about a suggested task. Before version 5 the app joined tasks to a meeting itself, by a
 shared attendee; that join is gone. The app draws what these records hold and nothing of its own.
 
 Version 8 checks open tasks too and says how each thing starts and who has it. This page keeps what
 versions 5 to 7 set; what 8 adds is in
 [records.md](records.md#what-to-work-on-and-where-each-thing-starts-version-8), and summed up
-[below](#what-version-8-adds).
+[below](#what-version-8-adds). Version 9 adds no property: it holds two truths the owner's own day broke,
+that a room is not a person and that a meeting's time is the meeting's ([below](#what-version-9-holds)).
 
 The rule behind all of it: nothing reaches the owner's day unless a record says why it belongs there,
 checked against its source shortly before it is shown. An empty space is a correct answer, and "it cannot
@@ -315,6 +316,31 @@ the bodies as they stood):
 Not changed, on purpose: **a message an app posted in the owner's name stays a ground for "looks
 done"** on an open task, with the reason saying an app sent it. The owner's own agents report in their
 name and those reports are meant to count; nothing is closed for them.
+
+## What version 9 holds
+
+On the owner's own day, the evening before the app that draws these lines was released, three suggestions
+stood at the head of it as things they took on with someone waiting, and every suggestion made from a
+meeting said it was heard when the meeting's notes were filed. Version 9 holds both in code. No kind gains
+a property, so the app reads the same records
+([records.md](records.md#a-meetings-words-are-whose-the-record-says-version-9) has each rule in full).
+
+- **A room is not a person, and "someone in a room" is not the owner.** A transcript labels some speakers
+  as rooms, and the notes give steps to "Someone in" a room. The packet says which labels are rooms. For a
+  suggestion, a `show` or a `drop` that rests on a room's words or on such a step is written as `unsure`,
+  with who the record gives it to, and nothing beside it; so is a `show` on a task whose own quoted words
+  are a room's and nowhere the owner's. The owner's own words under their own name, a step the notes give
+  them by name, and a task they took on stand as before.
+- **Nobody is written as waiting without a record that shows who asked.** Everyone a `waiting` line names
+  wrote a message of the thread, or speaks under their own name in the meeting. A room, a group and a
+  name only the task's own words give are left out.
+- **A thing said in a meeting carries when the meeting began**, on the task (`originAt`, which
+  `stamporigin` writes and corrects), in the packet (`source.at`, `task.said`) and on a dossier's link to a
+  meeting's notes. Where no meeting is known there is no time, rather than the time the notes were made.
+
+What an app must do for it: nothing new. A suggestion with `verdict: unsure` is drawn as one Moss is not
+sure of, with its reason; a row is one "someone is waiting" on only where the advice has a `waiting` line;
+and "Heard" is said with `originAt`, which is now the meeting's start, or not said at all.
 
 ## How a suggested task is checked
 
