@@ -219,7 +219,7 @@ extension DayEngine {
     /// (`addedWords`, `dueWords`).
     func reason(_ task: TaskItem) -> String? {
         if let reason = task.reason { return reason }
-        if day.notes.added.contains(task.id) { return addedWords(task) }
+        if addedToday(task) { return addedWords(task) }
         return dueWords(task)
     }
 

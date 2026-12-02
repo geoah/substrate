@@ -250,7 +250,7 @@ extension DayEngine: PageMaking {
         case .open: break
         }
         if let reason = task.reason { return reason }
-        if day.notes.added.contains(task.id) { return addedWords(task) }
+        if addedToday(task) { return addedWords(task) }
         // When it is due, in the words a row of Next says it in; else when it comes back.
         return dueWords(task) ?? (shown ? comesBack(task) : nil)
     }

@@ -966,6 +966,8 @@ struct SaveCardTests {
                 "**Question:** which of the decisions are [ours](https://example.com/x)?"
             state.linked.records[RecordFold.key(TodayKinds.task, "t-leo")]?.properties["dueDay"] = nil
             state.linked.records[RecordFold.key(TodayKinds.task, "t-leo")]?.properties["notBefore"] = TodayFixtures.ts("10:00")
+            // Made on an earlier day and moved to today: one made today would say when it was added.
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-leo")]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("09:00", day: -3))
         }
         #expect(engine.why(try #require(engine.day.task("t-leo"))) == "Question: which of the decisions are ours?")
     }
@@ -1114,19 +1116,19 @@ struct SaveCardTests {
         let added = TodayFixtures.task(
             "m-caddies", "Test the drive caddies", list: "hiring", created: TodayFixtures.at("08:35"), extra: ["notBefore": TodayFixtures.ts("08:35")])
         func lay(_ state: inout TodayApp.State) { state.linked.records[RecordFold.key(added.kind, added.id)] = added }
-        // Before the plan is saved: its project's line counts it open, the page of open tasks lists it as moved to
-        // today, and the plan has it ticked.
+        // Before the plan is saved: its project's line counts it open, the page of open tasks says when it was
+        // added (it was made today, so nothing moved it here), and the plan has it ticked.
         let before = pane("08:40", edit: lay)
         #expect(priorities(before).first { $0.id == "hiring" }?.standing == "3 open")
         guard case let .openTasks(open) = page("08:40", .openTasks, edit: lay) else { return #expect(Bool(false)) }
-        #expect(open.groups.first { $0.id == "hiring" }?.rows.first { $0.id == "m-caddies" }?.line == "Moved to today")
+        #expect(open.groups.first { $0.id == "hiring" }?.rows.first { $0.id == "m-caddies" }?.line == "You added it at 08:35")
         guard case let .plan(plan) = page("08:40", .plan, edit: lay) else { return #expect(Bool(false)) }
         let hiring = try #require(plan.groups.first { $0.id == "hiring" })
         #expect(hiring.count == "1 today" && hiring.items.map(\.id) == ["m-caddies"] && hiring.items[0].ticked && hiring.items[0].suggested)
         // Added after the plan was saved, it is today's all the same.
         let after = DayEngine(TodayPresenter.day(TodayFixtures.state(at: "11:30", edit: lay), now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
         #expect(after.todaysTasks.contains { $0.id == "m-caddies" })
-        #expect(after.nextCandidates(with: after.nextFacts).first { $0.task.id == "m-caddies" }?.reason == "Moved to today")
+        #expect(after.nextCandidates(with: after.nextFacts).first { $0.task.id == "m-caddies" }?.reason == "You added it at 08:35")
         guard case let .plan(saved) = page("11:30", .plan, edit: lay) else { return #expect(Bool(false)) }
         #expect(saved.groups.flatMap { $0.items + $0.more }.first { $0.id == "m-caddies" }?.ticked == true)
         // Unticked and saved, it leaves today: its place is taken back.
