@@ -384,8 +384,10 @@ struct RowView: View {
         } label: {
             HStack(alignment: .top, spacing: sizes.row.controlGap) {
                 RowHead(
-                    // Opened, the head does not say a reason its card says again.
-                    icon: .glyph(row.glyph), title: row.title, context: row.context, line: isCard && (isUrgent || row.lineInCard) ? nil : row.line,
+                    // Opened, the head does not say a reason its card says again. Closed, a step's task is said
+                    // after its project on that line, and not on a line of its own as well.
+                    icon: .glyph(row.glyph), title: row.title, context: isCard || row.project == nil ? row.context : nil,
+                    line: isCard && (isUrgent || row.lineInCard) ? nil : row.line,
                     stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, titleLimit: isCard ? nil : 2,
                     lineLimit: lineLimit, end: isCard ? nil : AnyView(ending(seen: false)),
                     // The opened row's chip names the project, and opens it: the closed row's mark steps aside.

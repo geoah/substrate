@@ -54,24 +54,36 @@ extension DayEngine {
     /// later; else why it matters now, in the words Next says it in, which
     /// for one that came back from someone says so; else the day it is
     /// due; else nothing. Always a real date.
-    func openLine(_ task: TaskItem, with facts: NextFacts) -> String? {
+    /// - Parameter standing: what Next's rows say, by the task's id
+    ///   (`nextStanding`): a task whose step has the stronger reason says
+    ///   the step's here too, as its row of Next does.
+    func openLine(_ task: TaskItem, with facts: NextFacts, standing: [String: NextEntry] = [:]) -> String? {
         if away(task), let holder = holderLine(task) { return holder }
         if let back = comesBack(task) { return back }
         // One that Next would hold for its flag alone has no reason to say: its stripe says it.
-        if let found = nextReason(task, with: facts), let reason = found.reason { return reason }
+        let found = standing[task.id].map { (rule: $0.rule, reason: $0.reason) } ?? nextReason(task, with: facts)
+        if let reason = found?.reason { return reason }
         return dueWords(task)
+    }
+
+    /// Every thing a rule puts in Next as its row would say it, by the
+    /// task's id, before Next's limits: a step and its task as one
+    /// (`merged`). What the page of every open task reads, so a task says
+    /// one reason there and in Next.
+    func nextStanding(with facts: NextFacts) -> [String: NextEntry] {
+        Dictionary(merged(nextCandidates(with: facts)).map { ($0.task.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// One row of the page. A suggested task's is a task's row with the
     /// assistant's mark: its line says who asked or who waits, as its row
     /// on the suggested tasks' page does, its tick answers it "Already
     /// done", and a long press offers the rest.
-    func openRow(_ task: TaskItem, with facts: NextFacts) -> OpenTasksPage.Row {
+    func openRow(_ task: TaskItem, with facts: NextFacts, standing: [String: NextEntry] = [:]) -> OpenTasksPage.Row {
         let tick =
             task.isProposed
             ? suggestedTick(task) : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
         return OpenTasksPage.Row(
-            id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts),
+            id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts, standing: standing),
             context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
             menu: rowMenu(task))
     }
@@ -84,11 +96,12 @@ extension DayEngine {
     /// order, then the others by the name they are drawn under, then what
     /// is on no project, then the closed projects that still hold one. A
     /// project's suggested tasks stand after its open ones.
-    func openGroups(_ tasks: [TaskItem], with facts: NextFacts) -> [OpenTasksPage.Group] {
+    func openGroups(_ tasks: [TaskItem], with facts: NextFacts, standing given: [String: NextEntry]? = nil) -> [OpenTasksPage.Group] {
+        let standing = given ?? nextStanding(with: facts)
         // Within a project: the open tasks before the suggested ones; of each, what a rule of Next names first,
         // in Next's order, then the rest by flag and the most recent.
         func order(_ task: TaskItem) -> (Int, Int, Int, Int, Double, String) {
-            if let found = nextReason(task, with: facts) {
+            if let found = standing[task.id].map({ (rule: $0.rule, reason: $0.reason) }) ?? nextReason(task, with: facts) {
                 let key = nextOrder(NextEntry(task: task, rule: found.rule, reason: found.reason), with: facts)
                 return (0, key.0, key.1, key.3, key.4, key.5)
             }
@@ -102,7 +115,7 @@ extension DayEngine {
         for task in tasks {
             if let list = day.list(task.list) { byList[list.id, default: []].append(task) } else { loose.append(task) }
         }
-        func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted(by: before).map { openRow($0, with: facts) } }
+        func rows(_ tasks: [TaskItem]) -> [OpenTasksPage.Row] { tasks.sorted(by: before).map { openRow($0, with: facts, standing: standing) } }
         func group(_ list: ListItem) -> OpenTasksPage.Group {
             OpenTasksPage.Group(
                 id: list.id, tile: tile(list), name: pathName(list), stripe: Stripe(list.active ? list.flag : nil),
@@ -131,11 +144,12 @@ extension DayEngine {
                 id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed[filter]?.count ?? 0),
                 command: .filter(.openTasks(filter)))
         }
-        let everything = openGroups(open, with: facts)
+        let standing = nextStanding(with: facts)
+        let everything = openGroups(open, with: facts, standing: standing)
         let shown = listed[chosen] ?? []
         return OpenTasksPage(
             filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)),
-            groups: chosen == .all ? everything : openGroups(shown, with: facts), everything: everything,
+            groups: chosen == .all ? everything : openGroups(shown, with: facts, standing: standing), everything: everything,
             empty: shown.isEmpty ? DayEngine.openEmpty[chosen] : nil)
     }
 

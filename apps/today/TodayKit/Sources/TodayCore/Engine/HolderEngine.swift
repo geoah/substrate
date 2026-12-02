@@ -166,6 +166,16 @@ public extension DayEngine {
         return "Something new was said \(dated(said))"
     }
 
+    /// When the news of such a task came: the moment its row names
+    /// (`news`), which is since when its thread waits on the owner. Nil
+    /// where nothing was said since the owner put it away.
+    func newsAt(_ task: TaskItem) -> Date? {
+        guard let hold = personHold(task) else { return nil }
+        if let last = day.starts.replies[task.id]?.shown.last(where: { $0.at > hold.since }) { return last.at }
+        guard let said = advice(task)?.quietSince, said > hold.since, said <= now else { return nil }
+        return said
+    }
+
     /// Rule 8: the person the owner is waiting on has said nothing for
     /// three days since the owner said so. "No answer from Dana since Mon
     /// 30 Nov".

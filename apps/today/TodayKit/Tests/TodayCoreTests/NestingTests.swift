@@ -253,12 +253,31 @@ struct StepTests {
         #expect(rows(present("11:30").pane).first { $0.id == "task:p-vendor" }?.steps == nil)
     }
 
-    @Test func aStepInTheDayIsItselfAndSaysItsTask() throws {
-        let row = try #require(rows(present("11:30").pane).first { $0.id == "task:s-pr1" })
-        #expect(row.context == "In \(Self.vigil)" && row.title == "Review lockdown PR 1")
-        #expect(rows(present("11:30").pane).first { $0.id == "task:t-vigil" }?.context == nil)
+    @Test func aStepAndItsTaskAreOneRowOfTheDay() throws {
+        // The step that is due today and its task both have a reason to be in Next: there is one row, the task's,
+        // and it says the stronger of the two reasons, the step's, of the step by its name.
+        let day = rows(present("11:30").pane)
+        let vigil = try #require(day.first { $0.id == "task:t-vigil" })
+        #expect(vigil.title == Self.vigil && vigil.line == "Review lockdown PR 1 is due today" && vigil.context == nil)
+        #expect(vigil.project?.name == "Security hardening")
+        #expect(!day.contains { $0.id == "task:s-pr1" }, "the same work is not listed twice")
+        // The tick is the task's, and the step is still a step of it on its opened row.
+        guard case let .tick(tick) = vigil.trailing else { return #expect(Bool(false)) }
+        #expect(tick.command == .done("t-vigil") && vigil.steps?.items.contains { $0.id == "s-pr1" && $0.line == "Due today" } == true)
         // A step is planned with its task: the plan does not offer it on its own.
         #expect(!engine("08:30").candidates.contains { $0.id == "s-pr1" })
+    }
+
+    @Test func aStepWhoseTaskIsNotInTheDayIsItselfAndSaysItsTaskAfterItsProject() throws {
+        // The task was moved to later today, so it is not in Next: its step that is due today is, as itself.
+        let alone = rows(present("11:30") { put(&$0, TodayKinds.task, "t-vigil", ["notBefore": "2026-11-19T16:00:00Z"]) }.pane)
+        #expect(!alone.contains { $0.id == "task:t-vigil" })
+        let row = try #require(alone.first { $0.id == "task:s-pr1" })
+        #expect(row.title == "Review lockdown PR 1" && row.line == "Due today")
+        // Its task is said after its project, on the project's line, in full: the closed row has no line of its own
+        // for it, where it was cut. The opened row's head says it (`context`).
+        #expect(row.project?.name == "Security hardening, in \(Self.vigil)" && row.project?.id == "security")
+        #expect(row.context == "In \(Self.vigil)")
     }
 
     @Test func aDroppedOrSuggestedStepIsNotOne() {

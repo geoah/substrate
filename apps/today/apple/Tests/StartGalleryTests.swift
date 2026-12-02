@@ -93,7 +93,7 @@ extension GalleryTests {
     /// picture: a long press opens it on a device.
     @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMark() async throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
-        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" })
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" })
         #expect(row.row.glyph == .moss && row.row.menu.count == 5)
         try await everySize("start-suggested-row", height: 1500, wide: 300) { DayScreen(app: morning, showsDone: false) }
         try await gallery.write("start-suggested-row-narrow", DayScreen(app: morning, showsDone: false), size: CGSize(width: 320, height: 1600))
@@ -103,7 +103,7 @@ extension GalleryTests {
         // Its tick, pressed: the count that the same control takes back, and the row drawn finished where it stands.
         // And "Won't do", chosen from its menu: it waits in the tick's place, with the way back and no filled tick.
         let began = Date(timeIntervalSince1970: 1_800_000_000)
-        for (name, command) in [("ticked", TodayCommand.done("t-wei")), ("wont-do", .row(task: "t-wei", .wontDo))] {
+        for (name, command) in [("ticked", TodayCommand.done("t-stefan")), ("wont-do", .row(task: "t-stefan", .wontDo))] {
             for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
                 try await gallery.write(
                     "start-suggested-row-\(name)-\(phase)",
@@ -113,12 +113,13 @@ extension GalleryTests {
         }
         // Tapped, it opens in place to what was said and all five answers, over its own Save.
         try await gallery.both("start-suggested-row-open", size: CGSize(width: 393, height: 2300)) {
-            DayScreen(app: morning, opened: ["row:heard:t-wei"], showsDone: false)
+            DayScreen(app: morning, opened: ["row:heard:t-stefan"], showsDone: false)
         }
         // Its tick written: it left Next, and is a row of what is done today, whose filled tick opens it again.
         let ticked = TodayFixtures.state(at: "08:22") { state in
-            state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?.properties["status"] = "done"
-            state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?.properties["completedAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("08:21")))
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-stefan")]?.properties["status"] = "done"
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-stefan")]?.properties["completedAt"] = .string(
+                TodayFixtures.stamp(TodayFixtures.at("08:21")))
         }
         try await gallery.both("start-suggested-row-done", size: CGSize(width: 393, height: 1900)) {
             DayScreen(app: TodayFixtures.present(ticked, at: "08:22"), showsDone: true)
@@ -126,7 +127,7 @@ extension GalleryTests {
         // Beside the page column: the row selected, with its page.
         for (name, size) in [("duo", CGSize(width: 669, height: 951)), ("ipad-side", CGSize(width: 1180, height: 820))] {
             try await gallery.both("start-suggested-row-columns-\(name)", size: size) {
-                DayScreen(app: morning, showsDone: false, selected: "row:heard:t-wei").environment(\.arrangement, .next)
+                DayScreen(app: morning, showsDone: false, selected: "row:heard:t-stefan").environment(\.arrangement, .next)
             }
         }
     }
