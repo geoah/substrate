@@ -155,7 +155,7 @@ project's page and of a person's, and on the page of every open task
 | 2    | Someone is waiting, by an advice that was checked       | "Lena asked Tue 1 Dec 18:55", "Lena is waiting since Tue 1 Dec" |
 | 3    | Owed at a meeting today, by its dossier                 | "For your 15:00 with Tomas"                                  |
 | 4    | A session asked something, or ended with nobody looking | "Asked you something Tue 1 Dec 12:29", "Finished today 09:08" |
-| 5    | Picked in today's plan, typed today, or moved to today  | "On today's plan", "You added it at 09:12", "Moved to today" |
+| 5    | Picked in today's plan, added today, or moved to today  | "On today's plan", "You added it at 09:12", "Moved to today" |
 | 6    | The owner flagged it High                               | nothing: its stripe says it                                  |
 | 7    | Put off twice or more                                   | "Put off twice"                                              |
 | 8    | Someone the owner waits on has been quiet three days    | "No answer from Andrei since Mon 30 Nov"                     |
@@ -179,6 +179,12 @@ An open task's advice is read only where it was checked as an open task: it
 says so (`checkedAs: open`), or, written by a package that does not say, it
 carries no answer, which only a suggestion's does. What a check left while the
 task was still a suggestion says nothing of the task the owner took on.
+
+A task added today says so: one typed into the field, and one made today and
+put on today as it was made, whoever wrote its record for the owner (the
+assistant, asked to add it), reads "You added it at 20:54". "Moved to today"
+is said only of a task that was made on an earlier day, and the close of the
+day does not say "It was not done today." of something added that day.
 
 A flag is not a reason. A row that is in Next only for the owner's High flag
 is its name and its project, with no line of why: the stripe says it, to a

@@ -380,3 +380,35 @@ struct CountLineTests {
         #expect(!page.groups.isEmpty && page.groups.allSatisfy { $0.count.flatMap(Int.init) != nil })
     }
 }
+
+@Suite("A task added today says so", .timeLimit(.minutes(10)))
+struct AddedTodayTests {
+    @Test func aTaskMadeTodayAndPutOnTodayWasAddedAndNeverMovedToToday() throws {
+        // The owner asked the assistant to add it this evening: its record was written at 20:54 and says "not before"
+        // that moment. It was never on another day. It is not among the tasks typed into the field on this device.
+        var asked = task("trip", name: "Look at flights and hotels for the January trip", list: "home", ["notBefore": "2026-11-19T20:54:00Z"])
+        asked.createdAt = "2026-11-19T20:54:27Z"
+        // Made this morning and put on today's order at its start, and one made last week and moved to today.
+        var morning = task("morning", list: "home", ["notBefore": "2026-11-19T00:00:00Z"])
+        morning.createdAt = "2026-11-19T09:12:00Z"
+        let moved = task("moved", list: "home", day: -6, ["notBefore": "2026-11-19T00:00:00Z"])
+        // Made today with no day of its own: nothing puts it on today.
+        var loose = task("loose", list: "home")
+        loose.createdAt = "2026-11-19T10:00:00Z"
+        let day = engine("21:30", edit: only([asked, morning, moved, loose]))
+        let next = Dictionary(uniqueKeysWithValues: day.nextEntries.compactMap { entry in entry.reason.map { (entry.task.id, $0) } })
+        #expect(next == ["trip": "You added it at 20:54", "morning": "You added it at 09:12", "moved": "Moved to today"])
+        #expect(day.nextEntries.allSatisfy { $0.rule == .planned })
+        let (trip, old, bare) = (day.day.task("trip")!, day.day.task("moved")!, day.day.task("loose")!)
+        #expect(day.addedToday(trip) && !day.addedToday(old) && !day.addedToday(bare))
+        // The page of every open task, its project's page and its own page say the same.
+        guard case let .openTasks(open) = day.page(.openTasks), case let .project(project) = day.page(.project("home")),
+            case let .task(page) = day.page(.task("trip"))
+        else { return #expect(Bool(false)) }
+        #expect(open.groups.flatMap(\.rows).first { $0.id == "trip" }?.line == "You added it at 20:54")
+        #expect(project.tasks.first { $0.id == "trip" }?.line == "You added it at 20:54" && page.line == "You added it at 20:54")
+        // The close of the day does not say of it that it was not done today: it was added this evening.
+        let carry = day.wrapCard.carry
+        #expect(carry.first { $0.id == "trip" }?.why == "You added it at 20:54" && carry.first { $0.id == "moved" }?.why == "It was not done today.")
+    }
+}

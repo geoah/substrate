@@ -31,8 +31,6 @@ extension DayEngine {
     struct NextFacts {
         /// The saved plan's picks, as paths.
         var picked: Set<String> = []
-        /// The tasks typed into the field today.
-        var added: Set<String> = []
         /// The lists of the projects the owner flagged.
         var flagged: Set<String> = []
         /// The meeting of today each task is owed at, by the task's id: the
@@ -42,7 +40,7 @@ extension DayEngine {
 
     var nextFacts: NextFacts {
         var facts = NextFacts(
-            picked: Set(planSaved ? day.plan?.picked ?? [] : []), added: Set(day.notes.added), flagged: Set(priorities.map(\.id)))
+            picked: Set(planSaved ? day.plan?.picked ?? [] : []), flagged: Set(priorities.map(\.id)))
         for meeting in todaysMeetings where meeting.end > now && attends(meeting) != false {
             for task in tasks(of: meeting) where facts.owed[task.id] == nil { facts.owed[task.id] = meeting }
         }
@@ -72,10 +70,19 @@ extension DayEngine {
         return task.dueAt.map { "Due \(dated($0))" }
     }
 
-    /// That the owner typed a task today, and when: "You added it at
-    /// 09:12". One still on its way to the server has no stamp of its own
-    /// yet, and says "You added it today": never the present minute as the
-    /// time of something that happened before it.
+    /// Whether a task was added today: typed into the field here, or made
+    /// today and put on today as it was made, whoever wrote its record
+    /// for the owner (the assistant, asked to add it). Such a task was
+    /// never on another day, so nothing says it was moved to this one.
+    func addedToday(_ task: TaskItem) -> Bool {
+        if day.notes.added.contains(task.id) { return true }
+        return isToday(task.createdAt) && placedToday(task)
+    }
+
+    /// That a task was added today, and when: "You added it at 09:12". One
+    /// still on its way to the server has no stamp of its own yet, and
+    /// says "You added it today": never the present minute as the time of
+    /// something that happened before it.
     func addedWords(_ task: TaskItem) -> String {
         task.createdAt == .distantPast ? "You added it today" : "You added it at \(clock(task.createdAt))"
     }
@@ -131,7 +138,8 @@ extension DayEngine {
             return facts.owed[task.id].map { "For your \(clock($0.start))\(named($0))" }
         case .planned:
             if facts.picked.contains(task.path) { return "On today's plan" }
-            if facts.added.contains(task.id) { return addedWords(task) }
+            if addedToday(task) { return addedWords(task) }
+            // Moved here from another day: one made today was never anywhere else.
             if let moved = task.notBefore, isToday(moved), moved <= now { return "Moved to today" }
             return nil
         // Rule 6 holds for a task the owner flagged High. Its words are never a row's line (`nextReason`): the
