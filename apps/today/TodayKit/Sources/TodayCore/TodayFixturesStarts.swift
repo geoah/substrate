@@ -218,6 +218,26 @@ public extension TodayFixtures {
         state.linked.records[key] = preference
     }
 
+    /// A task made from the owner's own words, laid over the day beside
+    /// `starts`: its description is the sentence its maker wrote for a
+    /// promise, and its check quotes the same words. Nobody asked it of the
+    /// owner, and nothing drawn of it says somebody did.
+    public static func ownWords(_ state: inout TodayApp.State) {
+        let words = "I will send the load test numbers once the run is in."
+        let records = [
+            task(
+                "s-numbers", "Send Andrei the load test numbers", list: "extapi", created: at("17:10", day: -1),
+                quote: "You said on Wednesday 18 November: \u{201C}\(words)\u{201D}",
+                extra: ["origin": .string(said("m-s-numbers")), "originAt": ts("17:10", day: -1)]),
+            advice(
+                "s-numbers", "task", "You said you would send them.",
+                check: ["verdict": "show", "quote": .string(words), "quoteFrom": .string(said("m-s-numbers"))], open: true),
+        ]
+        for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
+        state.sources[said("m-s-numbers")] = SourcePage(
+            name: "Slack", url: "https://example.slack.com/archives/C0LAUNCH/p1795108200000100", group: "#launch")
+    }
+
     /// What was said in the pilot thread since the ask, as a live read gave it.
     public static var pilotSince: [ThreadMessage] {
         [

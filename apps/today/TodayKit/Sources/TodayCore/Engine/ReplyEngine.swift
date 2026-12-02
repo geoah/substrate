@@ -454,9 +454,87 @@ public extension DayEngine {
 
     private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
 
-    /// The one fixed line every brief opens with.
-    static let briefOpening =
-        "Someone asked me the thing quoted below. Before I answer, look into it and tell me what you find. Read only: do not change, send, post, merge or apply anything."
+    /// What a task was made from, as its brief says it. A brief never says
+    /// more than the records do: that someone asked only where a record
+    /// names who, that the words are the owner's only where a record says
+    /// they are, and else neither.
+    enum BriefAsk: Equatable, Sendable {
+        /// Someone else asked: the task's advice names who (`asking`).
+        case asked
+        /// The owner's own words (`ownSaying`).
+        case mine
+        /// Neither is known: a task typed in, a mail nobody is named as
+        /// having asked in, a tracker item.
+        case task
+    }
+
+    /// The second sentence of every brief, whatever the task was made from.
+    static let briefReadOnly = "Read only: do not change, send, post, merge or apply anything."
+
+    /// The two sentences every brief opens with: what is below and what to
+    /// do with it, by what the task was made from, then the one fixed
+    /// sentence that says to change nothing.
+    static func briefOpening(_ ask: BriefAsk) -> String {
+        let first =
+            switch ask {
+            case .asked: "Someone asked me the thing quoted below. Look into it and tell me what you find."
+            case .mine: "I said the thing quoted below. Look into it and tell me what you find."
+            case .task: "Look into the task below and tell me what you find."
+            }
+        return first + " " + briefReadOnly
+    }
+
+    /// The owner's own words in a task's description, where its maker
+    /// wrote it as what the owner said: "You said on Tuesday: “I will
+    /// go over these tomorrow.”". The words between its quotation
+    /// marks. Nil for a description in any other shape: one that says who
+    /// asked, one that only describes the task, one that says the owner
+    /// said something and quotes nothing.
+    static func ownWords(in details: String?) -> String? {
+        guard let details else { return nil }
+        let text = Words.prose(details)
+        guard text.hasPrefix("You said") else { return nil }
+        let pairs: [Character: Character] = ["\u{201C}": "\u{201D}", "\"": "\"", "\u{2018}": "\u{2019}", "'": "'"]
+        // The first colon that a quotation follows: what stands before it says to whom and when.
+        var search = text.startIndex
+        while let colon = text[search...].firstIndex(of: ":") {
+            search = text.index(after: colon)
+            let rest = text[search...].drop(while: \.isWhitespace)
+            guard let open = rest.first, let close = pairs[open] else { continue }
+            var words = rest.dropFirst()
+            // To the last closing mark: a sentence's own full stop may follow it.
+            while let last = words.last, last.isWhitespace || last == "." { words = words.dropLast() }
+            guard words.last == close else { return nil }
+            let said = words.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+            return said.isEmpty ? nil : said
+        }
+        return nil
+    }
+
+    /// Whether one text holds the words of another, whatever their marks
+    /// and case.
+    internal static func holds(_ text: String, _ words: String) -> Bool {
+        func flat(_ text: String) -> String { text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") }
+        let inner = flat(words)
+        return !inner.isEmpty && (" " + flat(text) + " ").contains(" " + inner + " ")
+    }
+
+    /// The owner's own words a task was made from, as its brief quotes
+    /// them, and nil where no record says the words are the owner's. They
+    /// are the owner's where the task's own record says so (its
+    /// description is the sentence "You said …: “…”", `ownWords`),
+    /// or where the check read that very line in the thread as the owner's
+    /// own (`holderWhy` is `asked`, and `holderQuote` holds it).
+    /// - Parameter quoted: the line the task's check quoted, where it
+    ///   quoted one: only that line is said to be anyone's words, so it is
+    ///   the owner's only where one of the two holds it.
+    func ownSaying(_ task: TaskItem, quoted: String?) -> String? {
+        let said = DayEngine.ownWords(in: task.details)
+        guard let quoted else { return said }
+        if let said, DayEngine.holds(said, quoted) { return quoted }
+        if let advice = advice(task), advice.holderWhy == .asked, let line = advice.holderQuote, DayEngine.holds(line, quoted) { return quoted }
+        return nil
+    }
 
     /// The most of a task's own words a brief carries: its address must
     /// hold all of it.
@@ -482,13 +560,17 @@ public extension DayEngine {
 
     /// The brief for an agent session on a task, composed here from
     /// records alone: no model writes what an agent is told. In order:
-    /// 1. one fixed opening line, which says to look and to change nothing;
-    /// 2. the ask: who asked, when and where, in the words its row says
-    ///    them ("Priya asked Wed 18 Nov 15:20, in Linear"), or where no
-    ///    record says who, where it is from and when ("From Gmail, Sat 14
-    ///    Nov 09:10"); and what was asked as a quotation, which is the
-    ///    line a check quoted word for word, else the task's own words
-    ///    (its description, else its name), said to be the task's;
+    /// 1. two sentences: what is below and what to do with it, by what the
+    ///    task was made from (`BriefAsk`), then the one fixed sentence that
+    ///    says to change nothing;
+    /// 2. what the task was made from, as a quotation under one line that
+    ///    says whose words they are, and when and where as its row says
+    ///    them. Someone's ask: "Priya asked Wed 18 Nov 15:20, in Linear:"
+    ///    over the line a check quoted. The owner's own words: "What I
+    ///    said, Wed 18 Nov 17:10, in Slack, #launch:". Neither: where it
+    ///    is from and when over the line a check quoted ("From Gmail, Sat
+    ///    14 Nov 09:10:"), and where no check quoted one, the task's own
+    ///    words (its description, else its name), said to be the task's;
     /// 3. its links: its page at the source and its record, and the place
     ///    its description names where it has no page;
     /// 4. the task's name, where the quotation is not the name already;
@@ -506,27 +588,38 @@ public extension DayEngine {
         let place = place(of: task)
         guard first || place != nil else { return nil }
 
-        var parts = [DayEngine.briefOpening]
-        // Who asked, when and where. Where no record says who, only where it is from and when: nobody is said
-        // to have asked.
-        let when = askedAt(task).map(dateTime)
-        let source = day.source(of: task.origin)
-        let said: String =
-            if let asked = asking(task) {
-                (["\(asked.who) asked"] + [when].compactMap { $0 }).joined(separator: " ") + (source.map { ", in \($0)" } ?? "")
-            } else if let source {
-                (["From \(source)"] + [when].compactMap { $0 }).joined(separator: ", ")
-            } else {
-                when.map { "Said \($0)" } ?? ""
-            }
-        // What was asked: only what a check quoted is said to be the ask's own words.
+        // What was asked or said: only what a check quoted is said to be anyone's own words.
         let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
         let own = task.details.flatMap(DayEngine.briefWords)
-        if let quoted {
-            parts.append([(said.isEmpty ? "What was asked" : said) + ":", DayEngine.quotation(quoted)].joined(separator: "\n"))
+        let asked = asking(task)
+        // Whose words they are, by the records alone. The owner's own first: a line that is the owner's is not
+        // said to be what someone asked, whoever asked something in the same thread.
+        let mine = ownSaying(task, quoted: quoted)
+        let ask: DayEngine.BriefAsk = mine != nil ? .mine : asked != nil ? .asked : .task
+        var parts = [DayEngine.briefOpening(ask)]
+        let when = askedAt(task).map(dateTime)
+        let source = day.source(of: task.origin)
+        if let mine {
+            // When is said only where nobody else is named as asking: the time kept is then when these words were said.
+            let label = ["What I said", asked == nil ? when : nil, source.map { "in \($0)" }].compactMap { $0 }.joined(separator: ", ")
+            parts.append([label + ":", DayEngine.quotation(mine)].joined(separator: "\n"))
         } else {
-            let written = ["The task as it was written down:", DayEngine.quotation(own ?? task.name)]
-            parts.append(((said.isEmpty ? [] : [said + "."]) + written).joined(separator: "\n"))
+            // Who asked, when and where. Where no record says who, only where it is from and when: nobody is said
+            // to have asked.
+            let said: String =
+                if let asked {
+                    (["\(asked.who) asked"] + [when].compactMap { $0 }).joined(separator: " ") + (source.map { ", in \($0)" } ?? "")
+                } else if let source {
+                    (["From \(source)"] + [when].compactMap { $0 }).joined(separator: ", ")
+                } else {
+                    when.map { "Said \($0)" } ?? ""
+                }
+            if let quoted {
+                parts.append([(said.isEmpty ? "What was said" : said) + ":", DayEngine.quotation(quoted)].joined(separator: "\n"))
+            } else {
+                let written = ["The task as it was written down:", DayEngine.quotation(own ?? task.name)]
+                parts.append(((said.isEmpty ? [] : [said + "."]) + written).joined(separator: "\n"))
+            }
         }
         var links = day.links(for: task.origin).map { "\($0.title): \($0.url)" }
         if let place, !links.contains(where: { $0.hasSuffix(": " + place.url) }) { links.append("\(place.name): \(place.url)") }

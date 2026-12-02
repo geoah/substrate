@@ -845,14 +845,27 @@ writes a session.
 
 The brief is made by the app from records, and no model writes it. In order, each part after an empty line:
 
-1. one fixed line: "Someone asked me the thing quoted below. Before I answer, look into it and tell me what
-   you find. Read only: do not change, send, post, merge or apply anything.";
-2. the ask: who asked, when and where, in the words the row says them ("Priya asked Wed 18 Nov 15:20, in
-   Linear:"), or, where no record says who, where it is from and when ("From Gmail, Sat 14 Nov 09:10."),
-   and under it what was asked as a quotation, each line after "> ". The quotation is the
-   advice's `quote` where a check quoted one, word for word. Else it is the task's own words, under "The
-   task as it was written down:": its `description` as written, less the paths of records in brackets and
-   cut at a word past 1,200 letters, or its name where it has no description;
+1. two sentences. The first says what is below and what to do with it, by what the task was made from, and
+   never more than the records say: "Someone asked me the thing quoted below. Look into it and tell me what
+   you find." where the advice names who asked (`asker`); "I said the thing quoted below. Look into it and
+   tell me what you find." where the words quoted are the owner's own; and "Look into the task below and
+   tell me what you find." for anything else (a task typed in, a mail nobody is named as having asked in, a
+   tracker item). The second is fixed: "Read only: do not change, send, post, merge or apply anything.";
+2. what the task was made from, as a quotation, each line after "> ", under one line that says whose words
+   they are, and when and where in the words the row says them:
+   - someone's ask: "Priya asked Wed 18 Nov 15:20, in Linear:" over the advice's `quote`, word for word;
+   - the owner's own words: "What I said, Wed 18 Nov 17:10, in Slack, #launch:". The words are the owner's
+     where the task's own `description` is the sentence it was made with for a promise ("You said on
+     Tuesday: “I will go over these tomorrow.”") and holds the advice's `quote`, or quotes them itself where no
+     check quoted a line; or where the check read that very line in the thread as the owner's own
+     (`holderWhy` is `asked` and `holderQuote` holds the `quote`). When is left out where the advice names
+     someone else as asking, since the time kept is then theirs;
+   - neither: where it is from and when over the advice's `quote` ("From Gmail, Sat 14 Nov 09:10:"; "What
+     was said:" where neither is known), and nobody is said to have asked. Where no check quoted a line,
+     the task's own words stand under "The task as it was written down:", after who asked or where it is
+     from ("Maya asked Wed 18 Nov 08:05, in Gmail.", "From Gmail, Sat 14 Nov 09:10."): its `description` as
+     written, less the paths of records in brackets and cut at a word past 1,200 letters, or its name
+     where it has no description;
 3. its links, one a line: its page at the source and its record ("Linear: …", "Record: …"), and a pull
    request its description names where it has no page;
 4. "Task: " and the task's name, unless the quotation is the name already.

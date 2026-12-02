@@ -220,10 +220,15 @@ Wrong and why. [The order of a send](docs/records.md#the-order-of-a-send)
 has what is written and when.
 
 **The brief** for an agent session is made by the app from records, and no
-model writes it: one fixed line that says to look and to change nothing; who
-asked, when and where, with the ask as a quotation (the line a check quoted,
-else the task's own words, said to be the task's); the links to its source
-and its record; the task's name; then what the owner adds to every brief.
+model writes it. Its first sentence says what is below and never more than
+the records do: "Someone asked me the thing quoted below." where a record
+names who asked, "I said the thing quoted below." where the words are the
+owner's own, and "Look into the task below" for anything else; each goes on
+"and tell me what you find", and one fixed sentence follows that says to
+change nothing. Then what the task was made from as a quotation, under whose
+words they are, when and where (the line a check quoted; else the task's own
+words, said to be the task's); the links to its source and its record; the
+task's name; then what the owner adds to every brief.
 The opened row shows exactly that text before anything is started, with
 "Start a session", which opens a draft at the owner's agent host with the
 text in it, and "Copy the brief". Nothing runs until the owner sends it
