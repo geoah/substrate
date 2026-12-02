@@ -1690,9 +1690,9 @@ struct WriteTests {
         await load(harness, "08:30")
         // Moss suggests Low for GitHub orgs, and adding Security hardening as High.
         let lines = priorities(await harness.presentation.pane)
-        #expect(lines.first { $0.id == "ghorgs" }?.suggestion == "to Low")
+        #expect(lines.first { $0.id == "ghorgs" }?.suggestion == "Low")
         let add = try #require(lines.first { $0.id == "security" })
-        #expect(add.suggestion == "add as High" && add.stripe == Stripe(.high, suggested: true) && add.tile.suggested && add.opens == .priorities)
+        #expect(add.suggestion == "High" && add.stripe == Stripe(.high, suggested: true) && add.tile.suggested && add.opens == .priorities)
         await harness.send(.setPriority(project: "ghorgs", .low))
         await harness.send(.setPriority(project: "security", .medium))
         let entries = writes(harness).flatMap(\.entries)

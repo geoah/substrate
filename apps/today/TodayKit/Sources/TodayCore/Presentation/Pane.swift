@@ -143,9 +143,10 @@ public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
 
 /// The owner's priorities in the day: the projects flagged, one line each,
 /// under a head whose edit icon button opens the page where they are set.
-/// The ones that ask something of the owner stand first (a thing of Next
-/// is on the project, or the assistant suggests a flag for it), then the
-/// rest in flag order. Four are drawn at most where there are more than
+/// Each is its own name and how many tasks are open on it. The ones that
+/// ask something of the owner stand first (a thing of Next is on the
+/// project, or the assistant suggests a flag for it), then the rest in
+/// flag order. Four are drawn at most where there are more than
 /// five, and the rest are behind the card's last line, "3 more projects", which
 /// opens in place: seven lines took a third of a phone's first screen. It
 /// changes only when the owner changes it: what the assistant suggests is
@@ -189,24 +190,24 @@ public struct PrioritiesPresentation: Codable, Equatable, Sendable {
 public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
+    /// The project's own name, alone: the projects it is inside are said
+    /// on its own page and in the list of projects, not after it here.
     public var name: String
-    /// The project it is inside, where it is inside one: "In Home".
+    /// Not set by the day: a project is named by its own name alone.
     public var context: String?
-    /// What is open on it: "9 open", or "needs you" where a thing of Next
-    /// is on it. Nil where nothing is open, and where `suggestion` is said.
+    /// How many tasks are open on it: "9 open". Nil where none is. Never
+    /// "needs you": Next says what does.
     public var standing: String?
-    /// A thing of Next is on it: `standing` is drawn in ink, not quietly.
+    /// Not set by the day: no line is drawn heavier for what Next says.
     public var needsYou: Bool
-    /// What the assistant suggests, in its hue with the sparkles glyph:
-    /// "to Low" on the project's own line, "add as High" on a line of its
-    /// own (then the stripe is hollow and the tile outlined).
+    /// The flag the assistant suggests, as the flag alone, "Low", "High":
+    /// a view draws it in the assistant's hue after its mark, the
+    /// sparkles, on the project's own line and on a line of its own alike
+    /// (there the stripe is hollow and the tile outlined).
     public var suggestion: String?
     public var stripe: Stripe
     /// The project's page, or the priorities page for a suggested addition.
     public var opens: TodayRoute
-
-    /// Said where a thing of Next is on the project.
-    public static let needsYou = "needs you"
 
     public init(
         id: String, tile: Tile, name: String, context: String? = nil, standing: String? = nil, needsYou: Bool = false, suggestion: String? = nil,

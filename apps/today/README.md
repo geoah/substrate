@@ -40,8 +40,11 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
    after the night's where there is one.
 4. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else that is to do.
-5. **Priorities**, one line a flagged project: its name and what is open on it,
-   "9 open", or "needs you" where a thing of Next is on it. The ones that ask
+5. **Priorities**, one line a flagged project: its own name, alone, and how
+   many tasks are open on it, "9 open" (nothing where none is). No line says
+   "needs you": Next, which stands with them, says what does. A flag the
+   assistant suggests is the flag after its mark, "✨ Low", "✨ High", on the
+   project's own line and on a project it would add alike. The ones that ask
    something of the owner stand first (a thing of Next is on the project, or
    the assistant suggests a flag for it), then the rest in flag order. Four
    are drawn at most where there are more than five, and the card's last
@@ -523,10 +526,11 @@ then the mark of what the line is, its words, and what ends it.
   about it.
 - **A project stands once, in its place.** A project inside another is under
   it in the list of projects, which is a tree, as one compact row, and on
-  its page behind one line, "2 projects inside"; where it stands alone (the
-  priorities, the suggested tasks' filter, every open task, choosing a
-  task's project, over its own page's name) it is named with its path,
-  written one way everywhere, "Home › Kitchen renovation". A parent that is
+  its page behind one line, "2 projects inside"; where it stands alone on a
+  page (the priorities' page, the suggested tasks' filter, every open task,
+  choosing a task's project, over its own page's name) it is named with its
+  path, written one way everywhere, "Home › Kitchen renovation". In the day
+  itself, among the priorities and on a row, it is its own name alone. A parent that is
   gone reads as none, and a cycle is broken at its lowest id, so nothing is
   drawn twice or lost.
 - **A project's row says what is open on it.** In the list of projects every

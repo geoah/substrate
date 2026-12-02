@@ -1071,16 +1071,18 @@ struct NextTests {
                 "EU AI Act", "External API reliability", "Lantern", "Security hardening", "Hiring", "GitHub orgs", "Kitchen renovation",
             ])
         #expect(priorities.all.map(\.stripe.flag) == [.high, .high, .high, .high, .medium, .low, .low])
-        // A project a row of Next is on says so, in place of how many are open on it.
+        // The ones a row of Next is on stand first, and no line says "needs you": Next, which stands with them,
+        // says what does. Every line ends with how many tasks are open on it, the same way, with none drawn heavier.
         let needing = Set(pane.next.rows.compactMap { row -> String? in if case let .task(card) = row.row.body { card.chips.project?.name } else { nil } })
         #expect(needing == ["EU AI Act", "External API reliability", "Lantern", "Security hardening"])
+        #expect(Set(priorities.all.prefix(4).map(\.name)) == needing)
         for line in priorities.all {
-            #expect(line.needsYou == needing.contains(line.name) && line.opens == .project(line.id), "\(line.name)")
-            if line.needsYou { #expect(line.standing == "needs you") }
+            #expect(!line.needsYou && line.standing != "needs you" && line.opens == .project(line.id), "\(line.name)")
+            #expect(line.standing?.firstMatch(of: /^\d+ open$/) != nil, "\(line.name): \(line.standing ?? "nothing")")
         }
-        #expect(priorities.all.filter { !$0.needsYou }.map(\.standing) == ["6 open", "2 open", "3 open"])
-        // A project inside another says where it is.
-        #expect(priorities.all.last?.context == "In Home")
+        #expect(priorities.all.suffix(3).map(\.standing) == ["6 open", "2 open", "3 open"])
+        // A project is its own name alone, one inside another too: its path is on its own page and in the list of projects.
+        #expect(priorities.all.last?.name == "Kitchen renovation" && priorities.all.allSatisfy { $0.context == nil })
         // With nothing open on it and nothing of Next's, a line is its name alone.
         guard case let .priorities(quiet)? = TodayCoreTests.pane("11:30", edit: TodayFixtures.quiet).above.first(where: { $0.id == "priorities" }) else {
             return #expect(Bool(false))
@@ -1090,9 +1092,12 @@ struct NextTests {
         guard case let .priorities(morning)? = TodayCoreTests.pane("08:20").above.first(where: { $0.id == "priorities" }) else {
             return #expect(Bool(false))
         }
-        #expect(morning.all.first { $0.id == "ghorgs" }?.suggestion == "to Low" && morning.all.first { $0.id == "ghorgs" }?.standing == nil)
+        // The flag it suggests is the flag alone, the same on both, and each still says how many tasks are open on it.
+        let ghorgs = try #require(morning.all.first { $0.id == "ghorgs" })
+        #expect(ghorgs.suggestion == "Low" && ghorgs.standing == nil, "nothing is open on it, so its line ends with the suggestion alone")
         let add = try #require(morning.all.first { $0.id == "security" })
-        #expect(add.suggestion == "add as High" && add.stripe.suggested && add.opens == .priorities)
+        #expect(add.suggestion == "High" && add.stripe.suggested && add.tile.suggested && add.opens == .priorities)
+        #expect(add.standing?.hasSuffix(" open") == true)
         // A repository with no project draws no priorities, and one with none flagged says so in one line.
         let unflagged = TodayCoreTests.pane("11:30") { state in
             for (key, record) in state.linked.records where record.kind == TodayKinds.list { state.linked.records[key]?.properties["priority"] = nil }
@@ -1121,15 +1126,13 @@ struct NextTests {
             let tiles = task("tiles", name: "Pick the tiles", list: "kitchen", ["dueDay": "2026-11-19"])
             state.linked.records[RecordFold.key(tiles.kind, tiles.id)] = tiles
         }
-        #expect(low.lines.first?.name == "Kitchen renovation" && low.lines.first?.needsYou == true && low.lines.first?.stripe.flag == .low)
+        #expect(low.lines.first?.name == "Kitchen renovation" && low.lines.first?.standing == "1 open" && low.lines.first?.stripe.flag == .low)
         #expect(low.lines.dropFirst().map(\.stripe.flag) == [.high, .high, .high] && low.more == "3 more projects")
         // What the assistant suggests asks something of the owner too: it is not folded away behind what does not.
         let morning = try priorities("08:20") { _ in }
         #expect(morning.all.count == 7 && morning.lines.count == 4 && morning.more == "3 more projects")
-        let asking = morning.all.prefix { $0.needsYou || $0.suggestion != nil }
-        #expect(asking.contains { $0.id == "ghorgs" } && asking.contains { $0.id == "security" })
         #expect(morning.lines.contains { $0.id == "ghorgs" } && morning.lines.contains { $0.id == "security" })
-        #expect(morning.all.dropFirst(asking.count).allSatisfy { !$0.needsYou && $0.suggestion == nil })
+        #expect(morning.rest.allSatisfy { $0.suggestion == nil })
         // A fold that hid one line would take the room of the line it hides: five are drawn whole, and six fold two.
         func flagged(_ count: Int) throws -> PrioritiesPresentation {
             try priorities("11:30") { state in
