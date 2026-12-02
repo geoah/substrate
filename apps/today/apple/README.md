@@ -10,7 +10,7 @@ proposal 098, one pane, and the order is proposal 111's: the day leads with Next
 | `UI/TodayShell`  | the kit's `AppShell` over `TodayApp`, asking for `full`, and the two debug hooks                        |
 | `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
 | `UI/Components/` | the guide's seventeen components                                                                        |
-| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the page of every open task (`OpenTasksPageView`), Settings' form, what the views keep to themselves (`PaneViewState`), the root |
+| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the columns of a wide window (`Arrangement`, `DayColumns`, `NextColumns`, `PageColumn`), the page of every open task (`OpenTasksPageView`), Settings' form, what the views keep to themselves (`PaneViewState`), the root |
 | `UI/Pages/`      | the other pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks, what is not with the owner; and what every page is made of (`PageScaffold`, `PageFold`, `PageDoor`, `SearchFieldView`) |
 | `Widgets/`       | the widget extension (`SubstrateTodayWidgets`, iPhone and iPad): the three widgets and the timeline it reads |
 | `Widgets/Views/` | the widgets' views and their look, compiled into the extension and into the tests                       |
@@ -33,9 +33,9 @@ second app draws them.
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView` (its head alone is `DoorHead`), `FlagOptionsView` |
 | A page's filter and field | `FilterDoor`, a `DoorView` that closes after a choice, and `SearchFieldView`: the one way a page is narrowed (every open task, the projects, a project's tasks, the suggested tasks) |
-| Rows                | `RowView`, `MeetingRowView`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. A row of Next ends its first line with its tick (a task's) or the arrow of what opens in place; under its title it says its project (`ProjectMark`) and its reason, and its first step is a `StepButton` in a `FirstLineControl`, at the end of the first line under the title |
+| Rows                | `RowView`, `MeetingRowView`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. A row of Next ends its first line with its tick (a task's, and a suggested task's, which is a task's row led by the assistant's mark) or the arrow of what opens in place (a session's); under its title it says its project (`ProjectMark`) and its reason, and its first step is a `StepButton` in a `FirstLineControl`, at the end of the first line under the title. A task's row has its menu behind a long press (`rowMenu`, and `rowActions` for a screen reader). A row of Next whose page stands beside the day is drawn as selected by `SelectedLine` |
 | A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "Not with you now, 2", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done, which ends with its tick and has "Still open" under what the check rests on; `EarlierView` is such a line over what is done, the day's first under the bar; `NoteLineView` is one quiet line of what is still being read |
-| Where a thing starts | `StartViews`: `ReplyCardView` (the ask, `ReplySinceView`, `ReplyFoundView`, `ReplyFieldView` with dictation, `ReplySendView` whose Send becomes `SendCountdownView`, `ReplyAnswersView`, `ReplyDoubtView`, `ReplySentView`); `SessionBriefView`, and `SessionBriefDoor` where the brief is not the first step; `OpenedMarkView`; `HoldingLineView`; `SessionCardView` and `HeldTasksView`; `SentSectionView` in the close |
+| Where a thing starts | `StartViews`: `ReplyCardView` (the ask, `ReplySinceView`, `ReplyFoundView`, `ReplyFieldView` with dictation, `ReplySendView` whose Send becomes `SendCountdownView`, `ReplyAnswersView`, `ReplyDoubtView`, `ReplySentView`); `SessionBriefView`, and `SessionBriefDoor` where the brief is not the first step; `OpenedMarkView`; `HoldingLineView`; `SessionCardView` and `HeldTasksView`; `SentSectionView` in the close. The part a step is taken in is named for the scroll view around it (`startPlace`, over `ScrollPlace`), which brings it into view and keeps it there while its field has the keyboard |
 | What is not with the owner | `NotWithYouPageView`: `WaitingRowView` and `SessionLineView`, over `LineWithButton`: the line under the title ends with its button ("Give it to me", a `LineEndButton`; "Open", a `StepButton`) where both fit, and the button has a line of its own where they do not |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
@@ -49,12 +49,14 @@ second app draws them.
 | Moss's line         | `MossBoxView`, one line that opens the conversation; `AnswerCardView`   |
 | A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor`, which ends with the arrow right |
 | Projects            | `ProjectsPageView` (its field, its filter, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `TaskLines`, `MeetingLines` behind "2 meetings today", `HappenedView` over `TimelineLineView`) |
-| Every open task     | `OpenTasksPageView` (its field, its filter, `OpenTasksGroupView` over `OpenTaskRowView`) |
+| Every open task     | `OpenTasksPageView` (its field, its filter, `OpenTasksGroupView` over `OpenTaskRowView`, which leads a suggested task's row with the assistant's mark) |
 | Ground colours      | `GroundView`                                                            |
 
 The rules the guide gives hold in the views, not in each screen:
 
-- A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command.
+- A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command. Inside a
+  section of a form (Settings' "Columns") the options are the section's own rows, an `OptionRowView` with
+  `formRow`, which draws no bed and no fill of its own: a panel inside the section's is one more box to read.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
   priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
   for the priorities not drawn ("3 more"): the card is five such lines at most while that line is closed.
@@ -87,6 +89,17 @@ The rules the guide gives hold in the views, not in each screen:
 - A button does all it says (`PaneActions.perform`): it sends its command, opens its page and opens its
   address. "Open the thread", on a reply that may have gone, is one button that opens the thread and tells
   the core the owner went; "Copy and open" puts the words on the clipboard first (`PaneActions.copy`).
+- A task's closed line has a menu behind a long press, and it is the system's own: a context menu, which a
+  right click opens on a Mac (`rowMenu`), and the same entries as a screen reader's actions (`rowActions`).
+  The entries are the presentation's (`Row.menu`, `TaskLine.menu`, `OpenTasksPage.Row.menu`). What closes
+  the row waits in the tick's place as a tick's own finish does (`PaneViewState.ticking`), and a choice
+  that is no Done ends as the undo arrow in a quiet box, never as a filled tick (`FinishingControl`).
+- What has the keyboard stays in view. A scroll view of the day's screen hands down a `ScrollPlace`
+  (`scrollPlace`, on `PaneView` and `PageScaffold`), and a part of a card names itself to it (`startPlace`):
+  the reply's field with its notice, where the words go and Send. While the field has the keyboard, the
+  scroll view brings that part into view when its room shrinks, when the part grows by a line, and once the
+  keyboard is up, moving no further than shows it whole, and where the room is too low, its end. The same
+  name is what a first step taken beside the page column asks its page for (`PaneViewState.sought`).
 - Every line of the day stands on one grid: the bar's date, the name over Next, a priority's tile, a row's
   glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
   them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
@@ -115,8 +128,12 @@ The rules the guide gives hold in the views, not in each screen:
 A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
 from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
 two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
-what is selected in Next, and three are Next, that page and the clock; a conversation opens as a card over the
-last of them. In the other arrangement (`DayColumns`), two are the day and the conversation, and three are
+what is selected in Next, and three are Next, that page and the clock, which what is done today then heads
+(`EarlierPlace`); a conversation opens as a card over the last of them. A task's row of Next is selected by
+a tap, and by a step that is taken in it, which asks its page for the reply or the brief
+(`PaneViewState.take`); its tick, its menu and a step that leaves the app act where they are, and a
+session's row, which has no page, opens in place. In the other arrangement (`DayColumns`), two are the day
+and the conversation, and three are
 the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
 no chat's screen) has the day and a page or the projects from 900 points
 ([the seam](../docs/seam.md#next-a-page-the-clock)).
@@ -157,7 +174,18 @@ meeting about to start, the evening and the page of every open task, each at an 
 upright and on its side, and a Mac's, in light and in dark; the same drawn long, with what looks done
 opened, a row opened, a row opened with its steps, a chain of four meetings to choose between and a cold
 open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
-`Tests/NextScenes.swift`. What belongs
+`Tests/NextScenes.swift`. The two arrangements of a wide window are drawn from
+`Tests/ArrangementGalleryTests.swift`, at an iPhone Duo opened and held upright (669 points wide), an iPad
+upright and on its side, and a Mac, in light and in dark. Over the day of eighty open tasks
+(`arrangement-next-…`, `arrangement-day-…`): with nothing selected, with a row selected (in the other
+arrangement, opened in place) and with a conversation open, where a stand-in says where the chat's own
+screen is; the states and the windows between; and the setting as Settings draws it
+(`arrangement-setting-…`). Over the day where each thing starts (`arrangement-start-…`): a row selected with
+its reply on its page, a send counting there, the conversation over the last column, "Earlier today" opened
+at the head of the clock's column, and the other arrangement once at each size; then the brief asked for
+from its row, a session's row opened in place, each page that opens in the column, the row the owner came
+back to, the reply's other states, a window too low for the reply until Answer brings it into view, and
+the clock while the calendar is read. What belongs
 on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
 links, a 1:1 with what is open between the two and what only names the other, one with only its
 invitation's links, two with no dossier, "Not related" while it counts and once the link is gone, and the
@@ -172,7 +200,14 @@ each scene at an iPhone's size, an iPad's upright and on its side, and a Mac's, 
 with each way a row ends (a task's tick with Answer, Start a session or Open under it, a session's row), at
 the narrowest phone too; the clock while the calendar is read; the reply in each of
 `TodayFixtures.replyStates`, in its opened row and on its task's page, the ten seconds drawn three seconds
-in; the reply in a short frame, as over a keyboard; the answers that are no reply; the brief as a first
+in; the reply in a short frame, as over a keyboard, and the page and the opened row brought to where a
+keyboard brings them, in a frame 480 points high that holds the field with two lines of words, where they
+go and Send, the countdown or the notice of a send taken back (`start-…-keyboard-page`,
+`start-…-keyboard-row`); a suggested task as a task's row, with its tick counting and counted, "Won't do"
+waiting in the tick's place, opened to its answers, once done, and beside the page column
+(`start-suggested-row-…`), and the page of every open task with the suggested ones in their groups, its
+filter opened and narrowed to them (`start-suggested-open-tasks-…`); the answers that are no reply; the
+brief as a first
 step, behind its line, with no address, and once copied; the row the owner came back to; "Waiting on…" with
 a suggestion, with the people of a thread, and on a task they wait on someone for; the page of what is not
 with them; a session's row opened; what looks done with "Still open"; the close with what was sent; and
@@ -193,7 +228,8 @@ at an iPhone's size, an iPad's and a Mac's in light and in dark, the whole page 
 (`settings-form-…`).
 
 A picture is drawn offscreen on the Mac, so glass is a translucent fill there, and a text size above the
-default changes only the layout that depends on it: a Mac has no text size to grow.
+default changes only the layout that depends on it: a Mac has no text size to grow. What the system draws
+over a window is in no picture: a row's menu, a keyboard. The row and the frame a keyboard leaves are.
 
 ## The widgets
 

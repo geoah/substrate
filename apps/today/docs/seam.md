@@ -16,6 +16,9 @@ own against the kit.
   ([below](#next-a-page-the-clock)), a tap on a row of Next selects it and opens nothing in place:
   `PaneViewState.selected`, by the row's place in the day (`row:task:<id>`). It is kept while the window
   changes its columns and its arrangement, and where a row opens in place it is neither drawn nor forgotten.
+  A first step taken in such a row asks its page for the part the step is taken in
+  (`PaneViewState.sought`, a `StartPart`: the reply or the brief, by the task's id), until the page has
+  brought that part into view.
 - **What is open.** Which row, door, flag list, group or folded block is open is view state: the group of
   what the assistant would drop (the `SuggestedPage.Group` that is `closed`, by its `id`) and a meeting's
   line of what only names someone in it (`held:<scope>`) among them, both closed until they are opened. So
@@ -35,7 +38,8 @@ own against the kit.
 - **Ticks under "To raise"** on a meeting.
 - **The choice between tied meetings**, open or closed: the key `overlap:<MeetingTie.id>`.
 - **What was finished a moment ago.** A command that finishes something (`TodayCommand.finishing` is not
-  nil: `done`, `log(row:done:)`, `logOccurrence(_:done:)`, and `notRelated(meeting:link:)`, which is taken
+  nil: `done`, what a row's menu closes a task with (`row(task:_:)`, every answer but Keep), `log(row:done:)`,
+  `logOccurrence(_:done:)`, and `notRelated(meeting:link:)`, which is taken
   back the same way and cannot be once it is written) is not sent on the tap. The view keeps it in a
   `Finishing`: for `Finishing.countdown` (3 seconds) the control that was pressed is a countdown and the way
   back, for `Finishing.settle` (2 more) the thing is drawn finished where it stands and a tap on its tick
@@ -56,7 +60,9 @@ own against the kit.
   `below`). One column draws them in that order as one list of places, so a thing that moves from one part to
   another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A window that
   gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above` and
-  `next` in its first column and `clock` and `below` in its last, and nothing is made again for it.
+  `next` in its first column and `clock` and `below` in its last, and nothing is made again for it. What is
+  done today is of `above`; there it heads the clock's column instead, and the first column draws `above`
+  without it (`EarlierPlace`).
   No part draws a name over nothing: "Next" is said over its rows, and over none `NextPresentation.empty` is
   said in their place.
 
@@ -74,9 +80,23 @@ own against the kit.
   button (`PaneActions.copy(_:then:to:)`; [below](#where-each-thing-starts)). Acting on a button is doing
   all it says (`PaneActions.perform`): its command, its page and its address. What is typed under "Wrong, and why" is the view's until that
   list's Save, which then carries it (`.start(.saveAnswer(task:words:))`).
+- **What has the keyboard stays in view.** Found on a simulator on 2 December: with the reply's field
+  focused on a phone, where the reply goes and Send were behind the keyboard. The reply's field, a notice
+  that a send was taken back, where the words go and Send (or Stop with its countdown) are one part of the
+  scroll view around them (`StartPlace`, drawn under `StartPart.reply`'s anchor), and that scroll view
+  keeps the part in view while its field has the keyboard (`ScrollPlace`, which `PaneView` and
+  `PageScaffold` hand down as `scrollPlace`). It scrolls no further than shows the part whole: when the
+  room it has shrinks (the keyboard comes up under it), when what it holds grows (the field gains a line),
+  and once the keyboard is up. Where the room is too low for the whole part its end is shown, so Send is.
+  Nothing is drawn twice: there is one Send, and pressing it gives the keyboard up, as before. An opened
+  row of the day, a task's page and the page column are each such a scroll view, so it is the same in all
+  three.
 - **The row the owner came back to.** A task's card says where they went (`TaskCard.opened`), and where
   that is the place opened last from this device (`OpenedMark.returned`) its row stands opened: once for
-  each mark (`PaneViewState.cameBack(to:mark:)`), so a row closed by hand stays closed until they go again.
+  each mark (`PaneViewState.cameBack(to:mark:moving:)`), so a row closed by hand stays closed until they go
+  again. It is seen to open where the mark arrives while the row is on the screen; a day that is first
+  drawn with the mark has the row open at once, with nothing to move from. Where a tap selects the row it
+  is selected instead, and its page, which says when they went, stands in the page column.
 
 - **How it moves.** A view draws every change of the presentation as a move and not a cut: an item of the
   day keeps one place whatever it is drawn as (`PaneItem.id`), so a row that opens is the same row growing,
@@ -113,7 +133,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from. On a project's page the first line of each day also says the day (`day`, "Thu 19 Nov") |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`) or open (its body); `Row.Trailing` is what ends the closed line's first line. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project and where the reason names it already), and has its first `step` as a button at the end of the first line under its title ([the grid](#the-grid-a-closed-line-stands-on)). A session's row has the body `.session(SessionRow)`. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's and a routine's: open it finishes the thing, filled (role `primary`, on a row whose `state` is `.done`) it takes that back. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`) or open (its body); `Row.Trailing` is what ends the closed line's first line. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project and where the reason names it already), and has its first `step` as a button at the end of the first line under its title ([the grid](#the-grid-a-closed-line-stands-on)). A session's row has the body `.session(SessionRow)`. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's, a suggested task's and a routine's: open it finishes the thing (a suggested task's answers it "Already done"), filled (role `primary`, on a row whose `state` is `.done`) it takes that back. A suggested task's row is a task's with the assistant's mark for its glyph (`Glyph.moss`), which a screen reader is told as `Row.suggestedTask`. `menu` is what a long press on the closed row offers ([below](#a-tasks-row-its-tick-and-its-menu)). The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Other" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it says three lines under its title: `asked` (who asked and when, "Lena, Tue 17 Nov 18:55"), `advised` (what the assistant would do, "Moss: make it a task", nil where it was not checked) and `chosen` ("Your answer: dismiss", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
@@ -121,14 +141,14 @@ every project again, as the day counts them, unless a project's page asked for t
 | `OverlapCard`, `MeetingTie`                                  | An overlap's options; and what ties the lines of the meetings that share time, two or a chain of more ([below](#meetings-that-share-time)) |
 | `MeetingRow`, `MeetingCard`                                  | A meeting as a line, whose `line` is its purpose or nothing and whose `step` is Join while it is on or about to start, and in full: what its dossier holds, in order ([below](#what-belongs-on-a-meeting)) |
 | `MeetingCard.Related`, `MeetingCard.Held`                    | One record that bears on a meeting, with its pill, `inferred`, title, date, quote, why, the way to it and "Not related"; and the closed line of what only names someone in it, with the task lines it opens to |
-| `TaskCard`, `Door`, `TaskLine`                               | A task open (`why`, chips, `opened`, who has it (`holding`), `details`, the `reply`, the `brief`, doors for Flag, Project and When, Done, the assistant's line); a task as a list line, which ends with its `tick` on a list of things to do (a project's page, a person's) and has none where it only names a task; one that is done there is `done`, crossed out beside its filled tick, and its glyph stays a task's. A `Door` is one line, its `label` and the `value` chosen, that opens in place to its `options`; "When" names each day as its date ("Tomorrow, Fri 20 Nov") and selects "Today" only for a task that is on today. `details` is all of the description, in the day as on the task's page. `why` is why the task matters where its record says so, said first on a row of Next that is opened: the closed row said why it is in Next |
+| `TaskCard`, `Door`, `TaskLine`                               | A task open (`why`, chips, `opened`, who has it (`holding`), `details`, the `reply`, the `brief`, doors for Flag, Project and When, Done, the assistant's line); a task as a list line, which ends with its `tick` on a list of things to do (a project's page, a person's), where an open task's has the `menu` of a long press, and has none where it only names a task; one that is done there is `done`, crossed out beside its filled tick, and its glyph stays a task's. A `Door` is one line, its `label` and the `value` chosen, that opens in place to its `options`; "When" names each day as its date ("Tomorrow, Fri 20 Nov") and selects "Today" only for a task that is on today. `details` is all of the description, in the day as on the task's page. `why` is why the task matters where its record says so, said first on a row of Next that is opened: the closed row said why it is in Next |
 | `UrgentCard`                                                 | What cannot wait, in its three states (open, chosen, unchecked)                                         |
 | `UnfinishedCard`                                             | The assistant asks where something flagged High goes                                                    |
 | `WrapCard`                                                   | The end of the day save card. It lists no suggested task and says no count of them: the day's own line does. `sent` is what went out from here in the owner's name today, over its Save |
 | `MossBox`, `AnswerCard`                                      | The assistant about one thing, and one exchange with it as it arrives. On a page a view draws a `MossBox` as one line, its `title` ("Ask Moss about this task", a person's by name), which opens the thing's conversation (`chat`) with nothing sent; what was asked and answered is drawn there ([Asking the assistant](#asking-the-assistant)) |
 | `ComposerPresentation`, `ChatDoor`                           | "Add or ask", and the day's conversation as the chat's own screen opens it ([below](#the-days-conversation-and-a-things)) |
 | `PagePresentation`                                           | One of: `PrioritiesPage`, `ProjectsPage`, `ProjectPage`, `PersonPage`, `MeetingPage`, `TaskPage`, `PlanPage`, `SuggestedPage`, `OpenTasksPage`, `NotWithYouPage`, `MissingPage` |
-| `OpenTasksPage`, `OpenTasksPage.Group`, `OpenTasksPage.Row`  | Every open task: its `filter` (a `Door`: "Show", All, Someone is waiting, Flagged projects, No project, Closed projects), its `search` field, the `groups` the filter lists, one a project (flagged first, then by name, then what is on no project, then closed projects that still hold one), and `everything`, which the search looks through. A row is its title, one `line` of why or when (Next's reason where a rule names it), and its tick. `empty` is said where the filter lists none ([below](#a-pages-filter-and-its-field)) |
+| `OpenTasksPage`, `OpenTasksPage.Group`, `OpenTasksPage.Row`  | Every open task, and every suggested one that waits for an answer: its `filter` (a `Door`: "Show", All, Someone is waiting, Suggested, Flagged projects, No project, Closed projects), its `search` field, the `groups` the filter lists, one a project (flagged first, then by name, then what is on no project, then closed projects that still hold one), and `everything`, which the search looks through. A row is its title, one `line` of why or when (Next's reason where a rule names it), its tick and the `menu` of a long press. A suggested task's (`suggested`) stands after its project's open ones, is led by the assistant's mark, says who asked or who waits, and its tick answers it "Already done". `empty` is said where the filter lists none ([below](#a-pages-filter-and-its-field)) |
 | `Nesting`, `Disclosure`                                      | Where a line of a tree stands: the folds it is drawn under (`under`), its depth and its `indent`, and the fold of what it holds, with its count ("2 of 5 steps") and its names ("Show steps", "Hide steps") |
 | `Steps`, `Step`, `StepField`                                 | A task's steps where the task is drawn open (its card's, its page's): the fold, and each step with its tick; and "Add a step" on its page |
 | `ProjectsPage`, `ProjectLine`                                | The list of projects: its `filter` (a `Door`), its `search` field, the `lines` the filter lists and `everything`, which the search looks through ([below](#the-list-of-projects)). A line says how many tasks are open and how many people wait (`line`, "9 open, 1 waiting") and its most pressing open thing (`pressing`) |
@@ -313,10 +333,10 @@ Four pages list more than a screen holds, and each is narrowed the same way.
 
 | Page            | `PageFilter`                                     | Its options                                                            | `everything`                                 |
 | --------------- | ------------------------------------------------ | ---------------------------------------------------------------------- | -------------------------------------------- |
-| All open tasks  | `openTasks(OpenTasksFilter)`                     | All, Someone is waiting, Flagged projects, No project, Closed projects | every open task, in its group                |
-| Projects        | `projects(ProjectsFilter)`                       | Needs you, With open tasks, Flagged, All, Closed with open work        | every project, the closed with open work too |
-| A project       | `tasks(project:_:)`                              | Open, Done, All; no filter where none of its tasks is done             | no field                                     |
-| Suggested tasks | `suggested(project:)`, `suggestedFrom(project:)` | All projects, each project that has one, On no project; for one visit  | no field                                     |
+| All open tasks  | `openTasks(OpenTasksFilter)`                     | All, Someone is waiting, Suggested, Flagged projects, No project, Closed projects | every task the page lists, in its group      |
+| Projects        | `projects(ProjectsFilter)`                       | Needs you, With open tasks, Flagged, All, Closed with open work                   | every project, the closed with open work too |
+| A project       | `tasks(project:_:)`                              | Open, Done, All; no filter where none of its tasks is done                        | no field                                     |
+| Suggested tasks | `suggested(project:)`, `suggestedFrom(project:)` | All projects, each project that has one, On no project; for one visit             | no field                                     |
 
 On the page of every open task a search matches a task's name, and a project's own name shows all of its
 rows under its head; a group left with no row is not drawn.
@@ -525,6 +545,59 @@ The page of what is not with the owner has a route, `TodayRoute.notWithYou`, whi
 `DayEngine.notWithYou` makes, drawn by `NotWithYouPageView` on the grid of a list on a card. The line
 under Next opens it; no link does (`TodayLinks`).
 
+## A task's row, its tick and its menu
+
+The owner, 2 December, of a suggested task's row that ended with an arrow: "why can I not complete this?
+what is this", and then: "on the row just have a sparkles icon and consider this a task, with the option to
+long press and mark as bad suggestion/done/won't do or something".
+
+- **A suggested task's row is a task's row.** In Next (`DayEngine.nextRow`) its glyph is the assistant's
+  mark (`Glyph.moss`) and its stripe is hollow, and that is all that says it is suggested: it carries no
+  pill, and a view tells a screen reader `Row.suggestedTask` as the row's value. It ends with
+  `.tick(button)` as a task's does, has its first `step`, and a tap opens it in place to its
+  `SuggestedItem`: what was said, and its answers.
+- **Its tick answers it "Already done".** The button's command is `done(id)`, which on a task in
+  `proposed` writes what that answer writes on the suggested tasks' page
+  ([records](records.md#a-tasks-row-what-its-tick-and-its-menu-write)). It waits in the view's `Finishing`
+  as every tick does, and the same control takes it back.
+- **A long press offers the rest.** `Row.menu`, `TaskLine.menu` and `OpenTasksPage.Row.menu` are buttons
+  in the order drawn (`DayEngine.rowMenu`), each with the command it sends. A view draws them as the
+  system's context menu, which a right click opens on a Mac (`rowMenu`), and as the row's accessibility
+  actions (`rowActions`), and acts on an entry as on any button (`PaneActions.perform`). The menu is the
+  closed line's: a row drawn open as a card has what it offers on the card, and one whose records are not
+  read yet offers nothing.
+
+| Entry          | On                               | Command                 | What it does                                                         |
+| -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
+| Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as "Make it a task" makes one. It fades no more |
+| Done           | an open task, a suggested task   | `done(_:)`              | The tick's own command                                               |
+| Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Drop it" drops one; a suggested task is dismissed |
+| Bad suggestion | a suggested task                 | `row(task:_:)`, `bad`   | Dismissed, and the owner's correction is kept for whoever suggests tasks. Nothing is sent to the assistant. Offered where the repository keeps corrections |
+| Not mine       | a suggested task                 | `row(task:_:)`, `notMine` | Dismissed, with the correction that says it was never the owner's. Offered where a correction can say why |
+
+- **What closes the row waits as a tick does.** `TodayCommand.finishing` answers the task's own key
+  (`task:<id>`) for `done` and for every `row` answer but `keep`. So the row is drawn finished where it
+  stands, nothing asks to be confirmed, and one control takes back whichever was chosen: while a choice
+  of the menu waits, the tick's place holds that choice under its own word (`PaneViewState.ticking`), its
+  outline draining around the undo arrow; once the three seconds have run, a choice that is no Done shows
+  the undo arrow in a quiet box and never a filled tick (`FinishingControl.drops`), since the task was not
+  done. A screen reader hears what was marked ("Marked as won't do in three seconds. The same button
+  undoes it.").
+- **The page of every open task lists the suggested tasks that wait.** `DayEngine.listedTasks` is the open
+  tasks and the suggested ones to answer (`toAnswer`: a verdict to keep it, `unsure`, or no check yet),
+  and the page's groups, its count, its filter's counts and the day's line ("All open tasks, 86") are all
+  of that list. In a group the open tasks come first. A suggested task's row there
+  (`OpenTasksPage.Row.suggested`) is led by the assistant's mark, says who asked or who waits as its row
+  of the suggested tasks' page does (`askedLine`), and has the tick and the menu above. `OpenTasksFilter`
+  has `suggested`, which lists them alone. What the assistant would drop (`wouldDrop`) is on the
+  suggested tasks' page alone.
+- **Unchanged.** Next holds a suggested task only where someone waits for it, three at most; the
+  suggested tasks' page answers them in groups under its one Save; and one nobody answers fades after
+  seven quiet days.
+
+A context menu is the system's own and is not drawn in a picture: the gallery draws the row
+(`start-suggested-row-…`, `start-suggested-open-tasks-…`), with a choice of the menu waiting and counted.
+
 ## Asking the assistant
 
 What the owner says to the assistant is a conversation it remembers, and not one message at a time (the
@@ -685,9 +758,12 @@ the columns [above](#the-conversation-in-a-column-of-its-own), and nothing about
 chosen.
 
 - **The choice** is the device's own, kept in its defaults under `TodayArrangement` and in no record. A
-  device that never chose draws `Arrangement.standard`, which is `next`. Settings draws it as one option
-  list under the heading "Columns" (`ArrangementSection`, its words in `ArrangementWords`), on an iPhone,
-  an iPad and a Mac, with one line that says it applies where the window is wide enough for two columns. A
+  device that never chose draws `Arrangement.standard`, which is `next`. Settings draws it as one section
+  of its form, "Columns", in the part that is the device's own (`SettingsPart.device`, after a Mac's text
+  size): `ArrangementSection`, its words in `ArrangementWords`, on an iPhone, an iPad and a Mac. Its two
+  options are the section's own rows, each an option's mark and name with no bed and no fill of its own
+  (`OptionRowView(formRow:)`), so the choice is drawn as the form's other sections are and no panel stands
+  inside the section's. Its footer says it applies where the window is wide enough for two columns. A
   tap sends the row's command, as in every option list (`settings(.choose(row:option:))` on the row
   `TodayArrangement`), and the section keeps it on the device: it is not sent to the root. The app's root
   hands the choice to the day's screen in its environment (`followingArrangement`). A drawing that names
@@ -702,21 +778,49 @@ chosen.
   (`PaneView(sections:)`), under the day's one bar and over the field. The last is the pane with `clock`
   and `below`, and no bar. Each scrolls by itself. Going between two columns and three keeps what is
   selected and what is open, and may lose how far the day was scrolled.
+- **What is done today heads the clock's column.** "Earlier today" is the day's first line under the bar
+  in one column and in two, where the day is whole. Where the clock has a column of its own, what is done
+  belongs with it: the clock's column draws it first, as a part of its own that joins nothing under it
+  (`EarlierPlace.heads`), and the first column draws `above` without it (`.elsewhere`). It opens in place
+  there as it does in the day, and the device keeps the one choice for both. While the calendar is being
+  read, "Reading the calendar…" is the clock's first line in every arrangement: under what is done in
+  the clock's column, and the first line of the clock in the day.
 - **The widths** are `NextColumns.widths(in:sizes:)`. Beside the day the page has what the conversation has
   in the other arrangement. Of three the clock has a little over a quarter, between 320 and 460 points,
   and Next and the page share the rest evenly, up to 640 each. In a window wider than the three at their
   widest they stand in its middle.
 - **The page column** holds what `PageColumn.of(path:selected:entries:)` says, in this order: the page
-  that was opened, whatever it is; the page of the row of Next that was selected; the page of Next's first
-  row; and where Next holds nothing with a page, the list of projects. A row's page is its task's
-  (`Row.page`). A page that was opened has the way back to what stood there, in the bar's row above its
-  card, and a row's page has nowhere to go back to. A page covers the day only in one column, as on a
-  phone. The core is told which page is on the screen as ever (`opened(route)`), the first row's included.
+  that was opened, whatever it is (the page of every open task, the suggested tasks, a project, what is
+  not with the owner); the page of the row of Next that was selected; the page of the first row of Next
+  that has one; and where Next holds nothing with a page, the list of projects. A row's page is its task's
+  (`Row.page`), a suggested task's too. A session's row has none, so it is no entry of the column
+  (`PageColumn.entries`): a tap opens it in place where it stands, in columns as in one. A page that was
+  opened has the way back to what stood there, in the bar's row above its card, and a row's page has
+  nowhere to go back to. A page covers the day only in one column, as on a phone. The core is told which
+  page is on the screen as ever (`opened(route)`), the first row's included.
+- **A task's page holds what its opened row holds.** The page in the column is the task's own
+  (`TaskPage`), and its card is the card the row opens to on a phone: why it matters, "You opened this at
+  11:42", who has it with "Give it to me", the reply or the brief, its steps, Flag, Project, When,
+  "Waiting on…", "Brief for a session", and Done. A reply acts from there as from the row, since every
+  command of it names its task and not where it was pressed: the thread is read as the reply comes onto
+  the screen (`start(.reply(task:))`), which for the row the column shows with nothing selected is as the
+  day opens, and typing, Send, the ten seconds and their Stop, what is said of a send that was taken back,
+  the doubt's "Open the thread" and "Copy and open" are the same views sending the same commands. A send
+  that is counting is taken back when the app leaves the front (`leftFront`) whichever column its field
+  is in: the ten seconds are the core's, and no column holds anything of them back.
 - **A row of Next is selected, not opened in place.** Its tap comes through `PaneViewState.toggle` as every
   row's does. Where the screen says the row is one a tap selects (`selecting`, the rows of
   `PageColumn.entries`), the state selects it (`select`) and empties the path, so its page stands in the
-  page column. A step that is taken in its row (Answer, Start a session) selects it the same way; Open and
-  Join leave the app as they do. The row whose page stands in the column is drawn as selected
+  page column. A step that is taken in its row (Answer, Start a session) selects it the same way and asks
+  its page for the part the step is taken in (`PaneViewState.take(_:in:)`, with `Row.part(of:)`): the page
+  brings the reply's field with its Send, or the brief, into view (`StartPlace`), all of it where the
+  column holds it, else the reply's end and the brief's first line. A page that arrives with the request
+  is first seen there, and one that was standing moves to it. Open and Join leave the app as they do. The
+  row's tick and its menu act where they are and select nothing: the tick and the step's button are laid
+  over the row's own button, not inside it, and the button hangs clear of the tick
+  ([the grid](#the-grid-a-closed-line-stands-on)), so no two targets meet. The row the owner came back to
+  after "Open" is selected too (`PaneViewState.cameBack`). The row whose page stands in the column is
+  drawn as selected
   (`SelectedLine`): a fill in ink alone inside its line, which moves to the row selected next, and the
   row's own button says selected to VoiceOver (`EnvironmentValues.selectedRow`, which `RowView` reads).
   That is Next's first row while nothing was selected, and no row while the page is not a row's.
@@ -750,8 +854,12 @@ chosen.
 functions, and the screen in a window that goes from three columns to two, to one and back, and from one
 arrangement to the other and back, with what was selected kept. It also holds, in the pictures themselves,
 that one column is the same picture in either arrangement, point for point, and that every column's first
-card starts at one height, with a way back and without. The gallery draws both arrangements
-(`arrangement-…`, [the screens](../apple/README.md#the-gallery)).
+card starts at one height, with a way back and without. And it holds where each thing starts beside the
+page column: that a task's page holds what its opened row holds, that a session's row has no page and
+opens in place, that a step taken in a row selects it and asks its page for the part, that Answer brings
+the reply's field into view in a window that is too low to show it, that the row the owner came back to is
+selected, and that what is done heads the clock's column and is in no other. The gallery draws both
+arrangements (`arrangement-…`, [the screens](../apple/README.md#the-gallery)).
 
 Not done: what is typed and not sent in a conversation over the page column is lost when a row is selected
 there, as it is when a sheet is swiped away.
@@ -778,8 +886,10 @@ and stand on one grid (`PaneSizes.DayRow`):
 - **A row of Next ends with what finishes it, and its first step is a button beside that.** The owner,
   2 December, of rows that ended with a button in the tick's place: "If these are tasks, why can't I mark
   them as done?", and "How can I see what project they belong to?". A task's row ends its first line with
-  its tick, in the tick's column; a suggestion's and a session's, which have none, with the arrow of what
-  opens in place. Under the title stand the project (`ProjectMark`: its tile at a chip's size and its
+  its tick, in the tick's column, and so does a suggested task's
+  ([its tick and its menu](#a-tasks-row-its-tick-and-its-menu)); a session's, which has none, with the
+  arrow of what opens in place. Under the title stand the project (`ProjectMark`: its tile at a chip's
+  size and its
   name, in ink) and the reason, in the second ink, with a gap and no mark between them. The first step's
   button ends the first line under the title, its edge where a tick's box ends, so the title keeps its
   width. `RowHead` takes the first of three arrangements that fits: project, reason and button on one
@@ -940,7 +1050,8 @@ engine gains without a turn fails there.
 | `decideOverlap(_:option:)`                                                                  | An overlap outside the plan; takes effect at once                                      |
 | `notRelated(meeting:link:)`                                                                 | "Not related" on a link of a meeting's dossier: the owner's correction, after the view's wait |
 | `setFlag(task:_:)`, `settleFlags`, `setWhen(task:option:)`, `setProject(task:project:)`     | A task's doors; each takes effect at once                                              |
-| `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes |
+| `done(_:)`, `reopen(_:)`, `moveTo(task:option:)`                                            | A task's action, which closes its open steps with it and opens none of them again; where an unfinished thing goes. `done` on a suggested task is its answer "Already done" |
+| `row(task:_:)`                                                                              | A choice of a task's row's menu (`RowAnswer`): Keep as a task, at once; Won't do, Bad suggestion and Not mine, each after the view's wait, as a finish ([above](#a-tasks-row-its-tick-and-its-menu)) |
 | `addStep(task:name:)`                                                                       | "Add a step" on a task's page: a task under it, in its list                            |
 | `urgent(task:_:)`                                                                           | Take it now, leave it here, not urgent                                                 |
 | `setPriority(project:_:)`, `togglePriority(project:)`, `removePriority(project:)`           | The priorities page, and a project's own page                                          |

@@ -66,9 +66,11 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
 
 Those are four parts (what stands above Next, Next with its lines, the clock,
 and what is below), and a view draws them by name: one column draws them in
-this order, and a window with the room can give Next and the clock a column
-each with nothing made again. "Earlier today" is in the first of the four,
-which it heads after the night.
+this order, and a window with the room gives Next and the clock a column
+each with nothing made again ([A wide window](#a-wide-window)). "Earlier
+today" is in the first of the four, which it heads after the night; where the
+clock has a column of its own it heads that column instead, since what is
+done belongs with the clock.
 
 What is typed into "Add or ask" goes to the assistant, which adds a task
 where the words are one and answers where they ask, and it is answered in
@@ -99,10 +101,11 @@ than seven, and with none it says "Nothing needs you now".
 
 Its first line is its name, cut at two lines of its own where it is long, and
 what ends it. A task's row always ends with its tick, in the column every
-tick is in, so it can be marked done from where it stands; a suggestion's and
-a session's end with the arrow of what opens in place, since neither has a
-tick. Under the name the row says the project it is on (its tile and its own
-name, never the path it is inside) and then the reason it is there, in real
+tick is in, so it can be marked done from where it stands, and a suggested
+task's is a task's row; a session's ends with the arrow of what opens in
+place, since it has no tick. Under the name the row says the project it is
+on (its tile and its own name, never the path it is inside) and then the
+reason it is there, in real
 dates and never a day named from today. A row whose reason names the project
 already does not name it twice, and one on no project shows its reason alone.
 Its first step is a button with a word, there beside the tick and never in
@@ -110,7 +113,36 @@ its place: it ends the first line under the name, so the name keeps its
 width. On a wide screen project, reason and button are that one line. On a
 phone the project has it, with the button at its end, and the reason stands
 under it with the row's whole width; nothing is cut for the button. A tap on
-the row's words opens it in place.
+the row's words opens it in place; beside the page column of a wide window
+the tap selects it instead ([A wide window](#a-wide-window)).
+
+**A suggested task is a task's row.** The assistant's mark stands where a
+task's glyph stands and its stripe is hollow, and nothing else says it is
+suggested: it carries no pill, and a screen reader is told "Suggested task".
+It ends with a tick in the tick's column. The tick answers it "Already done"
+after the three seconds every tick has, and the same control takes that
+back. It has its first step's button, and a tap opens it in place to what
+was said and its answers.
+
+**A long press on a task's row** opens the system's menu, which a right click
+opens on a Mac and a screen reader offers as the row's actions:
+
+| On               | The menu, in its order                                   |
+| ---------------- | -------------------------------------------------------- |
+| An open task     | Done, Won't do                                           |
+| A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
+
+"Keep as a task" makes it an open task at once, and it no longer fades.
+"Done" is the tick. "Won't do" drops an open task as the plan's "Drop it"
+does, and dismisses a suggested one. "Bad suggestion" dismisses it and keeps
+the owner's correction for whoever suggests tasks; nothing is sent to the
+assistant. "Not mine" dismisses it and says it was never the owner's to do.
+Every one that closes the row waits as a tick does: for three seconds the
+tick's place is the countdown and the way back, for two more the row is
+drawn crossed out where it stands, and then it is written. Nothing asks to
+be confirmed. The same menu is on a task's line of a
+project's page and of a person's, and on the page of every open task
+([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
 
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |
@@ -158,6 +190,10 @@ The first step is the one button a row ends its second line with:
 | **Join**            | A meeting that is on, or starts within ten minutes, with a link                                                      | Opens the link                                                          |
 | none                | Nothing above                                                                                                        | The row opens to the task                                               |
 
+Beside the page column of a wide window, Answer and Start a session select
+the row and bring the reply's field or the brief into view on its page; Open
+and Join leave the app as they do everywhere.
+
 **The reply** is drawn in the opened row and on the task's page, in the order
 the owner acts: the ask as a quotation, with who said it and when and the way
 to where it was said; what was said in that thread since, read from its
@@ -165,8 +201,12 @@ provider as the row opens; the one question, and up to three passages the
 assistant found, word for word, each with its source; one field, with the
 app's own dictation; where the words go, said once ("To Lena, direct
 message"); and Send, which is never ready over an empty field. What the owner
-types is what goes. Send becomes a ten second countdown on the same button,
-which a tap stops, drawn as the three second countdown of a finish is and
+types is what goes. While the field has the keyboard, the field, a notice
+that a send was taken back, where the words go and Send stay in view above
+it, as the field grows by a line too: the page scrolls to keep them, there
+is one Send, and pressing it puts the keyboard away. Send becomes a ten
+second countdown on the same button, which a tap stops, drawn as the three
+second countdown of a finish is and
 saying the seconds left in words, so it is never read as sent. Then the row
 says "Sending…", and on a reply that went, "Sent at 11:43." with the way to
 the message, and the task is finished. A send that was taken back says why
@@ -192,7 +232,7 @@ line, "Brief for a session", on every other task that has a place.
 
 **Coming back.** "Open" opens the place and keeps a return point for the
 task. Back in the app that row stands opened, with "You opened this at 11:42"
-and its tick.
+and its tick. Beside the page column it is selected, and its page says so.
 
 **Not with you now** is one line under Next, and the page behind it with two
 groups. A task is *waiting on someone* by the owner's own word and never by a
@@ -249,8 +289,9 @@ The rules are the engine's, and a test pins each:
   when there is a reminder to plan, not when something is ticked.
 - **Tasks and suggested tasks, nothing else.** A suggested task is a task in
   `proposed`. The day draws one only where someone is waiting for it, as a
-  row of Next; every one is answered on the suggested tasks' page
-  ([below](#the-pages)).
+  row of Next, three at most. The ones that wait for an answer are listed
+  with the open tasks on their page, and every one is answered on the
+  suggested tasks' page ([below](#the-pages)).
 - **Nothing is joined to a meeting.** A meeting's line is its purpose or
   nothing, and its card holds what its dossier holds: the records that bear
   on it, each with the line that proves it and why, what to raise, what the
@@ -326,12 +367,12 @@ then the mark of what the line is, its words, and what ends it.
   the filter, so "No open task matches." is true of all of them; the filter
   steps aside while something is typed.
 
-  | Page            | Its filter                                                             | Its field                       |
-  | --------------- | ---------------------------------------------------------------------- | ------------------------------- |
-  | All open tasks  | All, Someone is waiting, Flagged projects, No project, Closed projects | a task's name, or its project's |
-  | Projects        | Needs you, With open tasks, Flagged, All, Closed with open work        | a project's name, with its path |
-  | A project       | Open, Done, All, where one of its tasks is done                        | none                            |
-  | Suggested tasks | All projects, or one, for one visit of the page                        | none                            |
+  | Page            | Its filter                                                                        | Its field                       |
+  | --------------- | --------------------------------------------------------------------------------- | ------------------------------- |
+  | All open tasks  | All, Someone is waiting, Suggested, Flagged projects, No project, Closed projects | a task's name, or its project's |
+  | Projects        | Needs you, With open tasks, Flagged, All, Closed with open work                   | a project's name, with its path |
+  | A project       | Open, Done, All, where one of its tasks is done                                   | none                            |
+  | Suggested tasks | All projects, or one, for one visit of the page                                   | none                            |
 
 - **Every open task is one tap away.** "All open tasks, 80"
   (`substrate-today://tasks`) lists every open task grouped by project: the
@@ -340,6 +381,12 @@ then the mark of what the line is, its words, and what ends it.
   name, its tick, and one line of why or when: Next's reason where a rule
   names it, else the day it is due or comes back. A project's head opens the
   project.
+- **The suggested tasks that wait are on that page too.** Each stands after
+  its project's open tasks, as a task's row with the assistant's mark, its
+  tick and the same long press, and its line says who asked or who waits.
+  The page's count and the day's line count them ("All open tasks, 86"), and
+  "Suggested" narrows the page to them. What the assistant would drop is
+  not there: it stays on the suggested tasks' page.
 - **The suggested tasks are one row each.** A row is the suggestion's name,
   who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where that
   says, else when it was heard or suggested), and what the assistant would
@@ -426,19 +473,45 @@ window is wide enough for two columns: from 660 points, with three from 1,100.
 A narrower window draws the day alone whichever is chosen, and a row opens in
 place there.
 
-| Arrangement                                                         | Two columns                   | Three columns                                                                    |
-| ------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws  | The day, and the page column  | Next with what stands above it, the page column, the clock with what is below it |
-| **The day, a page, the conversation**                               | The day, and the conversation | The day, a page or the projects, the conversation                                |
+| Arrangement                                                        | Two columns                   | Three columns                                                                                     |
+| ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it; the page column; what is done today, the clock and what is below  |
+| **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
-Where the day leads with Next, a tap on a row of Next selects it: its page
-stands in the page column and the row is drawn as selected, with nothing opened
-in place. With nothing selected the page column holds the page of Next's first
-row, and the list of projects where Next is empty. A page that is opened stands
-there with the way back. The conversation is no column: it opens as a card over
-the last column when it is asked for, and Done gives the column back. "Add or
-ask" stays under the first column, and every column's first card stands at one
-height ([the seam](docs/seam.md#next-a-page-the-clock)).
+Where the day leads with Next:
+
+- **A tap on a task's row of Next selects it.** Its page stands in the page
+  column and the row is drawn as selected, with nothing opened in place. The
+  page holds everything the opened row holds on a phone: the reply with its
+  field and Send, the brief, "Waiting on…", "You opened this at 11:42" and
+  Done. A reply does from there all it does from the row: it is typed and
+  sent, its ten seconds count and are stopped, a send that was taken back
+  says why, and "Open the thread" and "Copy and open" open their place.
+- **The row's own controls act where they are.** Its tick ticks and its long
+  press opens its menu. Open and Join open their place. Answer and Start a
+  session select the row and bring the reply's field or the brief into view
+  on its page. None selects by accident, and no two targets meet.
+- **A session's row has no page**, so it opens in place, in columns too.
+- **With nothing selected** the page column holds the page of the first row
+  of Next that has one, and the list of projects where none has.
+- **A page that is opened stands in the page column**, with the way back to
+  what stood there: the page of every open task, the suggested tasks, a
+  project, what is not with the owner, and every other page.
+- **"Earlier today"** is the day's first line in one column and in two. In
+  three it heads the clock's column and the first column does not draw it.
+  "Reading the calendar…" is the clock's first line in every arrangement.
+- **The conversation is no column.** It opens as a card over the last column
+  when it is asked for, and Done gives the column back. "Add or ask" stays
+  under the first column.
+- **Leaving the front takes back a send that is counting**, whichever column
+  its field is in.
+
+Every column's first card stands at one height
+([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
+the day is as one column draws it, a row opens in place, and the conversation
+has a column of its own
+([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)). Settings
+is a sheet on an iPhone and an iPad and a window on a Mac, in either.
 
 ## Widgets
 
@@ -532,7 +605,11 @@ when the assistant prepares, and how long an urgent mark nobody checked
 waits, and the two fields about an agent session: "Added to every brief",
 the owner's own words, several lines, and "Where a session starts", the
 address that opens a new session at their agent host, which holds `{prompt}`
-where the brief goes), from the one `today/preference`.
+where the brief goes), from the one `today/preference`. What is this
+device's alone is a Mac's text size and **Columns**, what a wide window
+draws beside the day ([A wide window](#a-wide-window)): one section of the
+form whose two options are its own rows, kept on the device and in no
+record.
 
 ## Running it
 

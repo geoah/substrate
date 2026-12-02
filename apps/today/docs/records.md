@@ -974,6 +974,11 @@ suggested, or what to do instead, in their words.
   offered only where the repository's correction kind declares `reason` and `link`, which the app looks
   for when it reads what the repository holds; on an earlier version the record would be refused. Nothing
   is sent to the assistant for either.
+- **One more from a suggested task's row**, "Bad suggestion" in its menu
+  ([below](#a-tasks-row-what-its-tick-and-its-menu-write)): the task is abandoned as Dismiss abandons it,
+  and a correction is written with `subject` the task, `text` "Bad suggestion" (the option's own words,
+  since none are typed), and `reason: other` where the kind declares `reason`. Nothing is sent to the
+  assistant: it is no question, and the suggestion is closed.
 - **Three more are the owner's word about an open task**, each with a `reason`, `subject` the task and no
   words typed. "Waiting on…" writes `waiting`, with `text` the person's name as a record has it; "Give it
   to me" writes `withme`, with `text` "Give it to me" ([who has a task](#who-has-a-task)). "Still open",
@@ -1054,7 +1059,10 @@ or an underscore) a capital: "Christopher" for "christopher", "Dan" for "dan@exa
 
 Log or skip an occurrence (`routines/routinelog`). Answer suggested tasks (`status` to `open`, `done` or
 `abandoned`; or the owner's words as a `today/correction`; "Not mine" is `abandoned` and a correction that
-says so). Say a link of a meeting's dossier is not related (a `today/correction`). Add a task. Add a step to a task, and close a task's
+says so), from their page or from a suggested task's own row, whose menu has "Bad suggestion" too
+(`abandoned`, and a correction that says so). Drop an open task from its row ("Won't do": `abandoned`,
+[below](#a-tasks-row-what-its-tick-and-its-menu-write)). Say a link of a meeting's dossier is not related
+(a `today/correction`). Add a task. Add a step to a task, and close a task's
 open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent)). Set a flag (the rule above). Take urgent off. Set or remove a project's
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
@@ -1125,6 +1133,40 @@ is newer than the task's own `updatedAt` is with the assistant: it is not asked 
 the task changes after the correction (rewritten, say) it is a suggestion again; once it leaves `proposed` it
 is not one. The app never changes or deletes a correction.
 
+## A task's row: what its tick and its menu write
+
+A suggested task's row is a task's row (the owner, 2 December: "consider this a task"), so it is finished
+and answered from where it stands, in Next and on the page of every open task, and an open task's row has
+the same long press ([the seam](seam.md#a-tasks-row-its-tick-and-its-menu)). "Keep as a task" is written
+at once. Nothing else below is written on the tap: each waits in the app as a tick does, three seconds in
+which the same control takes it back and two more drawn finished, and leaving the app writes it at once.
+
+| Choice               | On an open task                                                 | On a suggested task (`status: proposed`)                                                                |
+| -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| The tick, and "Done" | `status: done`, with its open steps                             | The same write: it is the answer "Already done"                                                         |
+| "Keep as a task"     | not offered                                                     | `status: open`, as "Make it a task" writes: it is the owner's task now, and `fade` leaves it alone      |
+| "Won't do"           | `status: abandoned` with its open steps, as the plan's "Drop it" | `status: abandoned` with its open steps, as "Dismiss" writes                                            |
+| "Bad suggestion"     | not offered                                                     | Abandoned as "Dismiss" abandons it, and a `today/correction`: `subject` the task, `reason: other`, `text` "Bad suggestion" |
+| "Not mine"           | not offered                                                     | Abandoned, and the `notmine` correction, as "Not mine" writes on the suggested tasks' page              |
+
+- **Nothing is sent to the assistant** for any of them. "Bad suggestion" is no question: the record is
+  what whoever suggests tasks reads, so the same suggestion is not made again
+  ([the owner's corrections](#the-owners-corrections-todaycorrection)).
+- **What is offered follows the repository.** "Bad suggestion" is offered where it holds `today/correction`,
+  and names its `reason` where the kind declares one (today 5); "Not mine" is offered where the kind takes
+  a `reason`.
+- **A pick is a pick no more.** An answer chosen for the same suggestion on the suggested tasks' page and
+  not saved yet is forgotten once its row's tick or menu writes.
+- **The page of every open task lists the suggested tasks that wait for an answer** with the open ones:
+  each task in `proposed` that the owner has not answered in words and that its `today/advice` would not
+  drop (a `verdict` of `show` or `unsure`, or no advice yet). It stands after its `list`'s open tasks, its
+  line says who asked or who waits, and the page's count and the day's line ("All open tasks, 86") count
+  it. The page's filter has "Suggested" for them alone. One its advice would drop (`merge`, `settled`,
+  `drop`) is on the suggested tasks' page alone. A project's own count of what is open ("9 open") is of
+  open tasks, as before.
+- **Unchanged**: a suggested task is in Next only by rule 2 and three at most, the suggested tasks' page
+  answers every one, and `fade` abandons one nobody answered seven days after anything new was said.
+
 ## Next: what the day reads to say what to work on
 
 Next is at most seven open things, each with the reason it is there (proposal 111). The engine works it out
@@ -1172,7 +1214,8 @@ someone for once something is said in its thread after their word, and the reaso
   open. The page groups them by `list`: lists with a `priority` first, then the others by name, then tasks
   with no list, then lists whose `status` is not `active`. A row's line is when it comes back (`notBefore`
   in the future), else Next's reason, else its due day. The page's filter is the device's while the app is
-  open, as every page's is, and is written nowhere.
+  open, as every page's is, and is written nowhere. The page lists the suggested tasks that wait for an
+  answer with them ([above](#a-tasks-row-what-its-tick-and-its-menu-write)).
 
 While the day's meetings have not been read (the repository holds calendars and no window read covers
 today), the clock says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
