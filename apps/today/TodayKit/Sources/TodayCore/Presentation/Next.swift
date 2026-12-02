@@ -12,8 +12,9 @@ import Foundation
 public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable {
     /// Due today, or was due: "Due today", "Was due Mon 30 Nov".
     case due = 1
-    /// Someone is waiting, by the checked advice: "Lena Brandt, since Tue
-    /// 1 Dec".
+    /// Someone is waiting, by the checked advice: "Lena asked Tue 1 Dec
+    /// 18:55" where the advice says who asked and when, else the check's
+    /// own words, "Lena Brandt, since Tue 1 Dec".
     case waiting = 2
     /// Owed at a meeting today, by its dossier: "For your 15:00 with Tomas".
     case owed = 3

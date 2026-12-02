@@ -94,7 +94,7 @@ extension DayEngine: PageMaking {
         func waits(_ task: TaskItem, on list: String) {
             guard let who = waiter(task) else { return }
             if !(facts.waiting[list] ?? []).contains(who) { facts.waiting[list, default: []].append(who) }
-            press(list, 3, day.asked[task.id]?.at ?? heard(task), "\(who) is waiting: \(task.name)")
+            press(list, 3, askedAt(task) ?? task.createdAt, "\(who) is waiting: \(task.name)")
         }
         for task in day.tasks {
             guard let list = task.list, day.list(list) != nil else { continue }

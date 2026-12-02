@@ -95,6 +95,40 @@ struct NextTests {
         #expect(DayEngine.waits("May Lee, since Saturday 5 December") == "May Lee, since Sat 5 Dec", "only the day is written short")
     }
 
+    @Test func ruleTwoSaysWhoAskedAndWhenWhereTheAdviceHasThem() throws {
+        // The advice names who asked and when, written by code from the message the task was made from (today 8).
+        func asked(_ task: String, _ extra: [String: JSONValue]) -> Record {
+            var check: [String: JSONValue] = ["verdict": "show", "waiting": "Lena Brandt, since Tuesday 17 November"]
+            for (key, value) in extra { check[key] = value }
+            return TodayFixtures.advice(task, "task", "It was asked for.", check: check)
+        }
+        let day = engine(
+            "11:30",
+            edit: only([
+                task("both"), asked("both", ["asker": "Lena Brandt", "askedAt": "2026-11-17T18:55:00Z"]),
+                // Who, with no time of its own: when the task's own record says its words were said.
+                task("origin", ["originAt": "2026-11-16T09:05:00Z"]), asked("origin", ["asker": "Lena Brandt"]),
+                // With no time at all, and with nobody named, the check's own words stand.
+                task("who-only"), asked("who-only", ["asker": "Lena Brandt"]),
+                task("when-only"), asked("when-only", ["askedAt": "2026-11-17T18:55:00Z"]),
+                task("last-year"), asked("last-year", ["asker": "andrei.popescu@example.com", "askedAt": "2025-12-30T09:05:00Z"]),
+                task("suggested", status: "proposed"), asked("suggested", ["asker": "Lena Brandt", "askedAt": "2026-11-18T08:10:00Z"]),
+            ]))
+        #expect(reason(day, "both") == "Lena asked Tue 17 Nov 18:55" && reason(day, "origin") == "Lena asked Mon 16 Nov 09:05")
+        #expect(reason(day, "who-only") == "Lena Brandt, since Tue 17 Nov" && reason(day, "when-only") == "Lena Brandt, since Tue 17 Nov")
+        // A name written as an address is said by its first word, and another year is said.
+        #expect(reason(day, "last-year") == "Andrei asked Tue 30 Dec 2025 09:05")
+        // One reading: a suggestion's row on its page, the reason of its row in Next and who waits on a project
+        // say the same person and the same time.
+        let suggestion = try #require(day.day.task("suggested"))
+        #expect(reason(day, "suggested") == "Lena asked Wed 18 Nov 08:10")
+        #expect(day.askedLine(suggestion).line == "Lena, Wed 18 Nov 08:10" && day.waiter(suggestion) == "Lena")
+        #expect(day.asking(suggestion) == DayEngine.Asking(who: "Lena", person: nil, at: TodayFixtures.at("08:10", day: -1)))
+        // The page of every open task says a task's reason in Next's words.
+        guard case let .openTasks(page) = day.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(page.groups.flatMap(\.rows).first { $0.id == "both" }?.line == "Lena asked Tue 17 Nov 18:55")
+    }
+
     @Test func ruleThreeIsWhatIsOwedAtAMeetingTodayByItsDossier() {
         // The day's dossiers tie one task to the 1:1 with Tomas at 14:20 and one to the 19:30 call.
         let records = [task("p-tomas"), task("p-dataplatform"), task("nothing-owed")]
@@ -580,7 +614,9 @@ struct OpenTasksTests {
         let rows = Dictionary(uniqueKeysWithValues: page.groups.flatMap(\.rows).map { ($0.id, $0) })
         // Next's reason where a rule names it, in the same words.
         #expect(rows["p-vendor"]?.line == "Due today" && rows["h-credits"]?.line == "Was due Mon 16 Nov")
-        #expect(rows["h-ingrid"]?.line == "Ingrid Solheim, since Mon 16 Nov" && rows["t-vigil"]?.line == "On today's plan")
+        #expect(rows["h-ingrid"]?.line == "Ingrid asked Mon 16 Nov 17:05" && rows["t-vigil"]?.line == "On today's plan")
+        // A task checked before the advice said who asked says the check's own words.
+        #expect(rows["p-marcus"]?.line == "Marcus Bell, since Thu 22 Oct")
         #expect(rows["h-custody"]?.line == "High" && rows["h-badges"]?.line == "Put off four times")
         // Else its real date: the day it is due, or the day it comes back.
         #expect(rows["h-dryrun"]?.line == "Due Tue 24 Nov" && rows["h-insurance"]?.line == "Due Mon 30 Nov")

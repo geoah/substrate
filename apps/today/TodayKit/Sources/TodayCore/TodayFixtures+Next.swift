@@ -124,13 +124,14 @@ public extension TodayFixtures {
             let record = task(entry.id, entry.name, list: entry.list, flag: entry.flag, created: at("09:00", day: -(index % 41 + 2)), extra: entry.extra)
             state.linked.records[RecordFold.key(record.kind, record.id)] = record
         }
-        // One of them has someone waiting, by a check that read where it was said.
+        // One of them has someone waiting, by a check that read where it was said, and wrote who asked and when
+        // (today 8). The day's own waiting tasks were checked before that, and say the check's words.
         let waiting = advice(
             "h-ingrid", "task", "Ingrid asked twice and the page goes out on Fri 20 Nov",
             check: [
                 "verdict": "show", "quote": "Can you look at the wording before it goes out? I would rather not guess.",
                 "quoteFrom": .string(origin("h-ingrid")),
-                "waiting": "Ingrid Solheim, since Monday 16 November",
+                "waiting": "Ingrid Solheim, since Monday 16 November", "asker": "Ingrid Solheim", "askedAt": ts("17:05", day: -3),
             ])
         state.linked.records[RecordFold.key(waiting.kind, waiting.id)] = waiting
         for (path, page) in sources(["h-ingrid"]) { state.sources[path] = page }

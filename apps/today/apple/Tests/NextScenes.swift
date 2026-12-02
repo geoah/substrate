@@ -42,7 +42,7 @@ extension HandScenes {
             taskRow("n-vendor", "Verify the safety vendor endpoint claims", "Was due Mon 16 Nov", flag: .high, state: .next, chips: Chips(project: security))),
         next(
             .waiting,
-            taskRow("n-lena", "Tell Lena which of the two launch dates holds", "Lena Brandt, since Tue 17 Nov", flag: .high, state: .next), step: .answer),
+            taskRow("n-lena", "Tell Lena which of the two launch dates holds", "Lena asked Tue 17 Nov 18:55", flag: .high, state: .next), step: .answer),
         next(
             .owed, taskRow("n-budget", "Bring the tooling budget numbers", "For your 14:20 with Tomas", flag: .medium, state: .next),
             step: .open(links[0])),
@@ -145,7 +145,7 @@ extension HandScenes {
                 id: "api", tile: tile("EA"), name: "External API reliability", stripe: Stripe(.high), opens: .project("api"),
                 rows: [
                     openRow("o1", "Verify the safety vendor endpoint claims", "Was due Mon 16 Nov", flag: .high),
-                    openRow("o2", "Reply to Ingrid about the status page wording", "Ingrid Solheim, since Mon 16 Nov"),
+                    openRow("o2", "Reply to Ingrid about the status page wording", "Ingrid asked Mon 16 Nov 17:05"),
                     openRow("o3", "Write the rollback runbook for the gateway"), openRow("o4", "Add a canary to the release pipeline", flag: .medium),
                 ]),
             OpenTasksPage.Group(

@@ -60,6 +60,30 @@ extension DayEngine {
     /// where it does not say: a row never guesses who asked.
     func askedBy(_ task: TaskItem) -> String? { day.asked[task.id]?.who }
 
+    /// When a task was asked for: when its advice says the message it was
+    /// made from was said (today 8), else when its own record says its
+    /// words were.
+    func askedAt(_ task: TaskItem) -> Date? { day.asked[task.id]?.at ?? task.originAt }
+
+    /// Who asked for a task and when, as every line that says so reads it:
+    /// a suggestion's row ("Lena, Tue 1 Dec 18:55"), the reason of a row of
+    /// Next ("Lena asked Tue 1 Dec 18:55"), and who waits on a project
+    /// ("Lena is waiting: …").
+    struct Asking: Equatable {
+        /// The person as a sentence names them: "Lena".
+        var who: String
+        /// The contact, where the task names the one who asked.
+        var person: Person?
+        var at: Date?
+    }
+
+    /// Nil where the task's advice names nobody.
+    func asking(_ task: TaskItem) -> Asking? {
+        guard let name = askedBy(task) else { return nil }
+        let (who, person) = askerName(name, among: task.people.compactMap(day.person))
+        return Asking(who: who, person: person, at: askedAt(task))
+    }
+
     /// Who asked, as a row names them: the contact's name inside a
     /// sentence where the task names that contact, else the first word of
     /// the name as it was written, so every row says a person the same way
@@ -82,8 +106,8 @@ extension DayEngine {
     /// Lima, since Monday 23 November"). Nil where nobody is said to wait.
     func waiter(_ task: TaskItem) -> String? {
         guard let waiting = day.advice[task.id]?.waiting else { return nil }
+        if let asking = asking(task) { return asking.who }
         let people = task.people.compactMap(day.person)
-        if let name = askedBy(task) { return askerName(name, among: people).short }
         let name = waiting.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)
         // The check's own words, unless they name someone the task names: then as a sentence names that person.
         if let person = people.first(where: { names(name, $0) }) { return person.short }
@@ -98,12 +122,11 @@ extension DayEngine {
     func askedLine(_ task: TaskItem) -> AskedLine {
         let people = task.people.compactMap(day.person)
         let waiting = day.advice[task.id]?.waiting
-        if let name = askedBy(task) {
-            let (who, person) = askerName(name, among: people)
-            let at = day.asked[task.id]?.at ?? task.originAt
+        if let asking = asking(task) {
+            let who = asking.who
             // The check's sentence says the same person waits: said once, by the line.
             let same = waiting.map { $0.lowercased().hasPrefix((who.split(separator: " ").first.map(String.init) ?? who).lowercased()) } ?? true
-            return AskedLine(line: at.map { "\(who), \(Words.stamp($0, now: now, calendar))" } ?? who, person: person?.path, waits: same)
+            return AskedLine(line: asking.at.map { "\(who), \(Words.stamp($0, now: now, calendar))" } ?? who, person: asking.person?.path, waits: same)
         }
         if let waiting {
             let person = people.first { waiting.lowercased().hasPrefix($0.name.lowercased()) || waiting.lowercased().hasPrefix($0.short.lowercased() + ",") }

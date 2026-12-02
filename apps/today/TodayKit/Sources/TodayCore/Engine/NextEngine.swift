@@ -51,11 +51,7 @@ extension DayEngine {
 
     /// A day as a row says it, never a day named from today: "Mon 30 Nov",
     /// with its year where that is not this one.
-    func dated(_ date: Date) -> String {
-        let text = Words.shortDate(date, calendar)
-        let year = calendar.component(.year, from: date)
-        return year == calendar.component(.year, from: now) ? text : "\(text) \(year)"
-    }
+    func dated(_ date: Date) -> String { Words.date(date, now: now, calendar) }
 
     /// A meeting after its time in a reason: " with Tomas" where it is
     /// with one other person, else its own title.
@@ -87,6 +83,9 @@ extension DayEngine {
         case .waiting:
             // By the checked advice: a check that read the source found someone waiting, and found the task the owner's.
             guard let advice = day.advice[task.id], advice.checkedAt != nil, advice.verdict == .show, let waiting = advice.waiting else { return nil }
+            // Who asked and when are a name and a time that code wrote (today 8): said where the advice has both,
+            // before the check's own sentence.
+            if let asking = asking(task), let at = asking.at { return "\(asking.who) asked \(Words.stamp(at, now: now, calendar))" }
             return DayEngine.waits(waiting)
         case .owed:
             return facts.owed[task.id].map { "For your \(clock($0.start))\(named($0))" }
@@ -108,11 +107,12 @@ extension DayEngine {
         }
     }
 
-    /// Who is waiting, as a row's one line: the advice's own words, "Ana
-    /// Lima, since Monday 23 November", with the day written as a row
-    /// writes one, "Ana Lima, since Mon 23 Nov", so a narrow row has room
-    /// for both. Only what follows "since" is shortened: a name is left as
-    /// it is. Words in another shape are said as they are.
+    /// Who is waiting, as a row's one line where the advice does not say
+    /// who asked and when: the check's own words, "Ana Lima, since Monday
+    /// 23 November", with the day written as a row writes one, "Ana Lima,
+    /// since Mon 23 Nov", so a narrow row has room for both. Only what
+    /// follows "since" is shortened: a name is left as it is. Words in
+    /// another shape are said as they are.
     static func waits(_ waiting: String) -> String {
         guard let since = waiting.range(of: ", since ", options: .backwards) else { return waiting }
         return waiting[..<since.upperBound] + Words.shortDates(String(waiting[since.upperBound...]))
