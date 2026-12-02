@@ -307,6 +307,78 @@ struct SendWorkTests {
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "open")
     }
 
+    /// The send's limits by the clock, held where the work reads it. The engine's own tests hand it instants;
+    /// here the clock is moved to just inside and just past each limit before the work that reads it runs, so
+    /// the direction of each comparison and its boundary are pinned from the clock to the provider.
+    @Test func eachLimitOfASendHoldsToTheInstantWhereTheWorkReadsTheClock() async throws {
+        let tooLong: JSONObject = ["state": "refused", "error": "Withdrawn before anything was sent. It took too long."]
+        /// One send over the provider, with the clock moved by `move` as the named work is about to run.
+        func send(count: TimeInterval = 10, _ move: @escaping @Sendable (StartEffect, TestClock, Date) -> Void) async throws -> (Rig, FakeChat) {
+            let chat = FakeChat()
+            chat.say(.init(ts: TodayFixtures.slackTS("18:55", day: -1), name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+            let rig = try Rig(chat: chat)
+            await rig.load()
+            await rig.harness.send(.start(.reply(task: pilot)))
+            await rig.pump()
+            let pressed = rig.clock.now
+            await rig.harness.send(.start(.send(task: pilot, text: words)))
+            await rig.pump()
+            let clock = rig.clock
+            // Zero is ten seconds after Send was pressed, where the ten seconds end on time.
+            rig.before = { effect in move(effect, clock, pressed.addingTimeInterval(10)) }
+            await rig.tenSeconds(more: count)
+            return (rig, chat)
+        }
+        // The thirty seconds from zero to the post starting: a read that answers at them is in time, and its post
+        // is made in that same instant.
+        var (rig, chat) = try await send { effect, clock, zero in
+            if case .readThread(_, .send, _, _) = effect { clock.advance(to: zero.addingTimeInterval(30)) }
+        }
+        #expect(chat.posts.count == 1, "thirty seconds: in time")
+        #expect(await rig.card()?.state == .sent)
+        // A thousandth past them: nothing is posted, and the receipt says why.
+        (rig, chat) = try await send { effect, clock, zero in
+            if case .readThread(_, .send, _, _) = effect { clock.advance(to: zero.addingTimeInterval(30.001)) }
+        }
+        #expect(chat.posts.isEmpty, "a moment past thirty seconds")
+        #expect(rig.server.writes.last?.properties == tooLong)
+        #expect(await rig.card()?.notice == "It took too long. Not sent.")
+        // The five seconds from the read's answer to the post starting: the work that starts at them makes its call.
+        (rig, chat) = try await send { effect, clock, _ in
+            if case let .post(_, _, _, _, by) = effect { clock.advance(to: by) }
+        }
+        #expect(chat.posts.count == 1, "at the instant itself")
+        #expect(await rig.card()?.state == .sent)
+        // That instant is five seconds after the read answered, and no later than thirty after zero.
+        let asked = rig.harness.effects.compactMap { effect -> Date? in if case let .start(.post(_, _, _, _, by)) = effect { by } else { nil } }
+        let taken = rig.server.writes.first { $0.kind == TodayKinds.receipt && $0.method == "PUT" }
+        #expect(asked.count == 1 && taken != nil)
+        // A thousandth past it the work reads the clock and makes no call.
+        (rig, chat) = try await send { effect, clock, _ in
+            if case let .post(_, _, _, _, by) = effect { clock.advance(to: by.addingTimeInterval(0.001)) }
+        }
+        #expect(chat.posts.isEmpty, "a moment past the five seconds")
+        #expect(rig.server.writes.last?.properties == tooLong)
+        #expect(await rig.card()?.notice == "It took too long. Not sent.")
+        // The post's instant is the read's answer and five seconds: measured, not assumed.
+        (rig, chat) = try await send { effect, clock, zero in
+            if case .readThread(_, .send, _, _) = effect { clock.advance(to: zero.addingTimeInterval(7)) }
+            if case let .post(_, _, _, _, by) = effect {
+                #expect(by == zero.addingTimeInterval(12), "seven seconds after zero, and five")
+                clock.advance(to: by)
+            }
+        }
+        #expect(chat.posts.count == 1)
+        // The ten seconds themselves: their end five seconds late still sends, and a thousandth later the app was
+        // away when they ended.
+        (rig, chat) = try await send(count: 15) { _, _, _ in }
+        #expect(chat.posts.count == 1, "five seconds late")
+        (rig, chat) = try await send(count: 15.001) { _, _, _ in }
+        #expect(chat.posts.isEmpty && rig.server.writes.isEmpty, "a moment later than that")
+        #expect(await rig.card()?.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect((await rig.card())?.field?.text == words)
+    }
+
     /// The re-check's second finding, with the real work. Send, and the app leaves the front at eight seconds.
     /// The system keeps it running, so the ten seconds end on time by every clock: nothing is late, and only
     /// being told that the app left keeps the reply from going out with nobody looking.
