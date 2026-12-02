@@ -15,6 +15,11 @@ from that moment on is in the packet, so a claim that someone has been silent si
 only for a message at or after it. For an OPEN task a direct conversation is read up to now, not ten
 days from the ask: what was said right after the ask, and the newest end.
 
+WHO WROTE A MESSAGE IS NAMED AS THE MIRROR HAS THE PERSON (`by`, and a tag in a text): the chat
+user's real name, else the name their profile shows, else the name of the contact the user maps to,
+and the handle only where there is none. A mail's sender is the name the mail gives, else the contact
+its address maps to, else the address.
+
 EVERY CALL SERVES ONE PREPARATION. `preparation` is the id of the record `prepare` wrote and the agent
 was delivered. It is read first, and the call is refused, with nothing else read, unless it is there, is
 a check, was written within the last 24 hours, and lists this task among its `subjects`. So what a
@@ -158,6 +163,41 @@ def _name(record):
     return name or (props.get("title") or "").strip()
 
 
+def _person(host, record, cache):
+    """A chat user by the name the mirror has for the person: their real name; else the name their
+    profile shows; else the name of the contact the user maps to; and the handle only where there is
+    none of those. A real or shown name that only repeats the handle is no name: a workspace writes
+    the handle there for someone who never gave one."""
+    props = (record or {}).get("properties") or {}
+    profile = props.get("profile") if isinstance(props.get("profile"), dict) else {}
+    handle = (props.get("name") or "").strip()
+    real = (props.get("realName") or profile.get("realName") or "").strip()
+    if not real:
+        real = ((profile.get("firstName") or "").strip() + " " + (profile.get("lastName") or "").strip()).strip()
+    shown = (profile.get("displayName") or "").strip()
+    for name in (real, shown):
+        if name and name.lower() != handle.lower():
+            return name
+    return _name(_get(host, _ref(props.get("contact")), cache)) or handle
+
+
+def _sender(host, sender, cache):
+    """Who a mail is from, by name: the name the mail itself gives; else the name of the contact its
+    address maps to; else the address."""
+    name, address = (sender.get("name") or "").strip(), sender.get("value") or ""
+    if name or not isinstance(address, str) or not address:
+        return name or "someone"
+    key = "address:" + address.lower()
+    if key not in cache:
+        cache[key] = None
+        for row in _list(host, [ADDRESS], {"address": {"eq": address.lower()}}, limit=2):
+            contact = _name(_get(host, _ref((row.get("properties") or {}).get("contact")), cache))
+            if contact:
+                cache[key] = contact
+                break
+    return cache[key] or address
+
+
 MENTION = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
@@ -184,7 +224,7 @@ def _mentions(host, text, cache, owner_users):
             return "@someone"
         if SLACK_USER + "/" + row["id"] in owner_users:
             return "@you"
-        return "@" + (_name(row) or "someone")
+        return "@" + (_person(host, row, cache) or "someone")
     return MENTION.sub(name, text or "")
 
 
@@ -227,7 +267,7 @@ def _message(host, row, cache, owner):
     mine = author in owner["users"]
     # The text is cut to its cap first, so the tags that are looked up are the ones that are shown.
     whole = _clean(props.get("text") or props.get("title"), 10 ** 9)
-    out = {"at": props.get("at"), "by": "the owner" if mine else (_name(_get(host, author, cache)) or "someone"), "mine": mine,
+    out = {"at": props.get("at"), "by": "the owner" if mine else (_person(host, _get(host, author, cache), cache) or "someone"), "mine": mine,
            "text": _mentions(host, _clean(whole), cache, owner["users"]), "path": row["kind"] + "/" + row["id"], "url": props.get("permalink"),
            "reactions": [r.get("name") for r in props.get("reactions") or [] if any(_ref(u) in owner["users"] for u in r.get("users") or [])]}
     if len(whole) > TEXT:
@@ -347,7 +387,7 @@ def _names(entries, owner):
     return out[:12]
 
 
-def mail_thread(host, origin, owner, as_of):
+def mail_thread(host, origin, owner, as_of, cache):
     """The mail thread: its newest MAILS up to now, in time order, and always the mail the task was
     made from, each with who it was sent and copied to. A mail that names no thread is read alone."""
     props = origin.get("properties") or {}
@@ -378,7 +418,7 @@ def mail_thread(host, origin, owner, as_of):
         if not p.get("body") and p.get("snippet"):
             openings += 1
         whole = _clean((p.get("subject") or "") + "\n" + (p.get("body") or p.get("snippet") or ""), 10 ** 9)
-        mail = {"at": p.get("at"), "by": sender.get("name") or address or "someone",
+        mail = {"at": p.get("at"), "by": _sender(host, sender, cache),
                 "mine": (isinstance(address, str) and address.lower() in owner["emails"]) or bool(sender.get("self")) or sent,
                 "to": _names(p.get("to"), owner), "cc": _names(p.get("cc"), owner),
                 "text": _clean(whole, MAIL_TEXT), "path": row["kind"] + "/" + row["id"]}
@@ -631,7 +671,7 @@ def main(input, host):
             incomplete += notes
             thread_paths.update(m["path"] for m in messages)
         elif origin["kind"] == MAIL:
-            messages, notes, since = mail_thread(host, origin, owner, as_of)
+            messages, notes, since = mail_thread(host, origin, owner, as_of, cache)
             words = (oprops.get("subject") or "") + "\n" + (oprops.get("body") or oprops.get("snippet") or "")
             source.update({"where": "a mail thread", "messages": messages})
             thread = messages

@@ -608,7 +608,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 		t.Fatalf("the tree declares no function %s", id)
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
-		todayStampsCheck
+		todayNamesCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2264,7 +2264,7 @@ assert [(e["path"], e["held"]) for e in got["calendar"]] == [(EVENT + "/repeats"
 got, host = packet_of("p3")
 assert got["source"]["where"] == "a mail thread", got["source"]
 assert [(m["path"], m["by"], m["mine"], m["to"], m["cc"]) for m in got["source"]["messages"]] == [
-    (MAIL + "/g1", "Cleo Vance", False, ["you"], ["Ben Ortiz"]), (MAIL + "/g3", "ada@example.com", True, [], [])], got["source"]["messages"]
+    (MAIL + "/g1", "Cleo Vance", False, ["you"], ["Ben Ortiz"]), (MAIL + "/g3", "Ada Park", True, [], [])], got["source"]["messages"]
 # A mail thread is quiet since its newest mail.
 assert got["quietSince"] == got["source"]["messages"][-1]["at"] > got["task"]["said"], (got["quietSince"], got["task"]["said"])
 # The mirror names the thread by reference, and the owner by the address the mail is from.
@@ -3315,6 +3315,58 @@ assert out == {"written": "show"} and written(host, "os2")["holder"] is None and
 assert advise._same("Ben", "Ben Ortiz") and advise._same("@Ben Ortiz", "ben ortiz") and not advise._same("Ben", "Benjamin Ortiz") and not advise._same("", "Ben")
 assert advise._named("Ben Ortiz", "@Ben Ortiz can you ask?") and advise._named("Ben", "Ben, can you ask?") and not advise._named("Ben", "Benjamin can you ask?")
 assert not advise._named("B", "B can you ask?") and not advise._named("Ben", None)
+`
+
+const todayNamesCheck = `
+# ==== a person is named as the mirror has them, and by a handle only where it has no name ====
+named = copy.deepcopy(gh)
+named[SLACK_USER].update({
+    # The handle alone on the row, and the person's name in the profile the workspace draws them from.
+    "u-nia": record(SLACK_USER, "u-nia", NOW, name="nokafor", userId="UNIA", profile={"realName": "Nia Okafor", "displayName": "nia"}),
+    # A real name that only repeats the handle, and a name the profile shows.
+    "u-odd": record(SLACK_USER, "u-odd", NOW, name="tvarga", realName="tvarga", userId="UODD", profile={"displayName": "Tomas V"}),
+    # Neither: the contact the user maps to names them.
+    "u-map": record(SLACK_USER, "u-map", NOW, name="rsato", userId="UMAP", contact=ref(CONTACT, "c-rei"), profile={"displayName": "rsato"}),
+    # A given and a family name in the profile and nothing else.
+    "u-two": record(SLACK_USER, "u-two", NOW, name="jdoe9", userId="UTWO", profile={"firstName": "Jun", "lastName": "Doe"}),
+    # Nothing but the handle: it is all there is.
+    "u-bare": record(SLACK_USER, "u-bare", NOW, name="buildbot", userId="UBARE"),
+})
+named[CONTACT]["c-rei"] = record(CONTACT, "c-rei", NOW, name="Rei Sato", emails=["rei@example.com"])
+named[ADDRESS]["a-rei"] = record(ADDRESS, "a-rei", NOW, address="rei@example.com", contact=ref(CONTACT, "c-rei"))
+for message in [
+    said("n1", "2026-11-18T08:00:00Z", "u-nia", "Ada, can you check the rota? <@UMAP> and <@UODD> are waiting on it.", "c-launch", replyCount=4),
+    said("n2", "2026-11-18T08:01:00Z", "u-odd", "Yes please.", "c-launch", parent=ref(SLACK, "n1")),
+    said("n3", "2026-11-18T08:02:00Z", "u-map", "No hurry.", "c-launch", parent=ref(SLACK, "n1")),
+    said("n4", "2026-11-18T08:03:00Z", "u-two", "Noted.", "c-launch", parent=ref(SLACK, "n1")),
+    said("n5", "2026-11-18T08:04:00Z", "u-bare", "Build 12 passed.", "c-launch", parent=ref(SLACK, "n1")),
+]:
+    named[SLACK][message["id"]] = message
+named[TASK]["on"] = task("on", "2026-11-18T22:00:00Z", "Check the rota", "open", origin=ref(SLACK, "n1"), originAt="2026-11-18T08:00:00Z")
+got, host = packet_of("on", named)
+assert [m["by"] for m in got["source"]["messages"]] == ["Nia Okafor", "Tomas V", "Rei Sato", "Jun Doe", "buildbot"], [m["by"] for m in got["source"]["messages"]]
+# A tag reads as the same name its author would.
+assert got["source"]["messages"][0]["text"] == "Ada, can you check the rota? @Rei Sato and @Tomas V are waiting on it.", got["source"]["messages"][0]
+# WHO ASKED IS THE PERSON'S NAME, never the handle the workspace keeps beside it.
+props = written(open_("on", named, verdict="unsure", reason="Not clear.")[1], "on")
+assert (props["asker"], props["askedAt"]) == ("Nia Okafor", "2026-11-18T08:00:00Z"), props
+assert evidence._person(Host(named), named[SLACK_USER]["u-ben"], {}) == "Ben Ortiz" and evidence._person(Host(named), None, {}) == ""
+# A mail that gives no name for its sender: the contact its address maps to,
+# whatever the case of the address, and the address where it maps to none.
+for id, at, sender in (("h3", "2026-11-17T12:00:00Z", {"value": "Rei@example.com"}), ("h4", "2026-11-17T13:00:00Z", {"value": "nobody@example.com"}),
+                       ("h5", "2026-11-17T14:00:00Z", {"name": "Venue Desk", "value": "rei@example.com"})):
+    named[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, "th9"), subject="Venue", body="Noted.", **{"from": [sender]})
+got, host = packet_of("pv", named)
+assert [(m["path"].rpartition("/")[2], m["by"], m["mine"]) for m in got["source"]["messages"]] == [
+    ("h1", "Cleo Vance", False), ("h2", "Ada Park", True), ("h3", "Rei Sato", False), ("h4", "nobody@example.com", False), ("h5", "Venue Desk", False)], got["source"]["messages"]
+# One read an address, however many mails it sent.
+named[MAIL]["h6"] = record(MAIL, "h6", "2026-11-17T15:00:00Z", at="2026-11-17T15:00:00Z", thread=ref(THREAD, "th9"), subject="Venue", body="Again.", **{"from": [{"value": "rei@example.com"}]})
+got, host = packet_of("pv", named)
+assert len([r for r in host.records.reads if r[0] == (ADDRESS,) and r[1] == {"address": {"eq": "rei@example.com"}}]) == 1, host.records.reads
+# A repository that holds no addresses: the mail's own address, and nothing fails or is logged.
+bare_mail = {k: v for k, v in named.items() if k != ADDRESS}
+got, host = packet_of("pv", bare_mail)
+assert [m["by"] for m in got["source"]["messages"]][1:3] == ["Ada@example.com", "Rei@example.com"] and host.lines == [] and "readFailed" not in got, got["source"]["messages"]
 `
 
 const todayStampsCheck = `
