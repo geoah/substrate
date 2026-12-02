@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
-        ("card", 2500), ("priorities", 900), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 1250), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -466,10 +466,13 @@ enum ComponentSheets {
             Case(caption: "The bar: the date, Projects, and Settings where the system has no menu for it", carded: false) {
                 BarView(bar: h.bar, openSettings: {})
             }
-            Case(caption: "Standing: one line a flagged project, with what is open on it", carded: false) {
+            Case(caption: "Standing: four lines, the ones that need you first, and the rest behind the last line", carded: false) {
                 PrioritiesView(priorities: h.priorities(suggesting: false))
             }
-            Case(caption: "Suggested: what Moss would change is said on the line, in its hue", carded: false) {
+            Case(caption: "The rest, opened in place", carded: false) {
+                PrioritiesView(priorities: h.priorities(suggesting: false)).environment(opened(PrioritiesView.moreID))
+            }
+            Case(caption: "Suggested: what Moss would change is said on the line, in its hue, and is not folded away", carded: false) {
                 PrioritiesView(priorities: h.priorities(suggesting: true))
             }
             Case(caption: "Empty", carded: false) {

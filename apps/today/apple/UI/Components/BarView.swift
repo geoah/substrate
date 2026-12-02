@@ -62,13 +62,20 @@ struct BarView: View {
     }
 }
 
-/// The owner's priorities: one line a flagged project, in flag order,
-/// under a head whose edit button opens the page where they are set. It
-/// changes only when the owner changes it: what the assistant suggests is
-/// said on the line in its hue, and takes effect only when chosen.
+/// The owner's priorities: one line a flagged project, under a head whose
+/// edit button opens the page where they are set. Where the day folds some
+/// away, the card's last line says how many ("3 more") and opens in place
+/// to them, with the arrow of what opens in place. It changes only when
+/// the owner changes it: what the assistant suggests is said on the line
+/// in its hue, and takes effect only when chosen.
 struct PrioritiesView: View {
     @Environment(\.sizes) private var sizes
     var priorities: PrioritiesPresentation
+
+    @Environment(PaneViewState.self) private var state
+
+    /// What keeps the rest open or closed.
+    static let moreID = "priorities:more"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -84,11 +91,46 @@ struct PrioritiesView: View {
                 NoteText(empty).padding(.horizontal, sizes.row.leading).padding(.bottom, 8)
             } else {
                 ForEach(priorities.lines) { PriorityLineView(line: $0) }
+                if let more = priorities.more {
+                    let open = state.isOpen(Self.moreID)
+                    fold(more, open: open)
+                    if open {
+                        // One view that arrives (a transition on several views at once lays them out as its own).
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(priorities.rest) { PriorityLineView(line: $0) }
+                        }
+                        .transition(.unfold)
+                    }
+                }
             }
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
         .glass(in: RoundedRectangle(cornerRadius: sizes.listRadius, style: .continuous))
+    }
+
+    /// The line that stands for the priorities not drawn: its words start
+    /// where a project's name does, and its arrow ends where a row's does.
+    private func fold(_ more: String, open: Bool) -> some View {
+        Button {
+            state.toggle(Self.moreID)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
+                Text(more)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(.inkSecond)
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: sizes.text.bodyStrong) { RowChevron(turn: open ? .open : .closed) }
+                    .padding(.trailing, sizes.row.chevronInset)
+            }
+            .padding(.leading, sizes.row.leading + sizes.leadBox + sizes.lead)
+            .padding(.trailing, sizes.row.trailing)
+            .frame(minHeight: sizes(36))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(open ? "Hides them" : "Shows them in place")
     }
 }
 

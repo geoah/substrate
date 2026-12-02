@@ -38,8 +38,12 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
 3. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else.
 4. **Priorities**, one line a flagged project: its name and what is open on it,
-   "9 open", or "needs you" where a thing of Next is on it. The edit button
-   over them opens the page where they are set.
+   "9 open", or "needs you" where a thing of Next is on it. The ones that ask
+   something of the owner stand first (a thing of Next is on the project, or
+   the assistant suggests a flag for it), then the rest in flag order. Four
+   are drawn at most where there are more than five, and the card's last
+   line, "3 more", opens in place to the rest. The edit button over them
+   opens the page where they are set.
 5. **A meeting that is on now or starts within ten minutes**, which ends with
    Join where it has a link.
 6. **What yesterday left**, and the plan's row.

@@ -133,30 +133,46 @@ public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// The owner's priorities in the day: the projects flagged, in flag order,
-/// one line each, under a head whose edit icon button opens the page where
-/// they are set. It changes only when the owner changes it: what the
-/// assistant suggests is said on the line and takes effect only when
-/// chosen.
+/// The owner's priorities in the day: the projects flagged, one line each,
+/// under a head whose edit icon button opens the page where they are set.
+/// The ones that ask something of the owner stand first (a thing of Next
+/// is on the project, or the assistant suggests a flag for it), then the
+/// rest in flag order. Four are drawn at most where there are more than
+/// five, and the rest are behind the card's last line, "3 more", which
+/// opens in place: seven lines took a third of a phone's first screen. It
+/// changes only when the owner changes it: what the assistant suggests is
+/// said on the line and takes effect only when chosen.
 public struct PrioritiesPresentation: Codable, Equatable, Sendable {
     /// "Priorities".
     public var title: String
+    /// The lines drawn.
     public var lines: [PriorityLine]
+    /// The lines behind `more`, in the same order. Empty where every line
+    /// is drawn.
+    public var rest: [PriorityLine]
+    /// "3 more": the card's last line, a fold that opens in place to
+    /// `rest`. Nil where every line is drawn.
+    public var more: String?
     /// The edit icon button, which opens the priorities page.
     public var edit: ButtonPresentation
     /// Said in place of the lines when no project is flagged.
     public var empty: String?
 
     public init(
-        title: String = "Priorities", lines: [PriorityLine],
+        title: String = "Priorities", lines: [PriorityLine], rest: [PriorityLine] = [], more: String? = nil,
         edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
         empty: String? = nil
     ) {
         self.title = title
         self.lines = lines
+        self.rest = rest
+        self.more = more
         self.edit = edit
         self.empty = empty
     }
+
+    /// Every line, the drawn ones and then the ones behind the fold.
+    public var all: [PriorityLine] { lines + rest }
 }
 
 /// One priority as one line: its stripe, its tile, its name, and at the

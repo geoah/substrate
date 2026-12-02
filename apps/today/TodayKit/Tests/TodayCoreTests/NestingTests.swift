@@ -28,7 +28,7 @@ private func rows(_ pane: PanePresentation) -> [Row] {
 
 /// The priorities' lines.
 private func priorityLines(_ pane: PanePresentation) -> [PriorityLine] {
-    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.lines } else { [] } }
+    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
 }
 
 /// A task or a list laid into the day, or changed in it.

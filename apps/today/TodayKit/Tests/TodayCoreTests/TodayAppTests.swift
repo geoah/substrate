@@ -44,7 +44,7 @@ private func rows(_ items: [PaneItem]) -> [Row] {
 
 /// The priorities' lines.
 private func priorities(_ pane: PanePresentation) -> [PriorityLine] {
-    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.lines } else { [] } }
+    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
 }
 
 /// The day's line for the suggested tasks, where any waits: "Suggested tasks, 13".

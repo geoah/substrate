@@ -55,7 +55,17 @@ enum HandScenes {
     }
 
     /// The priorities of a day where nothing of Next is on any of them: each says what is open on it.
-    static let prioritiesAtRest = PrioritiesPresentation(lines: [
+    /// The priorities as the engine makes them of these lines: the ones
+    /// that ask something of the owner first, four drawn where there are
+    /// more than five, and the rest behind the card's last line.
+    static func priorities(_ lines: [PriorityLine]) -> PrioritiesPresentation {
+        let ordered = lines.filter { $0.needsYou || $0.suggestion != nil } + lines.filter { !$0.needsYou && $0.suggestion == nil }
+        let shown = ordered.count > 5 ? 4 : ordered.count
+        let rest = Array(ordered.dropFirst(shown))
+        return PrioritiesPresentation(lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more")
+    }
+
+    static let prioritiesAtRest = priorities([
         priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
         priority("lantern", "LA", "Lantern", .high, "5 open"), priority("security", "SH", "Security hardening", .high, "7 open"),
         priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
@@ -75,7 +85,7 @@ enum HandScenes {
                 id: "security", tile: tile("SH", suggested: true), name: "Security hardening", suggestion: "add as High",
                 stripe: Stripe(.high, suggested: true), opens: .priorities),
         ]
-        return PrioritiesPresentation(lines: suggesting ? suggested : standing)
+        return priorities(suggesting ? suggested : standing)
     }
 
     // MARK: Parts of the day

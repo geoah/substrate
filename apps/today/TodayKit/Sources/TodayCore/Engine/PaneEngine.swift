@@ -59,9 +59,14 @@ extension DayEngine {
 
     var bar: BarPresentation { BarPresentation(date: Words.longDate(now, calendar), dateShort: Words.shortDate(now, calendar)) }
 
-    /// The owner's priorities in the day: one line a flagged project, in
-    /// flag order, each with what is open on it. Nil in a repository with
-    /// no project to flag.
+    /// How many priorities the day draws where a fold holds the rest.
+    static let prioritiesShown = 4
+
+    /// The owner's priorities in the day: one line a flagged project, each
+    /// with what is open on it. The ones that ask something of the owner
+    /// first, then the rest, each in flag order; at most four drawn and
+    /// the rest behind "3 more". Nil in a repository with no project to
+    /// flag.
     /// - Parameter next: the things in Next: a project one of them is on
     ///   says "needs you" in place of how many are open.
     func priorities(needing next: [NextEntry]) -> PrioritiesPresentation? {
@@ -85,7 +90,15 @@ extension DayEngine {
                     id: list.id, tile: tile(list, suggested: true), name: list.name, context: within(list), suggestion: "add as \(flag.word)",
                     stripe: Stripe(flag, suggested: true), opens: .priorities))
         }
-        return PrioritiesPresentation(lines: lines, empty: lines.isEmpty ? "No project is flagged. Flag the ones that matter." : nil)
+        // What asks something of the owner is not folded away behind what does not: a project a thing of Next is
+        // on, and one the assistant suggests a flag for, stand first. Within each, the order above.
+        let ordered = lines.filter { $0.needsYou || $0.suggestion != nil } + lines.filter { !$0.needsYou && $0.suggestion == nil }
+        // A fold that held one line would take the room of the line it hides: five are drawn whole.
+        let shown = ordered.count > DayEngine.prioritiesShown + 1 ? DayEngine.prioritiesShown : ordered.count
+        let rest = Array(ordered.dropFirst(shown))
+        return PrioritiesPresentation(
+            lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more",
+            empty: lines.isEmpty ? "No project is flagged. Flag the ones that matter." : nil)
     }
 
     // MARK: The clock

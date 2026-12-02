@@ -37,7 +37,7 @@ second app draws them.
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
-| The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project |
+| The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project, and the line that opens in place to the ones not drawn |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
@@ -52,8 +52,8 @@ The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
-  priority's line is the one thing lower, 36 points, and wide as its surface: seven of them at 44 would put
-  Next half a screen down.
+  priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
+  for the priorities not drawn ("3 more"): the card is five such lines at most while that line is closed.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
   does: down for what opens or folds in place, turned up while open (a meeting, the night, "Earlier today", a
   door, a project's or a task's fold, `FoldArrow`, what looks done), and right for a line that opens a page. An
