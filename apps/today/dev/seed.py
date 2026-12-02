@@ -1275,6 +1275,7 @@ def main() -> int:
         wipe(server)
     if args.command == "day":
         write_day(server, day, args.assistant, args.morning_done)
+        write_next(server, day, args.assistant)
         __import__("chat").day_tasks(url, token)  # the tasks made from the chat stand-in's mirrored messages (chat.py)
     return 0
 
