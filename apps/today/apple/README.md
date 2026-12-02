@@ -84,6 +84,9 @@ The rules the guide gives hold in the views, not in each screen:
   a field and an option list have their bed, a quotation its rule, and nothing else is framed. A send's ten
   seconds are drawn as a finish's three are, a fill draining under the button's word, and say in words that
   nothing has gone ("Sending in 7 seconds").
+- What goes is what the owner has finished. While the microphone listens for a reply, its Send and its
+  "Copy and open" are drawn as over an empty field and do nothing (`PaneViewState.ready`), and the
+  microphone's own tick ends the listening first. A field that is locked on a send listens to nothing.
 - The arrow of a link that opens elsewhere stands after its word on every button that leaves the app
   (`ButtonWord`, `StepButton`, `SourceLinksView`).
 - A button does all it says (`PaneActions.perform`): it sends its command, opens its page and opens its

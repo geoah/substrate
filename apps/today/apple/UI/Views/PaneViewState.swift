@@ -358,6 +358,56 @@ final class PaneViewState {
     /// over an empty field, nor over spaces alone.
     static func sendable(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    // MARK: A reply's field, while the microphone listens
+
+    /// The replies whose field the microphone is listening for, by the
+    /// task's id. While it listens, the field shows what is typed and
+    /// what is being heard after it, and only the first is the owner's
+    /// yet: what is heard joins the words when the listening ends, by the
+    /// microphone's own tick. Until then Send and "Copy and open" are not
+    /// ready, so what goes is exactly what the owner has finished.
+    private(set) var listening: Set<String> = []
+    /// The replies whose words are on their way, by the task's id: their
+    /// field is locked on what goes, and takes nothing more.
+    private var locked: Set<String> = []
+
+    /// A reply's field began to listen, or stopped.
+    func listens(_ task: String, _ listens: Bool) {
+        guard listening.contains(task) != listens else { return }
+        if listens { listening.insert(task) } else { listening.remove(task) }
+    }
+
+    /// Whether a reply is ready to go, by Send or by "Copy and open": it
+    /// has words, and none of what its field shows is still being heard.
+    func ready(_ text: String, for task: String) -> Bool { Self.sendable(text) && !listening.contains(task) }
+
+    /// A reply's field was locked on the words that go, or is the
+    /// owner's again. Locked, what was typed here is the core's from now
+    /// (it gives the words back if the send is taken back), and any
+    /// listening for the reply is over: the field's view cancels it, and
+    /// nothing it hears afterwards is added (`heard`).
+    func locks(_ task: String, _ locks: Bool) {
+        guard locks else {
+            locked.remove(task)
+            return
+        }
+        locked.insert(task)
+        words[Self.replyKey(task)] = nil
+        listening.remove(task)
+    }
+
+    /// The listening ended by the microphone's tick: the field holds what
+    /// was typed with what was heard after it. Not where a send of the
+    /// reply began meanwhile: its words are on their way as they stood.
+    /// - Returns: whether the words were taken.
+    @discardableResult
+    func heard(_ joined: String, for task: String) -> Bool {
+        listening.remove(task)
+        guard !locked.contains(task) else { return false }
+        words[Self.replyKey(task)] = joined
+        return true
+    }
+
     // MARK: A send's countdown
 
     /// How much of a send's ten seconds is left, from 1 to 0

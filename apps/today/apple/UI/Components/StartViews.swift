@@ -280,10 +280,14 @@ struct ReplyFoundView: View {
 /// The one field of a reply: what is typed is what goes. The microphone at
 /// its end listens through the source chosen in Settings, as the day's own
 /// field does: a tap starts and a second tap ends it, a hold listens until
-/// it is let go, and what is heard joins what is typed. What is typed is
-/// the view's while it is typed, and the core is told when the field is
-/// left, so a send that is withdrawn still has its words. While the words
-/// are on their way the field shows them and takes none.
+/// it is let go, and what is heard joins what is typed when the listening
+/// ends. Until it has, the words being heard are not the owner's yet: the
+/// screen knows the field is listening (`PaneViewState.listening`), and
+/// Send is not ready. What is typed is the view's while it is typed, and
+/// the core is told when the field is left, so a send that is withdrawn
+/// still has its words. While the words are on their way the field shows
+/// them and takes none: a send that starts ends any listening, and
+/// nothing heard after it is added.
 struct ReplyFieldView: View {
     @Environment(\.sizes) private var sizes
     var task: String
@@ -300,6 +304,10 @@ struct ReplyFieldView: View {
     @State private var dictation = Transcriber()
     /// The listening was begun by a hold, and ends when it is let go.
     @State private var held = false
+    /// The microphone's tick ended the listening and its last words are
+    /// awaited: the screen is told the listening is over with those words
+    /// (`finishListening`), and not a moment before them.
+    @State private var ending = false
     @FocusState private var focused: Bool
 
     private var typed: String { state.reply(task, kept: field.text) }
@@ -344,12 +352,20 @@ struct ReplyFieldView: View {
             typing.wrappedValue = now
             if !now { keep() }
         }
+        // The screen knows while the field listens: Send is not ready over words that are still being heard.
+        // Where the microphone's tick ended it, the screen is told with the words (`PaneViewState.heard`).
+        .onChange(of: dictation.active) { _, active in
+            if active || !ending { state.listens(task, active) }
+        }
         // On their way, the words are the core's: it gives them back to the field if the send is taken back.
-        .onChange(of: field.locked) { _, locked in
-            if locked { state.words[PaneViewState.replyKey(task)] = nil }
+        // What the microphone was hearing is not among them, and is heard no further.
+        .onChange(of: field.locked, initial: true) { _, locked in
+            if locked { dictation.cancel() }
+            state.locks(task, locked)
         }
         .onDisappear {
             typing.wrappedValue = false
+            if dictation.active { state.listens(task, false) }
             dictation.cancel()
             keep()
         }
@@ -413,28 +429,35 @@ struct ReplyFieldView: View {
     }
 
     private func startListening() async {
+        guard !field.locked else { return }
         focused = false
         await dictation.start(localeID: nil, using: speech)
     }
 
     /// What was heard joins the field; the keyboard stays down, so the
-    /// microphone can be pressed again for more, or Send tapped.
+    /// microphone can be pressed again for more, or Send tapped. Where a
+    /// send of the reply began while this waited for the last words, they
+    /// are not added: what is on its way is what was in the field.
     private func finishListening() async {
         guard dictation.active else { return }
+        ending = true
         let heard = await dictation.stop()
+        ending = false
         held = false
         let joined = Transcriber.join(
             typed.trimmingCharacters(in: .whitespacesAndNewlines), heard.trimmingCharacters(in: .whitespacesAndNewlines))
-        state.words[PaneViewState.replyKey(task)] = joined
+        // The words and the end of the listening in one step: Send is never ready between the two.
+        guard state.heard(joined, for: task) else { return }
         keep()
     }
 }
 
 /// Where a reply goes, said once, and what sends it: Send, which is never
-/// drawn ready over an empty field; in its place for ten seconds the
-/// countdown, which a tap stops; then that it is being sent. Where no
-/// function can send it, "Copy and open" puts the words on the clipboard
-/// and opens the place.
+/// drawn ready over an empty field, nor while the microphone is still
+/// listening for more of it; in its place for ten seconds the countdown,
+/// which a tap stops; then that it is being sent. Where no function can
+/// send it, "Copy and open" puts the words on the clipboard and opens the
+/// place.
 struct ReplySendView: View {
     @Environment(\.sizes) private var sizes
     var card: ReplyCard
@@ -461,21 +484,43 @@ struct ReplySendView: View {
                 .frame(minHeight: sizes.target)
                 .accessibilityElement(children: .combine)
             } else if let send = card.send {
-                PaneButton(ready(send)) { pane.send(.start(.send(task: card.id, text: text))) }
+                PaneButton(ready(send)) { pane.send(reply: card, from: state) }
             } else if let copy = card.copy {
                 // The words are on the clipboard before the place opens, and the core hears that the owner went.
-                PaneButton(ready(copy.button)) { pane.copy(text, then: copy.button, to: copyText) }
+                PaneButton(ready(copy.button)) { pane.copy(reply: card, from: state, to: copyText) }
                 NoteText(copy.note)
             }
         }
     }
 
     /// The button as it stands over the field now: ready only where there
-    /// are words to send.
+    /// are words to send, and all of them are the owner's (`PaneViewState.ready`).
     private func ready(_ button: ButtonPresentation) -> ButtonPresentation {
         var button = button
-        button.enabled = button.enabled && PaneViewState.sendable(text)
+        button.enabled = button.enabled && state.ready(text, for: card.id)
         return button
+    }
+}
+
+extension PaneActions {
+    /// Send, on a reply: what its field holds goes, as it stands, and
+    /// nothing else. Nothing goes while the field is empty, or while the
+    /// microphone still listens for more of it: the words being heard are
+    /// not the owner's until the listening has ended.
+    @MainActor func send(reply card: ReplyCard, from state: PaneViewState) {
+        let text = state.reply(card.id, kept: card.field?.text ?? "")
+        guard state.ready(text, for: card.id) else { return }
+        send(.start(.send(task: card.id, text: text)))
+    }
+
+    /// "Copy and open", on a reply no function can send: what its field
+    /// holds is put on the clipboard, then the place opens and the core
+    /// hears that the owner went. The same words Send would send, held to
+    /// the same rule.
+    @MainActor func copy(reply card: ReplyCard, from state: PaneViewState, to clipboard: @MainActor (String) -> Void) {
+        let text = state.reply(card.id, kept: card.field?.text ?? "")
+        guard let copy = card.copy, state.ready(text, for: card.id) else { return }
+        self.copy(text, then: copy.button, to: clipboard)
     }
 }
 

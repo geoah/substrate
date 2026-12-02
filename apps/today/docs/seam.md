@@ -75,7 +75,15 @@ own against the kit.
   while it is typed (`PaneViewState.words`, under `replyKey(task)`; the field starts with what the core
   kept, `ReplyCard.Field.text`). The view tells the core when the field is left
   (`.start(.typed(task:text:))`) and Send carries the words as they stand (`.start(.send(task:text:))`), so
-  a withdrawn send has them. Send is not ready over nothing (`PaneViewState.sendable`). The ten seconds are
+  a withdrawn send has them. Send is not ready over nothing (`PaneViewState.sendable`). Nor while the
+  microphone listens for that reply (`PaneViewState.ready(_:for:)`, which Send and "Copy and open" are
+  drawn by, and which their taps ask again: `PaneActions.send(reply:from:)`, `copy(reply:from:to:)`): the
+  field then shows what is being heard after what is typed, and only the typed words are the owner's yet.
+  The field's view says while it listens (`PaneViewState.listens`), and the microphone's own tick ends the
+  listening and puts what was heard after the words in one step (`PaneViewState.heard(_:for:)`), so Send
+  is never ready between the two. When the core locks the field on the words that go
+  (`ReplyCard.Field.locked`), the view cancels any listening for that reply and tells the state
+  (`PaneViewState.locks`), which takes nothing heard afterwards. The ten seconds are
   the core's: the view sends nothing when they end and holds no command back for them, as it does for a
   finish. It draws how much of `ReplyCard.Countdown.began` to `ends` is left (`PaneViewState.left(of:)`,
   which `Countdown.left(at:)` answers) and says the seconds in the core's words (`Countdown.line(at:)`),

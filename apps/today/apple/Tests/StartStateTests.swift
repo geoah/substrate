@@ -157,6 +157,82 @@ import TodayCore
         #expect(PaneViewState.wrongKey("a") != PaneViewState.replyKey("a"))
     }
 
+    /// The field shows what is typed and, while the microphone listens,
+    /// what is being heard after it. Send read the typed words alone: with
+    /// "Friday" typed and "works for me" being heard, a tap on Send sent
+    /// "Friday". What goes is what the owner has finished, so Send is not
+    /// ready until the microphone's own tick has ended the listening.
+    @Test func sendIsNotReadyWhileTheMicrophoneListensAndThenSendsWhatTheFieldHolds() throws {
+        let card = try #require(TodayFixtures.reply("reply-writing"))
+        #expect(card.id == "s-pilot" && card.send != nil)
+        let state = PaneViewState(showsDone: false)
+        let done = Done()
+        let pane = actions(done)
+        // "Friday" is typed, and is ready to go as it stands.
+        state.replyField("s-pilot", kept: "").wrappedValue = "Friday"
+        #expect(state.ready("Friday", for: "s-pilot"))
+        // The microphone is tapped, and hears more. Send is not ready, as over an empty field, and a tap on it
+        // sends nothing: not the typed words alone, and not words that may still change.
+        state.listens("s-pilot", true)
+        #expect(!state.ready("Friday", for: "s-pilot") && state.listening == ["s-pilot"])
+        pane.send(reply: card, from: state)
+        #expect(done.sent.isEmpty)
+        // Another reply's field is its own.
+        #expect(state.ready("Yes.", for: "s-auditor"))
+        // The microphone's tick ends the listening: what was heard joins what was typed, and that is what goes.
+        #expect(state.heard("Friday works for me", for: "s-pilot"))
+        #expect(state.listening.isEmpty && state.reply("s-pilot", kept: "") == "Friday works for me")
+        #expect(state.ready(state.reply("s-pilot", kept: ""), for: "s-pilot"))
+        pane.send(reply: card, from: state)
+        #expect(done.sent == [.start(.send(task: "s-pilot", text: "Friday works for me"))])
+        // Listening that ended with nothing heard, over an empty field: still nothing to send.
+        state.replyField("s-pilot", kept: "").wrappedValue = ""
+        state.listens("s-pilot", true)
+        state.heard("", for: "s-pilot")
+        pane.send(reply: card, from: state)
+        #expect(done.sent.count == 1 && !state.ready("", for: "s-pilot"))
+    }
+
+    /// "Copy and open" copies what Send would send, and waits for the
+    /// microphone as Send does: the place does not open over words that
+    /// are still being heard.
+    @Test func copyAndOpenWaitsForTheMicrophoneAsSendDoes() throws {
+        let card = try #require(TodayFixtures.reply("reply-copy"))
+        let state = PaneViewState(showsDone: false)
+        let done = Done()
+        state.replyField("s-auditor", kept: "").wrappedValue = "The review"
+        state.listens("s-auditor", true)
+        actions(done).copy(reply: card, from: state) { done.copied.append($0) }
+        #expect(done.copied.isEmpty && done.sent.isEmpty && done.addresses.isEmpty, "nothing is copied, and the place stays closed")
+        state.heard("The review is attached.", for: "s-auditor")
+        actions(done).copy(reply: card, from: state) { done.copied.append($0) }
+        #expect(done.copied == ["The review is attached."] && done.sent == [.start(.open(task: "s-auditor"))] && done.addresses.count == 1)
+    }
+
+    /// A send that starts while the microphone listens ends the listening:
+    /// the field is locked on the words that go, and what the microphone
+    /// hears after that is not added to them, nor to the field once a Stop
+    /// gives it back. The dictation used to run on under the locked field
+    /// and come back after a Stop.
+    @Test func aSendThatStartsEndsTheListeningAndNothingHeardAfterItIsAdded() {
+        let state = PaneViewState(showsDone: false)
+        let key = PaneViewState.replyKey("s-pilot")
+        state.replyField("s-pilot", kept: "").wrappedValue = "Friday"
+        state.listens("s-pilot", true)
+        // The reply's send began (from its other card, say): its field is locked on "Friday".
+        state.locks("s-pilot", true)
+        #expect(state.listening.isEmpty && state.words[key] == nil, "the words are the core's while they are on their way")
+        // The microphone's last words arrive a moment later: they are not taken.
+        #expect(!state.heard("Friday works for me", for: "s-pilot"))
+        #expect(state.words[key] == nil && state.reply("s-pilot", kept: "Friday") == "Friday")
+        // Stop: the field is the owner's again, with the words that were on their way and no more.
+        state.locks("s-pilot", false)
+        #expect(state.reply("s-pilot", kept: "Friday") == "Friday" && state.ready("Friday", for: "s-pilot"))
+        // From there the microphone is listened to as before.
+        state.listens("s-pilot", true)
+        #expect(state.heard("Friday works", for: "s-pilot") && state.reply("s-pilot", kept: "Friday") == "Friday works")
+    }
+
     @Test func aRowTheOwnerCameBackToStandsOpenedOnceForEachTimeTheyWent() {
         let state = PaneViewState(showsDone: false)
         let first = Date(timeIntervalSince1970: 1_800_000_000)

@@ -202,8 +202,13 @@ to where it was said; what was said in that thread since, read from its
 provider as the row opens; the one question, and up to three passages the
 assistant found, word for word, each with its source; one field, with the
 app's own dictation; where the words go, said once ("To Lena, direct
-message"); and Send, which is never ready over an empty field. What the owner
-types is what goes. While the field has the keyboard, the field, a notice
+message"); and Send, which is never ready over an empty field. What goes is
+exactly what the owner has finished: what they typed, and what they dictated
+once the microphone's own tick ended the listening. While the microphone
+listens the field shows what is being heard after what was typed, and Send
+and "Copy and open" are not ready, drawn as over an empty field. A send that
+starts ends any listening for its reply, and nothing heard after it is added.
+While the field has the keyboard, the field, a notice
 that a send was taken back, where the words go and Send stay in view above
 it, as the field grows by a line too: the page scrolls to keep them, there
 is one Send, and pressing it puts the keyboard away. Send becomes a ten
