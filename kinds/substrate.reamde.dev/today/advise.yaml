@@ -55,6 +55,22 @@
 # settle a suggestion only. `merge` and `drop` are refused, and no `answer`
 # is written: that property is a suggestion's.
 #
+# AN ACKNOWLEDGEMENT DOES NOT SETTLE (today 8, after its third review). The
+# first ground is a message of the owner's own that gives what was asked
+# for. A re-check had their "Thanks!" and their "FYI" pass for it, standing
+# above someone else's quoted "Done": the line was theirs, and nothing more
+# was asked of it. So for an open task the quoted line is refused where it
+# is an acknowledgement and nothing else: thanks, thank you, cheers, great,
+# perfect, ok, okay, noted, got it, will do, on it, FYI, see below, +1, a
+# bare emoji or a reaction by its name, with what it thanks for ("thanks
+# for the update") and whoever it is said to (the names the packet knows,
+# "a lot", "everyone"); or where fewer than three words are left beside
+# those, so "Done." and "Sent it." are too short to say what was done.
+# "Thanks, I sent it to finance this morning" stands. A suggestion is not
+# held to this: the asker's own "thanks, got it" is what accepts an answer.
+# The prompt says the same where the three grounds are given, since what a
+# longer line gives is the checker's to judge.
+#
 # WHAT A VERDICT CARRIES BESIDE ITSELF IS CHECKED TOO, AND NEVER FAILS IT
 # (today 8). How the thing starts (`step`, with a `question` for answer),
 # up to three quoted `facts`, and who the owner seems to be waiting on
@@ -394,6 +410,14 @@ data:
     wrote, whose reviews the packet does not list. Someone else's message, a meeting made since and a
     similar task settle a suggestion and never a task the owner took on. Its advice carries no `answer`.
 
+    AN ACKNOWLEDGEMENT DOES NOT SETTLE. The line of the owner's own that settles an open task gives what
+    was asked for. A re-check had "Thanks!" and "FYI" pass for it, standing above someone else's quoted
+    "Done". So that line is refused where it is an acknowledgement and nothing else (`acknowledges`):
+    thanks, thank you, cheers, great, perfect, ok, okay, noted, got it, will do, on it, FYI, see below,
+    +1, a bare emoji or a reaction by its name, with whatever it thanks for and whoever it is said to; or
+    where fewer than three words are left beside those. Held for a task the owner took on alone: a
+    suggestion is settled by the asker's own "thanks, got it" too.
+
     WHAT A VERDICT CARRIES BESIDE ITSELF IS KEPT ONLY WHERE CODE CAN CHECK IT, and what fails is left out
     without failing the verdict; the answer names it under `dropped`:
 
@@ -516,6 +540,16 @@ data:
     SPOKEN = re.compile(r"\"[^\"]*(?:\"|$)|\u00ab[^\u00bb]*(?:\u00bb|$)|(?<![\w'])'(?=\S)(?:[^']|'(?=\w))*'(?!\w)")
     BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
     UNCONFIRMED = "The earlier advice could not be confirmed on re-check."
+    # What only acknowledges: that something was seen, is welcome, or will be done. None of it gives
+    # what was asked for. "+1" is written apart, since it is no word.
+    THANKS = r"(?:thank you|thanks|thx|cheers)"
+    ACKS = re.compile(r"(?<![\w'+])(?:%s|great|perfect|ok|okay|noted|got it|will do|on it|fyi|see below)(?![\w'])|(?<![\w+])\+1(?!\d)" % THANKS)
+    # What someone is thanked for is part of the thanks, to the end of its clause: "thanks for the update".
+    THANKED = re.compile(r"(?<![\w'])%s(?:\s+(?:a lot|so much|very much|again))?\s+for(?![\w'])[^.!?,;:\n]*" % THANKS)
+    # A reaction by its name, as a chat writes one: ":thumbsup:", ":white_check_mark:".
+    REACTION = re.compile(r":[a-z0-9+'-]*[a-z][a-z0-9+'-]*:")
+    # Beside an acknowledgement, the words that say how much and to whom, and say nothing else.
+    PADDING = frozenset("a lot lots so very much many again and all both everyone everybody team folks guys you".split())
 
 
     # ---- a quote stands: the same code in admit.py and advise.py ----------------------
@@ -679,6 +713,11 @@ data:
                 quote = _short(args.get("quote"), 300)
                 if not stands(quote, words.get(evidence)):
                     return None, "a message settles it by a line: quote the line of that message that answers or accepts, one contiguous passage, copied exactly"
+                # For a task the owner took on, that line gives what was asked for. A thanks does not.
+                if taken and acknowledges(quote, packet):
+                    return None, ("that line of the owner's only acknowledges (a thanks, an FYI, a word that it was seen or will be done), or is too "
+                                  "short to say what was done: it does not give what was asked for. Quote the line in which the owner gives it, "
+                                  "three words of it or more beside any thanks, or say show or unsure")
                 props.update({"quote": quote, "quoteFrom": {"ref": evidence}})
             elif evidence is not None and evidence in reviews:
                 then = _at(host, reviews[evidence].get("at"))
@@ -738,6 +777,28 @@ data:
             return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
         props["mergeInto"] = {"ref": target["path"]}
         return props, None
+
+
+    def acknowledges(quote, packet):
+        """Whether a line is an acknowledgement and nothing else: no ground for a task the owner took on
+        to look done. Its acknowledgements (ACKS), what it thanks for, a reaction by its name, and the
+        words that only say how much and to whom (PADDING, and the names of the people the packet
+        knows) are set aside, and fewer than three words are left. An emoji is no word. So "Thanks!",
+        "FYI", "Thanks Dana, got it", "Great, thanks for the update" and ":+1:" acknowledge; so do
+        "Done." and "Sent it.", which are too short to say what was done; "Sent it to finance just
+        now." and "Thanks, I sent it this morning" do not."""
+        line = _flat(quote if isinstance(quote, str) else "")
+        line = ACKS.sub(" ", THANKED.sub(" ", REACTION.sub(" ", line)))
+        known = set()
+        for m in (packet.get("source") or {}).get("messages") or []:
+            known.update(_words(_whose(m)) if not m.get("mine") else [])
+            known.update(w for t in m.get("tagged") or [] if isinstance(t, str) for w in _words(t))
+        for person in (packet.get("task") or {}).get("people") or []:
+            known.update(_words(person.get("name")) if isinstance(person, dict) else [])
+        owner = (packet.get("owner") or {}).get("name")
+        known.update(_words(owner) if isinstance(owner, str) and owner.strip().lower() not in NOBODY else [])
+        left = [w for w in re.findall(r"[^\W_]+", line) if w not in PADDING and (len(w) < 2 or w not in known)]
+        return len(left) < 3
 
 
     def _words(name):

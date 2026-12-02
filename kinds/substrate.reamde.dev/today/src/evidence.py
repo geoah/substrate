@@ -24,6 +24,12 @@ given apart too, in `subject`. A chat message carries the lines it quotes in `qu
 What a quoted passage says was said by whoever wrote it first: every check that asks whether THIS
 message said something reads `text` alone.
 
+A MAIL STORED ONLY AS ITS OPENING HAS NO LINES LEFT. Where the store holds the opening a provider
+shows and not the body, everything stands in one line, and "Thanks! > Done" kept "Done" among its
+own words. So the cut is also made inside a line: at "On <date> ... wrote:" wherever it stands, with
+a number between the two as a date has; and, in a text of one line, at a ">" that follows the end of
+a sentence.
+
 A MESSAGE A BOT OR AN APP WROTE IS MARKED `bot`, where it is not the owner's: the mirrored row names a
 bot or an app, is of a bot's subtype, has no author, or its author is a bot. Nobody took anything on
 in one.
@@ -732,12 +738,41 @@ QUOTED = re.compile(
 REPLY = re.compile(r"(?i)^\s*(?:re|aw|sv|vs|antw|odp|fwd?|wg|tr|rv|enc|απ|πρθ|σχετ)\s*(?:\[\d+\])?\s*:")
 
 
+# The same line of introduction where it does not stand alone: the words it ends with, with the
+# name after them where a language puts it there ("schrieb Dana Reyes <dana@other.example>:"),
+# and the words it begins with. Neither is told by case alone: "on Monday Cleo wrote:" is prose.
+WROTE = re.compile(r"(?<![\w'])(?:wrote|schrieb|a écrit|escribió|ha scritto|schreef|escreveu|έγραψε)(?![\w'])[^:\n]{0,80}:")
+OPENS = re.compile(r"(?<![\w'])(?:On|Am|Le|El|Il|Op|Em|Στις|Την)(?![\w'])")
+# In a text of one line a quoted line is no line of its own: its mark stands inside the line,
+# after the end of a sentence and before what it quotes, as a mail program writes it or as it
+# escapes it.
+MARKED = re.compile(r"(?<=[.!?…])[\"'”’)\]]?(\s+)(?=(?:(?:>|&gt;)\s*)+\S)")
+INTRODUCED = 200         # characters from the start of a line of introduction to the words it ends with
+
+
+def introduced(text):
+    """Where a line introduces the earlier mail inside itself, "On <date> ... wrote:", or -1: the
+    nearest of the words such a line begins with before the words it ends with, in the same line,
+    with a number between the two, as a date has. "On the whole I wrote: fine" introduces nothing."""
+    for wrote in WROTE.finditer(text):
+        line = max(text.rfind("\n", 0, wrote.start()) + 1, wrote.start() - INTRODUCED)
+        for opens in reversed(list(OPENS.finditer(text, line, wrote.start()))):
+            if re.search(r"\d", text[opens.end():wrote.start()]):
+                return opens.start()
+    return -1
+
+
 def split_quoted(text):
     """A mail's body as (its own new words, what it quotes of earlier mails). Quoted is every line
-    that starts with ">", and everything from the line that introduces the earlier mail on."""
+    that starts with ">", and everything from the line that introduces the earlier mail on,
+    wherever in a line it stands. In a text of one line, which is what a mail stored only as its
+    opening is, quoted is also everything from a ">" that follows the end of a sentence."""
     text = text if isinstance(text, str) else ""
-    cut = QUOTED.search(text)
-    own, rest = (text[:cut.start()], text[cut.start():]) if cut else (text, "")
+    cuts = [cut.start() for cut in (QUOTED.search(text),) if cut] + [at for at in (introduced(text),) if at >= 0]
+    mark = MARKED.search(text) if "\n" not in text.strip() else None
+    cuts += [mark.start(1)] if mark else []
+    at = min(cuts) if cuts else len(text)
+    own, rest = text[:at], text[at:]
     mine, theirs = [], []
     for line in own.split("\n"):
         (theirs if line.lstrip().startswith(">") else mine).append(line)

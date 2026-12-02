@@ -612,6 +612,7 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"For a suggested task leave it out too.",
 		"Open tasks. A task whose `status` is `open` is one the owner already took on.",
 		"on one of three grounds and no other", "Never merge or drop an open task",
+		"A thanks, an FYI or a forward is not the owner giving what was asked for, whatever stands below it, and neither is a line of one or two words: advise refuses those.",
 		"Do not call it again for what it dropped.",
 		"`waiting` is who waits on the owner and since when, and nothing else.",
 		"closed since and closed now", "One that was opened again is not it.",
@@ -5098,6 +5099,99 @@ def _():
     assert "\x60check\x60 takes nothing of its own beside the step" in PROMPT
     call = PROMPT.split("Call advise once for that task: {", 1)[1].split("}", 1)[0].split(", ")
     assert "brief" not in call and "step" in call and "question" in call and "facts" in call, call
+
+
+# ---- 2: an acknowledgement does not settle -----------------------------------------------------
+# For a task the owner took on, "a later message of the owner's own that gives
+# what was asked for" was met by their "Thanks!" or "FYI" standing above
+# someone else's quoted "Done": the line stood in their own words, and that
+# was all that was asked of it.
+QUOTES_DANA = "\n\nOn Wed, 18 Nov 2026 at 10:00, Dana Reyes <dana@other.example> wrote:\n> " + DONE_LINE + "\n"
+ONLY_ACKS = ("Thanks!", "FYI", "Thank you, Dana!", "Thanks Dana, got it.", "Ok, noted.", "Great, thanks a lot!", "Perfect, will do.", "Cheers.", "Okay then.", "On it.",
+             "FYI, see below.", "Got it, thanks everyone", "Thanks for the update, Dana.", "Great, thank you so much for sending it", "Thanks :pray:", "Noted, thanks \U0001F64F",
+             ":thumbsup:", ":white_check_mark:",
+             # Too short to say what was done, with a thanks or without.
+             "Done.", "Sent it.", "Thanks, sent it.", "Looks good.")
+GIVES = ("Sent it to finance myself just now.", "Thanks, I sent it to finance this morning.", "Done, the deck is with finance.", "FYI, the deck went to finance at nine.",
+         "Thanks for waiting, I have sent the deck to finance now.")
+
+
+def settles(line, store=None, id="ok", evidence=None, **more):
+    """What advise answers to an open task offered as done on a line of a later message."""
+    store = answered_with("Re: Deck for finance", line + QUOTES_DANA) if store is None else store
+    args = dict(SENT_IT, quote=line, **more)
+    if evidence:
+        args["evidence"] = evidence
+    out, host = open_(id, store, **args)
+    assert (list(out) == ["refused"]) == (host.effects.staged == []), (line, out, host.effects.staged)
+    return out
+
+
+@case("2 the owner's thanks, FYI or bare word above someone else's Done settles no open task")
+def _():
+    for line in ONLY_ACKS:
+        out = settles(line)
+        assert list(out) == ["refused"] and "only acknowledges" in out["refused"] and "say show or unsure" in out["refused"], (line, out)
+    # A reaction and a mark that are no words at all are refused as no line of the message.
+    for line in ("+1", ":+1:", "\U0001F44D", "Ok"):
+        assert list(settles(line)) == ["refused"], line
+    # The line in which the owner gives what was asked for still settles it, with a thanks before it or without.
+    for line in GIVES:
+        assert settles(line) == {"written": "settled"}, (line, settles(line))
+    # In a chat thread the same: the owner's thanks to whoever answered, by a tag of their name.
+    thanked = then(("s9", 5, "u-ada", "Thanks <@UCLEO>, perfect!"))
+    thanked[SLACK]["s9"]["properties"]["parent"] = ref(SLACK, "s1")
+    out = settles("Thanks @Cleo Vance, perfect!", thanked, "os1", SLACK + "/s9")
+    assert list(out) == ["refused"] and "only acknowledges" in out["refused"], out
+    assert settles("Sent it to finance just now.", thanked, "os1", SLACK + "/s2") == {"written": "settled"}
+    # An earlier check that offered it as done on such a line does not stand: the refusal turns it to unsure.
+    offered = answered_with("Re: Deck for finance", "Thanks!" + QUOTES_DANA)
+    offered[ADVICE] = {"ok": record(ADVICE, "ok", "2026-11-20T09:00:00Z", task=ref(TASK, "ok"), verdict="settled", evidence=ref(MAIL, "k2"), quote="Thanks!", checkedAs="open")}
+    out, host = open_("ok", offered, quote="Thanks!", **SENT_IT)
+    assert list(out) == ["refused", "unconfirmed"] and written(host, "ok")["verdict"] == "unsure", out
+    # A SUGGESTION IS NOT HELD TO IT: the asker's own "thanks, got it" is what accepts an answer.
+    out, host = advised_("p1", verdict="settled", reason="Cleo wrote on Wednesday 18 November that she got it.", evidence=SLACK + "/s3", quote="Thanks @you, got it.")
+    assert out == {"written": "settled"}, out
+    # What only acknowledges, as the code tells it: by the words left beside the acknowledgement.
+    packet = {"source": {"messages": [{"by": "Dana Reyes", "mine": False, "tagged": ["Cleo Vance"]}]}, "task": {"people": [{"name": "Ben Ortiz"}]}, "owner": {"name": "Ada Park"}}
+    for line, only in (("Thanks!", True), ("thank you very much", True), ("THANKS, Dana & Cleo!", True), ("Ok great, thanks Ben", True), ("Cheers Ada, noted", True),
+                       ("Thanks for the update", True), ("Thanks for the update. I sent the deck to finance.", False), ("Thanks, the deck is sent", False),
+                       ("Will do, back to you on Monday", False), ("I am on it and will send it today", False), ("", True), (None, True),
+                       ("Dana sent the deck this morning", False), ("Thanks to Dana the deck went out", False)):
+        assert advise.acknowledges(line, packet) == only, (line, advise.acknowledges(line, packet))
+    # THE PROMPT SAYS IT WHERE THE THREE GROUNDS ARE GIVEN.
+    grounds = PROMPT.split("on one of three grounds and no other", 1)[1].split("the source itself, closed since and closed now", 1)[0]
+    assert "A thanks, an FYI or a forward is not the owner giving what was asked for" in grounds, grounds
+
+
+@case("2 a mail stored only as its one-line opening: what it quotes inside that line is not its own words")
+def _():
+    WROTE_ = "On Wed, 18 Nov 2026 at 10:00, Dana Reyes <dana@other.example> wrote:"
+    for what, opening in (
+        ("a quoted line after the end of a sentence", "Thanks! > " + DONE_LINE),
+        ("the same, as a mail program escapes the mark", "Thanks! &gt; " + DONE_LINE),
+        ("the line that introduces the earlier mail, inside the line", "Thanks! " + WROTE_ + " " + DONE_LINE),
+        ("both", "Thanks! " + WROTE_ + " > " + DONE_LINE),
+        ("in another language, where the name stands after the word", "Thanks! Am Mi., 18. Nov. 2026 um 10:00 Uhr schrieb Dana Reyes <dana@other.example>: " + DONE_LINE),
+    ):
+        store = answered_with("Re: Deck for finance", "")
+        store[MAIL]["k2"]["properties"]["snippet"] = opening
+        last = packet_of("ok", store)[0]["source"]["messages"][1]
+        assert last["text"] == "Thanks!" and DONE_LINE in last["quoted"], (what, last)
+        out, host = open_("ok", store, quote=DONE_LINE, **SENT_IT)
+        assert list(out) == ["refused"] and "quote the line of that message that answers" in out["refused"] and host.effects.staged == [], (what, out)
+    # A body of one line is split the same way, and one of several lines where the introduction shares a line with the answer.
+    assert evidence.split_quoted("Thanks! > Done.") == ("Thanks!", " > Done.")
+    assert evidence.split_quoted("Thanks! " + WROTE_ + "\n> " + DONE_LINE) == ("Thanks! ", WROTE_ + "\n> " + DONE_LINE)
+    # NOT A QUOTE: a sign between two things, a mark that follows no sentence's end, and "on ... wrote:" in prose,
+    # which holds no date or does not begin as such a line does.
+    for text in ("Say whether latency > 200ms on Friday.", "The count is 5 > 3. So yes.", "Vendors -> finance is the note.", "On the whole I wrote: it is fine.",
+                 "I sent it on 18 Nov and Cleo wrote: thanks.", "On reflection Dana wrote: go ahead, 3 times.", "Thanks. >", "Is A > B? Yes."):
+        assert evidence.split_quoted(text) == (text, ""), (text, evidence.split_quoted(text))
+    # In a text of several lines a mark inside a line is no quote: only a line that starts with one is.
+    assert evidence.split_quoted("It is done. > see the list\nMore tomorrow.") == ("It is done. > see the list\nMore tomorrow.", "")
+    # The nearest beginning counts: the owner's own "On Monday" before it stays theirs.
+    assert evidence.split_quoted("On Monday we met. " + WROTE_ + " > Done.")[0] == "On Monday we met. "
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

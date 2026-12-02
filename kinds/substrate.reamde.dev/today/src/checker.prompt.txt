@@ -152,8 +152,10 @@ not judge that again. Its conversation is read up to now. For it the verdict is 
      said. Name the record as `evidence`:
      - a message of the owner's own (`mine`) in the thread, later than the one the task was made
        from, that gives what was asked for. Quote the line of it that does as `quote`, from its
-       `text`: what a mail of theirs only quotes or forwards is not their answer. A thumbs-up or
-       a "will do" is not it.
+       `text`: what a mail of theirs only quotes or forwards is not their answer. A thanks, an
+       FYI or a forward is not the owner giving what was asked for, whatever stands below it,
+       and neither is a line of one or two words: advise refuses those. A thumbs-up or a "will
+       do" is not it.
      - the source itself, closed since and closed now: a tracker item or a pull request whose
        `state` says closed, merged, done, completed or cancelled. One that was opened again is not it.
      - a review of the owner's own in `pulls` that approves or asks for changes, and only when the
