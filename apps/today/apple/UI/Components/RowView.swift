@@ -275,17 +275,3 @@ struct RowBodyView: View {
         }
     }
 }
-
-/// A list of rows on a card or a page: a quiet bed with a hairline between
-/// its rows.
-struct RowList<Content: View>: View {
-    @ViewBuilder var content: () -> Content
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        VStack(spacing: 0, content: content)
-            .background(
-                TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.045),
-                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-}

@@ -40,10 +40,11 @@ struct OpenTasksPageView: View {
 
 /// One project's open tasks: its head, which opens the project, and its
 /// tasks under it, parted by hairlines, on the page's own card and in no
-/// bed of their own. Every line of the page stands on one grid: a flag's
-/// stripe at the card's edge, the project's tile after it, and every name,
-/// a project's and a task's, on one edge after the tile's room. The tasks
-/// on no project have a head that opens nothing.
+/// bed of their own. Every line of the page stands on the grid of a list
+/// on a card (`PaneSizes.CardList`): a flag's stripe at the card's edge,
+/// the project's tile after it, and every name, a project's and a task's,
+/// on one edge after the tile's room. The tasks on no project have a head
+/// that opens nothing.
 struct OpenTasksGroupView: View {
     @Environment(\.sizes) private var sizes
     var group: OpenTasksPage.Group
@@ -74,7 +75,7 @@ struct OpenTasksGroupView: View {
                 if let tile = group.tile { TileView(tile: tile, size: .row) }
             }
             .frame(width: sizes.leadBox)
-            .padding(.trailing, OpenTasksGrid.gap)
+            .padding(.trailing, sizes.list.gap)
             Text(group.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let pill = group.pill { PillView(pill).padding(.leading, 8) }
@@ -82,17 +83,10 @@ struct OpenTasksGroupView: View {
             // It opens a page: the arrow right, in the column a task's tick is in.
             if group.opens != nil { RowChevron(turn: .page).frame(width: sizes.target) }
         }
-        .stripe(group.stripe, inset: 4, room: OpenTasksGrid.stripeRoom)
-        .padding(.leading, group.stripe.flag == nil ? OpenTasksGrid.stripeRoom : 0)
+        .stripe(group.stripe, inset: 4, room: sizes.list.stripeRoom)
+        .padding(.leading, group.stripe.flag == nil ? sizes.list.stripeRoom : 0)
         .frame(minHeight: sizes.target)
     }
-}
-
-/// The page's grid, from the card's own edge: the room a flag's stripe
-/// takes, and from a tile to the name after it.
-enum OpenTasksGrid {
-    static let stripeRoom: CGFloat = 10
-    static let gap: CGFloat = 8
 }
 
 /// One open task on the page: its name, cut at two lines, one line of why
@@ -142,10 +136,10 @@ struct OpenTaskRowView: View {
                 .frame(width: sizes.target)
                 .overlay { PaneButton(row.tick, small: true) }
         }
-        .padding(.leading, sizes.leadBox + OpenTasksGrid.gap)
+        .padding(.leading, sizes.leadBox + sizes.list.gap)
         .padding(.vertical, sizes.gap)
-        .stripe(row.stripe, inset: 6, room: OpenTasksGrid.stripeRoom)
-        .padding(.leading, row.stripe.flag == nil ? OpenTasksGrid.stripeRoom : 0)
+        .stripe(row.stripe, inset: 6, room: sizes.list.stripeRoom)
+        .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
         .frame(minHeight: sizes.target)
         .rowLine()
     }

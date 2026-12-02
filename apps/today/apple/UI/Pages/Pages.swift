@@ -160,25 +160,25 @@ struct PriorityEntryView: View {
 
 // MARK: Lists a page holds
 
-/// Meetings as a list of rows that open their pages.
+/// Meetings as a list of rows that open their pages, on the card they are
+/// drawn on with no surface of their own, on the grid of every list on a
+/// card (`PaneSizes.CardList`).
 struct MeetingLines: View {
     @Environment(\.sizes) private var sizes
     var lines: [MeetingLine]
     @Environment(\.pane) private var pane
 
     var body: some View {
-        RowList {
+        VStack(spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                 Button {
                     pane.open(line.opens)
                 } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        RowHead(icon: .glyph(.meeting), title: line.title, line: line.line)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, sizes.gap)
-                    .frame(minHeight: sizes.target, alignment: .top)
-                    .contentShape(Rectangle())
+                    ListHead(icon: .glyph(.meeting), title: line.title, line: line.line)
+                        .padding(.leading, sizes.list.stripeRoom)
+                        .padding(.vertical, sizes.gap)
+                        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .rowLine(index > 0)

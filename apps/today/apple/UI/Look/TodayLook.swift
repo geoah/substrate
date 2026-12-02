@@ -169,6 +169,27 @@ struct PaneSizes: Equatable, Sendable {
         var askClearance: CGFloat { sizes.betweenChips }
     }
 
+    var list: CardList { CardList(sizes: self) }
+
+    /// The grid a list stands on where it is drawn on a card (a page's, an
+    /// opened row's, a meeting's), which gives it no surface of its own: a
+    /// flag's stripe at the card's own edge, then the box of what leads a
+    /// line (a project's tile, a task's glyph), then its words, and what
+    /// ends it (a tick, an arrow) in a column a whole target wide at the
+    /// card's other edge. Every such list stands on it, so a project's
+    /// tasks on its page start and end where the tasks of the page of every
+    /// open task do.
+    struct CardList {
+        let sizes: PaneSizes
+
+        /// The room a flag's stripe takes, kept by a line with no flag.
+        var stripeRoom: CGFloat { sizes(10) }
+        /// From the box of what leads a line to its words.
+        var gap: CGFloat { sizes(8) }
+        /// Where a line's words start, from the card's own edge.
+        var words: CGFloat { stripeRoom + sizes.leadBox + gap }
+    }
+
     // MARK: Type
 
     /// A Dynamic Type style, so text grows with the text size. A Mac has no

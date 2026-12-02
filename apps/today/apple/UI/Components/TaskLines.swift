@@ -3,19 +3,20 @@ import SwiftUI
 import TodayCore
 
 /// Tasks as a list of rows that open their pages, each task's steps under
-/// it: what a folded one holds is not drawn.
+/// it: what a folded one holds is not drawn. The list stands on the card it
+/// is drawn on, parted by hairlines, with no surface of its own: a panel
+/// inside a card is one more box to read. Its lines are on the grid of
+/// every list on a card (`PaneSizes.CardList`).
 struct TaskLines: View {
     var lines: [TaskLine]
 
     @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        RowList {
+        VStack(spacing: 0) {
             let shown = lines.shown(folded: state.folded)
-            // One grid down the list: where any task has a flag, every line keeps the stripe's room.
-            let flagged = lines.contains { $0.stripe.flag != nil }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-                TaskLineView(line: line, first: index == 0, gutter: flagged).transition(.unfold)
+                TaskLineView(line: line, first: index == 0).transition(.unfold)
             }
         }
     }
@@ -36,7 +37,7 @@ struct ListHead: View {
     @Environment(\.sizes) private var sizes
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
+        HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
             FirstLineMark(width: sizes.leadBox) { IconView(icon: icon, size: .row) }
             VStack(alignment: .leading, spacing: sizes.row.textGap) {
                 Text(title)
@@ -61,39 +62,25 @@ struct ListHead: View {
     }
 }
 
-/// A task as one line of a list on a page: a tap on its words opens its
+/// A task as one line of a list on a card: a tap on its words opens its
 /// page, and its tick ends its line, at the middle of the title's first
-/// line, as a row of the day's does. A task with steps says how many are
-/// done under its words, with their fold's arrow under its tick. A step is
-/// one low line under its task's words, one step in for each level: its
-/// title, a line only where it is dated or flagged, and its own tick in
-/// the same column. No hairline parts it from the next step. A line that
-/// only names a task (what a suggestion repeats, what a meeting holds) has
-/// no tick.
+/// line, as a row of the day's does. Its flag's stripe is at the card's
+/// own edge and its words start where every list's on a card do
+/// (`PaneSizes.CardList`). A task with steps says how many are done under
+/// its words, with their fold's arrow under its tick. A step is one low
+/// line under its task's words, one step in for each level: its title, a
+/// line only where it is dated or flagged, and its own tick in its task's
+/// column. No hairline parts it from the next step. A line that only names
+/// a task (what a suggestion repeats, what a meeting holds) has no tick.
 struct TaskLineView: View {
     @Environment(\.sizes) private var sizes
     var line: TaskLine
     var first = true
     /// On a tinted box, where a pill's pale fill would not show.
     var onTint = false
-    /// Its list holds a task with a flag: every line then keeps the
-    /// stripe's room, so the glyphs stand on one line down the list and a
-    /// step's words under its task's.
-    var gutter = false
     @Environment(\.pane) private var pane
     /// Absent where a line is drawn outside the day's screen.
     @Environment(PaneViewState.self) private var state: PaneViewState?
-
-    /// From the list's edge to the icon's box, and to what ends the line.
-    private var leading: CGFloat { sizes(10) }
-
-    /// The stripe's room, kept by a line with no flag where the list has one.
-    private var room: CGFloat { gutter || line.stripe.flag != nil ? Self.stripeRoom : 0 }
-
-    private static let stripeRoom: CGFloat = 10
-
-    /// Where its words start: past the stripe's room and the glyph.
-    private var words: CGFloat { room + sizes.leadBox + sizes.lead }
 
     /// Crossed out: done, or finished a moment ago and not yet written.
     private var struck: Bool { line.done || line.glyph == .done || state?.phase("task:" + line.id) == .settled }
@@ -122,14 +109,13 @@ struct TaskLineView: View {
             if !isStep, let fold = line.nesting.disclosure {
                 // How many steps are done, and their fold's arrow under the task's tick.
                 HStack(alignment: .center, spacing: 0) {
-                    StepsCount(disclosure: fold).padding(.leading, leading + words)
+                    StepsCount(disclosure: fold).padding(.leading, sizes.list.words)
                     Spacer(minLength: 0)
                     FoldArrow(disclosure: fold)
                 }
                 .padding(.top, -sizes.gap)
             }
         }
-        .padding(.trailing, line.tick == nil && line.nesting.disclosure == nil ? leading : sizes(2))
         .rowLine(!first && !isStep)
     }
 
@@ -153,15 +139,14 @@ struct TaskLineView: View {
             ListHead(icon: .glyph(line.glyph), title: line.title, context: line.context, line: line.line, struck: struck)
                 .accessibilityValue(line.stripe.spoken)
             if let pill = line.pill {
-                PillView(pill, onTint: onTint).padding(.leading, sizes.leadBox + sizes.lead)
+                PillView(pill, onTint: onTint).padding(.leading, sizes.leadBox + sizes.list.gap)
             }
         }
         .padding(.vertical, sizes.gap)
         .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
-        // The flag's stripe runs the height of the line, so the task of one line has a stripe and not a dot;
-        // a line with no flag keeps the stripe's room where its list has one.
-        .stripe(line.stripe, inset: 8, room: Self.stripeRoom)
-        .padding(.leading, leading + (line.stripe.flag == nil ? room : 0))
+        // The flag's stripe runs the height of the line, at the card's own edge; a line with no flag keeps its room.
+        .stripe(line.stripe, inset: 8, room: sizes.list.stripeRoom)
+        .padding(.leading, line.stripe.flag == nil ? sizes.list.stripeRoom : 0)
         .contentShape(Rectangle())
     }
 
@@ -180,7 +165,7 @@ struct TaskLineView: View {
             }
             if let fold = line.nesting.disclosure { StepsCount(disclosure: fold) }
         }
-        .padding(.leading, leading + words + CGFloat(line.nesting.indent - 1) * sizes.nestStep)
+        .padding(.leading, sizes.list.words + CGFloat(line.nesting.indent - 1) * sizes.nestStep)
         // A step of one line is a whole target tall, and its tick's column with it.
         .padding(.vertical, sizes.stepPad)
         .frame(maxWidth: .infinity, alignment: .topLeading)

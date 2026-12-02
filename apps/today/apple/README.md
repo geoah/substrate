@@ -32,7 +32,7 @@ second app draws them.
 | Pill                | `PillView`                                                              |
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
-| Rows                | `RowView`, `MeetingRowView`, `RowList`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick |
+| Rows                | `RowView`, `MeetingRowView`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick |
 | A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done; `EarlierView` is such a line over what is done |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
@@ -68,6 +68,11 @@ The rules the guide gives hold in the views, not in each screen:
 - Every line of the day stands on one grid: the bar's date, the name over Next, a priority's tile, a row's
   glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
   them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
+- A list on a card has no surface of its own: a project's tasks, a person's, a meeting's, the projects and
+  the open tasks stand on the card they are drawn on, parted by hairlines, and on one grid
+  (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a
+  glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
+  target wide at the card's other edge. A panel inside a card is one more box to read.
 - The day is drawn by part (`PaneSection`: above Next, Next, the clock, below). `PaneSectionsView` draws the
   parts it is given as one list of places, so one column draws all four and a wider window can draw two lists
   side by side; no part draws a name over nothing.

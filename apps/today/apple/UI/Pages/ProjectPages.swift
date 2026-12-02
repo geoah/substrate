@@ -93,40 +93,37 @@ struct ProjectLines: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             let shown = lines.shown(folded: state.folded)
-            // One grid down the list: where any project has a flag, every row keeps the stripe's room.
-            let flagged = lines.contains { $0.stripe.flag != nil }
-            // And where a project inside another folds, every such row keeps the arrow's room, so their counts end on one line.
+            // Where a project inside another folds, every such row keeps the arrow's room, so their counts end on one line.
             let folds = shown.contains { $0.compact && $0.nesting.disclosure != nil }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-                ProjectLineView(line: line, first: index == 0, gutter: flagged, folds: folds)
+                ProjectLineView(line: line, first: index == 0, folds: folds)
             }
         }
     }
 }
 
 /// A project as a row whose tap opens its page. One at the top of the list
-/// is its full row: its tile, its name, how many of its tasks are open and
-/// how many people wait, and its most pressing open thing where it has
-/// one. One inside another is one low line, drawn in one step a level: a
-/// small tile, its name and the same counts. A project that holds projects
-/// ends its line with their fold's arrow, and how many beside it while
-/// they are folded away; only the line above a project at the top parts
-/// it from the one before.
+/// is its full row, on the grid of every list on a card
+/// (`PaneSizes.CardList`): its tile, its name, how many of its tasks are
+/// open and how many people wait, and its most pressing open thing where
+/// it has one. One inside another is one low line, drawn in one step a
+/// level: a small tile, its name and the same counts. A project that holds
+/// projects ends its line with their fold's arrow, and how many beside it
+/// while they are folded away; only the line above a project at the top
+/// parts it from the one before.
 struct ProjectLineView: View {
     @Environment(\.sizes) private var sizes
     var line: ProjectLine
     var first = true
-    /// Its list holds a project with a flag: a row with none then keeps
-    /// the stripe's room, so the tiles stand on one line down the list.
-    var gutter = false
     /// Its list holds a compact row with a fold: a compact row with none
     /// then keeps the arrow's room, so the counts end on one line.
     var folds = false
     @Environment(\.pane) private var pane
     @Environment(PaneViewState.self) private var state
 
-    /// The room a row with no flag keeps where its list has one.
-    private func kept(_ room: CGFloat) -> CGFloat { gutter && line.stripe.flag == nil ? room : 0 }
+    /// The room of a flag's stripe, kept by a row with no flag, so the
+    /// tiles stand on one line down the list.
+    private func kept(_ room: CGFloat) -> CGFloat { line.stripe.flag == nil ? room : 0 }
 
     var body: some View {
         Indented(nesting: line.nesting) {
@@ -155,7 +152,7 @@ struct ProjectLineView: View {
     }
 
     private var full: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
+        HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
             FirstLineMark(width: sizes.leadBox) { TileView(tile: line.tile, size: .row) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
@@ -172,8 +169,8 @@ struct ProjectLineView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .stripe(line.stripe, inset: 2)
-        .padding(.leading, kept(10))
+        .stripe(line.stripe, inset: 2, room: sizes.list.stripeRoom)
+        .padding(.leading, kept(sizes.list.stripeRoom))
         .padding(.vertical, sizes.gap)
         .frame(minHeight: sizes.target, alignment: .top)
         .contentShape(Rectangle())
@@ -199,8 +196,8 @@ struct ProjectLineView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .stripe(line.stripe, inset: 4, room: 8)
-        .padding(.leading, kept(8))
+        .stripe(line.stripe, inset: 4, room: sizes(8))
+        .padding(.leading, kept(sizes(8)))
         .padding(.vertical, sizes(7))
         // One line, a whole target tall.
         .frame(minHeight: sizes.target)

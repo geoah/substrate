@@ -290,10 +290,14 @@ the assistant's answer and its option carries the Suggested pill.
   tile, its name and `line`, on one line where they fit and the counts under the name where they do not.
 - **Tiles.** No two projects show the same two letters (`Words.letters`): a name's initials, else its
   first two letters, else its first letter with a later one, a digit at the last.
-- **One grid.** Where any row of the list has a flag, every row keeps the stripe's room, so the tiles
-  stand on one line; where a project inside another folds, every such row keeps the arrow's room, so
-  their counts end on one line. A list of tasks keeps the stripe's room the same way (`TaskLines`), and
-  an option list the room of an icon (`OptionListView`).
+- **One grid, and no panel.** The list stands on the page's card, with no surface of its own, on the grid
+  of every list on a card (`PaneSizes.CardList`): a flag's stripe at the card's own edge, whose room a
+  row with no flag keeps, so the tiles stand on one line; then the tile's box, the words 8 points after
+  it, and what ends the row in a column a whole target wide. The page of every open task, a project's
+  tasks and a person's (`TaskLines`) and a list of meetings (`MeetingLines`) are on the same grid, so
+  the tasks of a project's page start and end where the same tasks do on the page of every open task.
+  Where a project inside another folds, every such row keeps the arrow's room, so their counts end on
+  one line; an option list keeps the room of an icon the same way (`OptionListView`).
 
 ## A project's page
 
