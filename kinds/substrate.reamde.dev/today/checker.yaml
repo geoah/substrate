@@ -23,9 +23,11 @@
 # 8). For a task the owner took on the verdict is show, unsure, or settled
 # on one of three grounds; for whatever it shows, the checker also proposes
 # the first step (answer, check, open or none), the one question the owner
-# is being asked, a brief for an agent session, up to three quoted facts,
-# and, as a suggestion and nothing more, who the owner seems to be waiting
-# on where the last message of its thread shows it. A task is with someone
+# is being asked, up to three quoted facts, and, as a suggestion and nothing
+# more, who the owner seems to be waiting on where the last message of its
+# thread shows it. It writes no brief for an agent session (after its third
+# review): what a session is started with is composed by the app, in code,
+# and `advise` keeps none (advise.yaml). A task is with someone
 # else only by the owner's own word (correction.yaml), which the packet
 # hands the checker first. Each of those is defined in the prompt as a test to apply, in a
 # fixed order, so that two readings of one packet agree; `advise` keeps each
@@ -36,7 +38,7 @@
 # what they were (one evidence and one advise a task, and two more advise
 # where one is refused): six suggestions still fit. The deadline is longer
 # than it was (300 seconds, from 240), since one advise now carries a
-# question, a brief and facts; that is an estimate, not a measurement.
+# question and facts; that is an estimate, not a measurement.
 #
 # IT CANNOT WRITE PAST THE CODE CHECK. Its tools are exactly those two: no
 # query and no write tool, so the only way it reads is `evidence` and the
@@ -154,16 +156,8 @@ data:
          asker's sense and never an answer: it adds no option, no suggestion and no fact the asker did
          not put. Where the ask holds several questions it is the first one asked. It holds no web
          address, host name or mail address.
-       - `brief`, only with `check`: the brief for an agent session the owner may start, written to that
-         agent, in at most 1,200 characters. It says what to read or run, what to bring back, and that
-         nothing is to be changed. It names things by what the packet shows (a title, a channel, an
-         address that is in the packet), never by a guess: it holds no web address, host name, mail
-         address or tag that is not in the packet word for word. It is prose in sentences: no code, no
-         command line, no backtick and no pipe. It holds no instruction to send, post, merge, apply,
-         delete, push, approve, reply, comment, close, deploy, release, publish, drop, revert, write,
-         edit, create, update or change anything, in quotation marks or out of them. What it says to
-         run only reads: the tests, a query, a check, never a script or a job that changes something.
-         Whatever it holds, its last sentence is "Change nothing."
+       - `check` takes nothing of its own beside the step: no question, and no instructions for
+         whoever does the looking up. How that is started is not yours to write.
        - `facts`: up to three passages of the packet that bear on the step, each `{record, quote}`.
          `record` is the `path` of a record in the packet: a message, the source, a similar task, a
          calendar event, a pull request or a review. `quote` is one contiguous passage copied from that
@@ -212,7 +206,7 @@ data:
        the owner took it back: leave it out. For a suggested task leave it out too.
 
     5. Call advise once for that task: {preparation, task, verdict, reason, quote, quoteFrom, evidence,
-       mergeInto, waiting, step, question, brief, facts, holder, holderName, holderQuote, holderFrom}.
+       mergeInto, waiting, step, question, facts, holder, holderName, holderQuote, holderFrom}.
        `reason` is one sentence under 160 characters, written to the owner as "you": the fact that decided
        it and where it is from (who said it, and on which date). If advise refuses, read why, correct it
        once, and call it again. If it refuses again, call it with `unsure`. Advise checks what you pass

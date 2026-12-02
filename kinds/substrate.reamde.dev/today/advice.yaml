@@ -26,13 +26,22 @@
 # `answer`: that property is a suggestion's.
 #
 # WHERE IT STARTS AND WHO THE OWNER SEEMS TO BE WAITING ON (today 8). `step`,
-# `question`, `facts` and `brief` say how the thing begins, and `holder`
-# with its five properties is a suggestion of who the owner is waiting on
-# for it. The checker proposes each and `advise` keeps it only where code
-# can check it against the packet; what fails is left out and the verdict
-# still stands. `asker`, `askedAt`, `holderSince` and `holderWhy` are never
-# the model's: `advise` reads them off the message itself. A reader that
-# knows none of them draws the advice as before.
+# `question` and `facts` say how the thing begins, and `holder` with its
+# five properties is a suggestion of who the owner is waiting on for it.
+# The checker proposes each and `advise` keeps it only where code can check
+# it against the packet; what fails is left out and the verdict still
+# stands. `asker`, `askedAt`, `holderSince` and `holderWhy` are never the
+# model's: `advise` reads them off the message itself. A reader that knows
+# none of them draws the advice as before.
+#
+# `brief` IS DECLARED AND NOT WRITTEN (today 8, after its third review). It
+# was the model's instructions to an agent session for the step `check`. A
+# re-check got sixteen of eighteen misleading ones past the checks that held
+# it, so `advise` keeps none and clears one an earlier check wrote
+# (advise.yaml). What a session is started with is composed by the app, in
+# code, from the ask itself, its link and the owner's recipe; `step: check`
+# is what tells the app to offer "Start a session" first. The property
+# stays so that nothing that reads it breaks.
 #
 # `holder` IS A SUGGESTION, NEVER A STATE. A task is with someone else only
 # by the owner's own word: a correction of the task that says "Waiting on
@@ -158,7 +167,8 @@ data:
       description: the objection, in one sentence
     step:
       type: enum
-      description: the first real step, as the check judged it
+      description: the first real step, as the check judged it; check is what
+        offers to start an agent session first
       values:
         - value: answer
           label: A line from you settles it
@@ -178,9 +188,9 @@ data:
         path, quote}, each quote word for word from that record"
     brief:
       type: text
-      description: for check, the brief for an agent session you may start,
-        in at most 1,200 characters; what to read or run and what to bring
-        back, changing nothing
+      description: not written. What an agent session is started with is put
+        together by the app, from the ask itself, its link and your recipe;
+        the property is kept so that nothing that reads it breaks
     asker:
       type: string
       description: who asked, as the message the task was made from names
