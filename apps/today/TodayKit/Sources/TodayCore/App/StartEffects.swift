@@ -32,9 +32,12 @@ import SubstrateScreens
 /// post starts within `postWindow` of its read's answer. So coming back
 /// to the app never starts a post.
 extension TodayApp {
-    /// How old a receipt still `sending` is before this device marks it
-    /// as in doubt, whoever sent it: no send takes that long, so whoever
-    /// was sending it is gone. A device's own are marked when it opens.
+    /// How long this device has seen a receipt still `sending` before it
+    /// marks it as in doubt, whoever sent it: no send takes that long, so
+    /// whoever was sending it is gone. Counted from when this device first
+    /// saw it, by its own clock (`StartsState.sendingSeen`), and never
+    /// from the receipt's own time, which is its sender's clock. A
+    /// device's own are marked when it opens.
     static let sendingAge: TimeInterval = 300
 
     func startEffects(of event: Event, on state: State, from previous: State) -> [Effect] {
@@ -170,9 +173,10 @@ extension TodayApp {
                 settle(reference.recordID, wanted)
             }
         case let .looked(at, _, _), let .ticked(at):
-            // Whoever was sending it is gone: no send takes this long. This device's clock against another's time,
-            // so it is a mark that the reply may have gone, which nothing rests on but a look at the thread.
-            for id in Self.sending(state, before: at.addingTimeInterval(-Self.sendingAge)) {
+            // Whoever was sending it is gone: no send takes this long. By this device's clock alone, from when it
+            // first saw the receipt; and still only a mark that the reply may have gone, which nothing rests on
+            // but a look at the thread.
+            for id in Self.sending(state) where state.starts.sendingSeen[id].map({ at.timeIntervalSince($0) > Self.sendingAge }) ?? false {
                 settle(id, StartWrites.unknown("The send was never heard of again."))
             }
         default: break
@@ -189,12 +193,11 @@ extension TodayApp {
     }
 
     /// The receipts still `sending` that no send of this run goes out
-    /// under, by id: every one, or the ones from before an instant.
-    static func sending(_ state: State, before: Date?) -> [String] {
+    /// under, by id.
+    static func sending(_ state: State) -> [String] {
         let flying = state.starts.inFlight
         return state.linked.records.values.compactMap { record -> String? in
             guard record.kind == TodayKinds.receipt, let receipt = Receipt(record), receipt.state == .sending, !flying.contains(receipt.id) else { return nil }
-            if let before, receipt.at >= before { return nil }
             return receipt.id
         }.sorted()
     }

@@ -149,6 +149,8 @@ extension TodayApp {
             next.starts.keptRead = true
             guard let kept else { break }
             next.starts.sends.formUnion(kept.sends)
+            // The earlier sight stands: what this run saw before the file was read is no later than now.
+            next.starts.sendingSeen.merge(kept.seen) { min($0, $1) }
             // What was read or typed since the app opened stands over what the device kept.
             next.starts.places = kept.places.merging(next.starts.places) { _, read in read }
             for (task, text) in kept.drafts where next.starts.replies[task]?.text.isEmpty ?? true {
@@ -296,6 +298,7 @@ extension TodayApp {
         next.starts.placesFailed = []
         next.starts.placesAsking = []
         next.starts.sends = []
+        next.starts.sendingSeen = [:]
         next.starts.opened = nil
     }
 
@@ -575,10 +578,12 @@ extension TodayApp {
             }
         case let .looked(at, _, _):
             seen(at, &next)
+            sighted(at, &next)
             look(&next)
         case let .ticked(at):
             stale(at, &next)
             seen(at, &next)
+            sighted(at, &next)
         default: break
         }
         // A send taken back is remembered until its record says how it ended.
@@ -715,6 +720,18 @@ extension TodayApp {
             }
             next.starts.replies[doubt.task] = draft
         }
+    }
+
+    /// An instant passes with receipts still `sending` that no send of
+    /// this run goes out under. One this device has no time for yet was
+    /// first seen now, by this device's own clock; what it kept of one
+    /// that is settled or gone since is dropped. Only once the records are
+    /// read: before that nothing here says what is still on its way.
+    private func sighted(_ at: Date, _ next: inout State) {
+        guard next.linked.loaded else { return }
+        let going = Set(Self.sending(next))
+        next.starts.sendingSeen = next.starts.sendingSeen.filter { going.contains($0.key) }
+        for id in going where next.starts.sendingSeen[id] == nil { next.starts.sendingSeen[id] = at }
     }
 
     /// The receipts that may stand for a message that went, each with its

@@ -1325,11 +1325,12 @@ struct SendTests {
             ], version: version)
     }
 
-    /// A device opened with these records, having kept these as its own sends.
-    private static func opened(_ records: [Record], own: [String] = [], at clock: String = "11:30") async -> Sender {
+    /// A device opened with these records, having kept these as its own sends, and when it first saw the
+    /// receipts that were on their way.
+    private static func opened(_ records: [Record], own: [String] = [], seen: [String: Date] = [:], at clock: String = "11:30") async -> Sender {
         let time = TestClock(now: TodayFixtures.at(clock))
         let harness = ControllerHarness(TodayFixtures.app, clock: time, environment: startEnvironment(time), performsEffects: false)
-        await startLoad(harness, clock, kept: StartsKept(places: TodayFixtures.places, sends: own), clear: false) { state in
+        await startLoad(harness, clock, kept: StartsKept(places: TodayFixtures.places, sends: own, seen: seen), clear: false) { state in
             for record in records { state.linked.records[RecordFold.key(record.kind, record.id)] = record }
         }
         return Sender(harness: harness, clock: clock)
@@ -1381,6 +1382,9 @@ struct SendTests {
         let going = Self.left("r-there", "sending", at: "11:29")
         var sender = await Self.opened([going])
         #expect(sender.writes.isEmpty, "opening the app marks no send but the device's own")
+        // This device knows of it from now, by its own clock.
+        await sender.harness.deliver(.ticked(TodayFixtures.at("11:30")))
+        #expect(sender.writes.isEmpty)
         // It shows here as a reply that may have gone, which blocks a second Send from this device too.
         var card = try #require(await sender.card())
         #expect(card.state == .doubt && card.send == nil && card.field == nil)
@@ -1402,11 +1406,11 @@ struct SendTests {
         sender.harness.clearTrace()
         await sender.harness.send(.start(.didNotGo(task: pilot)))
         #expect(startWrites(sender.harness).isEmpty && sender.writes.isEmpty)
-        // Four minutes after it was sent: nothing. Past five, whoever was sending it is gone, and it is in doubt:
-        // written on the version seen.
-        await sender.harness.deliver(.ticked(TodayFixtures.at("11:33")))
+        // Four minutes after this device first saw it: nothing. Past five, whoever was sending it is gone, and it
+        // is in doubt: written on the version seen.
+        await sender.harness.deliver(.ticked(TodayFixtures.at("11:34")))
         #expect(sender.writes.isEmpty)
-        await sender.harness.deliver(.ticked(TodayFixtures.at("11:34").addingTimeInterval(1)))
+        await sender.harness.deliver(.ticked(TodayFixtures.at("11:35").addingTimeInterval(1)))
         let mark = try #require(sender.writes.first?.entries.first)
         #expect(sender.writes.count == 1 && mark.recordID == "r-there" && mark.method == .patch && mark.baseVersion == 1 && !mark.guarded)
         #expect(mark.properties == ["state": "unknown", "error": "The send was never heard of again."])
@@ -1419,6 +1423,60 @@ struct SendTests {
         let said = try #require(startWrites(sender.harness).first?.entries.first)
         #expect(said.method == .patch && said.properties == ["state": "refused", "error": "You said it did not go."] && !said.guarded)
         #expect(said.baseVersion == 1, "on the version this device holds, which the outbox moves along its own mark")
+    }
+
+    /// The re-check's tenth finding. The five minutes after which any device marks a send as in doubt were
+    /// weighed against the receipt's own time, which is its sender's clock: a sender ten minutes behind had its
+    /// send marked while it was still going out, and one ahead was never marked. A receipt is aged from when
+    /// this device first saw it, by this device's clock. Held to the instant.
+    @Test func aReceiptStillOnItsWayIsAgedFromWhenThisDeviceFirstSawIt() async throws {
+        func marks(_ sender: Sender) -> [String] {
+            sender.writes.flatMap(\.entries).filter { $0.properties?["state"] == "unknown" }.map(\.recordID)
+        }
+        let first = TodayFixtures.at("11:30")
+        // Sent from a device whose clock is ten minutes behind this one's, a moment ago: its time says 11:20.
+        let behind = Self.left("r-behind", "sending", at: "11:20")
+        var sender = await Self.opened([behind])
+        await sender.harness.deliver(.ticked(first))
+        #expect(marks(sender).isEmpty, "ten minutes old by its sender's clock, and seen here this instant")
+        // Kept on the device, so the five minutes do not begin again with the next launch.
+        #expect(sender.starts.contains { if case let .saveKept(kept) = $0 { kept.seen == ["r-behind": first] } else { false } })
+        // Five minutes by this device's clock, to the instant: not at them, a moment past.
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(300)))
+        #expect(marks(sender).isEmpty)
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(300.1)))
+        #expect(marks(sender) == ["r-behind"])
+        #expect(sender.writes.last?.entries.first?.properties == ["state": "unknown", "error": "The send was never heard of again."])
+        // Marked, it is no longer one the device keeps the first sight of.
+        _ = await sender.hand(sender.writes)
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(301)))
+        #expect(await sender.harness.state.starts.sendingSeen.isEmpty)
+        // A sender whose clock is twenty minutes ahead: its time is still to come, and it is marked all the same.
+        let ahead = Self.left("r-ahead", "sending", at: "11:50")
+        sender = await Self.opened([ahead])
+        await sender.harness.deliver(.ticked(first))
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(299)))
+        #expect(marks(sender).isEmpty)
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(301)))
+        #expect(marks(sender) == ["r-ahead"])
+        // A device that first saw it four minutes ago, and was closed since, counts from then and not from now.
+        sender = await Self.opened([behind], seen: ["r-behind": first.addingTimeInterval(-240)])
+        await sender.harness.deliver(.ticked(first))
+        #expect(marks(sender).isEmpty)
+        await sender.harness.deliver(.ticked(first.addingTimeInterval(61)))
+        #expect(marks(sender) == ["r-behind"])
+        // What the device kept of a receipt that is settled, or gone, is dropped once the records are read.
+        sender = await Self.opened([Self.left("r-done", "sent", at: "11:20")], seen: ["r-done": first, "r-gone": first])
+        await sender.harness.deliver(.ticked(first))
+        #expect(await sender.harness.state.starts.sendingSeen.isEmpty)
+        // A send of this run, on its way, is never one of them, however long it takes.
+        var live = await Sender.make()
+        await live.open()
+        _ = try await live.upToThePost()
+        await live.harness.deliver(.ticked(live.zero.addingTimeInterval(600)))
+        #expect(await live.harness.state.starts.sendingSeen.isEmpty && marks(live).isEmpty)
+        // What an earlier build kept reads with none.
+        #expect(try JSONDecoder().decode(StartsKept.self, from: Data(#"{"reading":2,"sends":["r"]}"#.utf8)).seen.isEmpty)
     }
 
     /// Updates of a receipt do not overwrite each other: each is an edit on the version seen, and one the server

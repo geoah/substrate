@@ -304,6 +304,14 @@ public struct StartsState: Codable, Equatable, Sendable {
     /// where the server refused it because the record had moved since:
     /// weighed again against the record once that is read, never forced.
     public var settling: [String: JSONObject] = [:]
+    /// When this device first saw each receipt still `sending` that no
+    /// send of this run goes out under, by its own clock and by the
+    /// receipt's id. A send nobody has heard of for `TodayApp.sendingAge`
+    /// from then is marked as in doubt. The receipt's own time is not read
+    /// for it: that is its sender's clock, which may be minutes off this
+    /// one's. Kept on the device, so the time does not begin again with
+    /// every launch.
+    public var sendingSeen: [String: Date] = [:]
     /// The receipts of sends this run took back after zero and before
     /// anything went, each with why. Their records are settled as not
     /// sent; until that write is laid over, they are no reply that may
@@ -326,6 +334,7 @@ public struct StartsState: Codable, Equatable, Sendable {
         withdrawn = try container.decodeIfPresent([String: String].self, forKey: .withdrawn) ?? [:]
         sends = try container.decodeIfPresent(Set<String>.self, forKey: .sends) ?? []
         settling = try container.decodeIfPresent([String: JSONObject].self, forKey: .settling) ?? [:]
+        sendingSeen = try container.decodeIfPresent([String: Date].self, forKey: .sendingSeen) ?? [:]
     }
 
     /// The receipts this run knows the standing of, whatever their record
@@ -352,12 +361,17 @@ public struct StartsKept: Codable, Equatable, Sendable {
     public var drafts: [String: String]
     /// The receipts of this device's own sends not seen settled, by id.
     public var sends: [String]
+    /// When this device first saw each receipt still on its way that is
+    /// not a send of its own run, by the receipt's id
+    /// (`StartsState.sendingSeen`).
+    public var seen: [String: Date]
 
-    public init(places: [String: ReplyPlace] = [:], drafts: [String: String] = [:], sends: [String] = []) {
+    public init(places: [String: ReplyPlace] = [:], drafts: [String: String] = [:], sends: [String] = [], seen: [String: Date] = [:]) {
         reading = StartsKept.reading
         self.places = places
         self.drafts = drafts
         self.sends = sends
+        self.seen = seen
     }
 
     public init(from decoder: any Decoder) throws {
@@ -367,6 +381,7 @@ public struct StartsKept: Codable, Equatable, Sendable {
         places = read == StartsKept.reading ? try container.decodeIfPresent([String: ReplyPlace].self, forKey: .places) ?? [:] : [:]
         drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
         sends = try container.decodeIfPresent([String].self, forKey: .sends) ?? []
+        seen = try container.decodeIfPresent([String: Date].self, forKey: .seen) ?? [:]
     }
 
     init(_ state: StartsState) {
@@ -374,6 +389,7 @@ public struct StartsKept: Codable, Equatable, Sendable {
         places = state.places
         drafts = state.replies.compactMapValues { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.text }
         sends = state.sends.sorted()
+        seen = state.sendingSeen
     }
 }
 
