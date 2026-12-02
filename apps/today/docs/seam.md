@@ -1018,7 +1018,11 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   row draws no steps: it is two lines.
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
-  (`TaskPage.within`), in the second ink, which opens it.
+  (`TaskPage.within`), in the second ink, which opens it. A closed row of Next that names its project says the
+  task after the project instead, on the project's line (the name of `Row.project`: "Security hardening, in Triage
+  the Vigil findings"), and does not draw `context` on a line of its own, where it was cut; opened, and on no
+  project, the row draws `context`. A step whose task stands in Next too is no row: the task's row says the
+  stronger of their reasons, a step's by the step's name (`DayEngine.merged`).
 - **A task's page** lists its steps and has "Add a step" (`TaskCard.addStep`): what is typed is the view's until
   Add or Return sends `addStep(task:name:)`, and the field is empty again. Under its title an open task says why it
   matters, else when it is due as a date ("Due Wed 25 Nov."), and "When" does not say that day again: it says where

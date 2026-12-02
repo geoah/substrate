@@ -133,7 +133,7 @@ extension DayEngine {
             // By the checked advice: a check that read the source found someone waiting, and found the task the
             // owner's. An open task's is the check that read it as an open task (`advice(_:)`).
             guard let advice = advice(task), advice.checkedAt != nil, advice.verdict == .show, advice.waiting != nil else { return nil }
-            return waitingWords(task)
+            return dueAndWaiting(task) ?? waitingWords(task)
         case .owed:
             return facts.owed[task.id].map { "For your \(clock($0.start))\(named($0))" }
         case .planned:
@@ -170,6 +170,25 @@ extension DayEngine {
         guard let waiting = advice(task)?.waiting else { return nil }
         if let asking = asking(task), let at = asking.at { return "\(asking.who) asked \(dateTime(at))" }
         return waits(waiting, among: task.people.compactMap(day.person))
+    }
+
+    /// Whether a task is due within a day and not yet: tomorrow, by its
+    /// day or its time. One that is due today, or was due, stands under
+    /// rule 1 and says that.
+    func dueWithinADay(_ task: TaskItem) -> Bool {
+        let tomorrow = day.today.adding(days: 1, in: calendar)
+        if let at = task.dueAt { return at >= day.startOfTomorrow && at < tomorrow.adding(days: 1, in: calendar).start(in: calendar) }
+        return task.dueDay == tomorrow
+    }
+
+    /// Rule 2's reason for a task that is due within a day as well: both,
+    /// the day first, since that is the nearer fact, "Due Thu 3 Dec, Tim is
+    /// waiting". Nil for a task that is not due that soon.
+    func dueAndWaiting(_ task: TaskItem) -> String? {
+        guard dueWithinADay(task), let due = dueWords(task) else { return nil }
+        let who = waiters(task).map { $0 == "Someone" ? "someone" : $0 }
+        guard !who.isEmpty else { return nil }
+        return "\(due), \(Words.list(who)) \(who.count == 1 ? "is" : "are") waiting"
     }
 
     /// Who a check's sentence says is waiting, and since when in its own
@@ -260,13 +279,63 @@ extension DayEngine {
     /// Where a thing stands in Next, least first: the owner's High flag,
     /// then its rule, then a flagged project's before the rest, then its
     /// own flag (Medium before Low before none), then the most recent.
+    ///
+    /// Where someone is waiting (rule 2) the order is theirs and not the
+    /// flags': the tasks the owner took on before the ones only suggested,
+    /// and of each, whoever has waited longest first (`waitingSince`).
     func nextOrder(_ entry: NextEntry, with facts: NextFacts) -> (Int, Int, Int, Int, Double, String) {
         let task = entry.task
+        if entry.rule == .waiting {
+            return (ownHigh(task) ? 0 : 1, entry.rule.rawValue, task.isProposed ? 1 : 0, 0, waitingSince(task).timeIntervalSince1970, task.id)
+        }
         return (
             ownHigh(task) ? 0 : 1, entry.rule.rawValue, task.list.map(facts.flagged.contains) == true ? 0 : 1,
             // A suggestion's flag is what the assistant suggests, not a flag of the owner's.
             task.isProposed ? 3 : rank(orderFlag(task)), -heard(task).timeIntervalSince1970, task.id
         )
+    }
+
+    /// Since when someone has waited on the owner for a task, which is
+    /// what orders the rows of rule 2: when they asked, where a record
+    /// says so, else when it was said or heard. For a task that is back
+    /// because something was said in its thread, when that was said: its
+    /// row names that day, and the thread waits on the owner since then.
+    func waitingSince(_ task: TaskItem) -> Date { newsAt(task) ?? askedAt(task) ?? heard(task) }
+
+    /// A step and its task are one thing in Next. Where a step would stand
+    /// there and a task it is under stands there too, there is one row,
+    /// the task's, with the stronger of the two reasons: where that is the
+    /// step's, the row says it of the step by name ("Review lockdown PR 1
+    /// is due today"). A step whose task does not stand there is a row of
+    /// its own, as before.
+    func merged(_ entries: [NextEntry]) -> [NextEntry] {
+        var kept = Dictionary(entries.map { ($0.task.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var gone: Set<String> = []
+        // In Next's order, so of several steps of one task the first to stand there is the one named.
+        for entry in entries where isStep(entry.task) {
+            // The task it is under, the topmost one that stands in Next: a step of a step goes with it.
+            guard let above = steps.ancestors(of: entry.task.id).last(where: { kept[$0] != nil }), var target = kept[above] else { continue }
+            gone.insert(entry.task.id)
+            if entry.rule < target.rule, let reason = entry.reason {
+                target.rule = entry.rule
+                target.reason = DayEngine.stepReason(reason, of: entry.task.name)
+                kept[above] = target
+            }
+        }
+        return entries.compactMap { gone.contains($0.task.id) ? nil : kept[$0.task.id] }
+    }
+
+    /// A step's reason said on its task's row, where the row would else
+    /// say it of the task: "Due today" is "Review lockdown PR 1 is due
+    /// today", "On today's plan" is "Review lockdown PR 1 is on today's
+    /// plan", and "You added it at 09:12" names the step where "it" stood.
+    static func stepReason(_ reason: String, of step: String) -> String {
+        for (said, verb) in [("Due ", "is due "), ("Was due ", "was due "), ("On ", "is on "), ("Moved ", "was moved ")] where reason.hasPrefix(said) {
+            return "\(step) \(verb)\(reason.dropFirst(said.count))"
+        }
+        if let it = reason.range(of: " it ") { return reason.replacingCharacters(in: it, with: " \(step) ") }
+        // Words that begin with a name ("Dana wrote Thu 3 Dec") stay as they are written.
+        return "\(step): \(reason)"
     }
 
     /// Every thing a rule puts in Next, in its order, before the limits.
@@ -298,7 +367,7 @@ extension DayEngine {
     /// may hold fewer, and may be empty.
     var nextThings: [NextThing] {
         let facts = nextFacts
-        var ordered: [(key: (Int, Int, Int, Int, Double, String), thing: NextThing)] = nextCandidates(with: facts).map {
+        var ordered: [(key: (Int, Int, Int, Int, Double, String), thing: NextThing)] = merged(nextCandidates(with: facts)).map {
             (nextOrder($0, with: facts), .task($0))
         }
         ordered += sessionsNeeding.map { (nextOrder($0), .session($0)) }
@@ -378,6 +447,12 @@ extension DayEngine {
         row.line = entry.reason
         row.lineInCard = said && entry.reason != nil
         row.project = rowProject(task)
+        // A step that stands as itself says the task it is a step of after its project, on the project's line:
+        // "Security hardening, in Triage the Vigil findings". It is not a line of its own on the closed row, where
+        // it was cut. With no project, and on the opened row, it is the row's `context`.
+        if let above = parent(of: task), let project = row.project {
+            row.project = ProjectChip(id: project.id, name: "\(project.name), in \(above.name)", tile: project.tile, suggested: project.suggested)
+        }
         row.step = firstStep(task)
         return NextRow(rule: entry.rule, row: row)
     }

@@ -209,11 +209,23 @@ screen reader too ("High flag"). One that is flagged and has another reason
 The order is the owner's High flag first, then the rule, then within a rule a
 flagged project's task first, Medium before Low before none, and the most
 recent. His flags are his words and a rule is the assistant's reading, so the
-flag wins. A thing is listed once, under its first rule. Suggestions take at
-most three rows and only by rule 2. A step stands as itself only when rule 1
-or 5 names it; otherwise it is reached through its task. What cannot wait is
-above the day and not in Next, and neither is a task that looks done, one
-hidden until later, or one that is not with the owner now.
+flag wins. Where someone is waiting (rule 2) the order inside the rule is
+theirs and no flag's: the tasks the owner took on before the suggested ones,
+and of each whoever has waited longest first. A task someone waits for that
+is due within a day says both, the day first: "Due Thu 3 Dec, Tim is
+waiting". A thing is listed once, under its first rule. Suggestions take at
+most three rows and only by rule 2: the three that have waited longest.
+
+A step and its task are one thing in Next. A step has a reason of its own
+only by rule 1 or 5; otherwise it is reached through its task. Where its task
+has a reason too there is one row, the task's, with the stronger of the two
+reasons, and a step's reason is said of the step by its name: "Review
+lockdown PR 1 is due today". The page of every open task says the same of
+that task. Where only the step has a reason its row says its task after its
+project, on the project's line: "Security hardening, in Triage the Vigil
+findings". What cannot wait is above the day and not in Next, and neither is
+a task that looks done, one hidden until later, or one that is not with the
+owner now.
 
 ### Where a thing starts
 
@@ -425,7 +437,8 @@ The rules are the engine's, and a test pins each:
 - **A step goes with its task.** A task's steps stand under it in its card
   and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
   A step that is due or was put on today is in Next as itself and says its
-  task. Ticking a task closes its open steps with it, under its one way
+  task after its project; where its task is in Next too, the two are one
+  row, the task's. Ticking a task closes its open steps with it, under its one way
   back; opening it again opens none. A step is added on its task's page, in
   its task's list, and moving a task moves its steps
   ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).

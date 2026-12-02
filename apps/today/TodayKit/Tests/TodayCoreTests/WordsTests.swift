@@ -695,3 +695,203 @@ struct LinkNameTests {
         #expect(session.open?.title == "Open the session" && session.step?.title == "Open")
     }
 }
+
+@Suite("A step and its task are one thing in Next", .timeLimit(.minutes(10)))
+struct StepAndTaskTests {
+    private func step(_ id: String, name: String, of parent: String, list: String? = nil, _ extra: [String: JSONValue] = [:]) -> Record {
+        task(id, name: name, list: list, extra.merging(["parent": .string("\(TodayKinds.task)/\(parent)")]) { _, new in new })
+    }
+
+    @Test func whereBothHaveAReasonThereIsOneRowTheTasksWithTheStrongerReason() throws {
+        // The task is here for having been put off three times; its step is due today, which is the stronger reason.
+        let day = engine(
+            edit: only([
+                task("above", name: "Triage the findings", list: "security", ["deferrals": 3]),
+                step("below", name: "Review PR 1", of: "above", list: "security", ["dueDay": "2026-11-19"]),
+                task("planned", name: "Something put off", ["deferrals": 2]),
+            ]))
+        // Before the two are made one, each has its reason.
+        let candidates = day.nextCandidates(with: day.nextFacts)
+        #expect(Set(candidates.map { "\($0.task.id) \($0.rule)" }) == ["above putOff", "below due", "planned putOff"])
+        // One row, the task's: the step is not a second one.
+        #expect(day.nextEntries.map(\.task.id) == ["above", "planned"])
+        let entry = try #require(day.nextEntries.first)
+        // It says the step's reason of the step, by its name, and stands where that reason puts it: above what is only put off.
+        #expect(entry.rule == .due && entry.reason == "Review PR 1 is due today")
+        let row = day.nextRow(entry)
+        #expect(row.rule == .due && row.id == "task:above" && row.row.title == "Triage the findings" && row.row.line == "Review PR 1 is due today")
+        // The row is the task's in every other way: its project alone on the project's line, its own tick.
+        #expect(row.row.project?.name == "Security hardening" && row.row.context == nil)
+        guard case let .tick(tick) = row.row.trailing else { return #expect(Bool(false)) }
+        #expect(tick.command == .done("above"))
+        // The pane draws that one row.
+        #expect(day.pane.next.rows.map(\.id) == ["task:above", "task:planned"])
+    }
+
+    @Test func theTasksOwnReasonStandsWhereItIsAsStrongAndTheStepIsNotNamed() throws {
+        // Both are due: the task says its own day. A step that is only on the plan under a task that is due: the same.
+        let both = engine(
+            edit: only([
+                task("above", name: "Triage the findings", ["dueDay": "2026-11-18"]),
+                step("below", name: "Review PR 1", of: "above", ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(both.nextEntries.map(\.task.id) == ["above"] && both.nextEntries.first?.reason == "Was due Wed 18 Nov")
+        // A task here for the owner's High flag alone says no reason (W5): with a step that is due it says the step's.
+        let flagged = engine(
+            edit: only([
+                task("above", name: "Triage the findings", flag: "high"), step("below", name: "Review PR 1", of: "above", ["dueAt": "2026-11-19T12:00:00Z"]),
+            ]))
+        #expect(flagged.nextEntries.map(\.task.id) == ["above"])
+        #expect(flagged.nextEntries.first?.rule == .due && flagged.nextEntries.first?.reason == "Review PR 1 is due today at 12:00")
+        // Of several steps of one task the strongest reason is the one said, and a step of a step goes with its task.
+        let several = engine(
+            edit: only([
+                task("above", name: "Triage the findings", ["deferrals": 2]),
+                step("first", name: "Sort the findings", of: "above", ["dueDay": "2026-11-19"]),
+                step("second", name: "Review PR 4", of: "above", ["dueDay": "2026-11-17"]),
+                step("under", name: "Check the egress rule", of: "second", ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(several.nextEntries.map(\.task.id) == ["above"] && several.nextEntries.first?.rule == .due)
+        #expect(
+            ["Sort the findings is due today", "Review PR 4 was due Tue 17 Nov", "Check the egress rule is due today"].contains(
+                several.nextEntries.first?.reason))
+    }
+
+    @Test func everyFormOfAStepsReasonNamesTheStep() {
+        func said(_ reason: String) -> String { DayEngine.stepReason(reason, of: "Review PR 1") }
+        #expect(said("Due today") == "Review PR 1 is due today" && said("Due today at 12:00") == "Review PR 1 is due today at 12:00")
+        #expect(said("Was due today at 09:00") == "Review PR 1 was due today at 09:00" && said("Was due Wed 18 Nov") == "Review PR 1 was due Wed 18 Nov")
+        #expect(said("On today's plan") == "Review PR 1 is on today's plan" && said("Moved to today") == "Review PR 1 was moved to today")
+        #expect(said("You added it at 09:12") == "You added Review PR 1 at 09:12" && said("You added it today") == "You added Review PR 1 today")
+        // Words that begin with a name keep it as it is written.
+        #expect(said("Dana wrote Thu 3 Dec") == "Review PR 1: Dana wrote Thu 3 Dec")
+    }
+
+    @Test func whereOnlyTheStepHasAReasonItsRowSaysItsTaskAfterItsProject() throws {
+        let day = engine(
+            edit: only([
+                // Nothing says why the task would be in Next: its step that is due today stands there as itself.
+                task("above", name: "Triage the findings and review the four lockdown PRs", list: "security"),
+                step("below", name: "Review PR 1", of: "above", list: "security", ["dueDay": "2026-11-19"]),
+                // A step of a task on no project.
+                task("loose", name: "Renew the passport"), step("photo", name: "Book the photo", of: "loose", ["dueDay": "2026-11-19"]),
+            ]))
+        #expect(Set(day.nextEntries.map(\.task.id)) == ["below", "photo"])
+        let row = try #require(day.pane.next.rows.first { $0.id == "task:below" }).row
+        #expect(row.title == "Review PR 1" && row.line == "Due today")
+        // Its task is said after its project, on the project's line, whole: "Security hardening, in Triage the…".
+        #expect(row.project?.name == "Security hardening, in Triage the findings and review the four lockdown PRs")
+        #expect(row.project?.id == "security" && row.project?.route == .project("security"))
+        // The opened row's head says it as it did, and its card's chip is the project alone.
+        #expect(row.context == "In Triage the findings and review the four lockdown PRs")
+        guard case let .task(card) = row.body else { return #expect(Bool(false)) }
+        #expect(card.chips.project?.name == "Security hardening")
+        // On no project there is no project line: what it is a step of is its `context`.
+        let photo = try #require(day.pane.next.rows.first { $0.id == "task:photo" }).row
+        #expect(photo.project == nil && photo.context == "In Renew the passport" && photo.line == "Due today")
+    }
+
+    @Test func nextStillHoldsSevenAtMostEachThingOnceAndAllOpenTasksListsBoth() throws {
+        // The invented day: the Vigil triage is on today's plan and its step "Review lockdown PR 1" is due today.
+        for clock in ["08:20", "11:30", "14:15", "16:45"] {
+            let day = engine(clock)
+            let ids = day.pane.next.rows.map(\.id)
+            #expect(ids.count <= DayEngine.nextLimit && Set(ids).count == ids.count, "\(clock)")
+            #expect(ids.contains("task:t-vigil") && !ids.contains("task:s-pr1"), "\(clock): one row, the task's")
+            #expect(day.pane.next.rows.first { $0.id == "task:t-vigil" }?.row.line == "Review lockdown PR 1 is due today", "\(clock)")
+        }
+        // The page of every open task lists what it did: the task, whose step stands under it on its own page, and
+        // a step by itself only where its task is closed. The task's line there is what its row of Next says.
+        guard case let .openTasks(open) = engine("11:30").page(.openTasks) else { return #expect(Bool(false)) }
+        let listed = open.groups.flatMap(\.rows)
+        #expect(listed.first { $0.id == "t-vigil" }?.line == "Review lockdown PR 1 is due today" && !listed.contains { $0.id == "s-pr1" })
+        let closed = engine("11:30") { state in
+            let key = RecordFold.key(TodayKinds.task, "t-vigil")
+            state.linked.records[key]?.properties["status"] = "done"
+        }
+        guard case let .openTasks(after) = closed.page(.openTasks) else { return #expect(Bool(false)) }
+        let step = try #require(after.groups.flatMap(\.rows).first { $0.id == "s-pr1" })
+        #expect(step.line == "Due today" && step.context == "In Triage the Vigil findings and review the four lockdown PRs")
+        // In Next that step is a row of its own then, and says its task after its project.
+        let alone = try #require(closed.pane.next.rows.first { $0.id == "task:s-pr1" })
+        #expect(alone.row.project?.name == "Security hardening, in Triage the Vigil findings and review the four lockdown PRs")
+    }
+}
+
+@Suite("Who has waited longest", .timeLimit(.minutes(10)))
+struct WaitingOrderTests {
+    /// The check of a task: someone is waiting, and when they asked where `asked` says so.
+    private func waiting(_ task: String, _ words: String, asked: Date? = nil, by asker: String? = nil, open: Bool = true) -> Record {
+        var check: [String: JSONValue] = ["verdict": "show", "waiting": .string(words)]
+        if let asked { check["askedAt"] = .string(TodayFixtures.stamp(asked)) }
+        if let asker { check["asker"] = .string(asker) }
+        return TodayFixtures.advice(task, "task", "It was asked for.", check: check, open: open)
+    }
+
+    @Test func openTasksStandBeforeSuggestedOnesAndOfEachTheOldestAskFirst() {
+        let day = engine(
+            edit: only([
+                // Three open tasks someone waits on: asked Tuesday at 19:01, asked Tuesday at 18:55, and one whose
+                // check names only a day, which was heard on Monday.
+                task("riley", flag: "medium"), waiting("riley", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("19:01", day: -2)),
+                task("nathan"), waiting("nathan", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
+                task("chase", day: -3), waiting("chase", "Tim Dawson, since Monday 16 November"),
+                // Two suggested ones: the assistant flags the newer one High, and the older one was asked on Sunday.
+                task("new", flag: "high", status: "proposed", day: 0), waiting("new", "Wei Zhao, since Thursday 19 November", open: false),
+                task("old", status: "proposed", day: -1),
+                waiting("old", "Ana Lima, since Sunday 15 November", asked: TodayFixtures.at("10:00", day: -4), open: false),
+            ]))
+        // Open before suggested, then whoever has waited longest first: no flag reorders them.
+        #expect(day.nextEntries.map(\.task.id) == ["chase", "nathan", "riley", "old", "new"])
+        #expect(day.nextEntries.allSatisfy { $0.rule == .waiting })
+        // The owner's own High flag still stands above every rule, and the other rules stand where they did.
+        let mixed = engine(
+            edit: only([
+                task("waited"), waiting("waited", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
+                task("mine", flag: "high"), waiting("mine", "Tim Dawson, since Wednesday 18 November", asked: TodayFixtures.at("09:00", day: -1)),
+                task("due", ["dueDay": "2026-11-19"]), task("put-off", ["deferrals": 2]),
+                task("heard", status: "proposed"),
+                waiting("heard", "Ana Lima, since Sunday 15 November", asked: TodayFixtures.at("10:00", day: -4), open: false),
+            ]))
+        #expect(mixed.nextEntries.map { "\($0.task.id) \($0.rule)" } == ["mine waiting", "due due", "waited waiting", "heard waiting", "put-off putOff"])
+    }
+
+    @Test func theThreeSuggestionsThatStandAreTheOnesThatHaveWaitedLongest() {
+        var records: [Record] = []
+        for index in 1 ... 5 {
+            records += [task("s\(index)", status: "proposed", day: -index), waiting("s\(index)", "Ana Lima, since Monday 16 November", open: false)]
+        }
+        let day = engine(edit: only(records))
+        #expect(day.nextEntries.map(\.task.id) == ["s5", "s4", "s3"])
+    }
+
+    @Test func aTaskDueWithinADaySaysItsDayAndWhoWaits() {
+        let day = engine(
+            edit: only([
+                // Due tomorrow by its day, and by its time; due the day after; due today.
+                task("chase", ["dueDay": "2026-11-20"]), waiting("chase", "Tim Dawson, since Tuesday 17 November"),
+                task("timed", ["dueAt": "2026-11-20T15:00:00Z"]), waiting("timed", "Ana Lima and Ben Ortiz, since Tuesday 17 November"),
+                task("later", ["dueDay": "2026-11-21"]), waiting("later", "Tim Dawson, since Tuesday 17 November"),
+                task("today", ["dueDay": "2026-11-19"]), waiting("today", "Tim Dawson, since Tuesday 17 November"),
+                // Who asked and when, where a record says both: due tomorrow, the row says the day and who waits.
+                task("asked", ["dueDay": "2026-11-20"]),
+                waiting("asked", "Lena Fischer, since Wednesday 18 November", asked: TodayFixtures.at("18:55", day: -1), by: "Lena Fischer"),
+                task("plain"), waiting("plain", "Lena Fischer, since Wednesday 18 November", asked: TodayFixtures.at("18:55", day: -1), by: "Lena Fischer"),
+            ]))
+        func reason(_ id: String) -> String? { day.nextEntries.first { $0.task.id == id }?.reason }
+        func rule(_ id: String) -> NextRule? { day.nextEntries.first { $0.task.id == id }?.rule }
+        #expect(reason("chase") == "Due Fri 20 Nov, Tim is waiting" && rule("chase") == .waiting)
+        #expect(reason("timed") == "Due Fri 20 Nov, Ana and Ben are waiting")
+        #expect(reason("asked") == "Due Fri 20 Nov, Lena is waiting")
+        // Due later than that, the row says who waits, as it did.
+        #expect(reason("later") == "Tim is waiting since Tue 17 Nov" && reason("plain") == "Lena asked Wed 18 Nov 18:55")
+        // Due today it stands under rule 1 and says that, as it did.
+        #expect(reason("today") == "Due today" && rule("today") == .due)
+        // A suggested task that is due tomorrow says both too.
+        let heard = engine(
+            edit: only([
+                task("heard", status: "proposed", ["dueDay": "2026-11-20"]), waiting("heard", "Tim Dawson, since Tuesday 17 November", open: false),
+            ]))
+        #expect(heard.nextEntries.first?.reason == "Due Fri 20 Nov, Tim is waiting")
+    }
+}

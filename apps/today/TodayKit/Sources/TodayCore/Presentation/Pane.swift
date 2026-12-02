@@ -268,7 +268,9 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var glyph: Glyph
     public var title: String
     /// A step of a task that is drawn on its own: the task it is a step of,
-    /// "In Triage the Vigil findings".
+    /// "In Triage the Vigil findings". A closed row that names its
+    /// project says it after the project, on that line (`project`), and a
+    /// view does not draw it a second time on a line of its own.
     public var context: String?
     /// Why it matters now, or what it holds: one line. With its title a
     /// closed row is two lines, and no more.
@@ -285,7 +287,9 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     public var body: RowBody
     /// The project a thing of Next is on, said on its closed row before
     /// its reason: its tile and its own name, never its path. Nil on no
-    /// project, and only there.
+    /// project, and only there. A step that stands as itself says the task
+    /// it is a step of after the name: "Security hardening, in Triage the
+    /// Vigil findings".
     public var project: ProjectChip?
     /// The first step of a thing of Next, as a button with a word at the
     /// trailing edge of its reason's line. It is there beside what ends the

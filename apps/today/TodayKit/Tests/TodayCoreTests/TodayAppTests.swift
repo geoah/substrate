@@ -136,7 +136,7 @@ struct OrderTests {
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
         // It stands above Next, after the priorities and before what is happening, and what leads is the first of Next.
         #expect(pane.above.map(\.id) == ["earlier", "priorities", "row:plan", "happening"])
-        #expect(pane.lead == "row:task:p-vendor")
+        #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
         // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
         #expect(earlier.lines.contains { $0.text == "Plan saved." && $0.button == nil })
@@ -171,17 +171,17 @@ struct OrderTests {
     // Tasks stand in Next, in its order (`NextTests`), and no task stands between the meetings.
     @Test func tasksStandInNextAndNeverBetweenTheMeetings() {
         let pane = pane("11:30")
-        #expect(pane.ground == .working && pane.lead == "row:task:p-vendor")
+        #expect(pane.ground == .working && pane.lead == "row:task:t-vigil")
         let tasks = pane.next.rows.map(\.row)
         #expect(tasks.count == 7 && tasks.allSatisfy { $0.state == .next }, "nothing of Next is drawn in full by itself")
         #expect(!(pane.above + pane.clock + pane.below).contains { $0.id.hasPrefix("row:task:") })
         // The owner's High flag first, then the rest.
-        #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, nil, .medium, .medium])
+        #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, .medium, .medium, .medium])
         // A task with no first step ends its closed row with its tick, and no flag control.
-        guard case let .tick(tick) = tasks[0].trailing else { return #expect(Bool(false)) }
+        guard let vendor = tasks.first(where: { $0.id == "task:p-vendor" }), case let .tick(tick) = vendor.trailing else { return #expect(Bool(false)) }
         #expect(tick.iconOnly && tick.title == "Done" && tick.command == .done("p-vendor") && tick.command?.finishing == "task:p-vendor")
         // The flag is changed from the opened row, and its list never offers Urgent.
-        guard case let .task(card) = tasks[0].body, let door = card.doors.first(where: { $0.id == "flag" }) else { return #expect(Bool(false)) }
+        guard case let .task(card) = vendor.body, let door = card.doors.first(where: { $0.id == "flag" }) else { return #expect(Bool(false)) }
         #expect(door.options.rows.map(\.name) == ["High", "Medium", "Low"])
         #expect(door.options.selected?.id == "high")
     }
@@ -407,7 +407,9 @@ struct SaveCardTests {
         // The only suggestions the day itself draws are the ones someone is waiting on, in Next (`NextTests`).
         var listed: [SuggestedItem] = []
         collect(SuggestedItem.self, in: pane, into: &listed)
-        #expect(listed.map(\.id) == ["t-wei", "p-marcus"] && pane.next.rows.filter { $0.rule == .waiting }.map(\.id) == ["heard:t-wei", "heard:p-marcus"])
+        // Whoever has waited longest first, and no more than three of them.
+        #expect(listed.map(\.id) == ["p-marcus", "t-stefan", "p-tomas"])
+        #expect(pane.next.rows.filter { $0.rule == .waiting }.map(\.id) == ["heard:p-marcus", "heard:t-stefan", "heard:p-tomas"])
 
         let page = try suggestedPage("08:30")
         // Groups by what the check found, in the order they are answered in: who waits first, and last what
@@ -1230,7 +1232,7 @@ struct UrgentTests {
         #expect(card.voices == [.init(who: "Moss", says: "agrees it cannot wait.")])
         #expect(card.unchecked == nil)
         // It stands above the day and takes nothing's place: Next is under it, as it was.
-        #expect(pane.above.map(\.id).prefix(2) == ["earlier", "row:urgent:inc-2"] && pane.next.rows.first?.id == "task:p-vendor")
+        #expect(pane.above.map(\.id).prefix(2) == ["earlier", "row:urgent:inc-2"] && pane.next.rows.first?.id == "task:t-vigil")
         // No option is selected in advance, and the owner can only take urgent off.
         #expect(card.options.selected == nil && card.options.rows.map(\.name) == ["Not now", "Not urgent"])
         // What is happening never repeats the thing that leads.

@@ -106,8 +106,9 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 - Where a project stands alone (the priorities page, the suggested tasks' filter, the plan's groups, the groups
   of every open task, choosing a task's project) it is named with its path. Among the day's priorities and
   on a row of the day it is its own name alone: the path is on its own page and in the list of projects.
-- A step is in the day as itself, when it is due, picked or moved to today, and says "In <its task>". It is
-  planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row
+- A step is in the day as itself, when it is due, picked or moved to today and its task is not in Next, and
+  says its task after its project ("Security hardening, in <its task>"). Where its task is in Next too they are
+  one row, the task's. It is planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row
   of what is done, not a row of its own.
 
 Writing:
@@ -1226,9 +1227,18 @@ someone for once something is said in its thread after their word, and the reaso
   `priority` is not `none` before the rest, then `priority` medium before low before none, then the most
   recent by `originAt`, else `createdAt`. A suggestion's `priority` is what the assistant suggests and
   never counts as the owner's.
-- **A suggestion** (`status: proposed`) is in Next only by rule 2, at most three, and never one its advice
-  would drop or one the owner answered in words.
-- **A step** (a task whose `parent` is an open task) is in Next as itself only by rules 1 and 5.
+- **Inside rule 2** the order is by who waits and not by a flag: `status: open` before `proposed`, then
+  the oldest first by the advice's `askedAt`, else the task's `originAt`, else its `createdAt`; a task that is
+  back because something was said in its thread stands by when that was said. A task under rule 2 whose
+  `dueDay` is tomorrow, or whose `dueAt` is within tomorrow, says its day and who waits: "Due Thu 3 Dec, Tim
+  is waiting".
+- **A suggestion** (`status: proposed`) is in Next only by rule 2, at most three, the ones that have waited
+  longest, and never one its advice would drop or one the owner answered in words.
+- **A step** (a task whose `parent` is an open task) has a reason of its own only by rules 1 and 5. Where a
+  task above it has a reason too, the two are one row, the task's, under the stronger of the two rules; a
+  step's reason is then said of the step by its `name` ("Review lockdown PR 1 is due today"), and the page of
+  every open task says the same on that task's row. Where no task above it has one, the step is a row of its
+  own, and says its task after its project.
 - **Not in Next**: a task whose `priority` is `urgent`, which interrupts above it; one whose `notBefore` is
   in the future; one that looks done; and one that is not with the owner now (they are waiting on someone
   for it and neither way back holds yet, or a session has it).

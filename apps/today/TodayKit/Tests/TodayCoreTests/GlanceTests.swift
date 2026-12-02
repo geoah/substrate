@@ -52,11 +52,12 @@ struct GlanceTests {
         #expect(day.date == "Thursday 19 November" && day.dateShort == "Thu 19 Nov" && day.message == nil)
         // What leads is the pane's current item, with its flag, its project and what a tap opens.
         let now = try #require(day.now)
-        #expect(pane.lead == now.id && now.id == "row:task:p-vendor")
-        #expect(now.glyph == .task && now.title == "Verify the safety vendor endpoint claims" && now.flag == .high && !now.suggested)
-        // Its line is the row's: why it is in Next.
-        #expect(now.line == "Due today" && now.project == "External API reliability")
-        #expect(now.link == "substrate-today://task/p-vendor")
+        #expect(pane.lead == now.id && now.id == "row:task:t-vigil")
+        #expect(
+            now.glyph == .task && now.title == "Triage the Vigil findings and review the four lockdown PRs" && now.flag == .high && !now.suggested)
+        // Its line is the row's: why it is in Next, which here is a step of it that is due, by its name.
+        #expect(now.line == "Review lockdown PR 1 is due today" && now.project == "Security hardening")
+        #expect(now.link == "substrate-today://task/t-vigil")
         // The next fixed point has its real instants, and no count hours ahead.
         let next = try #require(day.next)
         #expect(
@@ -72,7 +73,7 @@ struct GlanceTests {
         #expect(day.tasks.standing == "3 of 14 tasks done")
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
         // A row of the day is two lines, and a widget still says each task's project.
-        #expect(day.tasks.items.map(\.project).prefix(3) == ["External API reliability", "Lantern", "Security hardening"])
+        #expect(day.tasks.items.map(\.project).prefix(3) == ["Security hardening", "External API reliability", "Lantern"])
         #expect(!day.upcoming.contains { $0.title == "Today's plan" } && !day.upcoming.contains { $0.id == now.id })
         #expect(GlanceWords.more(7) == "and 7 more" && GlanceWords.more(0) == nil)
         // What follows is rows and meetings as the pane orders them, the next fixed point in its own place with its start and its end.
@@ -204,7 +205,7 @@ struct GlanceTests {
         #expect(pane.above.contains { $0.id == "meeting:tomas" })
         #expect(
             day.tasks.items.map(\.title).prefix(2) == [
-                "Verify the safety vendor endpoint claims", "Triage the Vigil findings and review the four lockdown PRs",
+                "Triage the Vigil findings and review the four lockdown PRs", "Verify the safety vendor endpoint claims",
             ])
         #expect(day.tasks.items.count == 7 && day.tasks.standing == "8 of 15 tasks done")
     }
@@ -413,7 +414,7 @@ struct GlanceTests {
         // Three instants: now, ten minutes before the next meeting, where it comes to stand above Next, and the end
         // of this one. The turn after is where it ends.
         #expect(short.entries.map(\.at) == [TodayFixtures.at("14:25"), TodayFixtures.at("14:30"), TodayFixtures.at("14:40")])
-        #expect(short.entries[1].upcoming.first?.id == "meeting:viktor" && short.entries[0].upcoming.first?.id == "row:task:p-vendor")
+        #expect(short.entries[1].upcoming.first?.id == "meeting:viktor" && short.entries[0].upcoming.first?.id == "row:task:t-vigil")
         let until = try #require(short.until)
         #expect(until > short.entries[short.entries.count - 1].at && until < TodayFixtures.at("16:00"))
         let days = short.days(from: TodayFixtures.at("14:45"))
@@ -604,7 +605,7 @@ struct GlanceWritingTests {
         try await harness.until(advancing: 1) { _ in await written.timelines.count == 1 }
         let first = try #require(await written.timelines.first)
         #expect(first.writtenAt == TodayFixtures.at("11:30").addingTimeInterval(0.4))
-        #expect(first.entries[0].now?.id == "row:task:p-vendor" && first.entries[0].at == first.writtenAt)
+        #expect(first.entries[0].now?.id == "row:task:t-vigil" && first.entries[0].at == first.writtenAt)
         #expect(first.entries.count > 8 && first.until != nil)
         // Another change, another day, once.
         var notes = try #require(await harness.state.notes)
