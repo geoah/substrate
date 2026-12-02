@@ -593,6 +593,7 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"It is the newer of the two",
 		"`reason` is `waiting` and there is no `answered` beside it: that person has not written since. Leave all of this step out, and write no `waiting` line either",
 		"Say so plainly in `reason`, such as \"Dana answered on Thursday 3 December.\"",
+		"Where `unknown` is there beside it, nobody who wrote in the thread goes by that name, and `answered` is the newest message anyone else wrote since: say who wrote it, as `answered.by` names them, such as \"Cleo Vance wrote there on Thursday 3 December.\"",
 		"A quoted passage inside a mail belongs to whoever wrote it first.",
 		"A message's `text` is its own words.",
 		"One marked `bot` was posted by a bot or an app, and no person typed it.",
@@ -4613,7 +4614,7 @@ def _():
     since = owner_said(then(TAKES, ("h4", 45, "u-ben", "The vendor says the cutover is on the 28th."), store=no_h2), ("waiting", "Ben", WORD_AT))
     got, host = packet_of("oh", since)
     assert got["ownerSays"] == {"reason": "waiting", "name": "Ben", "at": WORD_AT,
-                                "answered": {"path": SLACK + "/h4", "at": "2026-11-18T14:45:00Z", "day": "Wednesday 18 November"}}, got["ownerSays"]
+                                "answered": {"path": SLACK + "/h4", "at": "2026-11-18T14:45:00Z", "day": "Wednesday 18 November", "by": "Ben Ortiz"}}, got["ownerSays"]
     out, host = open_("oh", since, **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))
     props = written(host, "oh")
     assert props["reason"] == "Cleo asked you on Wednesday 18 November. Ben answered on Wednesday 18 November.", props["reason"]
@@ -4632,10 +4633,12 @@ def _():
     # Someone else writing there is not that person answering, and neither is what they said before the owner's word.
     other = owner_said(then(TAKES, ("h4", 45, "u-cleo", "Thanks Ben."), store=no_h2), ("waiting", "Ben", WORD_AT))
     assert "answered" not in packet_of("oh", other)[0]["ownerSays"]
-    # The name is the owner's own choice of words: the whole name stands for the same person, and a namesake's family name does not.
-    for name, answers in (("Ben Ortiz", True), ("ben", True), ("Mara Ortiz", False), ("Benjamin", False)):
+    # The name is the owner's own choice of words, and is told as loosely as names are written (todayThirdReviewCheck):
+    # the whole name and a part of it stand for the same person, and so does whatever else they typed, once that
+    # person has written since.
+    for name in ("Ben Ortiz", "ben", "Mara Ortiz", "Benjamin"):
         named_ = owner_said(then(TAKES, ("h4", 45, "u-ben", "The 28th."), store=no_h2), ("waiting", name, WORD_AT))
-        assert ("answered" in packet_of("oh", named_)[0]["ownerSays"]) == answers, name
+        assert "answered" in packet_of("oh", named_)[0]["ownerSays"], name
 
 
 # ---- 4: a suggested hold is kept from the cheap, clear mistakes ---------------------------------
@@ -5381,6 +5384,72 @@ def _():
     assert waits("2026-11-21T09:00:00Z", {"b": record(ADVICE, "b", "2026-11-21T09:01:00Z", checkedAt="2026-11-21T09:01:00Z")}) == set()
     # An advice from BEFORE that check answers nothing: the check is still unread.
     assert waits("2026-11-21T09:00:00Z", {"b": record(ADVICE, "b", "2026-11-20T09:01:00Z", checkedAt="2026-11-20T09:01:00Z")}) == {TASK + "/a", TASK + "/b"}
+
+
+# ---- 6: "Dana answered" matches as loosely as names are written -----------------------------------
+# The owner said "Waiting on <name>", in whatever words they chose, and the
+# packet said that person had answered only where every word of one name was a
+# word of the other. "Mr Ortiz" and "Ben from the vendor team" matched nobody,
+# so the thing stayed away after Ben Ortiz had written.
+def owner_waits(name, *replies):
+    """What the packet says of the owner's word "Waiting on <name>", said half an hour after
+    Cleo's ask, with Ben's line before it and whatever was said there after."""
+    return packet_of("oh", owner_said(then(TAKES, *replies, store=no_h2), ("waiting", name, WORD_AT)))[0]["ownerSays"]
+
+
+@case("6 the person the owner waits on has answered, however their name was typed; and where it is nobody's there, anything said since counts")
+def _():
+    BEN_SINCE = ("h4", 45, "u-ben", "The vendor says the cutover is on the 28th.")
+    BY_BEN = {"path": SLACK + "/h4", "at": "2026-11-18T14:45:00Z", "day": "Wednesday 18 November", "by": "Ben Ortiz"}
+    # ANY WORD OF THE NAME, case and accents aside, a title or a filler apart.
+    for name in ("Mr Ortiz", "Ben from the vendor team", "Dr. Ben Ortiz", "Benjamin Ortiz", "ORTIZ, Ben", "Bén Ortíz", "Ben at Acme", "Ben O.", "Ben", "ben ortiz", "Ortiz"):
+        got = owner_waits(name, BEN_SINCE)
+        assert got == {"reason": "waiting", "name": name, "at": WORD_AT, "answered": BY_BEN}, (name, got)
+    # Someone else writing there is still not that person answering, where that person is someone who wrote there.
+    for name in ("Ben", "Mr Ortiz"):
+        assert owner_waits(name, ("h4", 45, "u-cleo", "Thanks Ben.")) == {"reason": "waiting", "name": name, "at": WORD_AT}, name
+    # WHERE THE NAME IS NOBODY'S WHO WROTE THERE AT ALL, the packet says so, and whatever anyone else said since is the answer.
+    by_cleo = {"path": SLACK + "/h4", "at": "2026-11-18T14:45:00Z", "day": "Wednesday 18 November", "by": "Cleo Vance"}
+    for name in ("Dana", "Benjamin", "the vendor", "Dr Reyes from finance"):
+        got = owner_waits(name, ("h4", 45, "u-cleo", "Any news on this?"))
+        assert got == {"reason": "waiting", "name": name, "at": WORD_AT, "unknown": True, "answered": by_cleo}, (name, got)
+        # Nothing said since: nobody answered, and the packet still says the name is nobody's there.
+        assert owner_waits(name) == {"reason": "waiting", "name": name, "at": WORD_AT, "unknown": True}, name
+        # The owner's own later line is no answer to their own wait.
+        assert "answered" not in owner_waits(name, ("h4", 45, "u-ada", "Any news?")), name
+    # A title and a filler are no part of a name: sharing one of them makes nobody the same person.
+    for one, other, same in (("Mr Ortiz", "Mr Lund", False), ("Dana from finance", "Ben from sales", False), ("The Vendor", "Ada of the Park", False),
+                             ("Dana", "Dana Reyes", True), ("REYES, Dana", "dana reyes", True), ("José Muñoz", "Jose Munoz", True), ("D", "D Reyes", False),
+                             ("Mara Ortiz", "Ben Ortiz", True), ("", "Ben", False), (None, "Ben", False)):
+        assert evidence._one_person(one, other) == same, (one, other)
+    assert evidence.NOT_A_NAME == frozenset("mr mrs ms dr prof from at the of and".split())
+    # THE REASON SAYS WHO WROTE, and does not say that the person named answered.
+    unknown_ = owner_said(then(TAKES, ("h4", 45, "u-cleo", "Any news on this?"), store=no_h2), ("waiting", "Dana", WORD_AT))
+    out, host = open_("oh", unknown_, **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))
+    props = written(host, "oh")
+    assert props["reason"] == "Cleo asked you on Wednesday 18 November. Cleo Vance wrote there on Wednesday 18 November.", props["reason"]
+    # The thing is the owner's to look at again: who waits on them is written, as it is not while nothing was said.
+    assert props["waiting"] == "Cleo Vance, since Wednesday 18 November" and "dropped" not in out, out
+    quiet_ = owner_said(then(TAKES, store=no_h2), ("waiting", "Dana", WORD_AT))
+    out, host = open_("oh", quiet_, **dict(ASKED8, waiting="Cleo Vance, since Wednesday 18 November"))
+    assert written(host, "oh")["waiting"] is None and written(host, "oh")["reason"] == ASKED8["reason"], (out, written(host, "oh"))
+    # A reason that says it already is left as it is; and where the person is known, the sentence is theirs as before.
+    told = "Cleo Vance wrote there on Wednesday 18 November, asking for news."
+    assert written(open_("oh", unknown_, **dict(ASKED8, reason=told))[1], "oh")["reason"] == told
+    known_ = owner_said(then(TAKES, BEN_SINCE, store=no_h2), ("waiting", "Mr Ortiz", WORD_AT))
+    assert written(open_("oh", known_, **ASKED8)[1], "oh")["reason"] == "Cleo asked you on Wednesday 18 November. Mr Ortiz answered on Wednesday 18 November."
+    # A task made in no thread has nobody there to be unknown among.
+    alone_ = copy.deepcopy(gh)
+    alone_[CORRECTION]["wait5"] = record(CORRECTION, "wait5", WORD_AT, subject=ref(TASK, "os5"), reason="waiting", text="Dana")
+    assert packet_of("os5", alone_)[0]["ownerSays"] == {"reason": "waiting", "name": "Dana", "at": WORD_AT}
+    # THE PROMPT SAYS WHAT THAT MARK MEANS, and gives the sentence the code writes.
+    assert "Where \x60unknown\x60 is there beside it, nobody who wrote in the thread goes by that name" in PROMPT
+    example = re.search(r'say who wrote it, as \x60answered.by\x60 names them, such as "([^"]+)"', PROMPT).group(1)
+    SINCE_ = {"reason": "waiting", "name": "Dana", "at": "2026-12-01T09:00:00Z", "unknown": True,
+              "answered": {"path": "a/b/c/9", "at": "2026-12-03T09:00:00Z", "day": "Thursday 3 December", "by": "Cleo Vance"}}
+    assert example == "Cleo Vance wrote there on Thursday 3 December.", example
+    assert advise.answered("Cleo asked you on Monday 30 November.", {"ownerSays": SINCE_}) == "Cleo asked you on Monday 30 November. " + example
+    assert advise.answered("Cleo asked you.", {"ownerSays": dict(SINCE_, answered=dict(SINCE_["answered"], by="someone"))}) == "Cleo asked you. Someone wrote there on Thursday 3 December."
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

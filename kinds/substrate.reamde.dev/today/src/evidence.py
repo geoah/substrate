@@ -40,8 +40,15 @@ WHAT THE OWNER SAID OF WHO HAS IT IS ONE FIELD, `ownerSays`: the newer of the ow
 task, "Waiting on <name>" (a correction with the reason `waiting`, whose text is the name as the owner
 chose it) and "Give it to me" (`withme`), as {reason, name, at}; None where they said neither. A task
 is with someone else by that word alone. Where the word is `waiting`, `answered` beside it names the
-newest message that person wrote there since, with the day it was written on in the owner's zone, and
-is absent where they have not written.
+newest message that person wrote there since, with who wrote it and the day it was written on in the
+owner's zone, and is absent where they have not written.
+
+THAT PERSON IS TOLD AS LOOSELY AS NAMES ARE WRITTEN. The owner types "Dana", "Dr Reyes" or "Dana from
+finance", and the thread has "Dana Reyes": the two are one person where they share any word of two
+letters or more that is no title and no filler (mr, mrs, ms, dr, prof, from, at, the, of, and), case
+and accents aside. And where the name is nobody's who wrote in the thread at all, the packet says so
+(`ownerSays.unknown`) and ANY message said there since by someone else is the answer: a thing never
+stays away because of how a name was typed.
 
 WHO WROTE A MESSAGE IS NAMED AS THE MIRROR HAS THE PERSON (`by`, and a tag in a text): the chat
 user's real name, else the name their profile shows, else the name of the contact the user maps to,
@@ -79,6 +86,10 @@ try:
     from zoneinfo import ZoneInfo
 except ImportError:  # no zone data: a day is read in UTC
     ZoneInfo = None
+try:
+    import unicodedata
+except ImportError:  # no table of marks: a name is compared as it is written
+    unicodedata = None
 
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
 TEXT = 1200              # characters of one message
@@ -101,6 +112,9 @@ OWN = 6                  # the task's own corrections that are read, the newest 
 CORRECTIONS = 10         # the owner's last corrections of a suggestion that are handed on
 # The owner's two words on who has a task: the newer of them is the one that stands.
 WORDS = ("waiting", "withme")
+# In a name as the owner types one, the words that are no part of it: a title, or a word that
+# joins the name to where the person is from.
+NOT_A_NAME = frozenset("mr mrs ms dr prof from at the of and".split())
 QUOTED_TEXT = 1200       # characters of what one chat message quotes
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
@@ -669,14 +683,21 @@ def own_corrections(host, path, as_of):
 
 
 def _name_words(name):
-    return {w for w in re.split(r"[^\w']+", (name if isinstance(name, str) else "").lower()) if w}
+    """A name as the words that tell a person: in lower case, without accents ("José" is "jose"),
+    of two letters or more, and no title or filler among them."""
+    text = (name if isinstance(name, str) else "").lower()
+    if unicodedata is not None:
+        text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return {w for w in re.split(r"[^\w']+", text) if len(w) >= 2 and w not in NOT_A_NAME}
 
 
 def _one_person(one, other):
-    """Whether two names may be one person's: every word of the shorter is a word of the longer.
-    "Dana" is "Dana Reyes"; "Ben Ortiz" is not "Mara Ortiz"."""
-    one, other = _name_words(one), _name_words(other)
-    return bool(one) and bool(other) and (one <= other or other <= one)
+    """Whether two names may be one person's, as loosely as names are written: they share a word
+    of two letters or more that is no title and no filler, case and accents aside. "Dana" is "Dana
+    Reyes", and so are "Dr Reyes", "REYES, Dana" and "Dana from finance". It errs to yes, which
+    brings a thing back to the owner: a namesake's family name is enough ("Mara Ortiz" for "Ben
+    Ortiz"). "Mr Ortiz" is not "Mr Lund", and "Dana from finance" is not "Ben from sales"."""
+    return bool(_name_words(one) & _name_words(other))
 
 
 def _zone(host, cache):
@@ -696,8 +717,14 @@ def owner_says(host, path, messages, as_of, cache):
     me" (`withme`), as {reason, name, at}. None where they said neither.
 
     For `waiting`, `answered` says whether that person has written there since: the newest message
-    of theirs later than the owner's word, by name, never a bot's, with the day it was written on in
-    the owner's zone. It is absent where they have not, and where the task was made in no thread."""
+    of theirs later than the owner's word, by name (`_one_person`), never a bot's, with who wrote
+    it and the day it was written on in the owner's zone. It is absent where they have not, and
+    where the task was made in no thread.
+
+    WHERE THE NAME IS NOBODY'S WHO WROTE THERE AT ALL (no person who wrote in the thread, before
+    the owner's word or after it, may be the one named), `unknown` says so, and the newest message
+    said there since by ANYONE but the owner is the answer: a thing never stays away because of
+    how a name was typed."""
     for row in _list(host, [CORRECTION], {"subject": {"eq": path}, "reason": {"in": list(WORDS)}}, limit=OWN, order="createdAt:desc"):
         at = _at(host, row.get("createdAt"))
         if at is not None and at > as_of:
@@ -708,17 +735,23 @@ def owner_says(host, path, messages, as_of, cache):
         if p.get("reason") == "withme":
             return {"reason": "withme", "at": _iso(at)}
         said = {"reason": "waiting", "name": _clean(p.get("text"), 80), "at": _iso(at)}
+        # Whether anyone who wrote there may be the person named: a bot is nobody.
+        known = any(_one_person(said["name"], m.get("by")) for m in messages if not m.get("mine") and not m.get("bot"))
+        if messages and not known:
+            said["unknown"] = True
         newest = None
         for m in messages:
             when = _at(host, m.get("at"))
-            if m.get("mine") or m.get("bot") or when is None or when <= at or when > as_of or not _one_person(said["name"], m.get("by")):
+            if m.get("mine") or when is None or when <= at or when > as_of:
+                continue
+            if known and (m.get("bot") or not _one_person(said["name"], m.get("by"))):
                 continue
             if newest is None or when > newest[0]:
                 newest = (when, m)
         if newest is not None:
             local = newest[0].astimezone(_zone(host, cache))
             said["answered"] = {"path": newest[1]["path"], "at": newest[1]["at"],
-                                "day": "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1])}
+                                "day": "%s %d %s" % (DAYS[local.weekday()], local.day, MONTHS[local.month - 1]), "by": newest[1].get("by")}
         return said
     return None
 

@@ -136,7 +136,9 @@ without failing the verdict; the answer names it under `dropped`:
 
 WHERE THE OWNER'S WORD IS `waiting` AND THAT PERSON HAS WRITTEN SINCE (`ownerSays.answered`), the
 reason says so: "Dana answered on Thursday 3 December.", added here where the checker's sentence does
-not say it. That is what tells a reader the thing is the owner's again.
+not say it. That is what tells a reader the thing is the owner's again. Where the name the owner chose
+is nobody's who wrote there (`ownerSays.unknown`), whatever anyone else said there since counts, and
+the sentence says who wrote and claims no more: "Cleo Vance wrote there on Thursday 3 December."
 
 NOTHING SHAPED LIKE A SECRET IS WRITTEN: a token or a key by how it begins (xox?-, ghp_, github_pat_,
 sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A web address the
@@ -978,14 +980,22 @@ def answered(reason, packet):
     """The reason, saying that the person the owner said they are waiting on has written since,
     where that is so and the reason does not say it: "Dana answered on Thursday 3 December.", by the
     name the owner chose and the day the packet gives. The owner's word still stands, since only
-    they change it; this sentence is what tells a reader the thing is theirs again."""
+    they change it; this sentence is what tells a reader the thing is theirs again.
+
+    Where nobody who wrote there goes by that name (`unknown`), the message that counts is the
+    newest anyone else wrote since, so the sentence says who wrote and does not say that the
+    person named answered: "Cleo Vance wrote there on Thursday 3 December."."""
     word = packet.get("ownerSays") if isinstance(packet.get("ownerSays"), dict) else {}
     got = word.get("answered") if word.get("reason") == WAITING else None
     name = _short(word.get("name"), 60)
     if not isinstance(got, dict) or not isinstance(got.get("day"), str) or not got["day"].strip() or not name:
         return reason
-    add = "%s answered on %s." % (name, got["day"].strip())
-    if _flat(got["day"]) in _flat(reason) and re.search(r"(?<![\w'])answered(?![\w'])", _flat(reason)) and _speaks_of(name, reason):
+    did = "answered"
+    if word.get("unknown"):
+        by = got.get("by") if isinstance(got.get("by"), str) else ""
+        name, did = ("Someone" if by.strip().lower() in NOBODY else _short(by, 60)), "wrote there"
+    add = "%s %s on %s." % (name, did, got["day"].strip())
+    if _flat(got["day"]) in _flat(reason) and re.search(r"(?<![\w'])%s(?![\w'])" % did, _flat(reason)) and _speaks_of(name, reason):
         return reason
     return _short(reason, max(REASON - len(add) - 1, 40)) + " " + add
 

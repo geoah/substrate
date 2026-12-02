@@ -107,6 +107,9 @@ For each task in `subjects`:
    - `reason` is `waiting` and `answered` is there: that person has written since, in the message
      `answered.path`, on the day `answered.day`. Say so plainly in `reason`, such as "Dana
      answered on Thursday 3 December.", so the owner sees it is theirs again. Then go on.
+     Where `unknown` is there beside it, nobody who wrote in the thread goes by that name, and
+     `answered` is the newest message anyone else wrote since: say who wrote it, as
+     `answered.by` names them, such as "Cleo Vance wrote there on Thursday 3 December."
    Look at the newest message in `source.messages`, whoever wrote it, and at no earlier one: once
    anybody has written after a message, nobody is held by it. `holder` is `person` only in one of
    these two shapes, and otherwise you leave all of this step out:
