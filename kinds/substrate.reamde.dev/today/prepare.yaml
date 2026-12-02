@@ -57,6 +57,17 @@
 # looked at until the next night, and a check a day old was asked again, so
 # each day's checks all came due together the next day.
 #
+# ADVICE FROM BEFORE IS NO CHECK OF AN OPEN TASK. A task the owner took on
+# may still carry the advice it got as a suggestion: `settled`, `merge` or
+# `drop` on grounds an open task does not take, with the `answer` a
+# suggestion's advice carries, read ten days on from the ask and no
+# further. So an open task counts as one no check ever read while its
+# advice carries an `answer`; or a verdict other than show, unsure or
+# settled; or no `step` and a check older than this version in this
+# repository, which is when the kind version 8 added (`session`) was first
+# declared here. The first check of it as an open task writes over all of
+# that (advise.yaml).
+#
 # A TASK WHOSE CHECK NEVER WRITES DOES NOT COME FIRST FOR EVER. One that two
 # of the day's preparations named with no advice written since waits until
 # the next day, whatever its sort.
@@ -174,6 +185,10 @@ data:
     PLAN = "substrate.reamde.dev/today/plan"
     CHAT = "providers.substrate.reamde.dev/slack/message"
     MAIL = "providers.substrate.reamde.dev/google/gmailmessage"
+    KIND = "substrate.reamde.dev/core/kind"
+    # A kind version 8 of this package added: when it was first declared in
+    # a repository is when that version came to it.
+    NEW_IN_8 = "substrate.reamde.dev/today/session"
 
     # How far ahead a meeting is prepared, and how many one fire asks for.
     AHEAD = datetime.timedelta(hours=24)
@@ -225,6 +240,9 @@ data:
     # The preparations of one day that may name a task with no advice
     # written since: after that many it waits until the next day.
     MAX_TRIES = 2
+    # The verdicts a check of an open task writes. Any other is one a check
+    # left while the task was a suggestion.
+    OPEN_VERDICTS = ("show", "unsure", "settled")
     # The newest messages one read of what moved answers, and the places it
     # names (a reverse read names 256 at most).
     MOVED_READ = 200
@@ -693,13 +711,36 @@ data:
         return now - _said(host, task) <= OLD
 
 
-    def open_to_check(host, tasks, origins, advice, lately, picked, zone, today, now, named=None):
+    def upgraded(host, memo):
+        """When version 8 of this package came to this repository: when the
+        kind it added was first declared here. None where that cannot be
+        read. Read once a fire."""
+        if "upgraded" not in memo:
+            declared = _read(host, KIND, host.records.get, KIND, NEW_IN_8)
+            memo["upgraded"] = _at(host, (declared or {}).get("createdAt"))
+        return memo["upgraded"]
+
+
+    def from_before(props, checked, since):
+        """Whether the advice on an open task is one an earlier check left
+        that is no check of it as an open task: it carries an `answer`,
+        which is a suggestion's; or a verdict an open task never gets; or
+        no `step`, and was checked before version 8 came (`since`). The
+        last needs the time: a check of this version may write no step
+        too, and must not be asked for again at every fire."""
+        if props.get("answer") or props.get("verdict") not in OPEN_VERDICTS:
+            return True
+        return not props.get("step") and since is not None and checked < since
+
+
+    def open_to_check(host, tasks, origins, advice, lately, picked, zone, today, now, named=None, since=None):
         """The open tasks to check now, by sort, each in order. A task is
-        `unchecked` when no check ever read it; `moved` when its place
-        moved since its check read it; `refresh` when its check is
-        RECHECK_OPEN old and its place did not move. A task whose check is
-        younger than that and whose place is where it was is asked about
-        by nobody.
+        `unchecked` when no check ever read it as an open task (it has no
+        checked advice, or only one from before: `from_before`, `since`
+        being when version 8 came); `moved` when its place moved since its
+        check read it; `refresh` when its check is RECHECK_OPEN old and its
+        place did not move. A task whose check is younger than that and
+        whose place is where it was is asked about by nobody.
 
         In each sort the ones the day's list of what is next would show
         come first; then the unchecked the most lately said first, and the
@@ -719,7 +760,7 @@ data:
             tries = [at for at in (named or {}).get(path, ()) if at is not None and (checked is None or at > checked)]
             if len(tries) >= MAX_TRIES:
                 continue
-            if checked is None:
+            if checked is None or from_before(props, checked, since):
                 unchecked.append(task)
             else:
                 origin = origins.get(_ref((task.get("properties") or {}).get("origin")))
@@ -781,7 +822,7 @@ data:
             return
         plan = _read(host, PLAN, host.records.get, PLAN, "d" + day.strftime("%Y%m%d"))
         picked = {_ref(pick) for pick in ((plan or {}).get("properties") or {}).get("picked") or []}
-        waiting = open_to_check(host, tasks, origins, _advice(host, tasks), _lately(host, now, memo), picked, zone, day, now, named)
+        waiting = open_to_check(host, tasks, origins, _advice(host, tasks), _lately(host, now, memo), picked, zone, day, now, named, upgraded(host, memo))
         why = next((why for why in SORTS if room[why] and waiting[why]), None)
         if why is None:
             return
