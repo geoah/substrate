@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 )
@@ -277,13 +276,12 @@ func TestSlackReadMessagesReadsAThreadFromSlack(t *testing.T) {
 		}
 	}
 
-	// Nothing later than the newest: no message, and a `through` that is the
-	// read's own time, never earlier than what was asked after.
+	// Nothing later than the newest: no message, and a `through` that is
+	// what was asked after, which is all an empty read knows.
 	quiet := slackRead(t, ds, map[string]any{"channel": "C1", "threadTs": parent, "after": theirs})
 	wantRead(t, "after the newest", quiet, false)
-	through, err := time.Parse(time.RFC3339Nano, quiet["through"].(string))
-	if err != nil || time.Since(through) > time.Minute || time.Until(through) > time.Minute {
-		t.Fatalf("an empty read's through is %v (%v), want the time of the read", quiet["through"], err)
+	if quiet["through"] != "2023-11-14T22:15:20.0003Z" {
+		t.Fatalf("an empty read's through is %v, want `after` itself as an instant", quiet["through"])
 	}
 
 	// The limit keeps the newest and says what it cut.
@@ -443,6 +441,70 @@ func TestSlackReadMessagesReadsAConversationNewestFirst(t *testing.T) {
 			t.Fatalf("cursors=%v: two of five, one a page, took %d calls, want 3", cursors, n)
 		}
 		wantRead(t, "one a page, after the third", slackRead(t, ds, map[string]any{"channel": "D1", "after": ts[2]}), false, ts[3:]...)
+	}
+}
+
+// TestSlackReadMessagesSaysHowFarAnEmptyReadReached: a read that finds nothing
+// answers a `through` it can stand behind. With `after` given it is `after`
+// itself, as an instant, so it is never earlier than `after` and never later
+// than what the read knows. With none it is the `Date` of Slack's answer less
+// five seconds, and an answer that carries no `Date` is refused: this
+// machine's clock is never the answer. The unfixed body answered the `Date`
+// whole in both cases, and its own clock, read as a float, where there was
+// none.
+func TestSlackReadMessagesSaysHowFarAnEmptyReadReached(t *testing.T) {
+	requireUV(t)
+	t.Parallel()
+	ds, _ := slackDataset(t)
+	f := newFakeSlack(t)
+	const parent, reply = "1700000000.000100", "1700000060.000200"
+	slackSetup(t, ds, f)
+	root := slackRoot(parent, "U1")
+	scriptThread(f, "C1", []map[string]any{root, slackReplyBy(reply, "U1", parent)}, 0, false)
+	scriptHistory(f, "C1", []map[string]any{root}, 0, false)
+	for _, tc := range []struct{ after, through string }{
+		{reply, "2023-11-14T22:14:20.0002Z"},
+		{"2023-11-14T22:14:20.0002Z", "2023-11-14T22:14:20.0002Z"},
+		{"2024-01-01T00:00:00Z", "2024-01-01T00:00:00Z"},
+		{"2024-01-01T02:00:00.5+02:00", "2024-01-01T00:00:00.5Z"},
+		// Later than this machine's clock: still `after`, never "now".
+		{"2099-01-01T00:00:00Z", "2099-01-01T00:00:00Z"},
+	} {
+		for _, input := range []map[string]any{{"channel": "C1", "threadTs": parent}, {"channel": "C1"}} {
+			input["after"] = tc.after
+			quiet := slackRead(t, ds, input)
+			wantRead(t, "nothing later", quiet, false)
+			if quiet["through"] != tc.through {
+				t.Fatalf("%v found nothing and answered through %v, want `after` itself as an instant, %s", input, quiet["through"], tc.through)
+			}
+		}
+	}
+
+	// A conversation that holds nothing, read with no `after`: all the read
+	// has is when Slack answered, by Slack's clock.
+	stamped := map[string][]string{"D9": {"Wed, 02 Dec 2026 11:42:07 GMT"}, "D8": nil}
+	history := f.script["conversations.history"]
+	f.script["conversations.history"] = func(w http.ResponseWriter, q url.Values) bool {
+		date, empty := stamped[q.Get("channel")]
+		if !empty {
+			return history(w, q)
+		}
+		// A nil value is how a handler tells Go's server to send no Date.
+		w.Header()["Date"] = date
+		writeJSON(w, map[string]any{"ok": true, "has_more": false, "messages": []any{}})
+		return true
+	}
+	empty := slackRead(t, ds, map[string]any{"channel": "D9"})
+	wantRead(t, "an empty conversation", empty, false)
+	if empty["through"] != "2026-12-02T11:42:02Z" {
+		t.Fatalf("an empty conversation read with no `after` answered through %v, want five seconds before the Date of Slack's answer", empty["through"])
+	}
+	if out := slackRead(t, ds, map[string]any{"channel": "D8", "after": parent}); out["through"] != "2023-11-14T22:13:20.0001Z" {
+		t.Fatalf("with `after` given, an answer with no Date read through %v", out["through"])
+	}
+	_, _, err := ds.CallFunction(context.Background(), substrate.ActorPerson, slackReadFn, map[string]any{"channel": "D8"})
+	if err == nil || !strings.Contains(err.Error(), "did not say when it answered") {
+		t.Fatalf("an empty read with no `after` and no Date answered %v, want a refusal: this machine's clock is not Slack's", err)
 	}
 }
 

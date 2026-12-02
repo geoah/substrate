@@ -1689,8 +1689,11 @@ the thread the reply is in. It answers:
 - `threadTs` is on a message that is in a thread, and `subtype` on one Slack
   gave a subtype (a join, a bot's post).
 - `through` is the newest message's instant. When no message is later than
-  `after` it is the time of the read by Slack's clock, the `Date` of its
-  answer, and never earlier than `after`.
+  `after` it is `after` itself, as an instant: the read found nothing later,
+  and that is all it knows. With no `after` and no message at all it is five
+  seconds before the `Date` of Slack's answer, which is on Slack's clock as
+  message times are; an answer that carries no `Date` is then refused. It is
+  never this server's clock, which may run ahead of Slack's.
 - `more` is true when older messages later than `after` were left out to
   keep to the limit.
 
