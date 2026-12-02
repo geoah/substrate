@@ -103,7 +103,7 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
 - A project's page holds the projects inside it, one line each with how today stands on it, and its own tasks, each
   with its steps under it. A task of its list that is a step of another task stands under that task. A step says only
   what dates it or flags it.
-- Where a project stands alone (the priorities page, the suggested tasks' groups, the plan's groups, the groups
+- Where a project stands alone (the priorities page, the suggested tasks' filter, the plan's groups, the groups
   of every open task, choosing a task's project) it is named with its path, or among the day's priorities
   with "In Home" after its name.
 - A step is in the day as itself, when it is due, picked or moved to today, and says "In <its task>". It is
@@ -473,16 +473,18 @@ a Save would otherwise make every doubtful suggestion a task. A later check with
 
 What the app draws of an advice:
 
-- A suggestion whose `verdict` is `show` (or whose advice has no `verdict` and answers `task`) stays in
-  the list as now, with the quote and `waiting` where present.
-- A suggestion whose `verdict` is `unsure` stays in the list as a plain suggestion, with the reason and
-  no endorsement: no option is marked as the assistant's.
+- A suggestion whose `verdict` is `show` (or whose advice has no `verdict` and answers `task`) is on the
+  suggested tasks' page under "Someone is waiting" where the advice has `waiting`, and else under "Moss
+  would make a task", with the quote. One someone is waiting for is a row of Next too, at most three
+  ([Next](#next-what-the-day-reads-to-say-what-to-work-on)).
+- A suggestion whose `verdict` is `unsure` is under "Moss is not sure", a plain suggestion with the reason
+  and no endorsement: no option is marked as the assistant's.
 - A suggestion whose `verdict` is `merge`, `settled` or `drop` (or whose advice has no `verdict` and
   answers `done` or `dismiss`) is in the page's last group, "Moss would drop", which is closed and opens
-  in place. Each keeps its reason, its quote, its evidence link and every option. Nothing is hidden and
-  nothing is answered for the owner: it is never preselected, and the button that takes the assistant's
-  answer for a whole group is not offered on this one until the owner has opened it
-  ([what the app must do](relevance.md#what-the-app-must-do)).
+  in place, and is not counted in the day's line. Each keeps its reason, its quote, its evidence link and
+  every option. Nothing is hidden and nothing is answered for the owner: it is never preselected, and the
+  button that takes the assistant's answer for a whole group is not offered on this one until the owner
+  has opened it ([what the app must do](relevance.md#what-the-app-must-do)).
 - A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
 
@@ -620,6 +622,10 @@ A meeting is an occurrence of any kind that binds core `temporal(range)` with `r
 overlap are an overlap, settled in the plan (`today/plan.overlaps`). In the day they stay two lines, tied to
 each other: marked while no choice is made, and the one not gone to struck through once one is.
 
+A project's page says the meetings of today that bear on it in one line, "2 meetings today": the ones that
+have not ended whose `today/dossier` ties a task of the project to them (a link of its `links` that names the
+task, or `between`), while that task is open or suggested. No meeting is joined to a project by who is in it.
+
 One event synced from two accounts is one meeting: two events with the same start, the same end and the same
 title (compared without case or surrounding space) are drawn once, with the attendees of both. An event titled
 only "Busy" at the same start and end as a named one is that one's shadow and is not drawn.
@@ -699,12 +705,15 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   quotation where the description does not hold those words already, `waiting` as one line, `mergeInto` as
   the task it repeats, and `evidence` as links to the record that settles it.
 - **`asker`** (string) and **`askedAt`** (datetime) of that advice, where it has them (today 8; either may
-  be absent, and an advice written before them is read as before): who asked, by name, and when. A
-  suggestion's row then says "Lena, Tue 17 Nov 18:55": the person as a sentence names them, which is the
-  contact's own short name where the task names that contact, and else the first word of the name as it
-  was written. Without `asker` the row says who waits where the advice's `waiting` does, and else when
-  it was heard or suggested and with whom, from the task itself. A project's row counts the people who
-  wait from the same properties, and names one the same way ("Marcus is waiting: …").
+  be absent, and an advice written before them is read as before): who asked, by name, and when. They are
+  read once (`DayEngine.asking`), for every line that says who asked: the person as a sentence names them,
+  which is the contact's own short name where the task names that contact, and else the first word of the
+  name as it was written; and the time, which is `askedAt`, else the task's `originAt`. A suggestion's
+  row then says "Lena, Tue 17 Nov 18:55", and the reason of a row of Next "Lena asked Tue 17 Nov 18:55"
+  ([Next](#next-what-the-day-reads-to-say-what-to-work-on)). Without `asker` the row says who waits where
+  the advice's `waiting` does, and else when it was heard or suggested and with whom, from the task
+  itself. A project's row counts the people who wait from the same reading, and names one the same way
+  ("Marcus is waiting: …").
 
 A fourth answer, **Not mine**, is offered where a correction can say why
 ([above](#the-owners-corrections-todaycorrection)).
@@ -731,7 +740,7 @@ that holds for it:
 | Rule | It holds when                                                                                                   | The row says                                |
 | ---- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | 1    | The task's `dueDay` is today or before, or its `dueAt` is before the end of today                               | "Due today", "Due today at 12:00", "Was due Mon 30 Nov" |
-| 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
+| 2    | Its `today/advice` has `checkedAt`, `verdict: show` and `waiting`                                               | Who asked and when, where the advice has `asker` and a time (`askedAt`, else the task's `originAt`): "Lena asked Tue 1 Dec 18:55". Else `waiting`, with its day written short: "Lena Brandt, since Tue 1 Dec" |
 | 3    | A meeting of today that has not ended, and that the owner goes to, has a `today/dossier` whose `links` or `between` name the task | "For your 15:00 with Tomas"                 |
 | 5    | The saved `today/plan` holds it in `picked`; or it was typed into the field today (the device's note); or its `notBefore` is within today and past | "On today's plan", "You added it at 09:12", "Moved to today" |
 | 6    | Its `priority` is `high` and `prioritySetBy` is `owner` or absent                                               | "High"                                      |
@@ -760,7 +769,8 @@ someone the owner waited on who has gone quiet), and say nothing.
 - **Every open task** is each `tasks/task` whose `status` is `open`, but a step of a task that is itself
   open. The page groups them by `list`: lists with a `priority` first, then the others by name, then tasks
   with no list, then lists whose `status` is not `active`. A row's line is when it comes back (`notBefore`
-  in the future), else Next's reason, else its due day. The page's filter is kept on the device.
+  in the future), else Next's reason, else its due day. The page's filter is the device's while the app is
+  open, as every page's is, and is written nowhere.
 
 Today only suggestions are checked, so rule 2 and what looks done hold for a task that was a suggestion
 when it was checked, and for any task once open tasks are checked too.

@@ -120,8 +120,8 @@ extension View {
 }
 
 /// Room at the top of the day for the controls the system draws in the top
-/// leading corner of an iPad's window, which would sit over the strip's
-/// title. The system says where they are only to a view laid out in that
+/// leading corner of an iPad's window, which would sit over the bar's
+/// date. The system says where they are only to a view laid out in that
 /// corner: a line there is narrowed by them, and that is how the day knows
 /// to start under them. Nothing on an iPhone, or with the window filling
 /// the screen.
@@ -296,8 +296,8 @@ struct PanelSurface: ViewModifier {
     }
 }
 
-/// The control layer: the strip on top of the day and the field at its
-/// bottom. Glass where the system draws it, a translucent fill where it
+/// The control layer: the priorities on top of the day and the field at
+/// its bottom. Glass where the system draws it, a translucent fill where it
 /// cannot (a gallery's offscreen window).
 struct GlassSurface<S: InsettableShape>: ViewModifier {
     var shape: S

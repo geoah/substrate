@@ -1071,14 +1071,14 @@ public enum TodayFixtures {
             fixture("today-routine", at: "07:38"),
             fixture("today-precall", at: "07:52"),
             fixture("today-catchup", at: "08:20"),
-            // Ten to answer, grouped by project, and three Moss would drop in one closed group at the end of the page.
+            // Ten to answer, in the groups of what Moss found, and three it would drop in the last group, closed.
             fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan")]),
             fixture("today-suggested-dismiss", at: "08:30", routes: [.suggested]) { $0.drafts.suggested["p-marcus"] = .dismiss },
             // "Other" is the pick on one, whose description is Markdown and names its source in brackets.
             fixture("today-suggested-other", at: "08:30", routes: [.suggested], edit: other),
             // One was answered in words: it is with the assistant, and its exchange is still here.
             fixture("today-suggested-told", at: "08:30", routes: [.suggested, .task("p-origin")], edit: told),
-            // A repository with over a hundred suggestions: grouped by project, six of a group at a time.
+            // A repository with over a hundred suggestions: one row each, and every row listed.
             fixture("today-backlog", at: "08:30", routes: [.suggested, .task("b-091"), .person(person("odile"))], edit: crowd),
             fixture("today-plan-row", at: "08:40", routes: [.plan, .priorities]),
             fixture("today-plan-draft", at: "08:40", routes: [.plan]) { state in

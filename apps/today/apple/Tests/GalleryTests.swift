@@ -116,9 +116,8 @@ import TodayCore
             size: CGSize(width: 393, height: 1500))
     }
 
-    /// A hundred suggestions grouped by project are taller than the long
-    /// drawing every page gets, which ends before the last group's Save:
-    /// this one is drawn to its end.
+    /// A hundred suggestions, one row each, are taller than the long
+    /// drawing every page gets: this one is drawn to its end.
     @Test func theBacklogPageDrawsDownToItsLastSave() async throws {
         guard let backlog = TodayFixtures.all.first(where: { $0.name == "today-backlog" }) else { return }
         try await write("tall-scene-today-backlog-suggested", DayScreen(app: backlog.app, path: [.suggested]), size: CGSize(width: 393, height: 7200))
@@ -172,15 +171,15 @@ import TodayCore
         // Before any page is read, a link opens the record itself.
         let unread = TodayFixtures.present(TodayFixtures.state(at: "11:30") { $0.sources = [:] }, at: "11:30")
         try await write("relevance-unread-meeting-links", DayScreen(app: unread, path: [.meeting("euai")]), size: page)
-        // The suggested tasks: ten to answer by project, one of them Moss is not sure of, and three Moss would
-        // drop in one group at the end, none of them answered until the owner picks.
+        // The suggested tasks: ten to answer in the groups of what Moss found, one of them it is not sure of, and
+        // three it would drop in the last group, none of them answered until the owner picks.
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30")
         try await both("relevance-day-suggested-row", size: CGSize(width: 393, height: 1500)) { DayScreen(app: morning, showsDone: false) }
         try await both("relevance-suggested-closed", size: CGSize(width: 393, height: 6000)) { DayScreen(app: morning, path: [.suggested]) }
         try await both("relevance-suggested-open", size: CGSize(width: 393, height: 7400)) {
             DayScreen(app: morning, path: [.suggested], opened: ["suggested:dropped"])
         }
-        // One of what Moss would drop answered by the owner: its option is filled, and the group's Save counts it alone.
+        // One of what Moss would drop answered by the owner: its option is filled, and the page's Save counts it alone.
         let picked = TodayFixtures.present(TodayFixtures.state(at: "08:30") { $0.drafts.suggested["o-maya"] = .notMine }, at: "08:30")
         try await write(
             "relevance-suggested-open-picked", DayScreen(app: picked, path: [.suggested], opened: ["suggested:dropped"]),
@@ -281,7 +280,7 @@ import TodayCore
     /// Projects inside projects and a task's steps (tasks 6), from the core's
     /// own day: the list of projects as a tree, unfolded and folded; a
     /// project's page with the projects inside it and its tasks with their
-    /// steps; the day with a task's steps unfolded under its row, and
+    /// steps; the day with a task's row opened and its steps unfolded, and
     /// folded; a task's page with its steps and the field that adds one.
     /// At an iPhone's size, an iPad's and a Mac's, in light and in dark.
     @Test func projectsInsideProjectsAndStepsDraw() async throws {
@@ -292,6 +291,8 @@ import TodayCore
             ("ipad", CGSize(width: Self.pad.width, height: 1500), CGSize(width: Self.pad.width, height: 2400)),
             ("mac", CGSize(width: OffscreenDrawing.mac.width, height: 1500), CGSize(width: OffscreenDrawing.mac.width, height: 2400)),
         ]
+        // A row of the day holds its task's steps in its card: the row is opened to draw them.
+        let vigil = "row:task:t-vigil"
         for size in sizes {
             let prefix = "nested-\(size.name)"
             try await both("\(prefix)-projects", size: size.page) { DayScreen(app: app, path: [.projects], folded: []) }
@@ -300,11 +301,13 @@ import TodayCore
             }
             try await both("\(prefix)-project-security", size: size.day) { DayScreen(app: app, path: [.project("security")], folded: []) }
             try await both("\(prefix)-project-home", size: size.page) { DayScreen(app: app, path: [.project("home")], folded: []) }
-            try await both("\(prefix)-day", size: size.day) { DayScreen(app: app, folded: []) }
+            try await both("\(prefix)-day", size: size.day) { DayScreen(app: app, opened: [vigil], folded: []) }
             try await both("\(prefix)-task", size: size.day) { DayScreen(app: app, path: [.task("t-vigil")], folded: []) }
         }
         // Folded where the device kept it so: a task's steps in the day, and the passport's on its project's page.
-        try await both("nested-phone-day-folded", size: CGSize(width: 393, height: 2600)) { DayScreen(app: app, folded: ["task:t-vigil"]) }
+        try await both("nested-phone-day-folded", size: CGSize(width: 393, height: 2600)) {
+            DayScreen(app: app, opened: [vigil], folded: ["task:t-vigil"])
+        }
         try await both("nested-phone-project-admin-folded", size: CGSize(width: 393, height: 1500)) {
             DayScreen(app: app, path: [.project("admin")], folded: ["task:t-passport"])
         }
@@ -315,7 +318,7 @@ import TodayCore
         }
         // At the narrowest phone, nothing in a tree or a step is cut.
         let narrow = CGSize(width: 320, height: 3400)
-        try await write("nested-narrow-day", DayScreen(app: app, folded: []), size: narrow)
+        try await write("nested-narrow-day", DayScreen(app: app, opened: [vigil], folded: []), size: narrow)
         try await write("nested-narrow-projects", DayScreen(app: app, path: [.projects], folded: []), size: CGSize(width: 320, height: 1500))
         try await write("nested-narrow-project-security", DayScreen(app: app, path: [.project("security")], folded: []), size: narrow)
         try await write("nested-narrow-task", DayScreen(app: app, path: [.task("t-vigil")], folded: []), size: narrow)

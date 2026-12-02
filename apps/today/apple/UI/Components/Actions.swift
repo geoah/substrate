@@ -70,7 +70,7 @@ struct PaneButton: View {
     var button: ButtonPresentation
     /// Inside a tinted box, where the quiet fill would not show.
     var onTint = false
-    /// Lower, with the same target: the strip's All projects, a line's Open.
+    /// Lower, with the same target: the bar's Projects, a line's Open.
     var small = false
     /// An outlined button that stands beside a wide one, at its height: Skip.
     var beside = false

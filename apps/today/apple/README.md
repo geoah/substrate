@@ -10,8 +10,8 @@ proposal 098, one pane, and the order is proposal 111's: the day leads with Next
 | `UI/TodayShell`  | the kit's `AppShell` over `TodayApp`, asking for `full`, and the two debug hooks                        |
 | `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
 | `UI/Components/` | the guide's seventeen components                                                                        |
-| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the page of every open task (`OpenTasksPageView`), what the views keep to themselves (`PaneViewState`), the root |
-| `UI/Pages/`      | the pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks |
+| `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the page of every open task (`OpenTasksPageView`), Settings' form, what the views keep to themselves (`PaneViewState`), the root |
+| `UI/Pages/`      | the other pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks; and what every page is made of (`PageScaffold`, `PageFold`, `PageDoor`, `SearchFieldView`) |
 | `Widgets/`       | the widget extension (`SubstrateTodayWidgets`, iPhone and iPad): the three widgets and the timeline it reads |
 | `Widgets/Views/` | the widgets' views and their look, compiled into the extension and into the tests                       |
 | `Widgets/Shared/`| the Keychain item the widgets' day is kept in, compiled into the extension and into `SubstrateTodayUI`  |
@@ -32,6 +32,7 @@ second app draws them.
 | Pill                | `PillView`                                                              |
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView`, `FlagOptionsView`                         |
+| A page's filter and field | `FilterDoor`, a `DoorView` that closes after a choice, and `SearchFieldView`: the one way a page is narrowed (every open task, the projects, a project's tasks, the suggested tasks) |
 | Rows                | `RowView`, `MeetingRowView`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. What ends a row of Next is its first step, a `StepButton` in a `FirstLineControl`, else its tick |
 | A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done; `EarlierView` is such a line over what is done |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
@@ -45,7 +46,8 @@ second app draws them.
 | Add or ask          | `ComposerBar`                                                           |
 | Moss's line         | `MossBoxView`, one line that opens the conversation; `AnswerCardView`   |
 | A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor`, which ends with the arrow right |
-| Projects            | `ProjectsPageView` (`SearchFieldView`, the filter's `DoorView`, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `HappenedView` over `TimelineLineView`) |
+| Projects            | `ProjectsPageView` (its field, its filter, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `TaskLines`, `MeetingLines` behind "2 meetings today", `HappenedView` over `TimelineLineView`) |
+| Every open task     | `OpenTasksPageView` (its field, its filter, `OpenTasksGroupView` over `OpenTaskRowView`) |
 | Ground colours      | `GroundView`                                                            |
 
 The rules the guide gives hold in the views, not in each screen:
@@ -130,10 +132,11 @@ with its states (`guide-<id>`), each scene of `TodayFixtures.all` and each page 
 whole day drawn long (`long-…`), the wide layout at an iPad's and a Mac's size (`wide-…`), and the states one
 invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). The day that
 leads with Next is drawn by the same suite from `Tests/NextGalleryTests.swift` (`next-…`): a full Next over
-eighty open tasks, an empty one, a morning, a meeting about to start, the evening and the page of every open
-task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
-same drawn long, with what looks done opened, a row opened, a chain of four meetings to choose between and a
-cold open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
+eighty open tasks, with four of seven priorities drawn and the rest folded, an empty one, a morning, a
+meeting about to start, the evening and the page of every open task, each at an iPhone's size, an iPad's
+upright and on its side, and a Mac's, in light and in dark; the same drawn long, with what looks done
+opened, a row opened, a row opened with its steps, a chain of four meetings to choose between and a cold
+open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
 `Tests/NextScenes.swift`. What belongs
 on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
 links, a 1:1 with what is open between the two and what only names the other, one with only its
@@ -148,8 +151,9 @@ page is read (`sources-unread-…`), where a line has its record alone and a sou
 (`pages-…`): the suggested tasks with seventy to answer and with four, rows opened, the last group opened,
 the filter opened, answers chosen; thirty projects under each filter, a branch folded, and the search
 narrowing the list; a project with a description of 1,500 words and thirty tasks, the description and each
-line under the tasks opened, its flag's options, what is done, a project that holds projects, an empty one
-and a closed one; and a task's page with "When" closed and opened. The first screen
+line under the tasks opened, its flag's options, what is done, a project that holds projects, an empty one,
+a closed one, and one with a meeting today, closed and opened; and a task's page with "When" closed and
+opened. The first screen
 at an iPhone's size, an iPad's and a Mac's in light and in dark, the whole page drawn long (`pages-long-…`,
 `pages-wide-long-…`), and the heaviest at 320 points wide and at a large text size.
 `Tests/SettingsGallery.swift` draws Settings' form in its order, with an instruction opened in place

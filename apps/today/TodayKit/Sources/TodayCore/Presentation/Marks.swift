@@ -28,8 +28,8 @@ public enum Flag: String, Codable, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The stripe on the leading edge of whatever carries a flag: a row, an
-/// entry of the strip, a group of what is happening, an item of the plan.
+/// The stripe on the leading edge of whatever carries a flag: a row, a
+/// line of the priorities, a group of what is happening, an item of the plan.
 /// No flag is no stripe. `suggested` draws it hollow: a flag the assistant
 /// suggests and the owner has not chosen.
 public struct Stripe: Codable, Hashable, Sendable {

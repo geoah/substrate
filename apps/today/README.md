@@ -2,10 +2,10 @@
 
 One pane for the day, on iPhone, iPad and Mac: what to work on next under the
 projects you flagged, the clock under that, with the assistant on every
-item. It is
-built on the kit (`apps/kit`) and drawn from records: every screen is a
-presentation TodayKit makes, and the SwiftUI views draw it and send commands,
-nothing else ([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).
+item. It is built on the kit (`apps/kit`) and drawn from records: every
+screen is a presentation TodayKit makes, and the SwiftUI views draw it and
+send commands, nothing else
+([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).
 
 The app asks for `full`, alone, as Substrate Chat does: the pane reads across
 packages and talks to the assistant, which reads everything. A `full` request
@@ -73,12 +73,12 @@ field, and never because something was sent. While the assistant cannot be
 reached, the words can be kept as a task from the same card. What is said to
 the assistant is a conversation it remembers: the day has one a day, and each
 task, project, person and meeting has its own, for as long as it lives
-([Asking the assistant](docs/seam.md#asking-the-assistant)). The priorities,
-the list of projects, a project, a person, a meeting, a task, the plan, the
-suggested tasks and every open task are pages; everything else opens in
-place. An arrow says what a tap does, the same on the day, on every page and
-in Settings: what opens or folds in place ends its line with an arrow down
-while closed and up while open, and a line that stands for a page ("All open
+([Asking the assistant](docs/seam.md#asking-the-assistant)).
+
+Some things open as [pages](#the-pages); everything else opens in place. An
+arrow says what a tap does, the same on the day, on every page and in
+Settings: what opens or folds in place ends its line with an arrow down while
+closed and up while open, and a line that stands for a page ("All open
 tasks, 80", "Suggested tasks, 4", a project's "1 suggested, Lena is
 waiting") ends with an arrow right. A line of a list of things (a task, a
 project, a meeting) opens that thing's page and draws no arrow for it: its
@@ -98,11 +98,17 @@ with none it says "Nothing needs you now".
 | Rule | Why it is there                                        | The row says                                                 |
 | ---- | ------------------------------------------------------ | ------------------------------------------------------------ |
 | 1    | Due today, or was due                                  | "Due today", "Due today at 12:00", "Was due Mon 30 Nov"      |
-| 2    | Someone is waiting, by an advice that was checked      | "Lena Brandt, since Tue 1 Dec"                               |
+| 2    | Someone is waiting, by an advice that was checked      | "Lena asked Tue 1 Dec 18:55", "Lena Brandt, since Tue 1 Dec" |
 | 3    | Owed at a meeting today, by its dossier                | "For your 15:00 with Tomas"                                  |
 | 5    | Picked in today's plan, typed today, or moved to today | "On today's plan", "You added it at 09:12", "Moved to today" |
 | 6    | The owner flagged it High                              | "High"                                                       |
 | 7    | Put off twice or more                                  | "Put off twice"                                              |
+
+Rule 2 says who asked and when where the task's advice has both (the name
+and the time code wrote from the message the task was made from), and else
+the check's own words. Who asked is read once for every line that says it: a
+suggestion's row ("Lena, Tue 1 Dec 18:55"), this reason, and who waits on a
+project ("Lena is waiting: …").
 
 Rules 4 (a session asked something or finished unseen) and 8 (someone waited
 on has been quiet for three days) are named in the engine and say nothing
@@ -125,11 +131,8 @@ row; what they do there is not built.
 Under Next, "3 look done" opens in place to the open tasks whose check found
 them finished: each with why, the line the check quotes, what it rests on,
 and an empty tick, which runs the countdown every tick does. Nothing is
-ticked for the owner. "All open tasks, 80" opens a page
-(`substrate-today://tasks`): every open task grouped by project, the flagged
-first, each with its tick and one line of why or when; a filter that opens in
-place as one list (All, Someone is waiting, Flagged projects, No project,
-Closed projects); and a field that narrows the tasks as it is typed in.
+ticked for the owner. "All open tasks, 80" opens their page
+([below](#the-pages)).
 
 ### The rest of the day
 
@@ -159,50 +162,16 @@ The rules are the engine's, and a test pins each:
 - **A reminder asks for the permission.** The app asks to send notifications
   when there is a reminder to plan, not when something is ticked.
 - **Tasks and suggested tasks, nothing else.** A suggested task is a task in
-  `proposed`. They are answered on a page of their own, one row each: its
-  name, who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where
-  that says, else when it was heard or suggested), and what the assistant
-  would do, in words: "Moss: make it a task", "Moss: already done", "Moss is
-  not sure", and nothing where it was not checked. A row opens in place to
-  what was said, what the advice rests on, the links, the five answers and
-  the field under "Other", and says who asked once.
-- **The suggested tasks are answered in five groups, under one Save.**
-  Someone is waiting, Moss would make a task, Moss is not sure, Not checked
-  yet, Moss would drop: in that order, each with how many it holds, and
-  none drawn that holds nothing. Nothing is selected until the owner
-  chooses, and choosing the same answer again takes it back. A group's
-  "Take Moss's answer for all 8" selects that answer on every row of the
-  group that has none, and writes nothing. One Save is fixed at the bottom
-  of the page: it says what it will do and how many answers it writes
-  ("Save 3 answers"), and writes exactly the chosen ones the page lists. A
-  filter by project opens in place as one list; a project's page opens the
-  same page narrowed to that project. A narrowing lasts that visit: opened
-  again, the page lists every project, as the day counts them.
-- **What the assistant would drop is the last group, closed.** A suggestion
-  its check found to be a task already, done, or not the owner's is not
-  counted in the day: it is in the page's last group, "Moss would drop",
-  closed until it is opened, and "Take Moss's answer" is not offered on it
-  until then. Each keeps its reason, what the reason rests on and every
-  option, the assistant's with the Suggested pill. The Save writes only the
-  ones the owner chose an answer for, so a wrong verdict closes nothing by
-  one tap ([what belongs](docs/relevance.md)).
+  `proposed`. The day draws one only where someone is waiting for it, as a
+  row of Next; every one is answered on the suggested tasks' page
+  ([below](#the-pages)).
 - **Nothing is joined to a meeting.** A meeting's line is its purpose or
   nothing, and its card holds what its dossier holds: the records that bear
   on it, each with the line that proves it and why, what to raise, what the
   invitation links, and the one task open between the owner and the one
-  other person. "Not
-  related" on a link is the owner's correction, and the link leaves. A
-  meeting with no dossier is its time, its people and its join link.
-- **Other.** Every suggestion can be answered in the owner's own words:
-  what is wrong, or what to do instead. They are kept as a record for
-  whoever suggests tasks, and sent to the assistant with the task. That
-  suggestion is then with the assistant and is not asked again.
-- **Not mine.** A suggestion that was never the owner's to do is dismissed
-  with that said: the same record, with the reason and no words to type.
-- **Heard means said.** A suggestion says "Heard" only with the time its
-  words were said; one whose record does not say is "Suggested", with the
-  time it was written. It is gone after a week with nothing new said
-  about it.
+  other person. "Not related" on a link is the owner's correction, and the
+  link leaves. A meeting with no dossier is its time, its people and its
+  join link.
 - **What yesterday left is part of the plan.** A task that was due and is
   still open is the first section of the plan page, by name, with its own
   list and nothing chosen for the owner. Saved, the plan keeps a row in the
@@ -234,6 +203,93 @@ The rules are the engine's, and a test pins each:
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
 - **No durations.** Only real times: when something starts, how long until it.
+- **A step goes with its task.** A task's steps stand under it in its card
+  and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
+  A step that is due or was put on today is in Next as itself and says its
+  task. Ticking a task closes its open steps with it, under its one way
+  back; opening it again opens none. A step is added on its task's page, in
+  its task's list, and moving a task moves its steps
+  ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).
+- **A tick ends its line, in one column.** On every list of tasks (the day,
+  the page of every open task, a project's page, a person's, a task's steps)
+  the tick stands at the trailing edge, at the middle of the first line of
+  its task's words, and a step's tick stands in the column of its task's:
+  under an opened row of the day, in the column of the rows around it.
+- **A line says where it came from and opens it.** A line of what is
+  happening, of the night or of a project's timeline is written from a
+  record (a message, a mail, an issue, an invitation). Under its words are
+  the links out: its page at the source ("Slack", "Gmail") once that is
+  read, and the record itself. It says its source in words, the channel
+  included: "Slack, #api-reliability".
+
+### The pages
+
+The priorities, the list of projects, a project, a person, a meeting, a
+task, the plan, the suggested tasks and every open task are pages. A page is
+one card under a bar with the way back, and a list on it stands on that card
+with no panel of its own, on one grid: a flag's stripe at the card's edge,
+then the mark of what the line is, its words, and what ends it.
+
+- **A page is narrowed one way.** Four pages list more than a screen holds,
+  and each has the same filter: one line that says what is listed ("Show
+  Needs you"), which opens in place to one list of options, each with how
+  many it lists. A choice takes effect at once, is seen filled, and the list
+  closes over what it left. It writes nothing: the device keeps it while the
+  app is open. Two of them have a field as well, which narrows the list as
+  it is typed in and looks through everything the page can reach whatever
+  the filter, so "No open task matches." is true of all of them; the filter
+  steps aside while something is typed.
+
+  | Page            | Its filter                                                             | Its field                       |
+  | --------------- | ---------------------------------------------------------------------- | ------------------------------- |
+  | All open tasks  | All, Someone is waiting, Flagged projects, No project, Closed projects | a task's name, or its project's |
+  | Projects        | Needs you, With open tasks, Flagged, All, Closed with open work        | a project's name, with its path |
+  | A project       | Open, Done, All, where one of its tasks is done                        | none                            |
+  | Suggested tasks | All projects, or one, for one visit of the page                        | none                            |
+
+- **Every open task is one tap away.** "All open tasks, 80"
+  (`substrate-today://tasks`) lists every open task grouped by project: the
+  flagged projects first, then the others by name, then what is on no
+  project, then a closed project that still holds one. A row is the task's
+  name, its tick, and one line of why or when: Next's reason where a rule
+  names it, else the day it is due or comes back. A project's head opens the
+  project.
+- **The suggested tasks are one row each.** A row is the suggestion's name,
+  who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where that
+  says, else when it was heard or suggested), and what the assistant would
+  do, in words: "Moss: make it a task", "Moss: already done", "Moss is not
+  sure", and nothing where it was not checked. A row opens in place to what
+  was said, what the advice rests on, the links, the five answers and the
+  field under "Other", and says who asked once.
+- **They are answered in five groups, under one Save.** Someone is waiting,
+  Moss would make a task, Moss is not sure, Not checked yet, Moss would
+  drop: in that order, each with how many it holds, and none drawn that
+  holds nothing. Nothing is selected until the owner chooses, and choosing
+  the same answer again takes it back. A group's "Take Moss's answer for all
+  8" selects that answer on every row of the group that has none, and writes
+  nothing. One Save is fixed at the bottom of the page: it says what it will
+  do and how many answers it writes ("Save 3 answers"), and writes exactly
+  the chosen ones the page lists. A project's page opens the same page
+  narrowed to that project, for that visit: opened again, the page lists
+  every project, as the day counts them.
+- **What the assistant would drop is the last group, closed.** A suggestion
+  its check found to be a task already, done, or not the owner's is not
+  counted in the day: it is in the page's last group, "Moss would drop",
+  closed until it is opened, and "Take Moss's answer" is not offered on it
+  until then. Each keeps its reason, what the reason rests on and every
+  option, the assistant's with the Suggested pill. The Save writes only the
+  ones the owner chose an answer for, so a wrong verdict closes nothing by
+  one tap ([what belongs](docs/relevance.md)).
+- **Other.** Every suggestion can be answered in the owner's own words:
+  what is wrong, or what to do instead. They are kept as a record for
+  whoever suggests tasks, and sent to the assistant with the task. That
+  suggestion is then with the assistant and is not asked again.
+- **Not mine.** A suggestion that was never the owner's to do is dismissed
+  with that said: the same record, with the reason and no words to type.
+- **Heard means said.** A suggestion says "Heard" only with the time its
+  words were said; one whose record does not say is "Suggested", with the
+  time it was written. It is gone after a week with nothing new said
+  about it.
 - **A project stands once, in its place.** A project inside another is under
   it in the list of projects, which is a tree, as one compact row, and on
   its page behind one line, "2 projects inside"; where it stands alone (the
@@ -242,52 +298,39 @@ The rules are the engine's, and a test pins each:
   written one way everywhere, "Home › Kitchen renovation". A parent that is
   gone reads as none, and a cycle is broken at its lowest id, so nothing is
   drawn twice or lost.
-- **The list of projects is filtered and searched.** Its filter opens in
-  place as one list: Needs you (someone waits, or a task is urgent, overdue
-  or due today), With open tasks, Flagged, All, and Closed with open work,
-  which is where a closed project that still holds open tasks or
-  suggestions is reached. What is typed in its field narrows the
-  list as it is typed, across every project whatever the filter. Every row
-  says how many tasks are open and how many people wait ("9 open, 1
-  waiting") and, on one line, its most pressing open thing where it has
-  one. A project counts as flagged at any depth, in the filter and in the
-  priorities. No two projects show the same two letters on their tiles.
+- **A project's row says what is open on it.** In the list of projects every
+  row says how many tasks are open and how many people wait ("9 open, 1
+  waiting") and, on one line, its most pressing open thing where it has one.
+  "Needs you" lists the ones where someone waits, or a task is urgent,
+  overdue or due today; "Closed with open work" is where a closed project
+  that still holds open tasks or suggestions is reached. A project counts as
+  flagged at any depth, in the filter and in the priorities. No two projects
+  show the same two letters on their tiles.
 - **A project's page is its tasks, then one line each.** Over its name, its
   path; its description as Markdown, the opening words until "Show all,
   1,526 words" opens it in place; then its open tasks, each with its tick,
-  in the order of the owner's flags, then dates, ten at first, behind a
-  filter that opens in place (Open, Done, All). Under them one line each,
-  and only where there is something: "20 more open", "2 meetings today"
-  (the meetings still ahead that a task of the project is tied to, each
-  opening its page), its suggestions ("1 suggested, Lena is waiting", which
-  opens the suggested tasks narrowed to the project), the projects inside
-  it, "What happened" with its newest day, and "Ask Moss about this
-  project". Its flag is changed from the bar. Nothing is headed that holds
-  nothing.
-- **A tick ends its line.** On every list of tasks (the day, a project's
-  page, a person's, a task's steps) the tick stands at the trailing edge, at
-  the middle of the first line of its task's words.
-- **"When" offers real dates.** "Today", "Tomorrow, Fri 20 Nov", "Fri 20
-  Nov", "Mon 23 Nov": each day is said as its date, and "Today" is chosen
-  only for a task that is on today. One with no day says "No day yet", and
-  its page says when it is due as a date, once ("Due Wed 25 Nov.").
+  in the order of the owner's flags, then dates, ten at first. Under them
+  one line each, and only where there is something: "20 more open", "2
+  meetings today" (the meetings still ahead that a task of the project is
+  tied to, each opening its page), its suggestions ("1 suggested, Lena is
+  waiting", which opens the suggested tasks narrowed to the project), the
+  projects inside it, "What happened" with its newest day, and "Ask Moss
+  about this project". Its flag is changed from the bar. Nothing is headed
+  that holds nothing.
+- **What happened on a project is in one order by time.** The newest first,
+  behind the page's line "What happened, Thu 19 Nov". The first line of each
+  day says the day, as a date, and every line has its clock time and one
+  link, named for where it came from
+  ([the seam](docs/seam.md#a-projects-timeline)).
+- **"When" offers real dates.** On a task, "Today", "Tomorrow, Fri 20 Nov",
+  "Fri 20 Nov", "Mon 23 Nov": each day is said as its date, and "Today" is
+  chosen only for a task that is on today, which choosing it makes true: the
+  task is then in Next ("Moved to today"). One with no day says "No day
+  yet", and its page says when it is due as a date, once ("Due Wed 25
+  Nov.").
 - **The assistant is one line on a page.** On a task, a project, a person
   and a meeting, "Ask Moss about this task" is one line that opens the
   thing's conversation; a page holds no box to type in.
-- **A step goes with its task.** A task's steps stand under it in its card
-  and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
-  A step that is due or was put on today is in Next as itself and says its
-  task. Ticking a task closes its open steps with it,
-  under its one way back; opening it again opens none. A step is added on its
-  task's page, in its task's list, and moving a task moves its steps
-  ([records](docs/records.md#projects-inside-projects-and-a-tasks-steps-parent)).
-- **A line says where it came from and opens it.** A line of what is happening, of the night or of a
-  project's timeline is written from a record (a message, a mail, an issue, an invitation). Under its words
-  are the links out: its page at the source ("Slack", "Gmail") once that is read, and the record itself. It
-  says its source in words, the channel included: "Slack, #api-reliability".
-- **What happened on a project is in one order by time.** The newest first, behind the page's line "What
-  happened, Thu 19 Nov". The first line of each day says the day, as a date, and every line has its clock
-  time and one link, named for where it came from ([the seam](docs/seam.md#a-projects-timeline)).
 
 ## Widgets
 

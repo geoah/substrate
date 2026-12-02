@@ -8,7 +8,7 @@ import SubstrateScreens
 public enum TodayRoute: Codable, Hashable, Sendable {
     /// The priorities, where a project's flag is set, added or removed.
     case priorities
-    /// Every project, the flagged ones first.
+    /// Every project, under a filter and a search field.
     case projects
     /// One project, by its list's id.
     case project(String)
@@ -213,7 +213,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Priorities (choices, at once)
 
-    /// A project's flag, on the priorities page, the strip or its own page.
+    /// A project's flag, on the priorities page or its own page.
     case setPriority(project: String, Flag)
     /// A project joins the priorities, or leaves them when it is there
     /// (the square rows of "Add a project").
