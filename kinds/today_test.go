@@ -375,11 +375,12 @@ func TestTodaySourcesAreEmbedded(t *testing.T) {
 }
 
 // VERSION 8 IS ADDITIVE, AND ITS TWO NEW KINDS ARE NOBODY'S HERE TO WRITE
-// (proposal 111). An advice gains how a thing starts and who the owner seems
-// to be waiting on, every property optional, so a reader of version 7 reads
-// on. Who has a task is the owner's own word: a correction may say they are
-// waiting on someone, beside "Give it to me", and `advise` reads no
-// correction itself, since the packet gives that word. A session is written
+// (proposal 111). An advice gains how a thing starts, who the owner seems to
+// be waiting on, and as what the task was checked, every property optional,
+// so a reader of version 7 reads on. Who has a task is the owner's own word:
+// a correction may say they are waiting on someone, beside "Give it to me",
+// and `advise` reads no correction itself, since the packet gives that word.
+// A session is written
 // by a reader on the owner's machine and a receipt by the app: no function
 // and no agent of this package holds a write on either, so a record of what
 // was sent in the owner's name is never a model's. A receipt outlives its
@@ -450,7 +451,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	for name, want := range map[string]string{
 		"step": "enum", "question": "string", "facts": "json", "brief": "text", "asker": "string", "askedAt": "datetime",
 		"holder": "enum", "holderName": "string", "holderSince": "datetime", "holderQuote": "string", "holderFrom": "reference",
-		"holderWhy": "enum",
+		"holderWhy": "enum", "checkedAs": "enum",
 	} {
 		if p := property("advice", name); p["type"] != want || p["required"] == true || p["default"] != nil {
 			t.Errorf("advice.%s: type %v, required %v, default %v; want an optional %s with no default", name, p["type"], p["required"], p["default"], want)
@@ -466,6 +467,11 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// they have it. Code writes it from who wrote the message.
 	if got := values(property("advice", "holderWhy")); !slices.Equal(got, []string{"asked", "taken"}) {
 		t.Errorf("advice.holderWhy takes %v", got)
+	}
+	// As what the task was checked: advice that does not say `open` is no
+	// check of a task the owner took on.
+	if got := values(property("advice", "checkedAs")); !slices.Equal(got, []string{"proposed", "open"}) {
+		t.Errorf("advice.checkedAs takes %v", got)
 	}
 	// The owner's two words on who has a task: the newer of them stands.
 	if got := values(property("correction", "reason")); !slices.Equal(got, []string{"notrelated", "notmine", "done", "stillopen", "withme", "waiting", "other"}) {
@@ -2710,6 +2716,8 @@ def held(id, created, origin, said=None, **properties):
 
 
 def read_at(id, at, through=None, **properties):
+    """The advice a check of an open task left: it says as what it checked the task."""
+    properties.setdefault("checkedAs", "open")
     return record(ADVICE, id, at, task=ref(TASK, id), verdict="show", checkedAt=at, checkedThrough=through or at, **properties)
 
 
@@ -3990,76 +3998,76 @@ const todayAdviceFromBeforeCheck = `
 # with the answer a suggestion's advice carries, its conversation read ten
 # days on and no further. That is no check of an open task, so prepare asks
 # for one as if none had ever read it.
-UPGRADED = "2026-11-21T09:00:00Z"
-DECLARED = {KIND: {"substrate.reamde.dev/today/session": record(KIND, "substrate.reamde.dev/today/session", UPGRADED),
-                   "substrate.reamde.dev/today/advice": record(KIND, "substrate.reamde.dev/today/advice", "2026-10-01T09:00:00Z")}}
-
-
+#
+# EVERY CHECK SAYS AS WHAT IT CHECKED THE TASK (checkedAs), and advice from
+# before is told by that alone: it does not say "open". Until its second
+# review it was told by an answer, a verdict an open task never gets, or a
+# missing step from before this version came. That missed the commonest one:
+# a suggestion this version could not tell about ("unsure": no answer, and a
+# verdict an open task may have too), which counted as a check of the open
+# task for ever after.
 def left(id, at, **properties):
     return record(ADVICE, id, at, task=ref(TASK, id), checkedAt=at, checkedThrough=at, quietSince=at, **properties)
 
 
 EARLIER, LATER = "2026-11-20T10:00:00Z", "2026-11-21T10:00:00Z"
 carried = {
-    # It carries an answer: the suggestion's advice, whatever its verdict and whenever it was checked.
+    # The suggestion's advice as version 7 wrote it, which says nothing of what it checked.
     "b-task": left("b-task", EARLIER, verdict="show", answer="task", quote="Can you send the list?"),
     "b-done": left("b-done", EARLIER, verdict="settled", answer="done", evidence=ref(NOTE8, "n-b-done")),
-    "b-late": left("b-late", LATER, verdict="show", answer="task", step="answer", question="Can you send the list?"),
-    # A verdict an open task never gets, and an advice from before there were verdicts.
     "b-merge": left("b-merge", EARLIER, verdict="merge", mergeInto=ref(TASK, "b-task")),
-    "b-drop": left("b-drop", LATER, verdict="drop", quote="Ben, can you?"),
     "b-none": left("b-none", EARLIER, reason="It reads as yours."),
-    # No step, and checked before this version came: version 7 could not tell, and wrote no answer.
     "b-unsure": left("b-unsure", EARLIER, verdict="unsure"),
     "b-settled": left("b-settled", EARLIER, verdict="settled", evidence=ref(NOTE8, "n-b-settled")),
-    # THIS VERSION'S OWN CHECKS, which stand: with a step, or with none where it
-    # could not tell, found it done, or had its step dropped.
-    "n-show": left("n-show", LATER, verdict="show", step="open"),
-    "n-unsure": left("n-unsure", LATER, verdict="unsure"),
-    "n-settled": left("n-settled", LATER, verdict="settled", evidence=ref(NOTE8, "n-n-settled")),
-    "n-nostep": left("n-nostep", LATER, verdict="show", quote="Can you send the list?"),
+    # And as this version writes it, this morning: checked as a suggestion.
+    "b-late": left("b-late", LATER, verdict="show", answer="task", step="answer", question="Can you send the list?", checkedAs="proposed"),
+    "b-drop": left("b-drop", LATER, verdict="drop", quote="Ben, can you?", checkedAs="proposed"),
+    "b-unsure8": left("b-unsure8", LATER, verdict="unsure", checkedAs="proposed"),
+    "b-step8": left("b-step8", LATER, verdict="unsure", step="none", checkedAs="proposed"),
+    # THE OPEN TASK'S OWN CHECKS, which stand: with a step, or with none where
+    # it could not tell, found it done, or had its step dropped; this morning or
+    # long before.
+    "n-show": left("n-show", LATER, verdict="show", step="open", checkedAs="open"),
+    "n-unsure": left("n-unsure", LATER, verdict="unsure", checkedAs="open"),
+    "n-settled": left("n-settled", LATER, verdict="settled", evidence=ref(NOTE8, "n-n-settled"), checkedAs="open"),
+    "n-nostep": left("n-nostep", LATER, verdict="show", quote="Can you send the list?", checkedAs="open"),
+    "n-early": left("n-early", EARLIER, verdict="unsure", checkedAs="open"),
 }
 kept_ = {id: held(id, "2026-11-%02dT08:00:00Z" % (19 - n), ref(NOTE8, "n-" + id)) for n, id in enumerate(carried)}
 left_store = day(LONDON, kept_, carried)
 left_store.update({NOTE8: notes_for(kept_.values()), PLAN: {}})
-left_store.update(DECLARED)
 host = Host(left_store)
 tasks_, origins_ = prepare._open_tasks(host)
-since = prepare.upgraded(host, {})
-assert since == instant(UPGRADED) and host.records.gets == [(KIND, "substrate.reamde.dev/today/session")], (since, host.records.gets)
-sorted_ = prepare.open_to_check(host, tasks_, origins_, carried, set(), set(), prepare._zone("Europe/London"), datetime.date(2026, 11, 21), instant(NOON), None, since)
-BEFORE = ["b-task", "b-done", "b-late", "b-merge", "b-drop", "b-none", "b-unsure", "b-settled"]
+sorted_ = prepare.open_to_check(host, tasks_, origins_, carried, set(), set(), prepare._zone("Europe/London"), datetime.date(2026, 11, 21), instant(NOON))
+BEFORE = ["b-task", "b-done", "b-merge", "b-none", "b-unsure", "b-settled", "b-late", "b-drop", "b-unsure8", "b-step8"]
 assert [t["id"] for t in sorted_["unchecked"]] == BEFORE and sorted_["moved"] == [] and sorted_["refresh"] == [], {why: [t["id"] for t in sorted_[why]] for why in sorted_}
-for id, says in (("b-task", True), ("b-late", True), ("b-merge", True), ("b-none", True), ("b-unsure", True), ("n-unsure", False), ("n-nostep", False), ("n-show", False)):
-    props = carried[id]["properties"]
-    assert prepare.from_before(props, instant(props["checkedAt"]), since) == says, id
-assert prepare.OPEN_VERDICTS == ("show", "unsure", "settled") and prepare.NEW_IN_8 == "substrate.reamde.dev/today/session"
-# A fire asks for them as tasks no check ever read, four at a time, and reads when this version came in one get.
+for id in carried:
+    assert prepare.from_before(carried[id]["properties"]) == id.startswith("b-"), id
+# WHEN A KIND WAS FIRST DECLARED IS NO LONGER ASKED: nothing of the kinds is
+# read, and a repository that cannot say when this version came is judged the same.
 host = Host(left_store)
 out = prepare.main(fire(NOON), host)["output"]["asked"]
 assert (asks(host)[0]["why"], asks(host)[0]["subjects"]) == ("unchecked", paths(*BEFORE[:4])), asks(host)
-assert [g for g in host.records.gets if g[0] == KIND] == [(KIND, "substrate.reamde.dev/today/session")], host.records.gets
-# WHERE IT CANNOT BE TOLD WHEN THIS VERSION CAME, nothing is asked for on the
-# strength of a missing step: a check of this version may write none, and
-# would be asked for again at every fire. An answer and a foreign verdict need no date.
-for undated in ({}, {KIND: {}}):
-    blind = {k: v for k, v in left_store.items() if k != KIND}
-    blind.update(undated)
-    host = Host(blind)
-    tasks_, origins_ = prepare._open_tasks(host)
-    assert prepare.upgraded(host, {}) is None and host.lines == []
-    sorted_ = prepare.open_to_check(host, tasks_, origins_, carried, set(), set(), prepare._zone("Europe/London"), datetime.date(2026, 11, 21), instant(NOON), None, None)
-    assert [t["id"] for t in sorted_["unchecked"]] == ["b-task", "b-done", "b-late", "b-merge", "b-drop", "b-none"], [t["id"] for t in sorted_["unchecked"]]
+assert not [g for g in host.records.gets if g[0] == KIND] and not hasattr(prepare, "upgraded") and not hasattr(prepare, "NEW_IN_8"), host.records.gets
 # ONCE IT IS CHECKED AS AN OPEN TASK IT IS NOT ASKED FOR AGAIN: what advise
-# writes for one carries no answer, a verdict of the three, and when it was checked.
-out, host = open_("os1", {**gh, ADVICE: {"os1": left("os1", EARLIER, verdict="settled", answer="done", evidence=ref(SLACK, "s3"), quote="got it")}},
-                  verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list to finance?", step="answer",
-                  question="Can you send the vendor list to finance?")
-after = dict(left("os1", EARLIER, verdict="settled", answer="done")["properties"], **{k: v for k, v in written(host, "os1").items()})
+# writes says as what it checked the task, whatever the verdict, and with it
+# no answer and a verdict of the three.
+was_suggested = {**gh, ADVICE: {"os1": left("os1", EARLIER, verdict="settled", answer="done", evidence=ref(SLACK, "s3"), quote="got it", checkedAs="proposed")}}
+out, host = open_("os1", was_suggested, verdict="show", reason="Cleo asked you on Wednesday 18 November.", quoteFrom=SLACK + "/s1",
+                  quote="can you send the vendor list to finance?", step="answer", question="Can you send the vendor list to finance?")
+after = dict(was_suggested[ADVICE]["os1"]["properties"], **{k: v for k, v in written(host, "os1").items()})
 after = {k: v for k, v in after.items() if v is not None}
-assert "answer" not in after and after["verdict"] == "show" and not prepare.from_before(after, instant(after["checkedAt"]), since), after
-# And a failing one waits like any other: two of the day's checks named it, with its old advice still on it.
-failing = dict(tried("2026-11-21T06:00:00Z", "2026-11-21T08:15:00Z", ids=("b-task",)))
+assert "answer" not in after and (after["verdict"], after["checkedAs"]) == ("show", "open") and not prepare.from_before(after), after
+out, host = open_("os1", was_suggested, verdict="unsure", reason="It cannot be told whether the list arrived.")
+assert written(host, "os1")["checkedAs"] == "open" and not prepare.from_before(written(host, "os1")), written(host, "os1")
+# A refusal that turns an earlier verdict to unsure says it too.
+out, host = open_("os1", was_suggested, verdict="drop", reason="Not yours.", quoteFrom=SLACK + "/s1", quote="can you send the vendor list")
+assert list(out) == ["refused", "unconfirmed"] and (written(host, "os1")["verdict"], written(host, "os1")["checkedAs"]) == ("unsure", "open"), out
+# A suggestion's check says "proposed", so the day it becomes a task it is one no check ever read.
+out, host = open_("srv", verdict="unsure", reason="It cannot be told who is to review it.")
+assert written(host, "srv")["checkedAs"] == "proposed" and prepare.from_before(written(host, "srv")), written(host, "srv")
+# And a failing one waits like any other: two checks that ran named it, with its old advice still on it.
+failing = tried("2026-11-21T06:00:00Z", "2026-11-21T08:15:00Z", ids=("b-task",), with_=("n-show",))
 host = Host(dict(left_store, **{PREPARATION: failing}))
 prepare.main(fire(NOON), host)
 assert asks(host)[0]["subjects"] == paths(*BEFORE[1:5]), asks(host)
@@ -5024,8 +5032,8 @@ def _():
     # A quiet fire: every task was checked last night and nothing was said since.
     host = counted(store)
     assert prepare.main(fire(NOON), host) == {"output": {"asked": []}}
-    # Ten reads that do not grow with the tasks, and one of one row for each of the twelve conversations.
-    assert (host.calls, host.rows) == (22, 135), (host.calls, host.rows)
+    # Nine reads that do not grow with the tasks, and one of one row for each of the twelve conversations.
+    assert (host.calls, host.rows) == (21, 135), (host.calls, host.rows)
     # A fire after which a batch is asked for: since last night someone wrote in every conversation, in every thread and in every mail thread.
     for i in range(12):
         store[SLACK]["AK%02d-r" % i] = said("AK%02d-r" % i, "2026-11-21T09:00:00Z", "u-ben", "Any news?", "d-%02d" % i, channelType="im")
@@ -5035,7 +5043,7 @@ def _():
         store[MAIL]["CM%02d-r" % i] = record(MAIL, "CM%02d-r" % i, "2026-11-21T09:00:00Z", at="2026-11-21T09:00:00Z", thread=ref(THREAD, "th-c%02d" % i), subject="Re: Item %d" % i, body="Any news?")
     host = counted(store)
     assert len(prepare.main(fire(NOON), host)["output"]["asked"]) == 1 and asks(host)[0]["why"] == "moved"
-    assert (host.calls, host.rows) == (22, 172), (host.calls, host.rows)
+    assert (host.calls, host.rows) == (21, 172), (host.calls, host.rows)
 
 
 # ---- 8: what a person or an agent reads, without the honest dropped and the orders let through -----
@@ -5138,6 +5146,28 @@ def _():
     # An address the packet does not show is still read part by part: one that carries a signature is cut from a reason.
     out, props = starts("os1", paper, base=dict(SHOW, reason="Cleo posted https://files.example.com/list?sig=%s on Wednesday." % HASH))
     assert props["reason"] == "Cleo posted [removed] on Wednesday." and [d["what"] for d in out["dropped"]] == ["reason"], (out, props["reason"])
+
+
+# ---- 9: as what a task was checked ----------------------------------------------------------------
+@case("9 an open task whose advice is an unsure from when it was a suggestion is one no check ever read")
+def _():
+    taken_on = held("b9", "2026-11-19T08:00:00Z", ref(NOTE8, "n-b9"))
+    was = record(ADVICE, "b9", "2026-11-21T10:00:00Z", task=ref(TASK, "b9"), verdict="unsure", reason="It could not be told whose it is.",
+                 checkedAt="2026-11-21T10:00:00Z", checkedThrough="2026-11-21T10:00:00Z", quietSince="2026-11-19T08:00:00Z", checkedAs="proposed")
+    store = day(LONDON, {"b9": taken_on}, {"b9": was})
+    # This version came to the repository an hour before that check, which is what it was once told by.
+    store.update({NOTE8: notes_for([taken_on]), PLAN: {},
+                  KIND: {"substrate.reamde.dev/today/session": record(KIND, "substrate.reamde.dev/today/session", "2026-11-21T09:00:00Z")}})
+    host = Host(store)
+    prepare.main(fire(NOON), host)
+    assert [(a["why"], a["subjects"]) for a in asks(host)] == [("unchecked", paths("b9"))], asks(host)
+    # Every check writes as what it checked the task, a suggestion's and an open task's.
+    assert written(open_("os1", verdict="unsure", reason="It cannot be told whether the list arrived.")[1], "os1")["checkedAs"] == "open"
+    assert written(open_("srv", verdict="unsure", reason="It cannot be told who is to review it.")[1], "srv")["checkedAs"] == "proposed"
+    # Once it is checked as an open task it is asked about no more.
+    store[ADVICE]["b9"] = dict(was, properties=dict(was["properties"], checkedAt="2026-11-21T11:00:00Z", checkedThrough="2026-11-21T11:00:00Z", checkedAs="open"))
+    host = Host(store)
+    assert prepare.main(fire(NOON), host) == {"output": {"asked": []}}
 
 
 # ---- 10: a task whose check never writes ----------------------------------------------------------

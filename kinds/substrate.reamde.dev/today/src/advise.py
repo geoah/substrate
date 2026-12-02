@@ -106,6 +106,8 @@ without failing the verdict; the answer names it under `dropped`:
             who has not written since. Each step that fails writes no suggestion
 
 `asker`, `askedAt`, `holderSince` and `holderWhy` are never the model's: each is read off the message.
+`checkedAs` is the task's status when it was checked, `proposed` or `open`: advice without
+`checkedAs: open` is no check of a task the owner took on.
 
 WHERE THE OWNER'S WORD IS `waiting` AND THAT PERSON HAS WRITTEN SINCE (`ownerSays.answered`), the
 reason says so: "Dana answered on Thursday 3 December.", added here where the checker's sentence does
@@ -1106,7 +1108,9 @@ def main(input, host):
                 cut.append({"what": name, "why": "it held something shaped like a secret (%s), which was %s" % (
                     shaped, "cut from it" if input[name] else "all there was of it, so it is left out")})
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now, "quietSince": packet.get("quietSince")}
+    # As what the task was checked: a suggestion's advice is no check of a task the owner took on.
+    stamps = {"checkedAt": now, "checkedThrough": packet.get("checkedThrough") or now, "quietSince": packet.get("quietSince"),
+              "checkedAs": packet["task"].get("status")}
     # Who asked and when is the message's own, whatever the verdict, and is written with every check.
     stamps.update(asked_by(packet, host))
     props, why = decide(input, packet, host)

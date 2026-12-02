@@ -55,6 +55,11 @@
 # has not written since, or after "Give it to me". Where that person HAS
 # written since, the `reason` says so ("Dana answered on Thursday 3
 # December."), which is what tells a reader the thing is the owner's again.
+#
+# `checkedAs` (today 8) is the task's status when it was checked. A task
+# the owner took on may still carry the advice it got as a suggestion: only
+# advice that says `checkedAs: open` is a check of the open task, and
+# `prepare` asks for one where it says anything else, or nothing.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -216,3 +221,12 @@ data:
           label: You asked them
         - value: taken
           label: They said they have it
+    checkedAs:
+      type: enum
+      description: the task's status when it was checked; advice that does
+        not say open is no check of a task you took on
+      values:
+        - value: proposed
+          label: A suggestion
+        - value: open
+          label: A task you took on
