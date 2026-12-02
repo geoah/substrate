@@ -63,8 +63,9 @@ extension TodayApp {
             out.append(.start(.checking(task: id)))
         case let .didNotGo(id):
             guard let doubt = Self.doubts(state).first(where: { $0.task == id }) else { break }
-            // The owner's to say once the thread was read and does not hold it, or where it cannot be read at all.
-            guard state.starts.replies[id]?.notFoundAt != nil || doubt.target == nil else { break }
+            // The owner's to say only once this device read the thread for this receipt, whole and late enough,
+            // and it did not hold it. Where the thread cannot be read, nothing here can say it did not go.
+            guard let draft = state.starts.replies[id], draft.checkFor == doubt.receipt.id, draft.notFoundAt != nil else { break }
             wrote(StartWrites.minted(StartWrites.refused(doubt.receipt.id, "You said it did not go."), writes.writes.mint))
             out.append(.start(.notGone(task: id, receipt: doubt.receipt.id, text: doubt.receipt.text)))
         case let .open(id):

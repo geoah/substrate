@@ -231,7 +231,7 @@ public extension DayEngine {
         if let doubt = receipts.last(where: inDoubt) {
             card.state = .doubt
             card.goes = doubt.to
-            card.doubt = replyDoubt(task, doubt, draft, reads: target != nil)
+            card.doubt = replyDoubt(task, doubt, draft, reads: looks(for: doubt))
             return card
         }
         switch draft.phase {
@@ -306,24 +306,44 @@ public extension DayEngine {
                 ?? "This cannot be sent from here. Your words are copied.")
     }
 
+    /// Whether a receipt's thread can be read for it from here: it says
+    /// where it went and after which message, and no call has found its
+    /// provider's live read missing.
+    internal func looks(for receipt: Receipt) -> Bool {
+        receipt.looks && receipt.provider.map { !day.starts.noLiveRead.contains($0) } ?? false
+    }
+
+    /// What the row says while a look came too soon after the post.
+    static let stillChecking = "Still being checked: a reply can take a minute to arrive. The thread is read again then."
+
     /// - Parameter reads: the thread can be read from its provider.
     internal func replyDoubt(_ task: TaskItem, _ receipt: Receipt, _ draft: ReplyDraft, reads: Bool) -> ReplyCard.Doubt {
+        // What a look for another receipt found says nothing of this one.
+        let own = draft.checkFor == receipt.id
+        let checking = own && draft.checking
+        // Too soon after the post to count: the core reads again by itself, and the row offers nothing meanwhile.
+        let early = own && draft.early && !checking
         let note: String? =
-            if draft.checking {
+            if !reads {
+                "The thread cannot be read from here. Open it to look."
+            } else if checking {
                 "Looking for it in the thread…"
-            } else if let problem = draft.checkProblem {
+            } else if early {
+                DayEngine.stillChecking
+            } else if own, let problem = draft.checkProblem {
                 problem
-            } else if let at = draft.notFoundAt {
+            } else if own, let at = draft.notFoundAt {
                 "Looked at \(clock(at)): your reply is not in the thread."
             } else {
                 receipt.error.map(Words.dot)
             }
-        // "It did not go" is the owner's to say once the thread was read and does not hold it, or where it cannot be read at all.
-        let mayDeny = draft.notFoundAt != nil || !reads
+        // "It did not go" is the owner's to say only once the thread was read for this receipt, whole and late
+        // enough, and does not hold it.
+        let mayDeny = reads && own && draft.notFoundAt != nil
         return ReplyCard.Doubt(
             line: "This may have gone.", text: receipt.text, note: note, link: day.links(for: task.origin).first { $0.id == "source" },
-            checking: draft.checking,
-            check: reads ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
+            checking: checking || early,
+            check: reads && !early ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
             notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil)
     }
 

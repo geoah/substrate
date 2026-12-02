@@ -101,9 +101,14 @@ public struct ReplyTarget: Codable, Equatable, Hashable, Sendable {
     public static func readFunctions(_ provider: String) -> [String] { ["\(provider)/readmessages", "\(provider)/readthread"] }
 
     /// What a receipt keeps of where it went (`today/receipt.target`).
-    public var json: JSONValue {
+    public var json: JSONValue { json(after: nil) }
+
+    /// The same, with the message it went after: the newest one there the
+    /// owner had been shown when they pressed Send, by its id.
+    public func json(after: String?) -> JSONValue {
         var out: JSONObject = ["provider": .string(provider), "channel": .string(channel)]
         if let thread { out["thread"] = .string(thread) }
+        if let after { out["after"] = .string(after) }
         return .object(out)
     }
 }

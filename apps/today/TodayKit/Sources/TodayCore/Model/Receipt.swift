@@ -30,6 +30,12 @@ public struct Receipt: Equatable, Sendable, Identifiable {
     public var provider: String?
     public var channel: String?
     public var thread: String?
+    /// The newest message where it went that the owner had been shown
+    /// when they pressed Send, by its id at the provider: the read at the
+    /// moment of sending found nothing later, so it is also where the
+    /// thread ended before this went. The reply is looked for strictly
+    /// after it (`target.after`).
+    public var after: String?
     public var state: State
     /// The posted message's id in its conversation, once sent.
     public var ts: String?
@@ -60,6 +66,7 @@ public struct Receipt: Equatable, Sendable, Identifiable {
         provider = target?["provider"]?.text
         channel = target?["channel"]?.text
         thread = target?["thread"]?.text.flatMap(Advice.kept)
+        after = target?["after"]?.text.flatMap(Advice.kept)
         // A state this build does not know is read as in doubt: that blocks a second send and closes nothing.
         state = record["state"]?.text.flatMap(State.init(rawValue:)) ?? .unknown
         ts = record["result"]?["ts"]?.text
@@ -70,18 +77,42 @@ public struct Receipt: Equatable, Sendable, Identifiable {
         version = record.version
     }
 
-    /// How far before the receipt's own time a message of the owner's
-    /// still counts as the one it sent. The receipt's time is the device's
-    /// and a message's is the provider's: a device a minute ahead would
-    /// otherwise find nothing, offer "It did not go", and the reply would
-    /// be sent twice.
-    static let skew: TimeInterval = 120
+    /// Whether its thread can be looked in for it: the receipt says where
+    /// it went and after which message.
+    public var looks: Bool { provider != nil && channel != nil && after != nil }
 
     /// Whether a message read from the thread is this receipt's: the
-    /// owner's own, with the same words, at or after the receipt's time.
+    /// owner's own, strictly after the message the thread ended with
+    /// before it went, with the same words. The order is the provider's,
+    /// by its own ids, and no clock is read: the receipt's time is the
+    /// device's, which may be minutes off the provider's, and a message
+    /// of the same words from before the send is not this one.
     func isMine(_ message: ThreadMessage) -> Bool {
-        message.mine && Receipt.comparable(message.text) == Receipt.comparable(text) && message.at >= at.addingTimeInterval(-Receipt.skew)
+        guard message.mine, let after, ReplyDraft.older(after, message.ts) else { return false }
+        return Receipt.sameWords(message.text, text)
     }
+
+    /// Whether a message may be this receipt's though its words cannot
+    /// say: the owner's own, after the same message, where both are
+    /// pictures alone. A chat stores a picture by its name, so the two do
+    /// not read alike, and nothing else tells them apart.
+    func mayBeMine(_ message: ThreadMessage) -> Bool {
+        guard message.mine, let after, ReplyDraft.older(after, message.ts) else { return false }
+        return Receipt.comparable(text).isEmpty && Receipt.comparable(message.text).isEmpty
+    }
+
+    /// Whether two texts are the same words, one as typed and one as a
+    /// provider gives it back. Words that come out empty are pictures
+    /// alone, and every such text would then be the same as every other:
+    /// those are compared as they stand.
+    static func sameWords(_ one: String, _ other: String) -> Bool {
+        let (a, b) = (comparable(one), comparable(other))
+        if a.isEmpty || b.isEmpty { return spaced(one) == spaced(other) }
+        return a == b
+    }
+
+    /// A text with one space between its parts and none around it.
+    private static func spaced(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     /// A text as it is compared with what a provider gives back. A chat
     /// stores a message otherwise than it was typed: an address in angle

@@ -119,8 +119,8 @@ extension TodayApp {
                     out.append(.start(.write([StartWrites.withdrawn(entry.recordID, why: why)])))
                 }
             }
-        case let .start(.threadRead(task, .settle(receipt), .read(messages, _), at)):
-            // His own words are in the thread after the receipt's time: it went, and its task is finished.
+        case let .start(.threadRead(task, .settle(receipt), .read(messages, _), at, _)):
+            // His own words are in the thread, after where it ended before the send: it went, and its task is finished.
             if let message = Self.found(receipt, in: messages, previous) {
                 out.append(
                     .start(.write([StartWrites.sent(receipt, ts: message.ts, url: nil)] + Self.closing(previous, task: task, at: at ?? .distantPast).writes)))
@@ -138,12 +138,11 @@ extension TodayApp {
     }
 
     /// The read that looks for a task's reply that may have gone: its
-    /// thread, from a little before the receipt's time, since the device's
-    /// clock and the provider's are not one.
+    /// thread, after the message the receipt says it went after. By the
+    /// provider's own ids: no clock is read for where the look starts.
     static func settleRead(_ task: String, _ state: State) -> Effect? {
-        guard let doubt = doubts(state).first(where: { $0.task == task }), let target = doubt.target else { return nil }
-        let from = Timestamp.format(doubt.receipt.at.addingTimeInterval(-Receipt.skew), precision: .seconds)
-        return .start(.readThread(task: task, for: .settle(receipt: doubt.receipt.id), target: target, after: from))
+        guard let doubt = doubts(state).first(where: { $0.task == task }), let target = doubt.target, let after = doubt.receipt.after else { return nil }
+        return .start(.readThread(task: task, for: .settle(receipt: doubt.receipt.id), target: target, after: after))
     }
 
     /// The receipts still `sending` that no send of this run goes out
@@ -199,12 +198,15 @@ extension TodayApp {
                 return .start(.placesRead(read.found, none: read.none, failed: read.failed))
             }
         case let .readThread(task, purpose, target, after):
+            // A look for a reply that may have gone takes as many messages as the provider gives at once.
+            let limit = if case .settle = purpose { Functions.settleLimit } else { Functions.readLimit }
             return .once {
                 guard let client = await source.current() else {
                     return .start(.threadRead(task: task, for: purpose, .failed("You are signed out."), at: clock.now))
                 }
-                let read = await Functions.readThread(client, target, after: after, app: Self.appName)
-                return .start(.threadRead(task: task, for: purpose, read, at: clock.now))
+                let asked = clock.now
+                let read = await Functions.readThread(client, target, after: after, limit: limit, app: Self.appName)
+                return .start(.threadRead(task: task, for: purpose, read, at: clock.now, asked: asked))
             }
         case let .count(task, receipt, until):
             return .once {

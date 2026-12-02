@@ -188,14 +188,17 @@ public extension TodayFixtures {
 
     /// The pilot reply at each state a view draws, by name: the field with
     /// what was said since, the ten seconds, past zero, a send withdrawn by
-    /// a new message, one the provider refused, one that may have gone and
-    /// one the thread does not hold; and a mail's reply, whose words are
-    /// copied. Each is the state the root would hold, so a gallery draws
+    /// a new message, one the provider refused, one that may have gone,
+    /// one looked for too soon after its post and one the thread does not
+    /// hold; and a mail's reply, whose words are copied. Each is the state the root would hold, so a gallery draws
     /// the engine's own card.
     static var replyStates: [(name: String, task: String, edit: @Sendable (inout TodayApp.State) -> Void)] {
         let words = "4.2. It passed the soak test, and the nightly has not."
         let target = ReplyTarget(places[said("m-s-pilot")]!, person: "Lena")
-        let sending = ReplyDraft.Sending(receipt: "0193a1b2-0000-7000-8000-000000000a01", target: target, text: words, since: at("11:30"))
+        // Sent after the newest message the row had shown, which is where the thread ended before it went.
+        let shown = slackTS("09:02")
+        let sending = ReplyDraft.Sending(
+            receipt: "0193a1b2-0000-7000-8000-000000000a01", target: target, text: words, since: at("11:30"), shown: shown)
         @Sendable func pilot(_ change: @escaping @Sendable (inout ReplyDraft) -> Void) -> @Sendable (inout TodayApp.State) -> Void {
             { state in
                 starts(&state)
@@ -211,8 +214,8 @@ public extension TodayFixtures {
         }
         func receipt(_ state: String, error: String? = nil) -> Record {
             var properties: [String: JSONValue] = [
-                "task": .string("\(taskKind)/s-pilot"), "act": "reply", "to": .string(target.words), "text": .string(words), "target": target.json,
-                "state": .string(state), "approved": "send", "at": ts("11:30"),
+                "task": .string("\(taskKind)/s-pilot"), "act": "reply", "to": .string(target.words), "text": .string(words),
+                "target": target.json(after: shown), "state": .string(state), "approved": "send", "at": ts("11:30"),
             ]
             if let error { properties["error"] = .string(error) }
             return Record(id: sending.receipt, kind: TodayKinds.receipt, properties: properties, version: 2)
@@ -241,7 +244,21 @@ public extension TodayFixtures {
                 }
             ),
             ("reply-doubt", "s-pilot", kept(receipt("unknown", error: "Slack did not answer in time.")) { _ in }),
-            ("reply-not-found", "s-pilot", kept(receipt("unknown", error: "Slack did not answer in time.")) { $0.notFoundAt = at("11:33") }),
+            (
+                "reply-still-checking", "s-pilot",
+                kept(receipt("unknown", error: "Slack did not answer in time.")) {
+                    $0.checkFor = sending.receipt
+                    $0.settlesFrom = at("11:31")
+                    $0.early = true
+                }
+            ),
+            (
+                "reply-not-found", "s-pilot",
+                kept(receipt("unknown", error: "Slack did not answer in time.")) {
+                    $0.checkFor = sending.receipt
+                    $0.notFoundAt = at("11:33")
+                }
+            ),
             ("reply-copy", "s-auditor", { state in starts(&state) }),
         ]
     }

@@ -124,10 +124,21 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     public var notice: String?
     /// A reply that may have gone is being looked for in the thread.
     public var checking = false
-    /// When the thread was last read for one and did not hold it.
+    /// When the thread was last read for one, whole and late enough, and
+    /// did not hold it: what "It did not go" rests on.
     public var notFoundAt: Date?
-    /// Why that read failed.
+    /// Why the last look says nothing: it failed, it could not see the
+    /// whole thread, or the reply cannot be told by its words.
     public var checkProblem: String?
+    /// The receipt the four around it are about. A look for another one
+    /// says nothing of this one.
+    public var checkFor: String?
+    /// From when a look that does not find the reply counts: before it
+    /// the post may still be running, and the message not there yet.
+    public var settlesFrom: Date?
+    /// The last look was whole and did not find it, and came before
+    /// `settlesFrom`: it is no miss, and the thread is read again later.
+    public var early = false
 
     public init() {}
 
@@ -146,6 +157,21 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         checking = try container.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         notFoundAt = try container.decodeIfPresent(Date.self, forKey: .notFoundAt)
         checkProblem = try container.decodeIfPresent(String.self, forKey: .checkProblem)
+        checkFor = try container.decodeIfPresent(String.self, forKey: .checkFor)
+        settlesFrom = try container.decodeIfPresent(Date.self, forKey: .settlesFrom)
+        early = try container.decodeIfPresent(Bool.self, forKey: .early) ?? false
+    }
+
+    /// The look is for this receipt from here on: what a look for another
+    /// one found is forgotten.
+    mutating func looks(for receipt: String) {
+        guard checkFor != receipt else { return }
+        checkFor = receipt
+        checking = false
+        notFoundAt = nil
+        checkProblem = nil
+        settlesFrom = nil
+        early = false
     }
 
     /// Whether anything of it is worth keeping.

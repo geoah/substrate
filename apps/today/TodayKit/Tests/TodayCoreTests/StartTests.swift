@@ -112,24 +112,51 @@ struct StartRecordTests {
         #expect(Receipt(Record(id: "r", kind: TodayKinds.receipt, properties: [:]))?.state == .unknown)
     }
 
-    @Test func aMessageIsAReceiptsOwnByItsWordsItsWriterAndItsTime() throws {
-        let receipt = try #require(
-            Receipt(
-                Record(
-                    id: "r", kind: TodayKinds.receipt,
-                    properties: ["text": "See https://example.com/a & tell me 👍 <now>", "state": "unknown", "at": TodayFixtures.ts("11:30")])))
-        func message(_ text: String, mine: Bool = true, at clock: String = "11:30") -> ThreadMessage {
-            ThreadMessage(ts: TodayFixtures.slackTS(clock), at: TodayFixtures.at(clock), name: "You", mine: mine, text: text)
+    @Test func aMessageIsAReceiptsOwnByItsWordsItsWriterAndItsPlaceInTheThread() throws {
+        // Sent after the message of 11:20, which is where the thread ended before it went.
+        func kept(_ text: String, after: String? = TodayFixtures.slackTS("11:20"), at clock: String = "11:30") throws -> Receipt {
+            var target: JSONObject = ["provider": .string(slack), "channel": "D0LENA"]
+            if let after { target["after"] = .string(after) }
+            return try #require(
+                Receipt(
+                    Record(
+                        id: "r", kind: TodayKinds.receipt,
+                        properties: ["text": .string(text), "state": "unknown", "target": .object(target), "at": TodayFixtures.ts(clock)])))
         }
+        func message(_ text: String, mine: Bool = true, at clock: String = "11:30", _ serial: Int = 100) -> ThreadMessage {
+            ThreadMessage(ts: TodayFixtures.slackTS(clock, serial), at: TodayFixtures.at(clock), name: "You", mine: mine, text: text)
+        }
+        let receipt = try kept("See https://example.com/a & tell me 👍 <now>")
+        #expect(receipt.after == TodayFixtures.slackTS("11:20") && receipt.looks)
         // As a chat stores it: the address in brackets, the entities, the picture by its name.
         #expect(receipt.isMine(message("See <https://example.com/a> &amp; tell me :+1: &lt;now&gt;")))
         #expect(receipt.isMine(message("See  https://example.com/a &  tell me <now>")))
-        // Someone else's, other words, or words from before the receipt: not it.
+        // Someone else's, or other words: not it.
         #expect(!receipt.isMine(message("See https://example.com/a & tell me <now>", mine: false)))
         #expect(!receipt.isMine(message("See https://example.com/b & tell me <now>")))
-        #expect(!receipt.isMine(message("See https://example.com/a & tell me <now>", at: "11:20")))
-        // A device a minute ahead of the provider still finds its message.
-        #expect(receipt.isMine(message("See https://example.com/a & tell me <now>", at: "11:29")))
+        // The same words from before the send are not it, however shortly before: he typed "Yes" in the chat
+        // app, then sent "Yes" from here, and only the second is this receipt's.
+        let yes = try kept("Yes")
+        #expect(!yes.isMine(message("Yes", at: "11:19")) && !yes.isMine(message("Yes", at: "11:20")), "before it, and the very message it went after")
+        #expect(yes.isMine(message("Yes", at: "11:20", 200)), "strictly after, by the provider's own order")
+        // The device's clock is not read. One five minutes ahead of the provider still finds its message, and one
+        // five minutes behind does not take an earlier message for it.
+        #expect(try kept("Yes", at: "11:35").isMine(message("Yes", at: "11:30")))
+        #expect(try !kept("Yes", at: "11:14").isMine(message("Yes", at: "11:19")))
+        // Ids are compared as numbers: a message of ten digits is after one of nine.
+        #expect(
+            try kept("Yes", after: "999999999.000100").isMine(ThreadMessage(ts: "1000000000.000100", at: .distantPast, name: "You", mine: true, text: "Yes")))
+        // A receipt that does not say what it went after cannot be looked for: nothing is its own.
+        let loose = try kept("Yes", after: nil)
+        #expect(!loose.looks && !loose.isMine(message("Yes")))
+        // Pictures alone: every such reply would compare as empty, so these are compared as they stand.
+        let thumb = try kept("👍")
+        #expect(thumb.isMine(message("👍")) && !thumb.isMine(message("🎉")) && !thumb.isMine(message(":+1:")) && !thumb.isMine(message("Yes")))
+        // One that may be it by a name the app does not know is said to be so, and is no miss.
+        #expect(thumb.mayBeMine(message(":+1:")) && thumb.mayBeMine(message("🎉")) && !thumb.mayBeMine(message("Yes")))
+        #expect(!thumb.mayBeMine(message(":+1:", mine: false)) && !thumb.mayBeMine(message(":+1:", at: "11:19")) && !yes.mayBeMine(message(":+1:")))
+        // With words beside the picture, the words decide.
+        #expect(try kept("Yes 👍").isMine(message("Yes :+1:")))
         #expect(Receipt.comparable("a < b") == "a < b" && Receipt.comparable("<@U123> hi") == "<@U123> hi")
     }
 

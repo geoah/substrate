@@ -35,7 +35,12 @@ public enum StartEvent: Codable, Equatable, Sendable {
     /// The ten seconds are over, at this instant on the device's clock.
     case due(task: String, receipt: String, at: Date)
     /// A live read answered.
-    case threadRead(task: String, for: ReadPurpose, ThreadRead, at: Date?)
+    /// - Parameters:
+    ///   - at: when the answer came, on the device's clock; nil where no
+    ///     clock was read.
+    ///   - asked: when the read was made. A look for a reply that may have
+    ///     gone counts by this one: what the thread held when it was read.
+    case threadRead(task: String, for: ReadPurpose, ThreadRead, at: Date?, asked: Date? = nil)
     /// How the post ended.
     case posted(task: String, receipt: String, PostOutcome, at: Date?)
     /// A reply that may have gone is looked for in its thread.
@@ -86,6 +91,18 @@ extension TodayApp {
     /// How long after its read answered the post may still start. Past it
     /// the read is too old to post against.
     static let postWindow: TimeInterval = 5
+    /// How long after a post began a look at its thread must be made to
+    /// count as not finding it: the provider's function may run for
+    /// thirty seconds, and the message is there only when it has.
+    static let postSettles: TimeInterval = 45
+    /// The same for a reply this run did not post, counted from when this
+    /// device first knew of it by its own clock: whoever is sending it
+    /// may still have the whole run before the post, then the post. No
+    /// clock of another device is read for it.
+    static let seenSettles: TimeInterval = runLimit + postSettles
+
+    static let partlyRead = "The thread holds more than could be read from here. Open it to look."
+    static let cannotTell = "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look."
 
     /// The instant past which a send's post is not started: the earlier of
     /// the run's limit from zero and the window from its read's answer.
@@ -156,8 +173,8 @@ extension TodayApp {
                 sending.zero = at
                 next.starts.replies[task]?.phase = .keeping(sending, entries: [])
             }
-        case let .threadRead(task, purpose, read, at):
-            applyRead(task, purpose, read, at: at, to: &next)
+        case let .threadRead(task, purpose, read, at, asked):
+            applyRead(task, purpose, read, at: at, asked: asked, to: &next)
         case let .posted(task, receipt, outcome, at):
             let sending = next.starts.replies[task]?.phase.sending.flatMap { $0.receipt == receipt ? $0 : nil }
             if case .sent = outcome {
@@ -171,15 +188,15 @@ extension TodayApp {
             case let .refused(words): draft.notice = "Not sent. " + words
             case let .withdrawn(why): draft.notice = why + ReplyDraft.notSent
             case .unknown, .sent:
-                // The receipt says it from here: the row reads it, and offers no second Send.
+                // The receipt says it from here: the row reads it, and offers no second Send. A look counts
+                // from the instant its post could last have begun, which the draft holds since then.
                 draft.notice = nil
-                draft.notFoundAt = nil
-                draft.checkProblem = nil
+                draft.looks(for: receipt)
             }
             next.starts.replies[task] = draft
         case let .checking(task):
-            next.starts.replies[task, default: ReplyDraft()].checking = true
-            next.starts.replies[task]?.checkProblem = nil
+            guard let doubt = Self.doubts(next).first(where: { $0.task == task }) else { break }
+            Self.look(for: doubt.receipt.id, task, in: &next)
         case let .notGone(task, _, text):
             var draft = next.starts.replies[task] ?? ReplyDraft()
             if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.text = text }
@@ -209,7 +226,17 @@ extension TodayApp {
         draft.notice = why + ReplyDraft.notSent
     }
 
-    private func applyRead(_ task: String, _ purpose: ReadPurpose, _ read: ThreadRead, at: Date?, to next: inout State) {
+    /// A look for a reply that may have gone begins: for this receipt, and
+    /// with what a look for another one found forgotten.
+    private static func look(for receipt: String, _ task: String, in next: inout State) {
+        var draft = next.starts.replies[task] ?? ReplyDraft()
+        draft.looks(for: receipt)
+        draft.checking = true
+        draft.checkProblem = nil
+        next.starts.replies[task] = draft
+    }
+
+    private func applyRead(_ task: String, _ purpose: ReadPurpose, _ read: ThreadRead, at: Date?, asked: Date?, to next: inout State) {
         guard var draft = next.starts.replies[task] else { return }
         defer { if next.starts.replies[task] != nil { next.starts.replies[task] = draft } }
         // The provider has no live read: nothing is sent through it, here or on any other task.
@@ -250,6 +277,9 @@ extension TodayApp {
                         // Clean, in time, and the task still wants it: the post is asked for by this same event.
                         sending.readAt = at
                         draft.phase = .posting(sending)
+                        // Should it end in doubt, a look that does not find it counts once the post has had its time.
+                        draft.looks(for: receipt)
+                        draft.settlesFrom = Self.postBy(sending).addingTimeInterval(Self.postSettles)
                     } else {
                         Self.withdraw(&draft, Self.taskClosed, in: &next)
                     }
@@ -261,15 +291,33 @@ extension TodayApp {
                 Self.withdraw(&draft, Self.cannotRead, in: &next)
             }
         case let .settle(receipt):
+            // A look for a receipt this row no longer doubts says nothing.
+            guard draft.checkFor == nil || draft.checkFor == receipt else { return }
+            draft.looks(for: receipt)
             draft.checking = false
+            // When the thread was read: the instant the read was made, else no later than its limit before the answer.
+            let made = asked ?? at.map { $0.addingTimeInterval(-Functions.readTimeout) }
+            if draft.settlesFrom == nil, let made { draft.settlesFrom = made.addingTimeInterval(Self.seenSettles) }
             switch read {
-            case let .read(messages, _):
+            case let .read(messages, more):
                 if Self.found(receipt, in: messages, next) != nil {
-                    // His own words are there after the receipt's time: it went.
+                    // His own words are there, after where the thread ended before the send: it went.
                     let before = next
                     finished(task, at: at ?? .distantPast, in: &next, from: before)
+                } else if more {
+                    // The read left older messages out, and the reply would be among the oldest: no miss.
+                    draft.early = false
+                    draft.checkProblem = Self.partlyRead
+                } else if Self.receipt(receipt, next).map({ kept in messages.contains(where: kept.mayBeMine) }) ?? false {
+                    draft.early = false
+                    draft.checkProblem = Self.cannotTell
+                } else if let made, let from = draft.settlesFrom, made >= from {
+                    draft.notFoundAt = at ?? made
+                    draft.checkProblem = nil
+                    draft.early = false
                 } else {
-                    draft.notFoundAt = at
+                    // Whole, and too soon after the post: the message may not be there yet. Read again later.
+                    draft.early = true
                     draft.checkProblem = nil
                 }
             case .unavailable, .failed:
@@ -296,7 +344,7 @@ extension TodayApp {
     }
 
     /// The message of a read that is a receipt's own: the owner's, with
-    /// its words, after its time.
+    /// its words, after the message the thread ended with before it went.
     static func found(_ receipt: String, in messages: [ThreadMessage], _ state: State) -> ThreadMessage? {
         guard let receipt = Self.receipt(receipt, state) else { return nil }
         return messages.first(where: receipt.isMine)
@@ -377,10 +425,12 @@ extension TodayApp {
                 next.starts.placesAsking = []
             default: break
             }
-        case .looked:
+        case let .looked(at, _, _):
+            seen(at, &next)
             look(&next)
         case let .ticked(at):
             stale(at, &next)
+            seen(at, &next)
         default: break
         }
         // A send taken back is remembered until its record says how it ended.
@@ -451,9 +501,33 @@ extension TodayApp {
     /// that can be read now and is not being read already.
     private func look(_ next: inout State) {
         guard next.linked.link?.signedIn == true, next.linked.link?.online != false else { return }
-        for doubt in Self.doubts(next) where doubt.target != nil && next.starts.replies[doubt.task]?.checking != true {
-            next.starts.replies[doubt.task, default: ReplyDraft()].checking = true
-            next.starts.replies[doubt.task]?.checkProblem = nil
+        for doubt in Self.doubts(next) where doubt.target != nil && !Self.looking(doubt, next) {
+            Self.look(for: doubt.receipt.id, doubt.task, in: &next)
+        }
+    }
+
+    /// Whether a doubt's thread is being read for it now.
+    private static func looking(_ doubt: (task: String, receipt: Receipt, target: ReplyTarget?), _ state: State) -> Bool {
+        guard let draft = state.starts.replies[doubt.task] else { return false }
+        return draft.checking && draft.checkFor == doubt.receipt.id
+    }
+
+    /// An instant passes with replies in doubt. One this device has no
+    /// time for yet is known of from now, by this device's own clock. One
+    /// whose last look came too soon after its post is looked for again
+    /// once a miss would count, so the owner is not left pressing a button
+    /// until it does.
+    private func seen(_ at: Date, _ next: inout State) {
+        let reads = next.linked.link?.signedIn == true && next.linked.link?.online != false
+        for doubt in Self.doubts(next) where doubt.target != nil {
+            var draft = next.starts.replies[doubt.task] ?? ReplyDraft()
+            draft.looks(for: doubt.receipt.id)
+            if draft.settlesFrom == nil { draft.settlesFrom = at.addingTimeInterval(Self.seenSettles) }
+            if reads, draft.early, !draft.checking, let from = draft.settlesFrom, at >= from {
+                draft.checking = true
+                draft.checkProblem = nil
+            }
+            next.starts.replies[doubt.task] = draft
         }
     }
 
@@ -469,8 +543,9 @@ extension TodayApp {
             if newest[task].map({ ($0.at, $0.id) < (receipt.at, receipt.id) }) ?? true { newest[task] = receipt }
         }
         return newest.sorted { $0.key < $1.key }.map { task, receipt in
+            // Where its thread is read: nowhere, for one that does not say after which message it went.
             var target: ReplyTarget?
-            if let provider = receipt.provider, let channel = receipt.channel, !state.starts.noLiveRead.contains(provider) {
+            if receipt.looks, let provider = receipt.provider, let channel = receipt.channel, !state.starts.noLiveRead.contains(provider) {
                 target = ReplyTarget(provider: provider, channel: channel, thread: receipt.thread, words: receipt.to ?? "")
             }
             return (task, receipt, target)
@@ -509,7 +584,8 @@ enum StartWrites {
             TodayKinds.receipt, sending.receipt,
             properties: [
                 "task": TodayWrites.reference("\(TodayKinds.task)/\(task)"), "act": "reply", "to": .string(sending.target.words),
-                "text": .string(sending.text), "target": sending.target.json, "state": .string(Receipt.State.sending.rawValue), "approved": "send",
+                "text": .string(sending.text), "target": sending.target.json(after: sending.shown),
+                "state": .string(Receipt.State.sending.rawValue), "approved": "send",
                 "at": TodayWrites.stamp(sending.since),
             ])
     }

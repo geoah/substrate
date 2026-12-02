@@ -229,8 +229,9 @@ struct SendTests {
             create.properties
                 == [
                     "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
-                    "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA"], "state": "sending", "approved": "send",
-                    "at": .string(TodayFixtures.stamp(sender.now)),
+                    // Where it goes, and after which message: the newest one he had been shown when he pressed Send.
+                    "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "after": .string(TodayFixtures.slackTS("09:02"))],
+                    "state": "sending", "approved": "send", "at": .string(TodayFixtures.stamp(sender.now)),
                 ])
         #expect(await sender.card()?.state == .sending)
         #expect((await sender.card())?.sending == "Sending…")
@@ -730,17 +731,20 @@ struct SendTests {
         await sender.harness.send(.start(.didNotGo(task: pilot)))
         #expect(startWrites(sender.harness).isEmpty)
         #expect((await sender.receipts()).map(\.state) == [.unknown])
-        // It settles by a live read: from a little before the receipt's time, for the clocks' sake.
+        // It settles by a live read of what came after the message the receipt says it went after: by the
+        // provider's own ids, and no clock.
         await sender.harness.send(.start(.check(task: pilot)))
-        let from = TodayFixtures.stamp(sender.now.addingTimeInterval(-Receipt.skew))
-        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: target, after: from)])
+        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02"))])
         #expect(await sender.card()?.doubt?.checking == true)
         #expect((await sender.card())?.doubt?.note == "Looking for it in the thread…")
-        // His words are there after the receipt's time: it went, and its task is done.
+        // His words are there, after it: it went, and its task is done. A look that finds it counts whenever it is made.
         sender.harness.clearTrace()
         let mine = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 500), at: sender.now.addingTimeInterval(11), name: "You", mine: true, text: words)
         await sender.harness.deliver(
-            .start(.threadRead(task: pilot, for: .settle(receipt: receipt), .read([mine], more: false), at: sender.now.addingTimeInterval(60))))
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read([mine], more: false), at: sender.zero.addingTimeInterval(4),
+                    asked: sender.zero.addingTimeInterval(3))))
         guard case let .write(writes)? = sender.asked.last else { return #expect(Bool(false), "found: the receipt is settled") }
         _ = await sender.hand(writes)
         let settled = try #require(await sender.receipts().first)
@@ -764,7 +768,10 @@ struct SendTests {
             ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: sender.now.addingTimeInterval(120), name: "You", mine: true, text: "Something else."),
         ]
         await sender.harness.deliver(
-            .start(.threadRead(task: pilot, for: .settle(receipt: receipt), .read(others, more: false), at: TodayFixtures.at("11:33"))))
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read(others, more: false), at: TodayFixtures.at("11:33"), asked: TodayFixtures.at("11:33")
+                )))
         #expect(sender.asked.isEmpty, "not found settles nothing by itself")
         #expect((await sender.receipts()).map(\.state) == [.unknown])
         var card = try #require(await sender.card())
@@ -785,14 +792,169 @@ struct SendTests {
         #expect(card.state == .writing && card.field?.text == words && card.send != nil && card.doubt == nil)
     }
 
+    /// The reviewer's fourth finding: the connection drops two seconds into the post, the owner checks at once,
+    /// the message is not there yet. That look is no miss, and nothing is offered on it.
+    @Test func aLookTooSoonAfterThePostIsNoMiss() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        // The read answered a second after zero, so the post could start until six seconds after it.
+        let receipt = try await sender.upToThePost()
+        _ = await sender.end(receipt, .unknown("The network connection was lost."))
+        func looked(asked: TimeInterval, _ messages: [ThreadMessage] = []) async {
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: receipt), .read(messages, more: false), at: sender.zero.addingTimeInterval(asked + 1),
+                        asked: sender.zero.addingTimeInterval(asked))))
+        }
+        // He checks at once. The thread, read whole three seconds after zero, does not hold it.
+        await sender.harness.send(.start(.check(task: pilot)))
+        await looked(asked: 3)
+        var card = try #require(await sender.card())
+        #expect(card.state == .doubt && card.doubt?.checking == true && card.send == nil && card.field == nil)
+        #expect(card.doubt?.note == "Still being checked: a reply can take a minute to arrive. The thread is read again then.")
+        #expect(card.doubt?.check == nil && card.doubt?.notGone == nil, "nothing is offered on a look that came too soon")
+        // "It did not go", by whatever route, does nothing, and Send stays refused.
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        #expect(startWrites(sender.harness).isEmpty && sender.asked.isEmpty)
+        #expect((await sender.receipts()).map(\.state) == [.unknown])
+        // Forty-five seconds after the last instant the post could begin, and not before, the thread is read
+        // again by itself.
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(50)))
+        #expect(sender.asked.isEmpty)
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(51)))
+        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02"))])
+        // To the second, by when the read was made and not by when it answered: one made a moment early is still no miss.
+        await looked(asked: 50.9)
+        card = try #require(await sender.card())
+        #expect(card.doubt?.notGone == nil && card.doubt?.checking == true)
+        // One made at that instant is: now, and only now, it is the owner's to say.
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(60)))
+        await looked(asked: 60)
+        card = try #require(await sender.card())
+        #expect(card.doubt?.note == "Looked at 11:31: your reply is not in the thread." && card.doubt?.checking == false)
+        #expect(card.doubt?.check != nil && card.doubt?.notGone == ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: pilot))))
+        // A reply this run did not post, found in doubt when the app opens: there is no instant for its post here,
+        // so a miss counts from when this device first read for it, by its own clock, with the whole run and the
+        // post still allowed for.
+        let foreign = Record(
+            id: "r-foreign", kind: TodayKinds.receipt,
+            properties: [
+                "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
+                "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "after": .string(TodayFixtures.slackTS("09:02"))],
+                "state": "unknown", "approved": "send", "at": TodayFixtures.ts("09:30"),
+            ], version: 2)
+        let other = await Sender.make { $0.linked.records[RecordFold.key(foreign.kind, foreign.id)] = foreign }
+        let first = TodayFixtures.at("11:30")
+        func found(asked: TimeInterval) async -> ReplyCard.Doubt? {
+            await other.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: "r-foreign"), .read([], more: false), at: first.addingTimeInterval(asked + 1),
+                        asked: first.addingTimeInterval(asked))))
+            return await other.card()?.doubt
+        }
+        // Sent two hours ago by its own time, which is another device's clock: that is not read.
+        #expect(await found(asked: 0)?.notGone == nil)
+        #expect((await other.card())?.doubt?.checking == true)
+        other.harness.clearTrace()
+        await other.harness.deliver(.ticked(first.addingTimeInterval(74)))
+        #expect(other.asked.isEmpty)
+        await other.harness.deliver(.ticked(first.addingTimeInterval(75)))
+        #expect(other.asked.count == 1)
+        #expect(await found(asked: 75)?.notGone != nil)
+    }
+
+    /// The reviewer's third finding: a busy conversation checked hours later answers only its newest messages,
+    /// and the owner's reply would be among the oldest. A look that left any out is no miss.
+    @Test func aLookThatCouldNotSeeTheWholeThreadIsNoMiss() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        let receipt = try await sender.upToThePost()
+        _ = await sender.end(receipt, .unknown("Slack did not answer in time."))
+        await sender.harness.send(.start(.check(task: pilot)))
+        let busy = (1 ... 100).map { index in
+            ThreadMessage(ts: TodayFixtures.slackTS("14:00", index), at: TodayFixtures.at("14:00"), name: "Lena Fischer", text: "Message \(index)")
+        }
+        // Hours later, so late enough: and still no miss, since the read says it left older messages out.
+        await sender.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read(busy, more: true), at: TodayFixtures.at("15:00"), asked: TodayFixtures.at("15:00"))))
+        var card = try #require(await sender.card())
+        #expect(card.state == .doubt && card.doubt?.note == "The thread holds more than could be read from here. Open it to look.")
+        #expect(card.doubt?.notGone == nil && card.doubt?.checking == false && card.doubt?.check != nil && card.doubt?.link != nil)
+        sender.harness.clearTrace()
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        #expect(startWrites(sender.harness).isEmpty)
+        #expect((await sender.receipts()).map(\.state) == [.unknown])
+        // The same read without that flag is a miss, and is his to say.
+        await sender.harness.send(.start(.check(task: pilot)))
+        await sender.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read(busy, more: false), at: TodayFixtures.at("15:01"), asked: TodayFixtures.at("15:01"))))
+        card = try #require(await sender.card())
+        #expect(card.doubt?.note == "Looked at 15:01: your reply is not in the thread." && card.doubt?.notGone != nil)
+        // What a partial read does hold still settles it: his words among the newest are his words.
+        var lucky = await Sender.make()
+        await lucky.open()
+        let again = try await lucky.upToThePost()
+        _ = await lucky.end(again, .unknown("Slack did not answer in time."))
+        await lucky.harness.send(.start(.check(task: pilot)))
+        lucky.harness.clearTrace()
+        let mine = ThreadMessage(ts: TodayFixtures.slackTS("14:00", 500), at: TodayFixtures.at("14:00"), name: "You", mine: true, text: words)
+        await lucky.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: again), .read(busy + [mine], more: true), at: TodayFixtures.at("15:00"),
+                    asked: TodayFixtures.at("15:00"))))
+        #expect(lucky.writes.first?.entries.first?.properties?["state"] == "sent")
+    }
+
+    /// The reviewer's fifth finding, at the row: a reply of pictures alone cannot be told from another by its
+    /// words, so a message of the owner's that may be it is neither taken for it nor called a miss.
+    @Test func aReplyOfPicturesAloneIsNeitherFoundNorMissedByItsWords() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: "👍")))
+        guard case let .count(_, receipt, until)? = sender.asked.last else { return #expect(Bool(false)) }
+        sender.zero = until
+        await sender.harness.deliver(.start(.due(task: pilot, receipt: receipt, at: until)))
+        let kept = await sender.hand(sender.writes)
+        await sender.keep(kept)
+        await sender.harness.deliver(.start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([], more: false), at: until.addingTimeInterval(1))))
+        _ = await sender.end(receipt, .unknown("Slack did not answer in time."))
+        func look(_ text: String) async {
+            await sender.harness.send(.start(.check(task: pilot)))
+            sender.harness.clearTrace()
+            let said = ThreadMessage(ts: TodayFixtures.slackTS("11:31"), at: TodayFixtures.at("11:31"), name: "You", mine: true, text: text)
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: receipt), .read([said], more: false), at: TodayFixtures.at("11:40"),
+                        asked: TodayFixtures.at("11:40"))))
+        }
+        // Another picture of his, as the chat stores one: it may be the reply, by a name the app does not know.
+        await look(":tada:")
+        let card = try #require(await sender.card())
+        #expect(card.state == .doubt && card.doubt?.notGone == nil && sender.writes.isEmpty)
+        #expect(card.doubt?.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
+        // The very same characters are it.
+        await look("👍")
+        #expect(sender.writes.first?.entries.first?.properties?["state"] == "sent")
+    }
+
     @Test func aSendingReceiptFoundWhenTheAppStartsIsUnknown() async throws {
         // The app closed while a reply was on its way: its receipt is still `sending`.
         let stale = Record(
             id: "0193a1b2-0000-7000-8000-000000000b07", kind: TodayKinds.receipt,
             properties: [
                 "task": .string("\(TodayKinds.task)/\(pilot)"), "act": "reply", "to": "To Lena, direct message", "text": .string(words),
-                "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA"], "state": "sending", "approved": "send",
-                "at": TodayFixtures.ts("11:20"),
+                "target": ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "after": .string(TodayFixtures.slackTS("09:02"))],
+                "state": "sending", "approved": "send", "at": TodayFixtures.ts("11:20"),
             ], version: 1)
         let harness = ControllerHarness(TodayFixtures.app, environment: startEnvironment("11:30"), performsEffects: false)
         let state = TodayFixtures.state(at: "11:30") { state in

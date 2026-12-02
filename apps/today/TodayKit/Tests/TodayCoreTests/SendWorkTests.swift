@@ -338,8 +338,9 @@ struct SendWorkTests {
         await rig.harness.send(.start(.check(task: pilot)))
         await rig.pump()
         #expect(rig.posts().count == 1)
+        // Looked for after the message it went after, by the provider's own id, and as many messages as it gives at once.
         let settle = try JSONValue(data: try #require(rig.reads().last?.httpBody))
-        #expect(settle["input"]?["after"] == .string(TodayFixtures.stamp(TodayFixtures.at("11:30").addingTimeInterval(-Receipt.skew))))
+        #expect(settle == ["input": ["channel": "D0LENA", "limit": 100, "after": .string(TodayFixtures.slackTS("18:55", day: -1))]])
         taken = rig.server.writes
         #expect(taken.count == 4 && taken[2].kind == TodayKinds.receipt && taken[2].properties["state"] == "sent")
         #expect(taken[3].kind == TodayKinds.task && taken[3].properties == ["status": "done"])

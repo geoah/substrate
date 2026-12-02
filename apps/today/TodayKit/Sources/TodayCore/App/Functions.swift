@@ -155,6 +155,11 @@ public enum PostOutcome: Codable, Equatable, Sendable {
 extension Functions {
     /// How many messages a read takes.
     static let readLimit = 50
+    /// How many a look for a reply that may have gone takes: the most the
+    /// provider gives. It answers the newest ones after a message and
+    /// takes no upper end, so what a read leaves out cannot be asked for
+    /// again: a look that left any out did not see the reply's place.
+    static let settleLimit = 100
 
     /// Reads a thread from its provider now: one conversation, one thread
     /// of it where the target names one, the messages after `after`.
