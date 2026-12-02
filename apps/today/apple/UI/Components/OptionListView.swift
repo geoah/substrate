@@ -11,19 +11,15 @@ struct OptionListView: View {
     var list: OptionList
     /// On the urgent card, whose fill the bed sits on.
     var onTint = false
-    /// False where the list stands on a surface that is its bed already (a
-    /// section of a Mac's form): the rows alone, and no bed inside a bed.
-    var bedded = true
 
     @Environment(\.pane) private var pane
     @Environment(\.colorScheme) private var scheme
     /// The chosen row's fill is one thing that moves to the row chosen next.
     @Namespace private var choice
 
-    init(_ list: OptionList, onTint: Bool = false, bedded: Bool = true) {
+    init(_ list: OptionList, onTint: Bool = false) {
         self.list = list
         self.onTint = onTint
-        self.bedded = bedded
     }
 
     var body: some View {
@@ -40,9 +36,9 @@ struct OptionListView: View {
                 .accessibilityAddTraits(row.selected ? .isSelected : [])
             }
         }
-        .padding(bedded ? 4 : 0)
+        .padding(4)
         .background(
-            bedded ? (onTint ? TodayLook.urgent.color.opacity(scheme == .dark ? 0.16 : 0.10) : TodayLook.bed(scheme)) : Color.clear,
+            onTint ? TodayLook.urgent.color.opacity(scheme == .dark ? 0.16 : 0.10) : TodayLook.bed(scheme),
             in: RoundedRectangle(cornerRadius: sizes.bedRadius, style: .continuous))
     }
 }
@@ -60,6 +56,11 @@ struct OptionRowView: View {
     /// An icon of the list's other rows, where this row has none: its room
     /// is kept, so every name of the list starts on one line.
     var room: Icon?
+    /// It is a row of a form's section (Settings), which gives every row
+    /// its room and its surface: the option draws neither, and its filled
+    /// mark is what says it is the chosen one, as the rows around it are
+    /// drawn. Not a panel inside the section's own.
+    var formRow = false
 
     @Environment(\.colorScheme) private var scheme
 
@@ -93,10 +94,10 @@ struct OptionRowView: View {
                 Text(count).font(sizes.text.option.monospacedDigit()).foregroundStyle(.inkSecond).fixedSize()
             }
         }
-        .padding(sizes.gap)
-        .frame(minHeight: sizes.target)
+        .padding(formRow ? 0 : sizes.gap)
+        .frame(minHeight: formRow ? nil : sizes.target)
         .background {
-            if row.selected {
+            if row.selected, !formRow {
                 let fill = RoundedRectangle(cornerRadius: sizes.optionRadius, style: .continuous)
                     .fill(.card)
                     .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 1.5, y: 1)

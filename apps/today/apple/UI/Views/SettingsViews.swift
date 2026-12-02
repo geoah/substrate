@@ -189,10 +189,12 @@ struct BriefFieldRow: View {
 }
 
 /// What a wide window draws beside the day (`Arrangement`): this device's
-/// choice, taken at once, as the one control for a choice (a list of rows,
-/// every one always there), under a heading of its own, with one quiet
-/// line that says where it applies. On an iPhone, an iPad and a Mac alike:
-/// each has a window wide enough for two columns at some size.
+/// choice, taken at once. It is a section of the form as the others are,
+/// under its heading, with one quiet line that says where it applies: each
+/// option is a row of the section, every one always there, with the round
+/// mark of a choice of one, filled on the chosen row, which also says what
+/// choosing it means. On an iPhone, an iPad and a Mac alike: each has a
+/// window wide enough for two columns at some size.
 struct ArrangementSection: View {
     var words: ArrangementWords
     @AppStorage private var kept: String
@@ -205,35 +207,29 @@ struct ArrangementSection: View {
     }
 
     var body: some View {
-        let kept = $kept
-        let options = Arrangement.options(chosen: Arrangement(rawValue: kept.wrappedValue) ?? .standard, words: words)
+        let options = Arrangement.options(chosen: Arrangement(rawValue: kept) ?? .standard, words: words)
         Section {
-            list(options)
-                // A tap sends the row's command, as in every option list: this one is kept here, on the device.
-                .environment(
-                    \.pane,
-                    PaneActions(send: { command in
-                        if let chosen = Arrangement.chosen(by: command) { kept.wrappedValue = chosen.rawValue }
-                    })
-                )
+            ForEach(options.rows) { row in
+                Button {
+                    // A tap does what the row's command says, as in every option list: this one is kept here, on the device.
+                    if let chosen = Arrangement.chosen(by: row.command) { kept = chosen.rawValue }
+                } label: {
+                    OptionRowView(row: row, mark: options.mark, formRow: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(row.selected ? .isSelected : [])
+            }
+            #if os(macOS)
+            // At the size a Mac form's own type is set in.
+            .environment(\.sizes, PaneSizes(scale: Self.formScale))
+            #endif
         } header: {
             Text(words.title)
         } footer: {
             Text(words.footer)
         }
-    }
-
-    /// The list as the section's one row, with no panel inside a panel. A
-    /// Mac's form draws a box around every section, so the rows stand on
-    /// that box as their bed, at the size the form's own type is set in.
-    /// An iPhone's and an iPad's draws a cell, which is left out: the
-    /// list's own bed stands on the form's ground.
-    @ViewBuilder private func list(_ options: OptionList) -> some View {
-        #if os(macOS)
-        OptionListView(options, bedded: false).environment(\.sizes, PaneSizes(scale: Self.formScale))
-        #else
-        OptionListView(options).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-        #endif
     }
 
     #if os(macOS)

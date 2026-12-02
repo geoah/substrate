@@ -47,8 +47,14 @@ extension GalleryTests {
             SettingsSection(
                 id: .about, title: "About", rows: [SettingsRow(id: .about(.version), label: "Version", control: .value("0.128.0 (1)", verbatim: false))]),
         ])
+        // What the device keeps is a drawing's own: no choice made on this machine is in the picture.
+        let suite = "SettingsGallery-\(UUID().uuidString)"
+        let device = try #require(UserDefaults(suiteName: suite))
+        defer { device.removePersistentDomain(forName: suite) }
         func form(opened: Set<String> = []) -> some View {
-            TodaySettingsForm(screen: screen, moss: moss, words: ControlWords(), perform: { _ in }, send: { _ in }, edit: { _ in }, opened: opened) {
+            TodaySettingsForm(
+                screen: screen, moss: moss, words: ControlWords(), perform: { _ in }, send: { _ in }, edit: { _ in }, opened: opened, device: device
+            ) {
                 EmptyView()
             }
         }

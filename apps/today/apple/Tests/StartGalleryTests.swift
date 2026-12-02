@@ -346,10 +346,14 @@ extension GalleryTests {
                         control: .choice(selected: "06:30", options: ["06:00", "06:30", "07:00"].map { SettingsOption(id: $0, label: $0) })),
                 ], footer: "Each morning Moss writes its advice on your suggested tasks and what to know before the day's meetings.")
         ])
+        // What the device keeps is a drawing's own: no choice made on this machine is in the picture.
+        let suite = "SettingsGallery-\(UUID().uuidString)"
+        let device = try #require(UserDefaults(suiteName: suite))
+        defer { device.removePersistentDomain(forName: suite) }
         func form(_ state: TodayApp.State) -> some View {
             TodaySettingsForm(
                 screen: screen, moss: nil, briefs: TodayFixtures.present(state, at: "11:30").briefs, words: ControlWords(), perform: { _ in },
-                send: { _ in }, edit: { _ in }
+                send: { _ in }, edit: { _ in }, device: device
             ) {
                 EmptyView()
             }
