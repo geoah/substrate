@@ -22,6 +22,9 @@ public enum TodayRoute: Codable, Hashable, Sendable {
     case plan
     /// The suggested tasks, grouped by project.
     case suggested
+    /// What is not with the owner now: the tasks they are waiting on
+    /// someone for, and the sessions that run (proposal 111).
+    case notWithYou
 }
 
 /// What the assistant is asked about: the thing its box sits under. The

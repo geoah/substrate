@@ -275,6 +275,7 @@ import TodayCore
         case let .task(id): "task-\(id)"
         case .plan: "plan"
         case .suggested: "suggested"
+        case .notWithYou: "not-with-you"
         }
     }
 

@@ -851,6 +851,10 @@ struct HolderTests {
         let none = TodayFixtures.state(at: "11:30")
         let bare = DayEngine(TodayPresenter.day(none, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
         #expect(bare.notWithYouLine == nil && bare.notWithYou.empty == "Nothing is with anyone else.")
+        // The page has a route of its own, which answers the same page; it is no page a widget's line opens.
+        #expect(engine().page(.notWithYou) == .notWithYou(page) && bare.page(.notWithYou) == .notWithYou(bare.notWithYou))
+        #expect(TodayLinks.link(.notWithYou) == TodayLinks.link(nil))
+        #expect(try JSONDecoder().decode(TodayRoute.self, from: JSONEncoder().encode(TodayRoute.notWithYou)) == .notWithYou)
     }
 }
 
