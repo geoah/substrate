@@ -673,7 +673,8 @@ and each one that fails leaves the task with the owner:
    - **`asked`**: a message of the owner's own. The quoted line names `holderName`, by their whole
      name or its first word, and the words before the name hold no promise or plan (`I'll`, `I will`,
      `will`, `shall`, `going to`, `gonna`, `let me`, `need to`, `have to`, `should`, `must`, `want
-     to`, `plan to`, `about to`): "I'll ask Andrei for the deck" asks nobody. `holderName` is one
+     to`, `plan to`, `about to`): "I'll ask Andrei for the deck" asks nobody. Where the name stands
+     more than once the last place counts, so "I will ask Will" does not ask Will. `holderName` is one
      person: never a group or a word for nobody (everyone, everybody, anyone, anybody, someone,
      somebody, nobody, all, both, team, channel, here, folks, guys, people, us, we, them, they, you,
      me, owner), and never the owner. And never who asked for the task, by `asker` or a name that may

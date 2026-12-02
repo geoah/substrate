@@ -381,19 +381,21 @@ def _alike(one, other):
     return any(a == b or (len(a) > 1 and b.startswith(a)) or (len(b) > 1 and a.startswith(b)) for a in _words(one) for b in _words(other))
 
 
-def _where(name, text):
-    """Where a name first stands in a text as whole words, in the text as `_flat` reads it; -1
-    where it does not."""
+def _where(name, text, last=False):
+    """Where a name first stands in a text as whole words, in the text as `_flat` reads it, or
+    where it last does; -1 where it does not."""
     needle, hay = " ".join(_words(name)), _flat(text if isinstance(text, str) else "")
     if len(re.findall(r"[^\W_]", needle)) < 2:
         return -1
-    at = hay.find(needle)
+    found, at = -1, hay.find(needle)
     while at >= 0:
         end = at + len(needle)
         if not (_inside(hay, at - 1) and _inside(hay, at)) and not (_inside(hay, end - 1) and _inside(hay, end)):
-            return at
+            if not last:
+                return at
+            found = at
         at = hay.find(needle, at + 1)
-    return -1
+    return found
 
 
 def _named(name, text):
@@ -483,9 +485,11 @@ def _asked(args, packet, quote, origin):
     if not _words(name) or GROUP.intersection(_words(name)) or _same(name, (packet.get("owner") or {}).get("name")):
         return None, "`holderName` is someone else than the owner, one person by name: never a group, and never a word for nobody"
     # A line names someone by their whole name or by its first word: "Andrei, can you" asks Andrei Popa.
-    at = _where(name, quote)
+    # Where the name stands more than once, the last place counts: someone called Will is not asked
+    # by "I will ask Will", whose first "will" is the promise.
+    at = _where(name, quote, last=True)
     if at < 0 and len(_words(name)) > 1:
-        at = _where(_words(name)[0], quote)
+        at = _where(_words(name)[0], quote, last=True)
     if at < 0:
         return None, "`holderQuote` does not name `holderName`: quote the line of that message that asks them, with their name in it"
     if PROMISE.search(_flat(quote)[:at]):

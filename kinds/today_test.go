@@ -3589,6 +3589,11 @@ for line in ("I'll ask Andrei for the deck.", "I’ll ask Andrei for the deck.",
     assert got is None and "a promise to ask" in why, (line, got, why)
 # What counts is what stands before the name: a line that asks them, with a "will" after their name, still asks.
 assert hand(thread_(CLEO, ("me", "Andrei, will you send the deck? I'll need it by Wednesday.")), "Andrei")[1] is None
+# Someone called Will is asked by name, and is not asked by the promise that only holds their name twice.
+assert hand(thread_(CLEO, ("me", "Will, can you send the deck by Wednesday?")), "Will Hall")[0]["holderName"] == "Will Hall"
+for line in ("I will ask Will for the deck.", "Will ask Will tomorrow."):
+    got, why = hand(thread_(CLEO, ("me", line)), "Will")
+    assert got is None and "a promise to ask" in why, (line, got, why)
 # A QUESTION BACK TO WHOEVER ASKED LEAVES IT WITH THE OWNER: they are still
 # waiting. Under the short form of their name too, and under another form of
 # it: asked by Benjamin Ortiz, the owner writes to Ben.
@@ -3730,6 +3735,7 @@ assert advise._same("Ben", "Ben Ortiz") and advise._same("@Ben Ortiz", "ben orti
 assert advise._alike("Ben", "Benjamin Ortiz") and advise._alike("Mara Ortiz", "Ben Ortiz") and not advise._alike("Ben", "Cleo Vance") and not advise._alike("", "Ben")
 assert advise._named("Ben Ortiz", "@Ben Ortiz can you ask?") and advise._named("Ben", "Ben, can you ask?") and not advise._named("Ben", "Benjamin can you ask?")
 assert not advise._named("B", "B can you ask?") and not advise._named("Ben", None) and advise._where("Ben", "Hi Ben, can you ask?") == 3
+assert advise._where("Ben", "Ben, tell Ben's team, Ben.", last=True) == 22 and advise._where("Ben", "Benjamin only.", last=True) == -1
 # A name is written as the packet has it where the packet knows one person it can be, and as passed where it knows none or two.
 KNOWN = thread_(("Ben Ortiz", "Morning."), ("Ben Stone", "Morning."), ("Cleo Vance", "Morning."))
 KNOWN["task"]["people"] = [{"contact": "c", "name": "Dana Reyes"}]
