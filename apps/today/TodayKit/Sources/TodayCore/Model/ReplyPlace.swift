@@ -57,20 +57,33 @@ public struct ReplyTarget: Codable, Equatable, Hashable, Sendable {
     public var channel: String
     /// Nil posts in the conversation itself.
     public var thread: String?
+    /// The asked message's own id, where the reply goes into the
+    /// conversation and not into a thread. A read of the conversation
+    /// alone does not see a thread somebody opened under that message, so
+    /// the read made as the row opens and the one at the moment of sending
+    /// name it, and the provider answers what was said under it too. Nil
+    /// where the reply goes into a thread, which is read whole, and on the
+    /// target a reply that may have gone is looked for by: that reply went
+    /// into the conversation, and a look that named an ask since deleted
+    /// would fail for ever.
+    public var message: String?
     /// "To Lena, direct message", "In the thread in #launch".
     public var words: String
 
-    public init(provider: String, channel: String, thread: String? = nil, words: String) {
+    public init(provider: String, channel: String, thread: String? = nil, message: String? = nil, words: String) {
         self.provider = provider
         self.channel = channel
         self.thread = thread
+        self.message = message
         self.words = words
     }
 
     /// - Parameter person: who the reply is to, as a sentence names them,
     ///   where that is known: the one who asked.
     public init(_ place: ReplyPlace, person: String? = nil) {
-        self.init(provider: place.provider, channel: place.conversation, thread: place.replyThread, words: ReplyTarget.words(place, person: person))
+        self.init(
+            provider: place.provider, channel: place.conversation, thread: place.replyThread, message: place.replyThread == nil ? place.ts : nil,
+            words: ReplyTarget.words(place, person: person))
     }
 
     /// Where a reply to a message goes, as the owner reads it.

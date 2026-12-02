@@ -291,21 +291,30 @@ struct ReplyPlaceTests {
         // A direct message: in the conversation itself, under no message.
         var to = try #require(target(message("m", ts: "1795114500.000100", in: "d0lena", type: "im")))
         #expect(to.channel == "D0LENA" && to.thread == nil && to.words == "To Lena, direct message")
+        // It goes beside the asked message and not under it, so the target keeps that message: its reads name
+        // it, or a thread opened under the question would not be seen.
+        #expect(to.message == "1795114500.000100")
         // A group message: the same.
         to = try #require(target(message("m", ts: "1795114500.000100", in: "g0leads", type: "mpim")))
-        #expect(to.channel == "G0LEADS" && to.thread == nil && to.words == "In the group message")
-        // A message in a channel: in a thread under the message itself.
+        #expect(to.channel == "G0LEADS" && to.thread == nil && to.message == "1795114500.000100" && to.words == "In the group message")
+        // A message in a channel: in a thread under the message itself. A thread is read whole, and names no message.
         to = try #require(target(message("m", ts: "1795106400.000100", in: "c0launch", type: "channel")))
-        #expect(to.channel == "C0LAUNCH" && to.thread == "1795106400.000100" && to.words == "In the thread in #launch")
+        #expect(to.channel == "C0LAUNCH" && to.thread == "1795106400.000100" && to.message == nil && to.words == "In the thread in #launch")
         // A reply inside a thread in a channel: in that thread, under its first message.
         to = try #require(target(message("m", ts: "1795106400.000100", in: "c0launch", type: "channel", parent: "first")))
-        #expect(to.channel == "C0LAUNCH" && to.thread == "1795100000.000100" && to.words == "In the thread in #launch")
+        #expect(to.channel == "C0LAUNCH" && to.thread == "1795100000.000100" && to.message == nil && to.words == "In the thread in #launch")
         // A reply inside a thread in a direct conversation: in that thread, and never loose in the conversation.
         var beside = related
         beside["\(messageKind)/dm-first"] = message("dm-first", ts: "1795110000.000100", in: "d0lena", type: "im", parent: "dm-first")
         let inDirect = message("m", ts: "1795114500.000100", in: "d0lena", type: "im", parent: "dm-first")
         to = ReplyTarget(try #require(ReplyPlaces.place(of: inDirect, with: beside)), person: "Lena")
         #expect(to.channel == "D0LENA" && to.thread == "1795110000.000100" && to.words == "To Lena, in the thread of your direct messages")
+        #expect(to.message == nil)
+        // What a receipt keeps of where it went names no message: a look for it reads the conversation it went into.
+        #expect(
+            to.json(after: "1795114500.000100") == [
+                "provider": .string(slack), "channel": "D0LENA", "thread": "1795110000.000100", "after": "1795114500.000100",
+            ])
         // A thread whose first message is not mirrored: the thread the message's own address names.
         let unmirrored = message(
             "m", ts: "1795106400.000100", in: "c0launch", type: "channel", parent: "missing",

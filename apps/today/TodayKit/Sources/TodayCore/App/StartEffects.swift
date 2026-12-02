@@ -240,12 +240,16 @@ extension TodayApp {
         case let .readThread(task, purpose, target, after):
             // A look for a reply that may have gone takes as many messages as the provider gives at once.
             let limit = if case .settle = purpose { Functions.settleLimit } else { Functions.readLimit }
+            // The row's read and the read at the moment of sending name the asked message, so what was said in a
+            // thread under it is read too. A look for a reply that may have gone never does: that reply went into
+            // the conversation, and an ask deleted since would fail every look.
+            let message: String? = if case .settle = purpose { nil } else { target.message }
             return .once {
                 guard let client = await source.current() else {
                     return .start(.threadRead(task: task, for: purpose, .failed("You are signed out."), at: clock.now))
                 }
                 let asked = clock.now
-                let read = await Functions.readThread(client, target, after: after, limit: limit, app: Self.appName)
+                let read = await Functions.readThread(client, target, after: after, message: message, limit: limit, app: Self.appName)
                 return .start(.threadRead(task: task, for: purpose, read, at: clock.now, asked: asked))
             }
         case let .count(task, receipt, until):

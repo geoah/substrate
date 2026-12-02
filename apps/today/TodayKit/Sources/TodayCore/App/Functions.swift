@@ -163,10 +163,18 @@ extension Functions {
 
     /// Reads a thread from its provider now: one conversation, one thread
     /// of it where the target names one, the messages after `after`.
-    /// - Parameter after: a message's id, or nil for the newest messages.
-    static func readThread(_ client: SubstrateClient, _ target: ReplyTarget, after: String?, limit: Int = readLimit, app: String) async -> ThreadRead {
+    /// - Parameters:
+    ///   - after: a message's id, or nil for the newest messages.
+    ///   - message: the asked message's id, where the conversation itself
+    ///     is read: what was said in a thread under that message after
+    ///     `after` is answered with the rest. Without it a reply the asker
+    ///     wrote in a thread under their own question is not seen. A read
+    ///     of a thread reads all of it and names none.
+    static func readThread(
+        _ client: SubstrateClient, _ target: ReplyTarget, after: String?, message asked: String? = nil, limit: Int = readLimit, app: String
+    ) async -> ThreadRead {
         var input: JSONObject = ["channel": .string(target.channel), "limit": .number(Decimal(limit))]
-        if let thread = target.thread { input["threadTs"] = .string(thread) }
+        if let thread = target.thread { input["threadTs"] = .string(thread) } else if let asked { input["message"] = .string(asked) }
         if let after { input["after"] = .string(after) }
         // By each name the provider may ship its read under: one that is not there is passed over.
         for function in target.readFunctions {

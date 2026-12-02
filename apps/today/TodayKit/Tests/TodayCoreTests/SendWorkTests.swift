@@ -1,6 +1,7 @@
 import Foundation
 import SubstrateAPI
 import SubstrateCore
+import SubstrateDevice
 import SubstrateLocal
 import SubstrateRuntime
 import SubstrateScreens
@@ -96,17 +97,19 @@ private final class Rig: @unchecked Sendable {
     /// Run before an effect of this part is performed: where a test leaves the app for a while.
     var before: (@Sendable (StartEffect) -> Void)?
 
-    init(_ at: String = "11:30") throws {
+    /// - Parameter chat: the provider's two functions as the finished ones answer, in place of a scripted answer.
+    init(_ at: String = "11:30", chat: FakeChat? = nil) throws {
         outbox = Outbox(folder: try RepositoryFolder(root: temporaryFolder("today-send")))
         app = TodayApp(cache: nil, outbox: outbox, words: TodayApp.words(device: "this iPhone"), build: TodayFixtures.app.build)
         clock = TestClock(now: TodayFixtures.at(at))
-        let client = SubstrateClient(server: TodayFixtures.server!, token: "t", transport: stub)
-        var environment = AppEnvironment.testing(clock: clock, transport: stub, client: .fixed(client))
+        let transport: any HTTPTransport = chat ?? stub
+        let client = SubstrateClient(server: TodayFixtures.server!, token: "t", transport: transport)
+        var environment = AppEnvironment.testing(clock: clock, transport: transport, client: .fixed(client))
         environment.timeZone = TodayFixtures.zone
         self.environment = environment
         harness = ControllerHarness(app, clock: clock, environment: environment, performsEffects: false)
         let stub = stub
-        server = Taken { stub.sent("POST", postPath).count }
+        server = Taken { chat?.posts.count ?? stub.sent("POST", postPath).count }
     }
 
     /// What the link does when the outbox holds something: it is sent, and the outbox says what the server took.
@@ -211,12 +214,13 @@ struct SendWorkTests {
                 #"{"output":{"channel":"D0LENA","ts":"1795174211.000300","permalink":"https://example.slack.com/archives/D0LENA/p1795174211000300"},"effects":0}"#
         )
 
-        // Opened: the thread is read from the provider, from the ask on.
+        // Opened: the thread is read from the provider, from the ask on, and by the ask: the reply goes beside it.
         await rig.harness.send(.start(.reply(task: pilot)))
         await rig.pump()
         #expect(rig.reads().count == 1 && rig.posts().isEmpty)
         let opened = try JSONValue(data: try #require(rig.reads().first?.httpBody))
-        #expect(opened == ["input": ["channel": "D0LENA", "limit": 50, "after": .string(TodayFixtures.slackTS("18:55", day: -1))]])
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        #expect(opened == ["input": ["channel": "D0LENA", "limit": 50, "message": .string(ask), "after": .string(ask)]])
         #expect(await rig.card()?.since?.lines.map(\.text) == ["The pilot group asked again. Do you know yet?"])
 
         // Send: ten seconds in which nothing is read, kept or posted.
@@ -232,7 +236,7 @@ struct SendWorkTests {
         await rig.tenSeconds()
         #expect(rig.reads().count == 2 && rig.posts().count == 1)
         let atSend = try JSONValue(data: try #require(rig.reads().last?.httpBody))
-        #expect(atSend["input"]?["after"] == .string(TodayFixtures.slackTS("09:02")))
+        #expect(atSend["input"]?["after"] == .string(TodayFixtures.slackTS("09:02")) && atSend["input"]?["message"] == .string(ask))
         let post = try #require(rig.posts().first)
         let receipt = try #require(post.value(forHTTPHeaderField: "Idempotency-Key"))
         #expect(try JSONValue(data: try #require(post.httpBody)) == ["input": ["channel": "D0LENA", "text": .string(words)]])
@@ -375,6 +379,79 @@ struct SendWorkTests {
         await rig.pump()
         #expect(rig.server.writes.isEmpty && rig.server.refused.count == 1)
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.receipt, "r-own")]?["state"]?.text == "sent")
+    }
+
+    /// The re-check's blocker. A question asked at the top level of a direct conversation, and answered by its
+    /// asker in a thread under it: a read of the conversation alone sees nothing of that thread, so the row said
+    /// nothing was said since and the reply went. The provider here answers by the input it is really sent.
+    @Test func whatWasSaidInAThreadUnderTheQuestionIsReadAndTakesTheSendBack() async throws {
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        // Lena answered that question, in a thread under it.
+        chat.say(.init(ts: TodayFixtures.slackTS("09:10"), name: "Lena Fischer", text: "Never mind, Tomas told me: 4.2.", thread: ask))
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        // Opened: the read names the asked message, so what was said under it is read with the conversation.
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        #expect(chat.reads == [["channel": "D0LENA", "limit": 50, "message": .string(ask), "after": .string(ask)]])
+        var card = try #require(await rig.card())
+        #expect(card.since?.lines.map(\.text) == ["Never mind, Tomas told me: 4.2."] && card.since?.note == "Read at 11:30.")
+        // The owner answers all the same. While the ten seconds run Lena writes in that thread again, and at the top
+        // level a moment before: both are newer than what the row had shown.
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        chat.say(.init(ts: TodayFixtures.slackTS("11:30", 200), name: "Lena Fischer", text: "Are you there?"))
+        chat.say(.init(ts: TodayFixtures.slackTS("11:30", 300), name: "Lena Fischer", text: "Ignore my question above.", thread: ask))
+        await rig.tenSeconds()
+        // The read at the moment of sending names it too, from the newest message the row had shown. Nothing goes.
+        #expect(
+            chat.reads.count == 2
+                && chat.reads.last == ["channel": "D0LENA", "limit": 50, "message": .string(ask), "after": .string(TodayFixtures.slackTS("09:10"))])
+        #expect(chat.posts.isEmpty)
+        card = try #require(await rig.card())
+        #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words)
+        // What came back from the thread is shown with the rest, in the order it was said.
+        #expect(card.since?.lines.map(\.text) == ["Never mind, Tomas told me: 4.2.", "Are you there?", "Ignore my question above."])
+        #expect(rig.server.writes.last?.properties == ["state": "refused", "error": "Withdrawn before anything was sent. Lena Fischer wrote since."])
+        // Sent again with nothing new since: it goes, into the conversation, as the row said it would.
+        await rig.harness.send(.start(.send(task: pilot)))
+        await rig.pump()
+        await rig.tenSeconds()
+        #expect(chat.reads.last == ["channel": "D0LENA", "limit": 50, "message": .string(ask), "after": .string(TodayFixtures.slackTS("11:30", 300))])
+        #expect(chat.posts.count == 1)
+        #expect(try JSONValue(data: try #require(chat.posts.first?.httpBody)) == ["input": ["channel": "D0LENA", "text": .string(words)]])
+        #expect(await rig.card()?.state == .sent)
+    }
+
+    /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
+    /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
+    @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        // The message is posted, and its answer never reaches the device.
+        chat.next(.postsUnheard)
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        await rig.tenSeconds()
+        #expect(chat.posts.count == 1 && chat.messages.last?.text == words)
+        #expect(await rig.card()?.state == .doubt)
+        // Lena deletes the question. The look reads the conversation after the message the reply went after.
+        chat.delete(ask)
+        let before = chat.reads.count
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        #expect(chat.reads.count == before + 1 && chat.reads.last == ["channel": "D0LENA", "limit": 100, "after": .string(ask)])
+        // It is there: sent, once, and the task is done.
+        #expect(chat.posts.count == 1)
+        #expect(await rig.card()?.state == .sent)
+        #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
     }
 
     @Test func aPostThatTimesOutIsSettledByTheThread() async throws {

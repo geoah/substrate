@@ -142,7 +142,11 @@ private struct Sender {
 
 private struct Missing: Error { var what: String }
 
-private let target = ReplyTarget(provider: "providers.substrate.reamde.dev/slack", channel: "D0LENA", words: "To Lena, direct message")
+/// Where the pilot reply goes: into the conversation, so its reads name the asked message.
+private let target = ReplyTarget(
+    provider: "providers.substrate.reamde.dev/slack", channel: "D0LENA", message: TodayFixtures.slackTS("18:55", day: -1), words: "To Lena, direct message")
+/// Where a reply that may have gone is looked for: the conversation it went into, by no message.
+private let lookTarget = ReplyTarget(provider: "providers.substrate.reamde.dev/slack", channel: "D0LENA", words: "To Lena, direct message")
 
 @Suite("A reply is sent", .timeLimit(.minutes(10)))
 struct SendTests {
@@ -735,7 +739,7 @@ struct SendTests {
         // It settles by a live read of what came after the message the receipt says it went after: by the
         // provider's own ids, and no clock.
         await sender.harness.send(.start(.check(task: pilot)))
-        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02"))])
+        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: lookTarget, after: TodayFixtures.slackTS("09:02"))])
         #expect(await sender.card()?.doubt?.checking == true)
         #expect((await sender.card())?.doubt?.note == "Looking for it in the thread…")
         // His words are there, after it: it went, and its task is done. A look that finds it counts whenever it is made.
@@ -826,7 +830,7 @@ struct SendTests {
         await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(50)))
         #expect(sender.asked.isEmpty)
         await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(51)))
-        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: target, after: TodayFixtures.slackTS("09:02"))])
+        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: lookTarget, after: TodayFixtures.slackTS("09:02"))])
         // To the second, by when the read was made and not by when it answered: one made a moment early is still no miss.
         await looked(asked: 50.9)
         card = try #require(await sender.card())
