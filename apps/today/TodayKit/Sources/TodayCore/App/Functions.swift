@@ -205,7 +205,7 @@ extension Functions {
         guard let ts = value["ts"]?.text, !ts.isEmpty else { return nil }
         let at = value["at"]?.text.flatMap(Timestamp.parse) ?? Double(ts).map { Date(timeIntervalSince1970: $0) } ?? .distantPast
         let name = value["user"]?["name"]?.text.flatMap(Advice.kept) ?? value["user"]?.text.flatMap(Advice.kept) ?? "Someone"
-        return ThreadMessage(ts: ts, at: at, name: name, mine: value["mine"]?.bool ?? false, text: value["text"]?.text ?? "")
+        return ThreadMessage(ts: ts, at: at, name: name, mine: value["mine"]?.bool ?? false, text: value["text"]?.text ?? "", raw: value["raw"]?.text)
     }
 
     /// How long, and how many times, a post waits for an earlier attempt

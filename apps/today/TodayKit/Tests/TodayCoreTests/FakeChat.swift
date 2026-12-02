@@ -61,6 +61,8 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
     private var others: [String] = []
     /// Whether a message that is not there is said as the function's failure (500) or as the server's not-found (404).
     var missingIsNotFound = false
+    /// How the provider keeps a posted text, and how it reads: nil keeps both as typed.
+    var stores: (@Sendable (String) -> (text: String, raw: String))?
 
     /// What the conversation holds, the oldest first.
     var messages: [Said] { lock.withLock { held } }
@@ -154,8 +156,9 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
             serial += 1
             let newest = held.map(\.ts).max(by: Self.older).flatMap { Double($0) } ?? 1_795_000_000
             let ts = "\(Int(newest) + 1).\(String(format: "%06d", serial))"
-            let text = input["text"]?.text ?? ""
-            held.append(Said(ts: ts, name: "You", text: text, mine: true, thread: input["threadTs"]?.text))
+            let typed = input["text"]?.text ?? ""
+            let kept: (text: String, raw: String) = stores?(typed) ?? (typed, typed)
+            held.append(Said(ts: ts, name: "You", text: kept.text, raw: kept.raw, mine: true, thread: input["threadTs"]?.text))
             if case .postsUnheard = step { throw URLError(.timedOut) }
             let channel = input["channel"]?.text ?? ""
             let link = "https://example.slack.com/archives/\(channel)/p\(ts.replacingOccurrences(of: ".", with: ""))"

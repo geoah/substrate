@@ -152,9 +152,26 @@ struct StartRecordTests {
         // Pictures alone: every such reply would compare as empty, so these are compared as they stand.
         let thumb = try kept("👍")
         #expect(thumb.isMine(message("👍")) && !thumb.isMine(message("🎉")) && !thumb.isMine(message(":+1:")) && !thumb.isMine(message("Yes")))
-        // One that may be it by a name the app does not know is said to be so, and is no miss.
-        #expect(thumb.mayBeMine(message(":+1:")) && thumb.mayBeMine(message("🎉")) && !thumb.mayBeMine(message("Yes")))
-        #expect(!thumb.mayBeMine(message(":+1:", mine: false)) && !thumb.mayBeMine(message(":+1:", at: "11:19")) && !yes.mayBeMine(message(":+1:")))
+        // Any message of the owner's after the same message may be it, whatever its words: what a provider gives
+        // back is not always what was typed. It is said to be so, and is no miss.
+        #expect(thumb.mayBeMine(message(":+1:")) && thumb.mayBeMine(message("🎉")) && thumb.mayBeMine(message("Yes")) && yes.mayBeMine(message(":+1:")))
+        #expect(!thumb.mayBeMine(message(":+1:", mine: false)) && !thumb.mayBeMine(message(":+1:", at: "11:19")))
+        #expect(!yes.mayBeMine(message("Yes", at: "11:20")) && !loose.mayBeMine(message("Yes")), "not the message it went after, nor with none")
+        // A message is the receipt's by its text as it reads or as the provider holds it. A link written with a
+        // label reads as the label alone, and a tag as a name: only the raw text is then the typed one.
+        let linked = try kept("See <https://example.com/soak|the soak run> & tell <@U0TOMAS>.")
+        var read = message("See the soak run & tell @Tomas Berg.")
+        #expect(!linked.isMine(read), "as it reads, it is other words")
+        read.raw = "See <https://example.com/soak|the soak run> &amp; tell <@U0TOMAS>."
+        #expect(linked.isMine(read), "as the provider holds it, it is the reply")
+        // And by the text as it reads where the raw one is not the typed: an address the provider linked itself.
+        let bare = try kept("The run is at example.com/soak, see there.")
+        var auto = message("The run is at example.com/soak, see there.")
+        auto.raw = "The run is at <http://example.com/soak|example.com/soak>, see there."
+        #expect(bare.isMine(auto))
+        // A raw text that is other words does not make it so.
+        read.raw = "See you tomorrow."
+        #expect(!linked.isMine(read))
         // With words beside the picture, the words decide.
         #expect(try kept("Yes 👍").isMine(message("Yes :+1:")))
         #expect(Receipt.comparable("a < b") == "a < b" && Receipt.comparable("<@U123> hi") == "<@U123> hi")
@@ -583,7 +600,8 @@ struct FunctionCallTests {
         let stub = StubTransport()
         let answer = """
             {"output":{"messages":[
-              {"ts":"1795175000.000200","at":"2026-11-19T11:43:20Z","user":{"id":"U2","name":"You"},"mine":true,"text":"Friday works."},
+              {"ts":"1795175000.000200","at":"2026-11-19T11:43:20Z","user":{"id":"U2","name":"You"},"mine":true,"text":"Friday works & so on.",
+               "raw":"Friday works &amp; so on."},
               {"ts":"1795174260.000100","at":"2026-11-19T11:31:00Z","user":{"id":"U1","name":"Lena Fischer"},"mine":false,"text":"Does Friday work?"},
               {"text":"no id"}],"through":"2026-11-19T11:44:00Z","more":true},"effects":0}
             """
@@ -592,7 +610,9 @@ struct FunctionCallTests {
         guard case let .read(messages, more) = read else { return #expect(Bool(false)) }
         // The oldest first, whatever order they came in; one with no id is left out.
         #expect(messages.map(\.name) == ["Lena Fischer", "You"] && messages.map(\.mine) == [false, true] && more)
-        #expect(messages[0].at == TodayFixtures.at("11:31") && messages[1].text == "Friday works.")
+        #expect(messages[0].at == TodayFixtures.at("11:31") && messages[1].text == "Friday works & so on.")
+        // Each message's text as the provider holds it is kept beside the one that reads, where the read gives it.
+        #expect(messages[1].raw == "Friday works &amp; so on." && messages[0].raw == nil)
         let sent = try JSONValue(data: try #require(stub.requests.first?.httpBody))
         #expect(sent == ["input": ["channel": "D0LENA", "limit": 20, "threadTs": "1795100000.000100", "after": "1795174000.000100"]])
         #expect(stub.requests.count == 1 && stub.requests.first?.value(forHTTPHeaderField: "Idempotency-Key") == nil)

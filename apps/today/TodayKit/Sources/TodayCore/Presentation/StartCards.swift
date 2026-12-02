@@ -271,10 +271,15 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var check: ButtonPresentation?
         /// Offered once the thread was read and does not hold it.
         public var notGone: ButtonPresentation?
+        /// What the owner wrote there since that the look could not tell
+        /// from this reply by its words, the oldest first: drawn under
+        /// `note` as `Since` draws its lines, so the owner sees what the
+        /// app saw. Empty otherwise.
+        public var unmatched: [Line]
 
         public init(
             line: String, text: String, note: String? = nil, link: SourceLink? = nil, checking: Bool = false, check: ButtonPresentation? = nil,
-            notGone: ButtonPresentation? = nil
+            notGone: ButtonPresentation? = nil, unmatched: [Line] = []
         ) {
             self.line = line
             self.text = text
@@ -283,6 +288,7 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
             self.checking = checking
             self.check = check
             self.notGone = notGone
+            self.unmatched = unmatched
         }
     }
 

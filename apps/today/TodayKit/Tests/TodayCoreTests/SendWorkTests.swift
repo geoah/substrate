@@ -485,6 +485,34 @@ struct SendWorkTests {
         }
     }
 
+    /// "It did not go" was offered for a reply that went. The provider keeps a text otherwise than it reads: a
+    /// link written with its label reads as the label alone. The look compared what it read, which is not what
+    /// was typed, found no match, and called the owner's own message there a miss.
+    @Test func aReplyIsFoundByTheTextAsTheProviderHoldsItToo() async throws {
+        let typed = "4.2. See <https://example.com/soak|the soak run> & tell Tomas."
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        chat.stores = { _ in ("4.2. See the soak run & tell Tomas.", "4.2. See <https://example.com/soak|the soak run> &amp; tell Tomas.") }
+        chat.next(.postsUnheard)
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: typed)))
+        await rig.pump()
+        await rig.tenSeconds()
+        #expect(chat.posts.count == 1 && chat.messages.last?.mine == true)
+        #expect(await rig.card()?.state == .doubt)
+        // Looked for long after: the message is the owner's, after the kept point, and its raw text is the reply's.
+        rig.clock.advance(by: 600)
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        #expect(await rig.card()?.state == .sent, "found, and not offered as one that did not go")
+        #expect(chat.posts.count == 1)
+        #expect(rig.server.writes.contains { $0.kind == TodayKinds.receipt && $0.properties["state"] == "sent" })
+    }
+
     /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
     /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
     @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {

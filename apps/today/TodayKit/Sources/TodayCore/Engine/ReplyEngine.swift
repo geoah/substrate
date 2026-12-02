@@ -279,8 +279,13 @@ public extension DayEngine {
         }
     }
 
+    /// One message of a thread as a line of the row.
+    internal func replyLine(_ message: ThreadMessage) -> ReplyCard.Line {
+        ReplyCard.Line(id: message.ts, who: message.mine ? "You" : message.name, time: dayTime(message.at), text: message.text, mine: message.mine)
+    }
+
     internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
-        let lines = draft.shown.map { ReplyCard.Line(id: $0.ts, who: $0.mine ? "You" : $0.name, time: dayTime($0.at), text: $0.text, mine: $0.mine) }
+        let lines = draft.shown.map(replyLine)
         let note: String? =
             if draft.reading {
                 "Reading the thread…"
@@ -389,7 +394,8 @@ public extension DayEngine {
             // No button reads a thread again whose first message is gone: no read by it will answer.
             check: reads && !early && !(own && draft.undecided == .gone)
                 ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
-            notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil)
+            notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil,
+            unmatched: own && !checking ? draft.unmatched.map(replyLine) : [])
     }
 
     // MARK: Start a session

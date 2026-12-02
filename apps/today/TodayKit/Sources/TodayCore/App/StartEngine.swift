@@ -280,6 +280,7 @@ extension TodayApp {
         draft.checking = true
         draft.checkProblem = nil
         draft.undecided = nil
+        draft.unmatched = []
         next.starts.replies[task] = draft
     }
 
@@ -373,21 +374,8 @@ extension TodayApp {
                     }
                     let before = next
                     finished(task, at: at ?? .distantPast, in: &next, from: before)
-                } else if more {
-                    // The read left older messages out, and the reply would be among the oldest: no miss.
-                    draft.early = false
-                    draft.checkProblem = Self.partlyRead
-                } else if Self.receipt(receipt, next).map({ kept in messages.contains(where: kept.mayBeMine) }) ?? false {
-                    draft.early = false
-                    draft.checkProblem = Self.cannotTell
-                } else if let made, let from = draft.settlesFrom, made >= from {
-                    draft.notFoundAt = at ?? made
-                    draft.checkProblem = nil
-                    draft.early = false
                 } else {
-                    // Whole, and too soon after the post: the message may not be there yet. Read again later.
-                    draft.early = true
-                    draft.checkProblem = nil
+                    Self.notFound(receipt, messages, more: more, made: made, at: at, &draft, next)
                 }
             case .unavailable, .failed:
                 draft.checkProblem = Self.cannotRead
@@ -398,6 +386,38 @@ extension TodayApp {
                 draft.checkProblem = Self.askGoneLook
                 draft.undecided = .gone
             }
+        }
+    }
+
+    /// What a look that did not find the reply says, in this order:
+    /// - made too soon after the post, nothing: the message may not be
+    ///   there yet, and the thread is read again once a miss would count;
+    /// - it left older messages out, where the reply would be: no miss;
+    /// - the owner wrote there since in words that are not the reply's:
+    ///   never a miss, since what a provider gives back is not always what
+    ///   was typed. The row says it cannot tell and shows those messages;
+    /// - else, and only then, a miss.
+    private static func notFound(
+        _ receipt: String, _ messages: [ThreadMessage], more: Bool, made: Date?, at: Date?, _ draft: inout ReplyDraft, _ state: State
+    ) {
+        draft.notFoundAt = nil
+        draft.checkProblem = nil
+        draft.undecided = nil
+        draft.unmatched = []
+        draft.early = false
+        guard let made, let from = draft.settlesFrom, made >= from else {
+            draft.early = true
+            return
+        }
+        let own = Self.receipt(receipt, state).map { kept in messages.filter(kept.mayBeMine) } ?? []
+        if more {
+            draft.checkProblem = Self.partlyRead
+        } else if !own.isEmpty {
+            draft.checkProblem = Self.cannotTell
+            draft.undecided = .cannotTell
+            draft.unmatched = own
+        } else {
+            draft.notFoundAt = at ?? made
         }
     }
 

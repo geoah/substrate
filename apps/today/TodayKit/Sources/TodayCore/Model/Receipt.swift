@@ -97,22 +97,28 @@ public struct Receipt: Equatable, Sendable, Identifiable {
 
     /// Whether a message read from the thread is this receipt's: the
     /// owner's own, strictly after the message the thread ended with
-    /// before it went, with the same words. The order is the provider's,
-    /// by its own ids, and no clock is read: the receipt's time is the
-    /// device's, which may be minutes off the provider's, and a message
-    /// of the same words from before the send is not this one.
+    /// before it went, with the same words. The words are the message's
+    /// as it reads or as the provider holds it, whichever is the typed
+    /// one: a link written with a label reads as the label alone, and an
+    /// address the provider linked itself is held with more than was
+    /// typed. The order is the provider's, by its own ids, and no clock is
+    /// read: the receipt's time is the device's, which may be minutes off
+    /// the provider's, and a message of the same words from before the
+    /// send is not this one.
     func isMine(_ message: ThreadMessage) -> Bool {
-        guard message.mine, let after, ReplyDraft.older(after, message.ts) else { return false }
-        return Receipt.sameWords(message.text, text)
+        guard mayBeMine(message) else { return false }
+        return Receipt.sameWords(message.text, text) || message.raw.map { Receipt.sameWords($0, text) } ?? false
     }
 
-    /// Whether a message may be this receipt's though its words cannot
-    /// say: the owner's own, after the same message, where both are
-    /// pictures alone. A chat stores a picture by its name, so the two do
-    /// not read alike, and nothing else tells them apart.
+    /// Whether a message may be this receipt's whatever its words say: the
+    /// owner's own, strictly after the message the thread ended with
+    /// before it went. What a provider gives back is not always what was
+    /// typed (a picture is stored by its name, a tag by an id), so one of
+    /// these that is not the receipt's by its words is never proof that
+    /// the reply did not go.
     func mayBeMine(_ message: ThreadMessage) -> Bool {
-        guard message.mine, let after, ReplyDraft.older(after, message.ts) else { return false }
-        return Receipt.comparable(text).isEmpty && Receipt.comparable(message.text).isEmpty
+        guard message.mine, let after else { return false }
+        return ReplyDraft.older(after, message.ts)
     }
 
     /// Whether two texts are the same words, one as typed and one as a

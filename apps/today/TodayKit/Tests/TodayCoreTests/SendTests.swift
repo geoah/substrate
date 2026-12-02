@@ -840,10 +840,10 @@ struct SendTests {
         _ = await sender.end(receipt, .unknown("Slack did not answer in time."))
         await sender.harness.send(.start(.check(task: pilot)))
         sender.harness.clearTrace()
-        // Someone else's message, and his own other words: not it.
+        // Someone else's message with the very words is not it, and nothing there since is the owner's.
         let others = [
             ThreadMessage(ts: TodayFixtures.slackTS("11:31"), at: sender.now.addingTimeInterval(60), name: "Lena Fischer", text: words),
-            ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: sender.now.addingTimeInterval(120), name: "You", mine: true, text: "Something else."),
+            ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: sender.now.addingTimeInterval(120), name: "Lena Fischer", text: "Something else."),
         ]
         await sender.harness.deliver(
             .start(
@@ -870,6 +870,45 @@ struct SendTests {
         #expect(card.state == .writing && card.field?.text == words && card.send != nil && card.doubt == nil)
     }
 
+    /// The re-check's third finding. A message of the owner's after the kept point whose words do not match is
+    /// never a miss: the comparison reads what a provider gives back, which is not always what was typed. The row
+    /// says it cannot tell and shows the message, and does not offer "It did not go" on it.
+    @Test func aMessageOfTheOwnersThatDoesNotMatchIsNeverAMiss() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        let receipt = try await sender.upToThePost()
+        _ = await sender.end(receipt, .unknown("Slack did not answer in time."))
+        func look(_ messages: [ThreadMessage]) async {
+            await sender.harness.send(.start(.check(task: pilot)))
+            sender.harness.clearTrace()
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: receipt), .read(messages, more: false), at: TodayFixtures.at("11:40"),
+                        asked: TodayFixtures.at("11:40"))))
+        }
+        // Whole and late enough, and the owner wrote there since in other words.
+        let mine = ThreadMessage(ts: TodayFixtures.slackTS("11:32"), at: TodayFixtures.at("11:32"), name: "You", mine: true, text: "4.2, as agreed with Tomas.")
+        let before = ThreadMessage(ts: TodayFixtures.slackTS("09:01"), at: TodayFixtures.at("09:01"), name: "You", mine: true, text: "Morning.")
+        await look([before, mine])
+        var card = try #require(await sender.card())
+        #expect(card.state == .doubt && sender.writes.isEmpty)
+        #expect(card.doubt?.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
+        #expect(card.doubt?.notGone == nil && card.doubt?.checking == false && card.doubt?.check != nil && card.doubt?.link != nil)
+        // The message is shown, so the owner sees what the app saw: the one after the kept point, and no other.
+        #expect(card.doubt?.unmatched == [ReplyCard.Line(id: mine.ts, who: "You", time: "Thu 11:32", text: "4.2, as agreed with Tomas.", mine: true)])
+        // "It did not go" by any route does nothing.
+        await sender.harness.send(.start(.didNotGo(task: pilot)))
+        #expect(startWrites(sender.harness).isEmpty)
+        #expect((await sender.receipts()).map(\.state) == [.unknown])
+        // The reply itself, as the provider holds it and not as it reads: found by either form.
+        var raw = ThreadMessage(ts: TodayFixtures.slackTS("11:33"), at: TodayFixtures.at("11:33"), name: "You", mine: true, text: "4.2. It passed, and so on.")
+        raw.raw = "4.2. It passed the soak test, and the nightly has not."
+        await look([mine, raw])
+        #expect(sender.writes.first?.entries.first?.properties?["state"] == "sent")
+        #expect(sender.writes.first?.entries.first?.properties?["result"] == ["ts": .string(raw.ts)])
+    }
+
     /// The reviewer's fourth finding: the connection drops two seconds into the post, the owner checks at once,
     /// the message is not there yet. That look is no miss, and nothing is offered on it.
     @Test func aLookTooSoonAfterThePostIsNoMiss() async throws {
@@ -892,6 +931,17 @@ struct SendTests {
         #expect(card.state == .doubt && card.doubt?.checking == true && card.send == nil && card.field == nil)
         #expect(card.doubt?.note == "Still being checked: a reply can take a minute to arrive. The thread is read again then.")
         #expect(card.doubt?.check == nil && card.doubt?.notGone == nil, "nothing is offered on a look that came too soon")
+        // Too soon, a look says nothing whatever it holds: not that the owner wrote there since in other words, nor
+        // that it left messages out. The reply may still arrive, and the thread is read again by itself.
+        let since = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 700), at: sender.now, name: "You", mine: true, text: "Other words.")
+        await sender.harness.deliver(
+            .start(
+                .threadRead(
+                    task: pilot, for: .settle(receipt: receipt), .read([since], more: true), at: sender.zero.addingTimeInterval(5),
+                    asked: sender.zero.addingTimeInterval(4))))
+        card = try #require(await sender.card())
+        #expect(card.doubt?.note == "Still being checked: a reply can take a minute to arrive. The thread is read again then.")
+        #expect(card.doubt?.unmatched.isEmpty == true && card.doubt?.check == nil && card.doubt?.checking == true)
         // "It did not go", by whatever route, does nothing, and Send stays refused.
         sender.harness.clearTrace()
         await sender.harness.send(.start(.didNotGo(task: pilot)))
@@ -1020,6 +1070,7 @@ struct SendTests {
         let card = try #require(await sender.card())
         #expect(card.state == .doubt && card.doubt?.notGone == nil && sender.writes.isEmpty)
         #expect(card.doubt?.note == "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look.")
+        #expect(card.doubt?.unmatched.map(\.text) == [":tada:"])
         // The very same characters are it.
         await look("👍")
         #expect(sender.writes.first?.entries.first?.properties?["state"] == "sent")

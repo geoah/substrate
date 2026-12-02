@@ -15,14 +15,21 @@ public struct ThreadMessage: Codable, Equatable, Hashable, Sendable {
     public var name: String
     /// The connected person wrote it: the owner.
     public var mine: Bool
+    /// Its text as it reads: tags and links as names.
     public var text: String
+    /// Its text exactly as the provider holds it, where the read gave it:
+    /// an address in angle brackets, a tag as an id, `&amp;` for `&`. What
+    /// was typed may be the one or the other, so a reply is looked for by
+    /// both.
+    public var raw: String?
 
-    public init(ts: String, at: Date, name: String, mine: Bool = false, text: String) {
+    public init(ts: String, at: Date, name: String, mine: Bool = false, text: String, raw: String? = nil) {
         self.ts = ts
         self.at = at
         self.name = name
         self.mine = mine
         self.text = text
+        self.raw = raw
     }
 
     /// The messages of a read as the app takes them: one message a `ts`,
@@ -113,6 +120,9 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// Why a look for a reply that may have gone could not say, where no
     /// other look will say more.
     public enum Undecided: String, Codable, Hashable, Sendable {
+        /// The owner wrote there since, and the reply cannot be told from
+        /// that by its words (`unmatched`).
+        case cannotTell
         /// The message the thread hangs under is no longer there (the
         /// provider's `thread_not_found`): the thread cannot be read, and
         /// is not read again.
@@ -154,11 +164,14 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     /// From when a look that does not find the reply counts: before it
     /// the post may still be running, and the message not there yet.
     public var settlesFrom: Date?
-    /// The last look was whole and did not find it, and came before
-    /// `settlesFrom`: it is no miss, and the thread is read again later.
+    /// The last look did not find it, and came before `settlesFrom`: it
+    /// says nothing yet, and the thread is read again later.
     public var early = false
     /// The last look could not say, and no other look will (`Undecided`).
     public var undecided: Undecided?
+    /// The owner's own messages after the one the reply went after that
+    /// the last look could not tell from it, the oldest first.
+    public var unmatched: [ThreadMessage] = []
     /// Which of the other answers under the field is picked, above their
     /// Save. Nothing is written by a pick.
     public var answer: ReplyAnswer?
@@ -184,6 +197,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         settlesFrom = try container.decodeIfPresent(Date.self, forKey: .settlesFrom)
         early = try container.decodeIfPresent(Bool.self, forKey: .early) ?? false
         undecided = try container.decodeIfPresent(Undecided.self, forKey: .undecided)
+        unmatched = try container.decodeIfPresent([ThreadMessage].self, forKey: .unmatched) ?? []
         answer = try container.decodeIfPresent(ReplyAnswer.self, forKey: .answer)
     }
 
@@ -198,6 +212,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         settlesFrom = nil
         early = false
         undecided = nil
+        unmatched = []
     }
 
     /// Whether anything of it is worth keeping.
