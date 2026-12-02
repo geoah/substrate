@@ -324,11 +324,6 @@ data:
                 or approve as an instruction ("do not apply anything" is none)
       facts     at most FACTS of {record, quote}: the record is one the packet holds words of, and the
                 quote one contiguous passage of them
-
-    NOTHING SHAPED LIKE A SECRET IS WRITTEN: a token or a key by how it begins (xox?-, ghp_, github_pat_,
-    sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A question, a
-    brief or a fact that holds one is left out; a `waiting` line too; and from the reason, which a
-    verdict needs, the part so shaped is cut. Each is named in `dropped`.
       holder    `person` only on the verdict show, only for a task the owner took on, and only by the
                 NEWEST message of its thread in the packet, whoever wrote it: `holderFrom` names that
                 message, it is strictly later than the one the task was made from, every message from
@@ -345,6 +340,11 @@ data:
                 its subject) later than that message. Each step that fails leaves it with the owner
 
     `asker`, `askedAt`, `holderSince` and `holderWhy` are never the model's: each is read off the message.
+
+    NOTHING SHAPED LIKE A SECRET IS WRITTEN: a token or a key by how it begins (xox?-, ghp_, github_pat_,
+    sk-, AKIA), a private key, or a run of 32 or more characters of hex or of base64. A question, a
+    brief or a fact that holds one is left out; a `waiting` line too; and from the reason, which a
+    verdict needs, the part so shaped is cut. Each is named in `dropped`.
 
     A replay (`{"args": {...}, "replay": {...}}`, handed by a harness that runs this body itself, never an
     argument) skips the preparation.
@@ -367,7 +367,8 @@ data:
     # The verdicts a task the owner took on may have: it is theirs already, so never merge or drop.
     TAKEN = ("show", "unsure", "settled")
     THREE = ("a task the owner took on looks done only by a later message of the owner's own with the line that answers quoted, "
-             "by what it was made from being closed since, or by a review of the owner's own on a pull request it is or names")
+             "by what it was made from being closed since and closed now, or by a review of the owner's own that approves or asks for changes "
+             "on a pull request the task is about")
     # What an item says of itself when it is closed now. A time it was closed at is not enough: an item
     # that was opened again keeps the time of its first closing.
     CLOSED = ("closed", "merged", "done", "completed", "cancelled", "canceled")
@@ -839,11 +840,12 @@ data:
     LAST = "Change nothing."
     # Shaped like a secret, by what it starts with: a chat token, a code host's token, a model
     # provider's key, a cloud access key, a private key.
+    # Each begins where a word does: "weighs_in" holds no token, and "task-list" no key.
     SECRETS = (
-        ("a chat token", re.compile(r"xox[a-z0-9]-")),
-        ("a code host token", re.compile(r"gh[pousr]_|github_pat_")),
+        ("a chat token", re.compile(r"(?<![A-Za-z0-9])xox[a-z0-9]-[A-Za-z0-9]")),
+        ("a code host token", re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_|github_pat_)[A-Za-z0-9]")),
         ("a key", re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9]")),
-        ("a cloud access key", re.compile(r"(?<![A-Za-z0-9])A[KS]IA[0-9A-Z]{4}")),
+        ("a cloud access key", re.compile(r"(?<![A-Za-z0-9])A[KS]IA[0-9A-Z]{12}")),
         ("a private key", re.compile(r"-----BEGIN[A-Z ]*PRIVATE KEY")),
     )
     HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")

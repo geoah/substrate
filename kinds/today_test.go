@@ -4148,6 +4148,9 @@ for text in ("Read the thread in #launch.", "substrate.reamde.dev/tasks/task/5f6
              "https://chat.example.com/archives/C0LAUNCH/p1764672000000200", "the change 30e99fb5", "a-very-long-hyphenated-name-that-runs-past-thirty-two",
              "internal/catalog/firstparty_db_test", "Cleo Vance, since Wednesday 18 November"):
     assert advise.secret(text) is None and advise.without_secrets(text) == (text, None), text
+# A shape begins where a word does: a longer word that only holds its letters is none.
+for text in ("She weighs_in on Friday.", "The task-list is long.", "ASIAPACIFIC is the region.", "foxox-ada is a handle."):
+    assert advise.secret(text) is None, text
 # A web address that carries a signature is one: each part of it is read by itself.
 assert advise.secret("https://files.example.com/list?sig=" + "ab12" * 8) == "a long run of hex"
 assert advise.secret("https://files.example.com/list?token=" + "Zm9vYmFy" * 5) == "a long run of letters and digits"
