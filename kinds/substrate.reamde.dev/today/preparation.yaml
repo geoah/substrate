@@ -10,7 +10,7 @@
 # The id says what it is for (`m…` one meeting, `c…` a check of suggested
 # tasks, `o…` a check of open tasks, `u…` an urgent check) and is derived
 # from what is asked, so asking twice for the same thing is one record and
-# one run. `fade` deletes the records after two days. `morning` and `advice`
+# one run. `fade` deletes the records after three days. `morning` and `advice`
 # are no longer written (today 5); the values stay so the records already
 # stored remain valid.
 #
@@ -25,7 +25,9 @@
 # place moved since their check read it), `unchecked` (no check ever read
 # them) or `refresh` (their check is seven days old). Each sort has its own
 # limit of batches a day, twelve, twenty and four, counted off these records
-# by `day`, `checks` and `why`.
+# by `day`, `checks` and `why`. A check for none of whose tasks an advice
+# was written, an hour after it was asked, is not counted: no run of the
+# checker read it (prepare.yaml).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preparation
