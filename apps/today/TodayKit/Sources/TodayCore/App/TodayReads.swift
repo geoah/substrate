@@ -57,7 +57,10 @@ enum TodayReads {
                     found.taskParent = properties["parent"] != nil
                 }
                 if kind == TodayKinds.list { found.listPriority = properties["priority"] != nil }
-                if kind == TodayKinds.correction { found.correctionReason = properties["reason"] != nil && properties["link"] != nil }
+                if kind == TodayKinds.correction {
+                    found.correctionReason = properties["reason"] != nil && properties["link"] != nil
+                    found.correctionWithMe = Discovery.values(of: properties["reason"]).contains(Correction.withMe)
+                }
             }
         }
         found.present.sort()
@@ -74,6 +77,10 @@ enum TodayReads {
             for kind in (try? await client.implementors(of: trait)) ?? [] where Discovery.isRange(kind.definition) { calendars.insert(kind.identity) }
         }
         found.calendars = calendars.sorted()
+        // The provider functions a reply goes through: a function the repository does not hold answers 404.
+        var functions: [String] = []
+        for function in ReplyPlaces.functions where (try? await client.record(TodayKinds.function, function)) != nil { functions.append(function) }
+        found.functions = functions
         return found
     }
 

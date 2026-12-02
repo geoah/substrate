@@ -156,7 +156,10 @@ public extension TodayApp {
                 let today = CivilDay(at, in: Self.calendar(zone))
                 if next.notes?.day != today { next.notes = Self.rolled(next.notes, at: at, today: today) }
             }
+        case let .start(event):
+            applyStart(event, to: &next, from: previous)
         }
+        followStart(event, to: &next, from: previous)
         // The pages of what the tasks were made from and the digests were
         // written from, a few at a time and one batch at once: the next is
         // named when the last has answered.

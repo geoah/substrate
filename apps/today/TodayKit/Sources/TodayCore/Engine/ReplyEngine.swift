@@ -1,0 +1,368 @@
+import Foundation
+import SubstrateCore
+
+// Where each thing starts (proposal 111), as pure functions of the day: a
+// task's first step, where a reply to it goes, the reply as it stands, the
+// brief for an agent session, and what was sent in the owner's name.
+
+public extension ReplyDraft {
+    /// How long Send counts down before anything goes out.
+    static let countdown: TimeInterval = 10
+    /// How late the countdown's end may come and still send. Later than
+    /// this the app was not running when the ten seconds ended, and a
+    /// message does not go out on the owner's return to it.
+    static let late: TimeInterval = 5
+}
+
+public extension DayEngine {
+    // MARK: Times, as this part says them
+
+    /// "Tue 12:29": a weekday and a clock time, with the date where the
+    /// day is more than six away.
+    func dayTime(_ date: Date) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+        return (abs(days) <= 6 ? String(Words.weekday(date, calendar).prefix(3)) : Words.shortDate(date, calendar)) + " " + clock(date)
+    }
+
+    /// "Tue 1 Dec 18:55".
+    func dateTime(_ date: Date) -> String { Words.shortDate(date, calendar) + " " + clock(date) }
+
+    // MARK: Where a reply goes
+
+    /// Where the record a task was made from stands at its provider, once
+    /// that is read. A task made from anything but a chat message has none.
+    func replyPlace(_ task: TaskItem) -> ReplyPlace? { task.origin.flatMap { day.starts.places[$0] } }
+
+    /// Who asked, as far as a record says: the name the checked advice
+    /// holds, else the first person the task names.
+    func asker(_ task: TaskItem) -> String? { day.advice[task.id]?.asker ?? task.people.first.flatMap(day.person)?.name }
+
+    /// A person as a sentence names them: the first word of their name.
+    internal static func short(_ name: String) -> String { name.split(separator: " ").first.map(String.init) ?? name }
+
+    /// Where a reply to what a task was made from goes, in code and in
+    /// words. Nil for a task made from anything a reply cannot be
+    /// addressed to.
+    func replyTarget(_ task: TaskItem) -> ReplyTarget? {
+        replyPlace(task).map { ReplyTarget($0, person: asker(task).map(DayEngine.short)) }
+    }
+
+    /// Whether the repository keeps receipts: without one nothing is sent.
+    var keepsReceipts: Bool { day.discovery.holds(TodayKinds.receipt) }
+
+    /// Whether a provider can post and read a thread now: the repository
+    /// holds its post function and a live read, and no call has found the
+    /// read missing.
+    func answers(through provider: String) -> Bool {
+        let held = day.discovery.functions ?? []
+        return held.contains(ReplyTarget.postFunction(provider)) && ReplyTarget.readFunctions(provider).contains(where: held.contains)
+            && !day.starts.noLiveRead.contains(provider)
+    }
+
+    /// Where a reply to a task can be sent from here: its reply target,
+    /// where its provider posts and reads live and a receipt can be kept.
+    /// Nil is "Copy and open".
+    func sendTarget(_ task: TaskItem) -> ReplyTarget? {
+        guard keepsReceipts, let target = replyTarget(task), answers(through: target.provider) else { return nil }
+        return target
+    }
+
+    // MARK: A task's place
+
+    /// The addresses in a text that are a pull request's, in the order
+    /// they stand: GitHub's, GitLab's and Bitbucket's shapes.
+    static func pullRequests(in text: String) -> [String] {
+        var out: [String] = []
+        for word in text.split(whereSeparator: { $0.isWhitespace || "()[]<>\"'".contains($0) }) {
+            var address = String(word)
+            while let last = address.last, ".,;:!?".contains(last) { address.removeLast() }
+            guard address.hasPrefix("http"), let key = placeKey(address), key.hasSuffix("#pull"), !out.contains(address) else { continue }
+            out.append(address)
+        }
+        return out
+    }
+
+    /// An address as two places are compared: its host and path, without
+    /// case in the host, a trailing slash or a fragment. A pull request's
+    /// is cut after its number and ends "#pull", so its page of files and
+    /// one of its comments are the same place; any other keeps its query,
+    /// which in a chat names the thread.
+    static func placeKey(_ address: String) -> String? {
+        guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host?.lowercased(),
+            let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http"
+        else { return nil }
+        var segments = parts.path.split(separator: "/").map(String.init)
+        if let at = segments.firstIndex(where: { ["pull", "merge_requests", "pull-requests"].contains($0) }), at + 1 < segments.count,
+            segments[at + 1].allSatisfy(\.isNumber), !segments[at + 1].isEmpty
+        {
+            segments = Array(segments[...(at + 1)])
+            return host + "/" + segments.joined(separator: "/") + "#pull"
+        }
+        return host + "/" + segments.joined(separator: "/") + (parts.query.map { "?" + $0 } ?? "")
+    }
+
+    /// Where a task is done, outside the app: the page of what it was made
+    /// from, else the first pull request its description names.
+    func place(of task: TaskItem) -> TaskPlace? {
+        if let page = task.origin.flatMap({ day.sources[$0] }) { return TaskPlace(name: page.name, url: page.url) }
+        guard let address = task.details.map(DayEngine.pullRequests)?.first, let url = URL(string: address) else { return nil }
+        return TaskPlace(name: SourcePages.name(of: url), url: address)
+    }
+
+    /// Every place a task stands at, as `placeKey` writes one: what a
+    /// session's links are held against.
+    internal func placeKeys(_ task: TaskItem) -> Set<String> {
+        var out: Set<String> = []
+        if let page = task.origin.flatMap({ day.sources[$0] }), let key = DayEngine.placeKey(page.url) { out.insert(key) }
+        for address in task.details.map(DayEngine.pullRequests) ?? [] {
+            if let key = DayEngine.placeKey(address) { out.insert(key) }
+        }
+        return out
+    }
+
+    // MARK: The first step
+
+    /// Whether a task was made from a chat message: its opened row then
+    /// has the reply's field, whatever its first step.
+    func madeFromChat(_ task: TaskItem) -> Bool { task.origin.map { ReplyPlaces.takesReply($0) } ?? false }
+
+    /// A task's first real step, by the design's table, from its advice
+    /// and where a reply to it goes:
+    /// - **answer** where it was made from a chat message whose provider
+    ///   posts and reads live, unless the checker judged otherwise; and
+    ///   where the checker judged it an answer and it has a place to copy
+    ///   the words to;
+    /// - **session** where the checker judged that something must be
+    ///   looked up or run first, and wrote the brief;
+    /// - **open** for anything else with a place;
+    /// - **none** otherwise, and where the checker judged there is none.
+    func firstStep(_ task: TaskItem) -> FirstStep {
+        guard task.isOpen || task.isProposed else { return .none }
+        let advice = day.advice[task.id]
+        let sends = sendTarget(task) != nil
+        let hasPlace = place(of: task) != nil
+        switch advice?.step {
+        case .check? where advice?.brief != nil: return .session
+        case Advice.Step.none?: return .none
+        case .open?: return hasPlace ? .open : .none
+        case .answer?: return sends || hasPlace ? .answer : .none
+        // Not judged, or judged a check with no brief to start from.
+        default: return sends ? .answer : hasPlace ? .open : .none
+        }
+    }
+
+    // MARK: Receipts
+
+    /// Whether a receipt may stand for a message that went: its send was
+    /// not heard of again, or it is still `sending` and no send of this
+    /// run goes out under it.
+    func inDoubt(_ receipt: Receipt) -> Bool {
+        switch receipt.state {
+        case .unknown: true
+        case .sending: !day.starts.replies.values.contains { $0.phase.sending?.receipt == receipt.id }
+        case .sent, .refused: false
+        }
+    }
+
+    /// The reply of a task that may have gone: it blocks a second send
+    /// until a read of the thread settles it.
+    func doubt(_ task: TaskItem) -> Receipt? { day.starts.receipts(of: task.id).last(where: inDoubt) }
+
+    /// "Sent from Today in your name": every receipt of the day, the
+    /// earliest first, each with its words, where it went, how it was
+    /// approved and how it stands. Nil on a day with none. The sends the
+    /// plan offers through the assistant are not receipts and are not here.
+    var sentToday: SentSection? {
+        let receipts = day.starts.receipts.filter { isToday($0.at) }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
+        guard !receipts.isEmpty else { return nil }
+        let lines = receipts.map(receiptLine)
+        let went = lines.filter { $0.state != .notSent }.count
+        return SentSection(title: went == 0 ? "Nothing was sent from Today in your name" : "Sent from Today in your name, \(went)", lines: lines)
+    }
+
+    func receiptLine(_ receipt: Receipt) -> ReceiptLine {
+        let task = receipt.task.flatMap(day.task)
+        let thread = task.flatMap { day.links(for: $0.origin).first { $0.id == "source" } }
+        let state: ReceiptLine.State
+        let status: String
+        var link: SourceLink?
+        switch receipt.state {
+        case .sent:
+            (state, status) = (.sent, "Sent.")
+            link = receipt.url.map { SourceLink(id: "message", title: "Open", label: "Open the message", url: $0) } ?? thread
+        case .refused:
+            (state, status) = (.notSent, receipt.error.map { "Not sent. " + Words.dot($0) } ?? "Not sent.")
+        case .sending where !inDoubt(receipt):
+            (state, status) = (.sending, "Sending…")
+        case .unknown, .sending:
+            (state, status) = (.doubt, "This may have gone.")
+            link = thread
+        }
+        return ReceiptLine(
+            id: receipt.id, text: receipt.text, goes: receipt.to, approved: "Your Send, \(clock(receipt.at))", state: state, status: status, link: link,
+            page: task.map { .task($0.id) })
+    }
+
+    // MARK: The reply, opened
+
+    /// The reply to what a task was made from, as its opened row draws it.
+    /// Every task made from a chat message has one while it is open, and
+    /// so has one the checker judged an answer that has a place to copy
+    /// the words to. A finished task has one where it was answered from
+    /// here, which says so.
+    func reply(_ task: TaskItem) -> ReplyCard? {
+        let advice = day.advice[task.id]
+        let receipts = day.starts.receipts(of: task.id)
+        let ask = replyAsk(task, advice)
+        guard task.isOpen || task.isProposed else {
+            guard let sent = receipts.last(where: { $0.state == .sent }) else { return nil }
+            return ReplyCard(
+                id: task.id, state: .sent, ask: ask, goes: sent.to, sent: "Sent at \(clock(sent.at)).", sentLink: receiptLine(sent).link)
+        }
+        guard madeFromChat(task) || (advice?.step == .answer && place(of: task) != nil) else { return nil }
+        let draft = day.starts.replies[task.id] ?? ReplyDraft()
+        let target = sendTarget(task)
+        var card = ReplyCard(id: task.id, ask: ask, question: advice?.question, facts: replyFacts(advice))
+        if target != nil || !draft.shown.isEmpty { card.since = replySince(draft) }
+
+        if let doubt = receipts.last(where: inDoubt) {
+            card.state = .doubt
+            card.goes = doubt.to
+            card.doubt = replyDoubt(task, doubt, draft, reads: target != nil)
+            return card
+        }
+        switch draft.phase {
+        case .writing:
+            // A reply the provider refused gives its words back to the field.
+            let refused = receipts.last.flatMap { $0.state == .refused ? $0 : nil }
+            card.field = ReplyCard.Field(text: draft.text.isEmpty ? refused?.text ?? "" : draft.text)
+            card.notice = draft.notice ?? refused.flatMap { isToday($0.at) ? "Not sent. " + Words.dot($0.error ?? "The provider refused it") : nil }
+            if let target {
+                card.goes = target.words
+                card.send = ButtonPresentation("Send", glyph: .send, role: .primary, command: .start(.send(task: task.id)))
+            } else {
+                card.copy = replyCopy(task, text: card.field?.text ?? "")
+            }
+        case let .counting(sending):
+            card.state = .counting
+            card.field = ReplyCard.Field(text: sending.text, locked: true)
+            card.goes = sending.target.words
+            card.countdown = ReplyCard.Countdown(
+                began: sending.since, ends: sending.since.addingTimeInterval(ReplyDraft.countdown),
+                line: "Sending in \(Int(ReplyDraft.countdown)) seconds",
+                stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task.id))))
+        case let .reading(sending), let .keeping(sending, _), let .posting(sending):
+            card.state = .sending
+            card.field = ReplyCard.Field(text: sending.text, locked: true)
+            card.goes = sending.target.words
+            card.sending = "Sending…"
+        }
+        return card
+    }
+
+    internal func replyAsk(_ task: TaskItem, _ advice: Advice?) -> ReplyCard.Ask {
+        // The sentence that makes it the owner's is the ask; a quote that settles it is a later message.
+        let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
+        let quote = quoted ?? task.details.map { Words.excerpt(Words.plain($0), limit: Words.leadWholeLimit) } ?? task.name
+        let when = (advice?.askedAt ?? task.originAt).map(dateTime)
+        let line = [asker(task), when].compactMap { $0 }.joined(separator: ", ")
+        return ReplyCard.Ask(quote: quote, line: line.isEmpty ? nil : line, links: day.links(for: task.origin))
+    }
+
+    internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
+        (advice?.facts ?? []).enumerated().map { index, fact in
+            ReplyCard.Fact(id: "fact\(index)", quote: fact.quote, source: day.source(of: fact.record), links: day.links(for: fact.record, placeSaid: true))
+        }
+    }
+
+    internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
+        let lines = draft.shown.map { ReplyCard.Line(id: $0.ts, who: $0.mine ? "You" : $0.name, time: dayTime($0.at), text: $0.text, mine: $0.mine) }
+        let note: String? =
+            if draft.reading {
+                "Reading the thread…"
+            } else if let problem = draft.readProblem {
+                problem
+            } else if let at = draft.readAt {
+                lines.isEmpty ? "Nothing was said since. Read at \(clock(at))." : "Read at \(clock(at))."
+            } else {
+                nil
+            }
+        return ReplyCard.Since(lines: lines, note: note, reading: draft.reading)
+    }
+
+    internal func replyCopy(_ task: TaskItem, text: String) -> ReplyCard.CopyAndOpen {
+        let place = place(of: task)
+        return ReplyCard.CopyAndOpen(
+            button: ButtonPresentation(
+                place == nil ? "Copy" : "Copy and open", glyph: .link, role: .primary, command: place == nil ? nil : .start(.open(task: task.id)),
+                url: place?.url),
+            text: text,
+            note: place.map { "This cannot be sent from here. Your words are copied, and \($0.name) opens." }
+                ?? "This cannot be sent from here. Your words are copied.")
+    }
+
+    /// - Parameter reads: the thread can be read from its provider.
+    internal func replyDoubt(_ task: TaskItem, _ receipt: Receipt, _ draft: ReplyDraft, reads: Bool) -> ReplyCard.Doubt {
+        let note: String? =
+            if draft.checking {
+                "Looking for it in the thread…"
+            } else if let problem = draft.checkProblem {
+                problem
+            } else if let at = draft.notFoundAt {
+                "Looked at \(clock(at)): your reply is not in the thread."
+            } else {
+                receipt.error.map(Words.dot)
+            }
+        // "It did not go" is the owner's to say once the thread was read and does not hold it, or where it cannot be read at all.
+        let mayDeny = draft.notFoundAt != nil || !reads
+        return ReplyCard.Doubt(
+            line: "This may have gone.", text: receipt.text, note: note, link: day.links(for: task.origin).first { $0.id == "source" },
+            checking: draft.checking,
+            check: reads ? ButtonPresentation("Check the thread", command: .start(.check(task: task.id))) : nil,
+            notGone: mayDeny ? ButtonPresentation("It did not go", role: .quiet, command: .start(.didNotGo(task: task.id))) : nil)
+    }
+
+    // MARK: Start a session
+
+    /// The address that opens a new session at the owner's agent host with
+    /// a prompt in it: the template with `{prompt}` filled in, or with the
+    /// prompt after it where it names no such place. The prompt is
+    /// percent-encoded whole, so no character of it reads as part of the
+    /// address.
+    static func sessionAddress(_ template: String?, prompt: String) -> String? {
+        guard let template = template?.trimmingCharacters(in: .whitespacesAndNewlines), !template.isEmpty else { return nil }
+        let encoded = prompt.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        let address = template.contains("{prompt}") ? template.replacingOccurrences(of: "{prompt}", with: encoded) : template + encoded
+        guard let url = URL(string: address), url.scheme != nil else { return nil }
+        return address
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+
+    /// The brief for an agent session on a task, where the checker wrote
+    /// one: its words, then the owner's recipe where they keep one. The
+    /// session is the owner's to start: the button opens a draft at the
+    /// host, and nothing runs until they send it there.
+    func sessionBrief(_ task: TaskItem) -> SessionBrief? {
+        guard task.isOpen || task.isProposed, let brief = day.advice[task.id]?.brief else { return nil }
+        let recipe = day.preference.recipe
+        let prompt = recipe.isEmpty ? brief : brief + "\n\n" + recipe
+        let address = DayEngine.sessionAddress(day.preference.sessionStart, prompt: prompt)
+        return SessionBrief(
+            id: task.id, brief: brief, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe), prompt: prompt,
+            start: address.map { ButtonPresentation("Start a session", role: .primary, url: $0) },
+            note: address == nil ? "Copy it into a new session at your agent host." : "Nothing runs until you send it there.")
+    }
+
+    // MARK: Open, and coming back
+
+    /// That the owner went to a task's place from the app, and when: its
+    /// return point where that is a mark of having looked, else what this
+    /// device remembers of the last place it opened.
+    func opened(_ task: TaskItem) -> OpenedMark? {
+        let last = day.starts.opened.flatMap { $0.task == task.id ? $0.at : nil }
+        guard let at = [day.starts.viewed[task.path], last].compactMap({ $0 }).max() else { return nil }
+        let when = isToday(at) ? "at \(clock(at))" : "on \(Words.shortDate(at, calendar)) at \(clock(at))"
+        return OpenedMark(line: "You opened this \(when)", at: at, returned: last != nil)
+    }
+}

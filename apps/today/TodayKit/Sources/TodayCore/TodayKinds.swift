@@ -27,11 +27,19 @@ public enum TodayKinds {
     public static let rule = "\(packageID)/rule"
     /// What the owner said was wrong with a suggestion (today 4).
     public static let correction = "\(packageID)/correction"
+    /// An agent session the owner opened, as the reader on their machine
+    /// writes it (today 8).
+    public static let session = "\(packageID)/session"
+    /// What was sent from Today in the owner's name (today 8).
+    public static let receipt = "\(packageID)/receipt"
 
     // Core.
     public static let patchRequest = "\(authority)/core/recordpatchrequest"
     public static let contact = "\(authority)/core/contact"
     public static let kind = "\(authority)/core/kind"
+    /// A function's declaration: read to learn whether a provider can post
+    /// and read a thread live.
+    public static let function = "\(authority)/core/function"
     public static let recurring = "\(authority)/core/recurring"
     public static let override = "\(authority)/core/override"
     public static let instruction = "\(authority)/llm/instruction"
@@ -45,7 +53,8 @@ public enum TodayKinds {
     /// The kinds read whole and followed through the watch, where the
     /// repository holds them; the series kinds join them once discovered.
     public static let linkable = [
-        list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction,
+        list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction, session,
+        receipt,
     ]
 
     /// The one preference record, and the digest and review mark that

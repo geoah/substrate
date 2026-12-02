@@ -277,4 +277,10 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case dismissProblem
     /// Notifications were allowed or refused when the app asked.
     case notificationsAsked
+
+    // MARK: Where each thing starts (proposal 111)
+
+    /// A reply and its send, a place opened, a task taken back: each thing
+    /// a person can do there is a `StartCommand` (Presentation/StartCards.swift).
+    case start(StartCommand)
 }

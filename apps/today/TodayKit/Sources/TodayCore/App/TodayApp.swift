@@ -63,6 +63,9 @@ public struct TodayApp: LinkedRecordsApp {
         case permission(NotificationPermission)
         case scheduled([ReminderPlan])
         case ticked(Date)
+        /// A reply and its send, where replies go, a place opened
+        /// (proposal 111; App/StartEngine.swift).
+        case start(StartEvent)
 
         public var recordsEvent: LinkedRecords.Event? {
             if case let .records(event) = self { event } else { nil }
@@ -95,6 +98,9 @@ public struct TodayApp: LinkedRecordsApp {
         /// The widgets' day made again from this state and written; nil
         /// writes the day that says to open the app.
         case writeGlance(State?)
+        /// A thread read live, a send and its receipt (proposal 111;
+        /// App/StartEffects.swift).
+        case start(StartEffect)
 
         public var recordsEffect: LinkedRecords.Effect? {
             if case let .records(effect) = self { effect } else { nil }
@@ -154,6 +160,9 @@ public struct TodayApp: LinkedRecordsApp {
         public var scheduled: [ReminderPlan] = []
         /// Moved each time the pane may be drawn otherwise.
         public var revision = 0
+        /// Where replies go, the replies being written and sent, and the
+        /// place opened last (proposal 111; Model/Starts.swift).
+        public var starts = StartsState()
 
         public init() {}
     }

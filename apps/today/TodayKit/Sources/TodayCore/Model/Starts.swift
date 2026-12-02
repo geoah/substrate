@@ -1,0 +1,280 @@
+import Foundation
+import SubstrateCore
+import SubstrateRuntime
+
+// Where each thing starts (proposal 111): what the root keeps to answer an
+// ask, to remember that the owner went somewhere, and to say who has a
+// task; and the same as the engine reads it.
+
+/// One message of a thread, as a provider's live read answers it.
+public struct ThreadMessage: Codable, Equatable, Hashable, Sendable {
+    /// Its id in its conversation.
+    public var ts: String
+    public var at: Date
+    /// Who wrote it, as the provider names them.
+    public var name: String
+    /// The connected person wrote it: the owner.
+    public var mine: Bool
+    public var text: String
+
+    public init(ts: String, at: Date, name: String, mine: Bool = false, text: String) {
+        self.ts = ts
+        self.at = at
+        self.name = name
+        self.mine = mine
+        self.text = text
+    }
+}
+
+/// A reply the owner is writing to what a task was made from, and how far
+/// its send has come. Nothing here is a record: the receipt is, once Send
+/// has counted down.
+public struct ReplyDraft: Codable, Equatable, Sendable {
+    /// One send, fixed when Send was pressed: what goes, where, and the
+    /// receipt it goes under. The owner read both before the ten seconds
+    /// began, so neither is worked out again on the way.
+    public struct Sending: Codable, Equatable, Sendable {
+        /// The receipt's id, which the device chose: also the key the
+        /// post goes out under.
+        public var receipt: String
+        public var target: ReplyTarget
+        public var text: String
+        /// When Send was pressed.
+        public var since: Date
+
+        public init(receipt: String, target: ReplyTarget, text: String, since: Date) {
+            self.receipt = receipt
+            self.target = target
+            self.text = text
+            self.since = since
+        }
+    }
+
+    public enum Phase: Codable, Equatable, Sendable {
+        /// The field is the owner's: nothing is on its way.
+        case writing
+        /// Send was pressed: ten seconds, which the same button stops.
+        case counting(Sending)
+        /// Zero: the thread is read once more before anything goes out.
+        case reading(Sending)
+        /// The receipt was handed to the device's outbox, as these
+        /// entries once they are known, and nothing goes out until it is
+        /// kept.
+        case keeping(Sending, entries: [UUID])
+        /// The message is with the provider.
+        case posting(Sending)
+
+        /// The send this phase is of.
+        public var sending: Sending? {
+            switch self {
+            case .writing: nil
+            case let .counting(sending), let .reading(sending), let .keeping(sending, _), let .posting(sending): sending
+            }
+        }
+    }
+
+    /// What is typed.
+    public var text = ""
+    /// Where the reply goes, as it stood when the row was opened: what
+    /// the thread is read by. Nil where it cannot be sent from here.
+    public var target: ReplyTarget?
+    /// The ask's own id in its conversation: what was said since is what
+    /// came after it.
+    public var after: String?
+    /// What the owner was shown where the reply goes: where it reads to (its
+    /// newest message, or the ask itself), and what was said since the ask.
+    public var shown: [ThreadMessage] = []
+    /// The thread was read live at least once since the row opened.
+    public var readAt: Date?
+    public var reading = false
+    /// Why the thread could not be read, said in place.
+    public var readProblem: String?
+    public var phase: Phase = .writing
+    /// Why the last send did not go: withdrawn, or refused before it left.
+    public var notice: String?
+    /// A reply that may have gone is being looked for in the thread.
+    public var checking = false
+    /// When the thread was last read for one and did not hold it.
+    public var notFoundAt: Date?
+    /// Why that read failed.
+    public var checkProblem: String?
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        target = try container.decodeIfPresent(ReplyTarget.self, forKey: .target)
+        after = try container.decodeIfPresent(String.self, forKey: .after)
+        shown = try container.decodeIfPresent([ThreadMessage].self, forKey: .shown) ?? []
+        readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
+        reading = try container.decodeIfPresent(Bool.self, forKey: .reading) ?? false
+        readProblem = try container.decodeIfPresent(String.self, forKey: .readProblem)
+        phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .writing
+        notice = try container.decodeIfPresent(String.self, forKey: .notice)
+        checking = try container.decodeIfPresent(Bool.self, forKey: .checking) ?? false
+        notFoundAt = try container.decodeIfPresent(Date.self, forKey: .notFoundAt)
+        checkProblem = try container.decodeIfPresent(String.self, forKey: .checkProblem)
+    }
+
+    /// Whether anything of it is worth keeping.
+    var isEmpty: Bool { self == ReplyDraft() }
+
+    /// The newest message the owner was shown, by its id: what a read at
+    /// the moment of sending is held against.
+    var newest: String? { shown.map(\.ts).max(by: ReplyDraft.older) }
+
+    /// Whether one message id is older than another: both are seconds with
+    /// a fraction, compared as numbers so "9.5" is before "10.1".
+    static func older(_ a: String, _ b: String) -> Bool {
+        switch (Decimal(string: a, locale: Locale(identifier: "en_US_POSIX")), Decimal(string: b, locale: Locale(identifier: "en_US_POSIX"))) {
+        case let (x?, y?): x < y
+        default: a < b
+        }
+    }
+}
+
+/// What the root keeps for proposal 111, beside its other state.
+public struct StartsState: Codable, Equatable, Sendable {
+    /// Where the owner went from the app, and when.
+    public struct Opened: Codable, Equatable, Sendable {
+        public var task: String
+        public var at: Date
+
+        public init(task: String, at: Date) {
+            self.task = task
+            self.at = at
+        }
+    }
+
+    /// Where a reply to each record goes, by the record's path: read once
+    /// each and kept on the device.
+    public var places: [String: ReplyPlace] = [:]
+    /// The records read that take no reply, and the ones whose read
+    /// failed, which are asked for again when the app comes back.
+    public var placesNone: Set<String> = []
+    public var placesFailed: Set<String> = []
+    /// The records being read for their place now: one batch at a time.
+    public var placesAsking: [String] = []
+    /// The reply on each task, by the task's id.
+    public var replies: [String: ReplyDraft] = [:]
+    /// The providers whose live read of a thread is not there, as a call
+    /// found since the app opened.
+    public var noLiveRead: Set<String> = []
+    /// The place opened last from this device.
+    public var opened: Opened?
+    /// What the device kept was read: a draft typed since is saved.
+    public var keptRead = false
+    /// The receipts found still `sending` when the app opened were marked
+    /// as in doubt.
+    public var doubted = false
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        places = try container.decodeIfPresent([String: ReplyPlace].self, forKey: .places) ?? [:]
+        placesNone = try container.decodeIfPresent(Set<String>.self, forKey: .placesNone) ?? []
+        placesFailed = try container.decodeIfPresent(Set<String>.self, forKey: .placesFailed) ?? []
+        placesAsking = try container.decodeIfPresent([String].self, forKey: .placesAsking) ?? []
+        replies = try container.decodeIfPresent([String: ReplyDraft].self, forKey: .replies) ?? [:]
+        noLiveRead = try container.decodeIfPresent(Set<String>.self, forKey: .noLiveRead) ?? []
+        opened = try container.decodeIfPresent(Opened.self, forKey: .opened)
+        keptRead = try container.decodeIfPresent(Bool.self, forKey: .keptRead) ?? false
+        doubted = try container.decodeIfPresent(Bool.self, forKey: .doubted) ?? false
+    }
+
+    /// The receipts a send of this run goes out under: one of these found
+    /// `sending` is on its way, and no other is.
+    var inFlight: Set<String> { Set(replies.values.compactMap(\.phase.sending?.receipt)) }
+}
+
+/// What the device keeps of it across launches (`today-starts.json` in the
+/// repository's folder): where replies go, and what was typed and not
+/// sent. A send that was counting down when the app closed is not kept: it
+/// never went.
+public struct StartsKept: Codable, Equatable, Sendable {
+    public var places: [String: ReplyPlace]
+    /// What is typed on each task, by its id.
+    public var drafts: [String: String]
+
+    public init(places: [String: ReplyPlace] = [:], drafts: [String: String] = [:]) {
+        self.places = places
+        self.drafts = drafts
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        places = try container.decodeIfPresent([String: ReplyPlace].self, forKey: .places) ?? [:]
+        drafts = try container.decodeIfPresent([String: String].self, forKey: .drafts) ?? [:]
+    }
+
+    init(_ state: StartsState) {
+        places = state.places
+        drafts = state.replies.compactMapValues { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.text }
+    }
+}
+
+/// What the day gains for proposal 111, as the engine reads it: the
+/// sessions and receipts the repository holds, what the owner corrected
+/// and opened, and what the root keeps of the replies.
+public struct Starts: Sendable {
+    public var sessions: [AgentSession] = []
+    public var receipts: [Receipt] = []
+    /// When the owner last took each task back ("Give it to me"), by the
+    /// task's path; `.distantFuture` while the write is on its way.
+    public var withMe: [String: Date] = [:]
+    /// When the owner last opened each record's place, by the record's path.
+    public var viewed: [String: Date] = [:]
+    /// The mark of each return point the device holds, by the return
+    /// point's own id: a note is never written over.
+    public var marks: [String: String] = [:]
+    public var places: [String: ReplyPlace] = [:]
+    public var replies: [String: ReplyDraft] = [:]
+    public var noLiveRead: Set<String> = []
+    public var opened: StartsState.Opened?
+    /// False while the device says it is offline.
+    public var online = true
+
+    public init() {}
+
+    /// One record of a linked read: the kinds this part reads, and the
+    /// parts of two others that the day's own decoding leaves out.
+    mutating func take(_ record: Record) {
+        switch record.kind {
+        case TodayKinds.session:
+            if let item = AgentSession(record) { sessions.append(item) }
+        case TodayKinds.receipt:
+            if let item = Receipt(record) { receipts.append(item) }
+        case TodayKinds.correction:
+            guard record["reason"]?.text == Correction.withMe, let subject = record["subject"]?.referencePath else { break }
+            // One still on its way has no stamp, and is the newest there is.
+            let at = record.createdDate == .distantPast ? Date.distantFuture : record.createdDate
+            withMe[subject] = max(withMe[subject] ?? .distantPast, at)
+        case TodayKinds.returnpoint:
+            let mark = record["mark"]?.text ?? "note"
+            marks[record.id] = mark
+            guard mark == "viewed", let path = record["record"]?.referencePath else { break }
+            let at = record["at"]?.text.flatMap(Timestamp.parse) ?? record.updatedDate
+            viewed[path] = max(viewed[path] ?? .distantPast, at)
+        default: break
+        }
+    }
+
+    /// What the root keeps, and whether the device is online.
+    mutating func take(_ state: StartsState, link: LinkSnapshot?) {
+        places = state.places
+        replies = state.replies
+        noLiveRead = state.noLiveRead
+        opened = state.opened
+        online = link?.online != false
+    }
+
+    /// The receipts of one task, the newest last.
+    public func receipts(of task: String) -> [Receipt] { receipts.filter { $0.task == task }.sorted { ($0.at, $0.id) < ($1.at, $1.id) } }
+}
+
+public extension Correction {
+    /// The owner took a task back from whoever had it (`reason`, today 8).
+    static let withMe = "withme"
+}

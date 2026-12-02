@@ -35,6 +35,14 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// again. Absent in what an earlier build kept.
     public var known: [String]?
     public var at: Date?
+    /// The correction kind's `reason` takes `withme` (today 8): where it
+    /// does not, "Give it to me" is not offered. Absent in what an earlier
+    /// build kept.
+    public var correctionWithMe: Bool?
+    /// Of the provider functions the app answers through
+    /// (`ReplyPlaces.functions`), the ones the repository holds. Absent in
+    /// what an earlier build kept.
+    public var functions: [String]?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
@@ -71,6 +79,12 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// since).
     public func stale(at now: Date) -> Bool {
         known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+    }
+
+    /// The values an enum property of a kind's declaration takes, however
+    /// the declaration writes them: `{value, label}` each, or the bare word.
+    static func values(of property: JSONValue?) -> [String] {
+        (property?["values"]?.array ?? []).compactMap { $0["value"]?.text ?? $0.text }
     }
 
     /// Whether a kind's declaration binds core `temporal` as a range.

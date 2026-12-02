@@ -1,0 +1,125 @@
+import Foundation
+import SubstrateCore
+
+/// What was sent from Today in the owner's name: a `today/receipt` (today
+/// 8), written by the app alone under an id the device chose, which is
+/// also the key its send goes out under. It is kept before the message
+/// leaves and settled after, so a send is never without a record of it.
+public struct Receipt: Equatable, Sendable, Identifiable {
+    public enum State: String, Codable, Hashable, Sendable {
+        /// Kept, and the message is on its way or was never heard of again.
+        case sending
+        /// The provider answered that it posted.
+        case sent
+        /// The provider answered that it did not, or the owner said so.
+        case refused
+        /// The call timed out, failed on the way or answered a server
+        /// error: the message may have gone.
+        case unknown
+    }
+
+    public var id: String
+    /// The task's id; nil where the receipt has outlived it.
+    public var task: String?
+    public var act: String
+    /// Where it went, in words, as the owner read it before Send.
+    public var to: String?
+    public var text: String
+    /// Where it went, for a provider: its name, the conversation's id and
+    /// the thread's first message.
+    public var provider: String?
+    public var channel: String?
+    public var thread: String?
+    public var state: State
+    /// The posted message's id in its conversation, once sent.
+    public var ts: String?
+    /// The posted message's own page.
+    public var url: String?
+    /// How it was approved: `send`.
+    public var approved: String?
+    /// Why it did not go, or why nobody knows.
+    public var error: String?
+    /// When Send was pressed.
+    public var at: Date
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.receipt)/\(id)" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.receipt else { return nil }
+        id = record.id
+        task = record["task"]?.referenceID
+        act = record["act"]?.text ?? "reply"
+        to = record["to"]?.text.flatMap(Advice.kept)
+        text = record["text"]?.text ?? ""
+        let target = record["target"]
+        provider = target?["provider"]?.text
+        channel = target?["channel"]?.text
+        thread = target?["thread"]?.text.flatMap(Advice.kept)
+        // A state this build does not know is read as in doubt: that blocks a second send and closes nothing.
+        state = record["state"]?.text.flatMap(State.init(rawValue:)) ?? .unknown
+        ts = record["result"]?["ts"]?.text
+        url = record["url"]?.text.flatMap(AgentSession.address) ?? record["result"]?["permalink"]?.text.flatMap(AgentSession.address)
+        approved = record["approved"]?.text
+        error = record["error"]?.text.flatMap(Advice.kept)
+        at = record["at"]?.text.flatMap(Timestamp.parse) ?? (record.createdDate == .distantPast ? record.updatedDate : record.createdDate)
+        version = record.version
+    }
+
+    /// How far before the receipt's own time a message of the owner's
+    /// still counts as the one it sent. The receipt's time is the device's
+    /// and a message's is the provider's: a device a minute ahead would
+    /// otherwise find nothing, offer "It did not go", and the reply would
+    /// be sent twice.
+    static let skew: TimeInterval = 120
+
+    /// Whether a message read from the thread is this receipt's: the
+    /// owner's own, with the same words, at or after the receipt's time.
+    func isMine(_ message: ThreadMessage) -> Bool {
+        message.mine && Receipt.comparable(message.text) == Receipt.comparable(text) && message.at >= at.addingTimeInterval(-Receipt.skew)
+    }
+
+    /// A text as it is compared with what a provider gives back. A chat
+    /// stores a message otherwise than it was typed: an address in angle
+    /// brackets, "&" as an entity, a picture character as its name between
+    /// colons. So both sides lose those before they are compared, and what
+    /// is left is their words with one space between them.
+    static func comparable(_ text: String) -> String {
+        var out = ""
+        var rest = Substring(text)
+        // "<https://example.com|label>" and "<https://example.com>" are the address alone.
+        while let open = rest.firstIndex(of: "<") {
+            out += rest[..<open]
+            guard let close = rest[open...].firstIndex(of: ">") else {
+                rest = rest[open...]
+                break
+            }
+            let inside = rest[rest.index(after: open) ..< close]
+            if inside.hasPrefix("http") || inside.hasPrefix("mailto:") {
+                out += inside.split(separator: "|", maxSplits: 1).first ?? inside
+            } else {
+                out += rest[open ... close]
+            }
+            rest = rest[rest.index(after: close)...]
+        }
+        out += rest
+        for (entity, character) in [("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] { out = out.replacingOccurrences(of: entity, with: character) }
+        let words = out.split(whereSeparator: \.isWhitespace).compactMap { word -> String? in
+            let kept = String(String.UnicodeScalarView(word.unicodeScalars.filter { !isPicture($0) }))
+            return kept.isEmpty || isPictureName(kept) ? nil : kept
+        }
+        return words.joined(separator: " ")
+    }
+
+    /// A picture character, or what joins and colours one.
+    private static func isPicture(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isEmojiPresentation || scalar.properties.isEmojiModifier || scalar.value == 0x200D || scalar.value == 0xFE0F
+            || (scalar.properties.isEmoji && scalar.value > 0x238C)
+    }
+
+    /// A picture's name between colons, as a chat writes one: ":+1:", ":wave::skin-tone-2:".
+    private static func isPictureName(_ word: String) -> Bool {
+        guard word.count > 2, word.hasPrefix(":"), word.hasSuffix(":") else { return false }
+        return word.allSatisfy { $0 == ":" || $0 == "_" || $0 == "-" || $0 == "+" || $0.isLetter || $0.isNumber }
+    }
+}

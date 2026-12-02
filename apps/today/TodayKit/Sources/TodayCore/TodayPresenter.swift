@@ -25,6 +25,7 @@ public enum TodayPresenter {
         day.reachable = state.reachable && state.linked.link?.online != false
         day.server = state.linked.link?.server
         day.sources = state.sources
+        day.starts.take(state.starts, link: state.linked.link)
         return day
     }
 

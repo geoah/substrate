@@ -469,6 +469,10 @@ public extension TodayApp {
             out.append(.problemDismissed)
         case .notificationsAsked:
             out.append(.permissionWanted)
+
+        // MARK: Where each thing starts
+        case let .start(command):
+            out += events(for: command, state: state, day: day, engine: engine, writes: writes, now: now)
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }

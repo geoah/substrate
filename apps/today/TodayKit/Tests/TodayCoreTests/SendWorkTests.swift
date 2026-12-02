@@ -1,0 +1,231 @@
+import Foundation
+import SubstrateAPI
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
+import SubstrateScreens
+import SubstrateTesting
+import Testing
+
+@testable import TodayCore
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// The send with its real work: the effects of this part, and the outbox's,
+// are performed as the root performs them, against a scripted server that
+// stands in for the provider's two functions and a real outbox on disk. No
+// other effect of the root runs, so nothing but the send reaches the server.
+
+private let slack = "providers.substrate.reamde.dev/slack"
+private let readPath = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Freadmessages/call"
+private let postPath = "/api/v1/substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Fpostmessage/call"
+private let pilot = "s-pilot"
+private let words = "4.2. It passed the soak test, and the nightly has not."
+
+/// The root with an outbox, its effects held, and this part's performed by hand.
+private final class Rig: @unchecked Sendable {
+    let app: TodayApp
+    let outbox: Outbox
+    let stub = StubTransport()
+    let clock: TestClock
+    let environment: AppEnvironment
+    let harness: ControllerHarness<TodayApp>
+    private var performed = 0
+    /// The ten seconds of each send, running until the clock passes them.
+    private var counting: [Task<TodayApp.Event?, Never>] = []
+
+    init(_ at: String = "11:30") throws {
+        outbox = Outbox(folder: try RepositoryFolder(root: temporaryFolder("today-send")))
+        app = TodayApp(cache: nil, outbox: outbox, words: TodayApp.words(device: "this iPhone"), build: TodayFixtures.app.build)
+        clock = TestClock(now: TodayFixtures.at(at))
+        let client = SubstrateClient(server: TodayFixtures.server!, token: "t", transport: stub)
+        var environment = AppEnvironment.testing(clock: clock, transport: stub, client: .fixed(client))
+        environment.timeZone = TodayFixtures.zone
+        self.environment = environment
+        harness = ControllerHarness(app, environment: environment, performsEffects: false)
+    }
+
+    func load() async {
+        await startLoad(harness, "11:30")
+        performed = harness.effects.count
+    }
+
+    /// Performs what was asked for since the last time: this part's effects and the outbox's enqueue, each to its
+    /// end, their events delivered in order, until nothing more is asked. The ten seconds are left running.
+    func pump() async {
+        var turns = 0
+        while turns < 200 {
+            turns += 1
+            let effects = harness.effects
+            guard performed < effects.count else { return }
+            let effect = effects[performed]
+            performed += 1
+            switch effect {
+            case .start(.count):
+                guard case let .once(body) = app.perform(effect, in: environment) else { continue }
+                counting.append(Task { await body() })
+            case .start(.stopCounting):
+                for task in counting { task.cancel() }
+                counting = []
+            case .start, .records(.enqueue):
+                switch app.perform(effect, in: environment) {
+                case let .once(body):
+                    if let event = await body() { await harness.deliver(event) }
+                case let .sequence(make):
+                    for await event in make() { await harness.deliver(event) }
+                case .none, .cancel:
+                    break
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    /// The clock passes the ten seconds, and what follows runs to its end.
+    func tenSeconds() async {
+        clock.advance(by: 10)
+        let waiting = counting
+        counting = []
+        for task in waiting {
+            if let event = await task.value { await harness.deliver(event) }
+        }
+        await pump()
+    }
+
+    func card() async -> ReplyCard? {
+        let day = TodayPresenter.day(await harness.state, now: clock.now, calendar: TodayFixtures.calendar)
+        return day.task(pilot).flatMap(DayEngine(day).reply)
+    }
+
+    func posts() -> [URLRequest] { stub.sent("POST", postPath) }
+    func reads() -> [URLRequest] { stub.sent("POST", readPath) }
+
+    func read(_ messages: String) {
+        stub.replace("POST", readPath, json: #"{"output":{"messages":[\#(messages)],"through":"2026-11-19T11:30:00Z","more":false},"effects":0}"#)
+    }
+
+    static func message(_ ts: String, _ name: String, _ text: String, mine: Bool = false) -> String {
+        let at = Timestamp.format(Date(timeIntervalSince1970: Double(ts) ?? 0), precision: .seconds)
+        return #"{"ts":"\#(ts)","at":"\#(at)","user":{"id":"U1","name":"\#(name)"},"mine":\#(mine),"text":"\#(text)"}"#
+    }
+}
+
+@Suite("The send's work", .timeLimit(.minutes(5)))
+struct SendWorkTests {
+    @Test func aReplyGoesOutOnceUnderItsReceiptAfterTheReceiptIsKept() async throws {
+        let rig = try Rig()
+        await rig.load()
+        let since = Rig.message(TodayFixtures.slackTS("09:02"), "Lena Fischer", "The pilot group asked again. Do you know yet?")
+        rig.read(since)
+        rig.stub.on(
+            "POST", postPath,
+            json:
+                #"{"output":{"channel":"D0LENA","ts":"1795174211.000300","permalink":"https://example.slack.com/archives/D0LENA/p1795174211000300"},"effects":0}"#
+        )
+
+        // Opened: the thread is read from the provider, from the ask on.
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        #expect(rig.reads().count == 1 && rig.posts().isEmpty)
+        let opened = try JSONValue(data: try #require(rig.reads().first?.httpBody))
+        #expect(opened == ["input": ["channel": "D0LENA", "limit": 50, "after": .string(TodayFixtures.slackTS("18:55", day: -1))]])
+        #expect(await rig.card()?.since?.lines.map(\.text) == ["The pilot group asked again. Do you know yet?"])
+
+        // Send: ten seconds in which nothing is read, kept or posted.
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        #expect(rig.reads().count == 1 && rig.posts().isEmpty)
+        #expect(await rig.outbox.entries.isEmpty)
+        #expect(await rig.card()?.state == .counting)
+
+        // Zero: read once more from the newest message shown, the receipt kept, then one post under its id.
+        rig.read("")
+        await rig.tenSeconds()
+        #expect(rig.reads().count == 2 && rig.posts().count == 1)
+        let atSend = try JSONValue(data: try #require(rig.reads().last?.httpBody))
+        #expect(atSend["input"]?["after"] == .string(TodayFixtures.slackTS("09:02")))
+        let post = try #require(rig.posts().first)
+        let receipt = try #require(post.value(forHTTPHeaderField: "Idempotency-Key"))
+        #expect(try JSONValue(data: try #require(post.httpBody)) == ["input": ["channel": "D0LENA", "text": .string(words)]])
+        // The receipt was in the outbox before the message left: it is the first thing the outbox was handed.
+        let entries = await rig.outbox.entries
+        #expect(entries.map(\.kind) == [TodayKinds.receipt, TodayKinds.receipt, TodayKinds.task])
+        #expect(entries.map(\.recordID) == [receipt, receipt, pilot] && entries.map(\.method) == [.put, .patch, .patch])
+        #expect(entries[0].properties?["state"] == "sending" && entries[0].properties?["text"] == .string(words))
+        #expect(entries[1].properties?["state"] == "sent" && entries[1].properties?["url"] == "https://example.slack.com/archives/D0LENA/p1795174211000300")
+        #expect(entries[2].properties == ["status": "done"])
+        let order = rig.harness.effects.compactMap { effect -> String? in
+            switch effect {
+            case .records(.enqueue): "kept"
+            case .start(.post): "post"
+            case .start(.readThread): "read"
+            default: nil
+            }
+        }
+        #expect(order == ["read", "read", "kept", "post", "kept", "kept"], "the thread, the receipt, the post, and only then the settling")
+        // Every outbox entry has an id of its own.
+        #expect(Set(entries.map(\.id)).count == 3 && !entries.contains { $0.id == StartWrites.unminted })
+        #expect(await rig.card()?.state == .sent)
+        #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
+    }
+
+    @Test func aNewMessageAtZeroAndAStopBothSendNothing() async throws {
+        let rig = try Rig()
+        await rig.load()
+        rig.read("")
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        // Stopped inside the ten seconds: the clock passing them sends nothing.
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        await rig.harness.send(.start(.stop(task: pilot)))
+        await rig.pump()
+        await rig.tenSeconds()
+        #expect(rig.reads().count == 1 && rig.posts().isEmpty)
+        #expect(await rig.outbox.entries.isEmpty)
+        // Sent again, and someone writes before zero: the read at zero withdraws it.
+        await rig.harness.send(.start(.send(task: pilot)))
+        await rig.pump()
+        rig.read(Rig.message(TodayFixtures.slackTS("11:30", 400), "Lena Fischer", "Never mind, Tomas told me."))
+        await rig.tenSeconds()
+        #expect(rig.reads().count == 2 && rig.posts().isEmpty)
+        #expect(await rig.outbox.entries.isEmpty)
+        let card = try #require(await rig.card())
+        #expect(card.state == .writing && card.notice == "Lena Fischer wrote since. Not sent." && card.field?.text == words)
+        #expect(card.since?.lines.last?.text == "Never mind, Tomas told me.")
+    }
+
+    @Test func aPostThatTimesOutIsSettledByTheThread() async throws {
+        let rig = try Rig()
+        await rig.load()
+        rig.read("")
+        rig.stub.fail("POST", postPath, with: URLError(.timedOut))
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        await rig.tenSeconds()
+        // One post, and no second one: the receipt is unknown and the row offers no Send.
+        #expect(rig.posts().count == 1)
+        var entries = await rig.outbox.entries
+        #expect(entries.map(\.recordID).count == 2 && entries[1].properties?["state"] == "unknown")
+        #expect(await rig.card()?.state == .doubt)
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        #expect(rig.posts().count == 1)
+        // The thread holds his words after all: it went, once, and the task is done.
+        rig.read(Rig.message(TodayFixtures.slackTS("11:30", 500), "You", words, mine: true))
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        #expect(rig.posts().count == 1)
+        let settle = try JSONValue(data: try #require(rig.reads().last?.httpBody))
+        #expect(settle["input"]?["after"] == .string(TodayFixtures.stamp(TodayFixtures.at("11:30").addingTimeInterval(-Receipt.skew))))
+        entries = await rig.outbox.entries
+        #expect(entries.last?.kind == TodayKinds.task && entries.last?.properties == ["status": "done"])
+        #expect(entries.contains { $0.kind == TodayKinds.receipt && $0.properties?["state"] == "sent" })
+        #expect(await rig.card()?.state == .sent)
+    }
+}
