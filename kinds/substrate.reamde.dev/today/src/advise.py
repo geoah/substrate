@@ -73,6 +73,14 @@ thanks, thank you, cheers, great, perfect, ok, okay, noted, got it, will do, on 
 where fewer than three words are left beside those. Held for a task the owner took on alone: a
 suggestion is settled by the asker's own "thanks, got it" too.
 
+"STILL OPEN" IS THE OWNER'S WORD. Where the owner says of a task offered as done that it is still
+open, the app writes a correction of it with the reason `stillopen`, and the packet hands it on with
+the task's own corrections (`ownCorrections`). While one of those is newer than the record or message
+a `settled` rests on (the owner's message, the review, the closing of the source), that verdict is
+refused for a task the owner took on: what was there before their word did not show it done, and
+does not now. The task then gets `show` or `unsure` by the checker's next answer, and looks done
+again only by something newer than their word. A word whose time cannot be read refuses too.
+
 WHAT A VERDICT CARRIES BESIDE ITSELF IS KEPT ONLY WHERE CODE CAN CHECK IT, and what fails is left out
 without failing the verdict; the answer names it under `dropped`:
 
@@ -151,6 +159,8 @@ TAKEN = ("show", "unsure", "settled")
 THREE = ("a task the owner took on looks done only by a later message of the owner's own with the line that answers quoted, "
          "by what it was made from being closed since and closed now, or by a review of the owner's own that approves or asks for changes "
          "on a pull request the task is about")
+# The owner's word, in a correction of the task, that it is still open.
+STILL_OPEN = "stillopen"
 # What an item says of itself when it is closed now. A time it was closed at is not enough: an item
 # that was opened again keeps the time of its first closing.
 CLOSED = ("closed", "merged", "done", "completed", "cancelled", "canceled")
@@ -352,6 +362,8 @@ def decide(args, packet, host):
     if verdict == "settled":
         # A settling message is both the evidence and what its line is quoted from: either names it.
         evidence, origin = args.get("evidence") or args.get("quoteFrom"), source.get("path")
+        # When what the verdict rests on was said, given or closed: the owner's "still open" is held against it.
+        rests = None
         at = {m["path"]: m.get("at") for m in messages}
         calendar = {e["path"]: e for e in packet.get("calendar") or []}
         # The packet lists a pull request's reviews only where they are the owner's own.
@@ -374,6 +386,7 @@ def decide(args, packet, host):
                               "short to say what was done: it does not give what was asked for. Quote the line in which the owner gives it, "
                               "three words of it or more beside any thanks, or say show or unsure")
             props.update({"quote": quote, "quoteFrom": {"ref": evidence}})
+            rests = then
         elif evidence is not None and evidence in reviews:
             then = _at(host, reviews[evidence].get("at"))
             if said is None or then is None:
@@ -383,6 +396,7 @@ def decide(args, packet, host):
             # A review GIVEN settles it, never a remark left: suggested or taken on, the same.
             if reviews[evidence].get("state") not in GIVEN:
                 return None, "that review only comments: a review settles a task when it approves or asks for changes"
+            rests = then
         elif taken and evidence is not None and (evidence in calendar or evidence in similar):
             return None, "a meeting made since and a similar task settle a suggestion only: " + THREE
         elif evidence is not None and evidence in calendar:
@@ -406,6 +420,7 @@ def decide(args, packet, host):
             # For a task the owner took on, each ground is strictly after the task was said.
             if closed < said or (taken and closed == said):
                 return None, "it was closed before the task was said, so that does not settle it"
+            rests = closed
         elif evidence is not None and evidence in similar:
             if similar[evidence].get("status") != "done":
                 return None, "a similar task settles it only when that task is done"
@@ -420,6 +435,9 @@ def decide(args, packet, host):
         else:
             return None, ("a settled verdict names a record of the packet: a later message of the thread, a calendar event made since, "
                           "the source itself where it was closed since, a similar task that is done, or a review of the owner's own")
+        # THE OWNER'S "STILL OPEN" STANDS AGAINST EVERYTHING OLDER THAN IT, for a task they took on.
+        if taken and still_open(packet, rests, host) is not None:
+            return None, still_open(packet, rests, host)
         props["evidence"] = {"ref": evidence}
         return props, None
     # merge: an open task, or a suggestion made before this one, so two suggestions cannot name each other.
@@ -432,6 +450,23 @@ def decide(args, packet, host):
         return None, "a merge names one of the packet's similar tasks that is open, or one suggested earlier than this one"
     props["mergeInto"] = {"ref": target["path"]}
     return props, None
+
+
+def still_open(packet, rests, host):
+    """Why a task the owner took on is not offered as done, or None. The owner said it is still open
+    (a correction of the task with the reason `stillopen`, which the app writes when they say so of
+    a task offered as done, and the packet hands on among `ownCorrections`), later than `rests`:
+    when the message the verdict rests on was said, the review given, or the source closed. Their
+    word stands against everything older than it. One whose time cannot be read refuses as well."""
+    for word in packet.get("ownCorrections") or []:
+        if not isinstance(word, dict) or word.get("reason") != STILL_OPEN:
+            continue
+        at = _at(host, word.get("at"))
+        if at is None or rests is None or at > rests:
+            return ("the owner said this task is still open (%s), later than what that verdict rests on: it is not offered as done again on "
+                    "what was there before their word. Say show, or unsure; it looks done only by something newer than their word" % (
+                        word.get("at") if at is not None else "at a time that cannot be read"))
+    return None
 
 
 def acknowledges(quote, packet):

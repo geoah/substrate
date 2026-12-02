@@ -10,7 +10,9 @@ direct conversation, a meeting, a tracker item) when it was said. It reads and w
 Since today 8 the packet also holds `pulls`, the pull requests the origin is, or that the origin's own
 words or the task's own name and description name by address, each with its state and the owner's own
 reviews submitted after the task was said, and none of them on a pull request the owner wrote (`mine`).
-`ownCorrections`, what the owner said about this very task; `sentByApp` on a message of the owner's
+`ownCorrections`, what the owner said about this very task, among them their word that it is still
+open (the reason `stillopen`, which the app writes when the owner says so of a task offered as done:
+`advise` refuses `settled` on anything older than it); `sentByApp` on a message of the owner's
 that an app posted in their name; and, where a part of the thread is not shown, `source.completeFrom`:
 every message said there from that moment on is in the packet, so a claim that someone has been silent
 since a message stands only for a message at or after it. For an OPEN task a direct conversation is

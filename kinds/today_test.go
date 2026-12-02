@@ -613,6 +613,7 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"Open tasks. A task whose `status` is `open` is one the owner already took on.",
 		"on one of three grounds and no other", "Never merge or drop an open task",
 		"A thanks, an FYI or a forward is not the owner giving what was asked for, whatever stands below it, and neither is a line of one or two words: advise refuses those.",
+		"Where `ownCorrections` holds one whose `reason` is `stillopen`, the owner said at that time (`at`) that the task is still open: nothing older than their word shows it done, and advise refuses `settled` on it.",
 		"Do not call it again for what it dropped.",
 		"`waiting` is who waits on the owner and since when, and nothing else.",
 		"closed since and closed now", "One that was opened again is not it.",
@@ -5192,6 +5193,68 @@ def _():
     assert evidence.split_quoted("It is done. > see the list\nMore tomorrow.") == ("It is done. > see the list\nMore tomorrow.", "")
     # The nearest beginning counts: the owner's own "On Monday" before it stays theirs.
     assert evidence.split_quoted("On Monday we met. " + WROTE_ + " > Done.")[0] == "On Monday we met. "
+
+
+# ---- 3: "still open" is the owner's word ---------------------------------------------------------
+# The owner says of a task offered as done that it is still open, and the app
+# writes a correction of it with the reason "stillopen". Nothing read it: the
+# next check offered the task as done again, on the very record they had
+# just answered.
+def still_open_(store, id, at):
+    """The store with the owner's word, said at a time, that a task is still open."""
+    store = copy.deepcopy(store)
+    store[CORRECTION]["still-" + id] = record(CORRECTION, "still-" + id, at, subject=ref(TASK, id), reason="stillopen", text="Still open")
+    return store
+
+
+@case("3 the owner said a task offered as done is still open: nothing older than their word shows it done")
+def _():
+    def offered(id, at, **done):
+        out, host = open_(id, still_open_(gh, id, at), verdict="settled", **done)
+        assert (list(out) == ["refused"]) == (host.effects.staged == []), (id, at, out)
+        return out
+    # EACH OF THE THREE GROUNDS, with the owner's word after it and before it.
+    # A later message of their own, said on the 18th at 11:00.
+    SENT_ = dict(reason="You sent it to finance on Wednesday 18 November.", evidence=SLACK + "/s2", quote="Sent it to finance just now.")
+    out = offered("os1", "2026-11-19T09:00:00Z", **SENT_)
+    assert list(out) == ["refused"] and "the owner said this task is still open (2026-11-19T09:00:00Z)" in out["refused"] and "Say show, or unsure" in out["refused"], out
+    assert offered("os1", "2026-11-18T10:30:00Z", **SENT_) == {"written": "settled"}
+    # The source itself, closed on the 13th at 10:00.
+    SIGNED = dict(reason="The renewal was signed on Friday 13 November.", evidence=NOTE + "/n1")
+    assert "still open" in offered("os5", "2026-11-14T09:00:00Z", **SIGNED).get("refused", "") and offered("os5", "2026-11-13T09:59:00Z", **SIGNED) == {"written": "settled"}
+    # A review of their own on the pull request the task was made from, given on the 19th at 16:00; and that pull request merged on the 20th at 10:00.
+    ASKED_ = dict(reason="You asked for changes on Thursday 19 November.", evidence=REVIEW + "/rv6")
+    assert "still open" in offered("opr", "2026-11-19T17:00:00Z", **ASKED_).get("refused", "") and offered("opr", "2026-11-19T15:00:00Z", **ASKED_) == {"written": "settled"}
+    MERGED = dict(reason="It was merged on Friday 20 November.", evidence=PULL + "/pr16")
+    assert "still open" in offered("opr", "2026-11-20T11:00:00Z", **MERGED).get("refused", "") and offered("opr", "2026-11-20T09:00:00Z", **MERGED) == {"written": "settled"}
+    # THE PACKET HANDS THE CHECKER THAT WORD with the task's own corrections, as it hands the rest of them.
+    said_ = still_open_(gh, "os1", "2026-11-19T09:00:00Z")
+    assert packet_of("os1", said_)[0]["ownCorrections"] == [{"text": "Still open", "reason": "stillopen", "at": "2026-11-19T09:00:00Z"}]
+    # The task is shown, or said to be unsure, as before; and an offer an earlier check made does not stand.
+    assert open_("os1", said_, **SHOW)[0] == {"written": "show"} and open_("os1", said_, verdict="unsure", reason="It cannot be told.")[0] == {"written": "unsure"}
+    said_[ADVICE] = {"os1": record(ADVICE, "os1", "2026-11-18T12:00:00Z", task=ref(TASK, "os1"), verdict="settled", evidence=ref(SLACK, "s2"), checkedAs="open")}
+    out, host = open_("os1", said_, verdict="settled", **SENT_)
+    assert list(out) == ["refused", "unconfirmed"] and written(host, "os1")["verdict"] == "unsure", out
+    # Said of ANOTHER task it holds nothing here, and a suggestion is not held to it: nobody took it on, and nobody was offered it as done.
+    assert open_("os1", still_open_(gh, "os2", "2026-11-19T09:00:00Z"), verdict="settled", **SENT_)[0] == {"written": "settled"}
+    assert advised_("srv", still_open_(gh, "srv", "2026-11-20T09:00:00Z"), verdict="settled", reason="You approved it on Thursday 19 November.",
+                    evidence=REVIEW + "/rv1")[0] == {"written": "settled"}
+    # NEWER THAN WHAT THE VERDICT RESTS ON, to the second; and a word whose time cannot be read refuses.
+    HAND = {"task": {"path": TASK + "/t", "said": "2026-11-18T10:00:00Z", "status": "open"},
+            "source": {"path": "a/b/c/1", "messages": [{"path": "a/b/c/1", "at": "2026-11-18T10:00:00Z", "text": "Can you send it?", "by": "Cleo Vance"},
+                                                       {"path": "a/b/c/2", "at": "2026-11-18T11:00:00Z", "text": "Sent it to you just now.", "by": "the owner", "mine": True}]},
+            "ownCorrections": [{"text": "It is the second list", "reason": "other", "at": "2026-11-19T09:00:00Z"}, {"text": "Still open", "reason": "stillopen", "at": None}]}
+    DONE_ = dict(verdict="settled", reason="You sent it.", evidence="a/b/c/2", quote="Sent it to you just now.")
+    assert "at a time that cannot be read" in advise.decide(DONE_, HAND, Host({}))[1]
+    for at, refused in (("2026-11-18T11:00:01Z", True), ("2026-11-18T11:00:00Z", False), ("2026-11-18T10:59:59Z", False)):
+        HAND["ownCorrections"][1]["at"] = at
+        assert (advise.decide(DONE_, HAND, Host({}))[1] is not None) == refused, at
+    # Any other word of theirs on the task refuses nothing.
+    del HAND["ownCorrections"][1]
+    assert advise.decide(DONE_, HAND, Host({}))[1] is None
+    # THE PROMPT SAYS SO, in the section on open tasks.
+    assert ("Where \x60ownCorrections\x60 holds one whose \x60reason\x60 is \x60stillopen\x60, the owner said at that time (\x60at\x60) that the task is still open: "
+            "nothing older than their word shows it done, and advise refuses \x60settled\x60 on it.") in PROMPT
 
 
 assert not FOUND, "\n".join(["%d of the third review's cases failed:" % len(FOUND)] + FOUND)

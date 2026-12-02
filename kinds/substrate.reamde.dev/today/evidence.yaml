@@ -14,7 +14,9 @@
 #                or named alike for the same person
 #   corrections  what the owner last said was wrong with a suggestion, each
 #                with the name of the task it was about
-#   ownCorrections  what the owner said about this very task (today 8)
+#   ownCorrections  what the owner said about this very task (today 8),
+#                among them their word that it is still open (`stillopen`,
+#                correction.yaml), which `advise` holds a `settled` to
 #   ownerSays    the owner's own word on who has it: the newer of "Waiting
 #                on <name>" and "Give it to me" (correction.yaml), as
 #                {reason, name, at}, and for the first whether that person
@@ -195,7 +197,9 @@ data:
     Since today 8 the packet also holds `pulls`, the pull requests the origin is, or that the origin's own
     words or the task's own name and description name by address, each with its state and the owner's own
     reviews submitted after the task was said, and none of them on a pull request the owner wrote (`mine`).
-    `ownCorrections`, what the owner said about this very task; `sentByApp` on a message of the owner's
+    `ownCorrections`, what the owner said about this very task, among them their word that it is still
+    open (the reason `stillopen`, which the app writes when the owner says so of a task offered as done:
+    `advise` refuses `settled` on anything older than it); `sentByApp` on a message of the owner's
     that an app posted in their name; and, where a part of the thread is not shown, `source.completeFrom`:
     every message said there from that moment on is in the packet, so a claim that someone has been silent
     since a message stands only for a message at or after it. For an OPEN task a direct conversation is

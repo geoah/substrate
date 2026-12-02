@@ -162,7 +162,9 @@ not judge that again. Its conversation is read up to now. For it the verdict is 
        task is to review that pull request. A review that only comments is not it. On a pull request
        marked `mine`, which the owner wrote, no review of theirs is listed and none counts.
      Someone else's message, a meeting made since and a similar task do not settle a task the owner
-     took on, whatever they say.
+     took on, whatever they say. Where `ownCorrections` holds one whose `reason` is `stillopen`,
+     the owner said at that time (`at`) that the task is still open: nothing older than their word
+     shows it done, and advise refuses `settled` on it.
    - unsure: you cannot tell whether it was done.
    Never merge or drop an open task: advise refuses both. A note in `incomplete` that part of a long
    conversation is not shown is no reason for `unsure` by itself: `show` rests on the sentence you

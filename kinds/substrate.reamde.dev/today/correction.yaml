@@ -37,6 +37,20 @@
 # and after "Give it to me" nothing by an older message. Neither is handed
 # on among the corrections of other suggestions: who has a task is no
 # mistake to learn from.
+#
+# "STILL OPEN" IS THE OWNER'S WORD TOO (`stillopen`, declared since version
+# 5 and read since version 8, after its third review). The app writes it,
+# with `subject` the task, when the owner says of a task offered as done
+# that it is still open. `evidence` hands it to the checker with the task's
+# other corrections (`ownCorrections`), and `advise` refuses `settled` on a
+# task the owner took on while one of them is newer than the record or
+# message that verdict rests on: the message of theirs, the review, the
+# closing of what the task was made from. What was there before their word
+# did not show the task done, and is not offered again; something newer
+# than their word may be. Nothing rewrites the advice when the correction
+# is written: until the next check it still says `settled`, and it was
+# checked (`checkedAt`) before the owner's word, which is how a reader
+# tells that the offer is the one they already answered.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/correction
