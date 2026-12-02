@@ -251,12 +251,14 @@ struct ReplyFoundView: View {
             ForEach(card.facts) { fact in
                 VStack(alignment: .leading, spacing: 2) {
                     QuotationView(fact.quote)
-                    // Where it is from, and the way there, on one line where they fit.
+                    // Where it is from, and the way there, on one line where they fit. That line is taken only
+                    // where both have room, so the links keep their words on it: a stack offers each side an equal
+                    // share, and cut the links' words where the source's were short.
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .center, spacing: sizes.betweenChips) {
                             source(fact)
                             Spacer(minLength: 0)
-                            SourceLinksView(links: fact.links, quiet: true)
+                            SourceLinksView(links: fact.links, quiet: true).fixedSize()
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             source(fact)
@@ -865,7 +867,8 @@ struct SentSectionView: View {
                         HStack(alignment: .center, spacing: sizes.betweenChips) {
                             status(line)
                             Spacer(minLength: 0)
-                            if let link = line.link { SourceLinksView(links: [link], quiet: true) }
+                            // The line is taken only where both have room: the link keeps its word on it.
+                            if let link = line.link { SourceLinksView(links: [link], quiet: true).fixedSize() }
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             status(line)

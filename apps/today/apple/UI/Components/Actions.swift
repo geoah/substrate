@@ -206,7 +206,9 @@ struct ActionRow: View {
                 HStack(spacing: sizes.betweenButtons) {
                     PaneButton(action)
                     Spacer(minLength: 0)
-                    SourceLinksView(links: links)
+                    // The line is taken only where both have room: the links keep their words on it, where a
+                    // stack's equal shares would cut them beside a short button.
+                    SourceLinksView(links: links).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     PaneButton(action)
