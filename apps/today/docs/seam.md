@@ -47,6 +47,13 @@ own against the kit.
   skincare and some medication and now I can't see and change them." The rows were folded and the line did
   not open.)
 
+- **A reply's field, its ten seconds and the clipboard.** What is typed into "Your reply" may stay the
+  view's until Send, which then carries it (`.start(.send(task:text:))`), or be told to the core as it is
+  typed (`.start(.typed(task:text:))`); either way the core keeps it, so a withdrawn send has its words.
+  The ten seconds are the core's: a view draws how much of `ReplyCard.Countdown.began` to `ends` is left
+  and sends nothing when they end. The core holds no clipboard: for "Copy and open" and "Copy the brief" a
+  view copies the text the presentation hands it ([below](#where-each-thing-starts)).
+
 - **How it moves.** A view draws every change of the presentation as a move and not a cut: an item of the
   day keeps one place whatever it is drawn as (`PaneItem.id`), so the row that becomes the current item is
   the same row growing, and what is finished leaves while the rest closes up. The core says nothing about
@@ -98,6 +105,13 @@ that list is closed, or the card is, the view sends `settleFlags`, so the order 
 | `Chips`, `ProjectChip`, `PersonChip`, `StaleNote`, `Ground`  | Chips under a title, the stale pill with its sentence, the six grounds                                  |
 | `WrapLabels`, `MeetingLabels`, `PageLabels`, `ControlWords`  | The fixed words: the label over each part of a card or page, and each icon button's name                |
 | `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction with a switch and its text to edit              |
+| `FirstStep`, `TaskPlace`                                     | A task's first real step (`answer`, `session`, `open`, `none`), and its place outside the app ([below](#where-each-thing-starts)) |
+| `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation, `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes`, and how its send stands (`state`) |
+| `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop; the words for the clipboard and the place to open; a reply that may have gone, with "Check the thread" and "It did not go" |
+| `SessionBrief`                                               | The brief for an agent session: the checker's words, the owner's `recipe` under "Added to every brief", "Start a session" and "Copy the brief" |
+| `OpenedMark`                                                 | "You opened this at 11:42", and whether it is the place opened last from this device                    |
+| `SessionRow`, `WaitingRow`, `NotWithYouPage`                 | An agent session wherever it is drawn; a task the owner is waiting on someone for; the page of what is not with the owner, with its two groups |
+| `ReceiptLine`, `SentSection`                                 | One thing sent in the owner's name, and the close's "Sent from Today in your name, 2"                   |
 
 `Pill.Kind` gives a pill's tone and glyph: `suggested` (sparkles), `urgent` (flame), `stale` (clock),
 `caution`, `neutral`. An `OptionRow` with `suggested` carries the Suggested pill, and `reason` is the
@@ -210,6 +224,65 @@ When a page comes onto the screen the view sends `opened(route)` once. For a pro
 reads what its timeline was written from, a few records at a time, the newest lines first
 ([records](records.md#where-a-task-came-from-its-links)); until a line's record is read it has the record
 link alone and its section says the place with no channel.
+
+## Where each thing starts
+
+A row ends with its first real step, a reply is written and sent from the row, and a task can be with
+someone else ([records](records.md#where-each-thing-starts-version-8) has the rules). This part of the
+core makes the content and sends nothing by itself. It draws no row and no page: the day and the pages
+call these, each a pure function of the day (`DayEngine`):
+
+| Function                                  | Answers                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `firstStep(_:)`                           | A task's `FirstStep`, from its advice and where a reply to it goes                                 |
+| `place(of:)`                              | The `TaskPlace` "Open" opens: its origin's page, else a pull request its description names         |
+| `reply(_:)`                               | The `ReplyCard` of a task made from a chat message, of one judged an answer that has a place, and of a finished task that was answered from here. Nil otherwise |
+| `sessionBrief(_:)`                        | The `SessionBrief`, where the checker wrote a brief                                                |
+| `opened(_:)`                              | The `OpenedMark`, where the owner went to the task's place                                         |
+| `holder(of:)`, `holderLine(_:)`           | Who has a task (`TaskHolder`: the owner, a person, a session), and that in words for its row: "With Andrei since Mon 30 Nov", "In a session: Fix the flaky upload test" |
+| `away(_:)`                                | Whether a task is not with the owner now, so not in Next: a person has it and has not been quiet for three days, or a session has it |
+| `quiet(_:)`                               | Rule 8's reason line, "No answer from Andrei since Mon 30 Nov", once the person has been quiet for three days |
+| `sessionsBack`                            | Rule 4's rows: the sessions that asked something or ended unseen, each a `SessionRow` whose `line` is the reason, "Asked you something Tue 12:29" |
+| `notWithYou`, `notWithYouLine`            | The page behind "Not with you now", and its one line, "Not with you now, 6"; nil with nothing there |
+| `sentToday`                               | The close's `SentSection`; nil on a day with no receipt                                            |
+| `replyTarget(_:)`, `sendTarget(_:)`       | Where a reply goes, in code and in words; and the same only where it can be sent from here         |
+
+**A reply's states** (`ReplyCard.state`), and what a view draws in each:
+
+- `writing`: the `field`, with the words the core keeps. Where it can be sent, `goes` ("To Lena, direct
+  message") and `send`; where it cannot, `copy`: a view copies `copy.text` (or its own field), then acts on
+  `copy.button`, which opens the place (`url`) and sends the command that remembers the owner went.
+  `notice` says why the last send did not go: "Lena Fischer wrote since. Not sent.", "Could not read the
+  thread just now. Not sent.", "You are offline. Not sent, and nothing is queued.", or the provider's own
+  words after "Not sent.".
+- `counting`: the field `locked` with the words as they go, `goes`, and `countdown`: its line, the instants
+  it runs between, and `stop`, which is the same button as Send was.
+- `sending`: the field locked and `sending` ("Sending…"). There is nothing to press.
+- `doubt`: no field and no Send. `doubt.line` ("This may have gone."), the words, `note` (why nobody
+  knows, then what the last look found: "Looked at 11:45: your reply is not in the thread."), the `link`
+  to the thread, `check` and, once the thread was read and does not hold it, `notGone`.
+- `sent`: `sent` ("Sent at 11:43.") and `sentLink`. A task answered from here is finished, so a view
+  meets this on a finished row.
+
+`since` is nil where the thread cannot be read from its provider; otherwise its `lines` are what was said
+since the ask, the oldest first, and `note` says "Reading the thread…", "Read at 11:42.", "Nothing was
+said since. Read at 11:42." or "Could not read the thread just now.". A view sends `.start(.reply(task:))`
+each time the row opens: the thread is read again from the provider at that moment.
+
+The radio list the design puts under the field (Not now, Not mine, Wrong and why) is not in `ReplyCard`:
+it is the answers a suggestion already takes, which the row draws as it does now.
+
+**A session's row** is one type in both places. In Next (`sessionsBack`) `needsYou` is true, `line` is why
+it is there, `question` is what it asked and `open` is filled. On the page (`notWithYou.sessions`) it
+runs: `line` is "Running since Thu 11:20", `last` is the end of its last answer, and `tasks` are the open
+tasks it has, each with its page.
+
+**A brief**: `brief`, then `recipe` under its label where the owner keeps one. `start` opens the host's
+new-session address (`url`), and is nil where the owner keeps no such address; a view copies `prompt`
+for `copy`, which has no command. `note` says nothing runs until the owner sends it there.
+
+`TodayRoute` has no case for the page of what is not with the owner: the pages name its route where they
+draw it, and ask `DayEngine.notWithYou` for its content.
 
 ## Asking the assistant
 
@@ -521,6 +594,11 @@ engine gains without a turn fails there.
 | `send(_:)`                                                                                  | Send, under a message that is ready                                                    |
 | `instruction(_:on:)`, `rewriteInstruction(_:text:)`, `settings(_:)`                         | Settings: an instruction on or off, its text, a row of the app's own                   |
 | `opened(_:)`                                                                                | A page came onto the screen, by its route: sent once each time one appears. It writes nothing; a project's page has what its timeline was written from read for its links |
+| `start(.reply(task:))`, `start(.typed(task:text:))`                                         | A reply was opened: its thread is read live. What is typed, where a view tells the core as it goes |
+| `start(.send(task:text:))`, `start(.stop(task:))`                                           | Send, which starts ten seconds and sends nothing before they end; the same button while it counts |
+| `start(.check(task:))`, `start(.didNotGo(task:))`                                           | A reply that may have gone: looked for in its thread again; settled as not sent, by the owner's word |
+| `start(.open(task:))`                                                                       | The task's place was opened: a return point says so, never over a note                |
+| `start(.giveToMe(task:))`                                                                   | "Give it to me": a task someone has is the owner's again, at once                     |
 | `looked`, `refresh`, `foreground`, `clearSaved`, `offered(_:)`, `dismissProblem`, `notificationsAsked` | The app's own                                                                |
 
 Every button and option row in a presentation already carries the command it sends, so a view rarely names
@@ -572,6 +650,16 @@ channels with a name, a direct message and a group one, mails with their thread 
 requests, invitations, a document, and a chat that has no page), over two days before the day itself, and
 their pages are read already (`writtenPages`, made by `SourcePages` from those records). A state with
 `sources` emptied is the day before any page is read.
+
+`TodayFixtures.starts` lays where each thing starts over the invented day, on a repository that holds
+all it needs: tasks made from a direct message and from a thread in a channel, one the owner is waiting
+on Andrei for and one whose person has been quiet since Sunday, one with a brief, one a session works on
+by its pull request, one made from a mail, and one answered from here at 11:43 with its receipt; four
+sessions (running, waiting, ended unseen, ended and seen); and the owner's recipe and session address.
+`TodayFixtures.replyStates` names the pilot reply at each state a view draws (`reply-writing`,
+`reply-counting`, `reply-sending`, `reply-withdrawn`, `reply-refused`, `reply-doubt`, `reply-not-found`)
+and a mail's reply whose words are copied (`reply-copy`), each as the state the root would hold, and
+`TodayFixtures.reply(_:)` is that reply's `ReplyCard`.
 
 `TodayFixtures.glances` is the widgets' day at the moments their gallery draws: waking, the morning, the
 afternoon in a meeting with two that share time still to choose between, a repository with nothing to draw a

@@ -193,21 +193,28 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated)                                                                                              | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) and `sessionStart` (string: the address that opens a new session at the owner's agent host, `{prompt}` where the brief goes), which the app reads and does not write                                                                                              | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path], chosen: path or "both", at: datetime, message: text, sentAt: datetime}]`; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
-| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime) | the `advise` function, for the checker |
+| `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step`, `question`, `facts`, `brief`, `asker`, `askedAt`, `holder`, `holderName`, `holderSince`, `holderQuote` and `holderFrom` ([below](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
 | `today/reviewmark`  | the list's id, or `unfiled` | `project` (reference at `lifecycle`, cascade), `through` (datetime, required)                                                                                                                                                                                                                                                                                                       | the app, on "Got it"              |
 | `today/dossier`     | the occurrence's id         | `event` (reference, any: the event or its series), `slot` (datetime: the occurrence's start), `purpose` (string), `raise` (string, repeated), `tasks` (reference at `lifecycle`, repeated), `sources` (reference, any, repeated), `writtenAt` (datetime); since version 5 `links` (json), `raiseFrom` (json), `invite` (json), `between` and `held` (reference at `lifecycle`, repeated), `heldCount` (int), `external` (bool), `checkedAt`, `checkedThrough` and `validUntil` (datetime); `since` (markdown), `after` (string) and `readFirst` (reference, any, repeated) are no longer written | the `admit` function, for the preparer |
-| `today/returnpoint` | the record's id             | binds `temporal(point)`; `record` (reference, any, required), `mark` (enum `note viewed arrived`), `text` (string)                                                                                                                                                                                                                                                                  | the app                           |
+| `today/returnpoint` | the record's id             | binds `temporal(point)`; `record` (reference, any, required), `mark` (enum `note viewed arrived`), `text` (string). The app writes `viewed` when a task's place is opened, never over a note ([below](#opening-a-place-and-coming-back))                                                                                                                                              | the app                           |
 | `today/rule`        | minted                      | `text` (string, required), `scope` (enum `source person channel kind sender`, required), `match` (string, required), `effect` (enum `hold raise briefing skip include urgent`, required), `from` (reference, any), `enabled` (bool, default true)                                                                                                                                   | the owner                         |
 | `today/preparation` | by what is asked            | `day` (date, required), `reason` (enum `meeting check urgent`, required; `morning` and `advice` are no longer written), `ask` (text, required: what is asked for, in full, ending with the record's own id for a meeting and a check), `subjects` (reference, any, repeated), `event` (string: a meeting's path) and `slot` (datetime: its start). Deleted after two days |
 | `today/urgentcheck` | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `verdict` (enum `cannotwait canwait`, required), `reason` (string), `checkedAt` (datetime). The app does not read it: `stampurgent` turns it into the task's stamps |
+| `today/session`     | the host's name and the session's id | binds `temporal(point)`, so `at` is when it was last active (the design's `activeAt`, which the app reads too); `name` (required), `tool`, `host`, `project`, `state` (enum `running waiting finished failed`), `startedAt`, `visitedAt`, `settledAt` (datetime), `lastLine` and `question` (string, at most 280), `url`, `links` (url, repeated). Since version 8 | a reader that runs where the owner's agent host runs |
+| `today/receipt`     | chosen by the device        | binds `temporal(point)`; `task` (reference at `lifecycle`, not required, not cascading), `act` (enum `reply`), `to` (string), `text`, `target` (json: `{provider, channel, thread}`), `state` (enum `sending sent refused unknown`), `result` (json), `url`, `approved` (enum `send`), `error`. Since version 8 | the app, and nothing else |
 
 Version 5 of the package changes what a dossier and an advice hold, how each is written, and adds two
 properties to a correction: [below](#what-belongs-on-a-meeting-and-on-a-suggestion-version-5), and as the
 contract the app was built against, [relevance.md](relevance.md). The app reads the new properties tolerantly
 and still reads an advice that names only its `answer`.
+
+Version 8 of the package adds the two kinds above, the properties of an advice that say where a task starts
+and who has it, `withme` to a correction's reasons, and `recipe` and `sessionStart` to the preference:
+[below](#where-each-thing-starts-version-8). The app reads all of it tolerantly, and on a repository that
+holds version 7 it draws the day as before.
 
 What the digest means: for one project, what came in after `since` and up to `until`. The app shows the
 items newer than that project's `today/reviewmark.through` as "what is happening", and the items between
@@ -478,6 +485,182 @@ What the app draws of an advice:
 - A new option on every suggestion, "Not mine": it abandons the task as Dismiss does and writes a
   `today/correction` with `subject` the task, `reason: notmine` and `text` "Not mine".
 
+## Where each thing starts (version 8)
+
+A task says what its first step is, a reply to a chat message is sent from the app, an agent session and a
+person the owner asked can have a task, and what was sent in the owner's name is a record. The app builds on
+four things of version 8, and each is looked for before it is used: the kinds `today/receipt` and
+`today/session` (read where the repository declares them, as every kind is), the correction's `withme`
+reason, and the chat provider's two functions.
+
+### What an advice says of a task
+
+`today/advice`, added in version 8, all optional. `advise` checks each in code and drops what fails, so the
+app reads them as they are:
+
+| Property                    | Type                           | What the app does with it                                                              |
+| --------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| `step`                      | enum `answer check open none`  | The first real step, with where a reply goes ([the first step](#the-first-step))       |
+| `question`                  | string                         | Drawn over the reply's field: the one question the owner is being asked                |
+| `facts`                     | json, at most 3                | `{record, quote}`: each a quotation with where it is from. One whose `record` is no record's path is left out |
+| `brief`                     | text                           | The brief for an agent session, where `step` is `check`                                |
+| `asker`, `askedAt`          | string, datetime               | Who asked and when: said under the quoted ask, and in "To Lena, direct message"        |
+| `holder`                    | enum `owner person`            | Who has the task. Absent reads as `owner`                                              |
+| `holderName`, `holderSince` | string, datetime               | The person the owner is waiting on, and since when. A holder with either missing is nobody |
+| `holderQuote`, `holderFrom` | string, reference              | The owner's asking message: its words, and the record the row links                    |
+
+Since version 8 an open task has an advice too, not only a suggested one.
+
+### The first step
+
+A task's first step is one of `answer`, `session`, `open` and none (`DayEngine.firstStep`):
+
+- **answer**: the task was made from a chat message whose provider can post and read a thread now, and the
+  checker judged nothing else; or the checker judged `answer` and the task has a place to copy the words to.
+- **session**: the checker judged `check` and wrote a `brief`. A `check` with no brief is not judged.
+- **open**: anything else with a place. The checker's `open` is this too.
+- **none**: nothing above, a task that is not open, and the checker's own `none`.
+
+A task's place is its origin's page at the source, else the first pull request its description names
+(GitHub's `/pull/<n>`, GitLab's `/merge_requests/<n>`, Bitbucket's `/pull-requests/<n>`).
+
+"Can post and read a thread now" is three facts, all of which the app looks for:
+
+- the repository holds `today/receipt`: nothing is sent without a record of it;
+- the repository holds the provider's post function, `<provider>/postmessage`, and its live read,
+  `<provider>/readmessages` (Slack's name for it: another provider's callable already has
+  `readthread`, the name the design gave it, which the app looks for too). Discovery reads each
+  function's declaration (`substrate.reamde.dev/core/function`), and keeps the ones found with the kinds;
+- no call has found the read missing since the app opened (a `not_found` under both of its names).
+
+Without all three the reply's button is "Copy and open": the words go to the clipboard, the place opens,
+and nothing is sent.
+
+### Where a reply goes
+
+Composed in code from the record a task was made from, never from anything a model wrote. Only a Slack
+message (`providers.substrate.reamde.dev/slack/message`) has one; a mail, an issue and a transcript take
+no reply through a function.
+
+The app reads, beside the message: its conversation (`channel`), for the conversation's `conversationId`
+and what it is (the message's own `channelType`, else the conversation's `isIm` and `isMpim`, else a
+channel with its `name`); and where the message names a `parent` that is another message, that message,
+for its `ts`. A thread's own first message names itself as `parent` and needs no second read. Where the
+first message is not mirrored yet, the thread is read from the message's own `permalink`
+(`?thread_ts=`), which the provider composes from the same value.
+
+- **A direct message, or a group one, outside a thread** is answered in the conversation: no thread.
+- **A message in a thread** is answered in that thread, under the thread's first message.
+- **Any other message in a channel** is answered in a thread under the message itself.
+- **Nothing is addressed** where the conversation cannot be read, the message has no `ts`, or it is in a
+  thread whose first message is known by neither route.
+
+In words, as the row says it before Send: "To Lena, direct message", "To Lena, in the thread of your
+direct messages", "In the thread in #launch", "In the group message". The name is the advice's `asker`,
+else the first person the task names.
+
+These reads are a pass of their own beside the pages': eight records at a time and one batch at once, the
+origins of the tasks that are `open` or `proposed` and are chat messages. What is found is kept on the
+device (`today-starts.json` in the repository's folder, with what is typed and not sent), so a place is
+read once. A record that takes no reply is not asked for again until the next launch; a read that fails
+is asked again when the app comes back to the front.
+
+### The order of a send
+
+What the owner types is what goes: nothing rewrites it. "Send" writes nothing and sends nothing. It is
+refused in words, with nothing queued, while the device is offline or signed out, while an earlier reply
+to the same task may have gone, and where there is nothing to send. Otherwise ten seconds begin, which the
+same button stops. When they end the app does these in order, each only once the one before it answered:
+
+1. **Reads the thread from the provider** (`readmessages`, with `channel`, `threadTs` where the reply goes
+   in a thread, `after` the newest message the row showed, else the ask's own `ts`). Any message newer
+   than that, the owner's own included, withdraws the send: the row shows it and the words stay in the
+   field. A read that fails withdraws it too. So does a message that arrives in the row's own read while
+   the ten seconds run, and the ten seconds ending more than five seconds late, which means the app was
+   not running when they ended.
+2. **Keeps the receipt**: a create of `today/receipt` under an id the device chose when Send was pressed,
+   with `task`, `act: reply`, `to` (the words the row said), `text`, `target`, `state: sending`,
+   `approved: send` and `at` the moment Send was pressed. It goes to the outbox like every write, and the
+   send waits until the outbox says the receipt is kept on the device. An outbox that cannot keep it
+   withdraws the send.
+3. **Calls `postmessage` once**, with `channel`, `text` and `threadTs`, and the receipt's id as the
+   `Idempotency-Key`. Only the server's answer that an earlier attempt under that key is still running
+   (`conflict`, `first_attempt_running`) is asked again, under the same key, every two seconds up to
+   fifteen times. Nothing else is: the server releases the key of a call that failed, so a second call
+   would run the function afresh and post twice.
+4. **Settles the receipt**, as a patch after its create:
+   - `sent`, with `url` and `result` (`{ts, permalink}`), where the function answered;
+   - `refused`, with `error` the provider's words, where the function failed and its message names
+     Slack's own code after `refused:`; where the server refused the call before it ran (`not_found`,
+     `validation`, `forbidden`, a sign-in that ended); and where no connection was made at all;
+   - `unknown`, with `error`, for everything else: the call timed out or the connection dropped, the
+     server answered an error of its own, the function failed without saying that Slack refused (it may
+     have posted first), or an earlier attempt under the key ran to its end and kept no answer.
+5. **On `sent` alone, finishes the task** in the same write a tick makes: `status: done` with its open
+   steps, and for a suggested task the same, which is "Already done". The day's notes say it at once, and
+   the usual way back opens it again. A task someone finished meanwhile is not written a second time.
+
+A reply that may have gone is a receipt in `unknown`, and one in `sending` that no send of this run goes
+out under. The row says so, links the thread, and has no field and no Send, and Send by any route is
+refused in words. It is settled by a live read of the thread, from two minutes before the receipt's `at`
+(the device's clock and the provider's are not one): a message that is the owner's own, at or after that,
+with the receipt's words, settles it as `sent` with the message's `ts` and finishes the task. The words
+are compared as a chat stores them: an address in angle brackets, `&amp;` for `&`, a picture as its name
+between colons. The read is made when the row opens, when the owner asks ("Check the thread"), when the
+app starts, when it comes to the front and when the network comes back. Where the thread was read and
+does not hold it, or cannot be read at all, the row offers "It did not go", which patches the receipt to
+`refused` with `error` "You said it did not go." and gives the field back with the receipt's words.
+
+A receipt found in `sending` when the app starts is patched to `unknown`: the app closed before the send
+answered. One that arrives later in `sending` and is more than five minutes old is patched the same way.
+
+### Opening a place, and coming back
+
+"Open", and "Copy and open", open the task's place and keep a `today/returnpoint` under the task's own id,
+with `record` the task, `mark: viewed` and `at` now. A note there is the owner's words and is never
+written over:
+
+- where the device holds no return point for the task, the write is a create alone (`ifVersion: 0`), which
+  the server refuses over a row it already keeps, so a note the device has not read stands;
+- where it holds one whose `mark` is `note`, nothing is written;
+- where it holds a mark (`viewed`, `arrived`), it is patched on the version seen, which is refused if
+  anything changed it since.
+
+The row then says "You opened this at 11:42", from the return point where it is a mark of having looked,
+else from what the device remembers of the last place it opened.
+
+### Who has a task
+
+One of three (`DayEngine.holder(of:)`), read in this order:
+
+- **A person**: the advice says `holder: person` with a name and a time, unless a `today/correction` with
+  `reason: withme` whose `subject` is the task is newer than `holderSince`. One still on its way to the
+  server is the newest there is.
+- **A session**: a `today/session` in `running` or `waiting` whose `links` hold one of the task's places:
+  the page of what the task was made from, or a pull request its description names. Two addresses are the
+  same place without case in the host, a trailing slash or a fragment; a pull request's is cut after its
+  number, so its page of files is the same place. Of several, the one that did something last.
+- **The owner**: everything else.
+
+"Give it to me" creates that correction under an id the app mints, with `text` "Give it to me", and the
+task is the owner's from the moment it is written. It is offered only where the repository's correction
+kind takes `withme` as a reason, which discovery looks for.
+
+Two things bring a task back by themselves. A person quiet for three days since `holderSince` (rule 8):
+the person still has it, and the row says "No answer from Andrei since Mon 30 Nov". A session that asked
+something (`waiting`), or that is `finished` or `failed` with no `visitedAt` since it last did anything
+(rule 4): its own row says "Asked you something Tue 12:29", "Finished Tue 23:08" or "Failed Tue 23:08",
+by the session's `at`, or its `settledAt` once it ended.
+The app never writes a session.
+
+### Starting a session
+
+The prompt is the advice's `brief`, then an empty line and `today/preference.recipe` where the owner keeps
+one. Its address is `today/preference.sessionStart` with `{prompt}` replaced by the prompt, every
+character outside RFC 3986's unreserved set percent-encoded; a template with no `{prompt}` takes the
+prompt at its end. With no template there is no address, and the brief is copied. The app starts nothing:
+the address opens a draft at the owner's agent host.
+
 ## When a task's words were said: `originAt`
 
 `tasks/task`, added in version 5 of the tasks package:
@@ -574,7 +757,7 @@ suggested, or what to do instead, in their words.
 
 | Kind               | Id     | Properties                                                                                          |
 | ------------------ | ------ | --------------------------------------------------------------------------------------------------- |
-| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`) and `link` (string: a dossier link's `id`) |
+| `today/correction` | minted | `subject` (reference, any kind, required: the record corrected, a suggested task or a meeting's dossier), `text` (string, required: the owner's words, or the option's own where they typed nothing); since version 5 `reason` (enum `notrelated notmine done stillopen other`, and since version 8 `withme`) and `link` (string: a dossier link's `id`) |
 
 - **The app writes it**, one per answer of "Other" on a suggestion, with an id it chooses (a UUIDv7, as it
   chooses a task's), `subject` the suggested task's full path and `text` what the owner typed. It is
@@ -658,8 +841,12 @@ says so). Say a link of a meeting's dossier is not related (a `today/correction`
 open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent)). Set a flag (the rule above). Take urgent off. Set or remove a project's
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
-(`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point.
-Every write goes through the outbox, so it works offline and is sent when the app reconnects.
+(`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point
+that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, and finish the
+task it answered (`today/receipt`). Take a task back from whoever has it (a `today/correction` with
+`reason: withme`). Every write goes through the outbox, so it works offline and is sent when the app
+reconnects; a reply is the one thing that is not sent later, and its receipt is kept before it leaves
+([the order of a send](#the-order-of-a-send)).
 
 ## Suggested tasks: what the app reads to draw them, and what "Other" writes
 
