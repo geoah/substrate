@@ -14,11 +14,13 @@ extension DayEngine {
         var notBefore: Date?
     }
 
-    /// Where a task can go when it is not for now: the real gaps between
-    /// today's meetings, tonight, tomorrow, the end of the week, next week.
-    /// No option says how long anything takes.
+    /// Where a task can go: today, the real gaps between today's
+    /// meetings, tonight, and the days after as real dates ("Tomorrow, Fri
+    /// 20 Nov", "Mon 23 Nov"). No option says how long anything takes, and
+    /// none names a day without its date.
     var whenOptions: [WhenOption] {
-        var out = [WhenOption(id: "today", name: "Today, where it is", line: "It stays in today's order.", notBefore: nil)]
+        // Today puts it in today's order, whatever put it elsewhere.
+        var out = [WhenOption(id: "today", name: "Today", line: "It is in today's order.", notBefore: day.startOfToday)]
         let later = stretches.filter { $0.phase == .later }
         for stretch in later {
             if stretch.next == nil {
@@ -36,22 +38,26 @@ extension DayEngine {
         if later.isEmpty, let evening = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now), evening > now {
             out.append(WhenOption(id: "tonight", name: "Tonight, 20:00", line: "It leaves the order until 20:00.", notBefore: evening))
         }
-        out.append(WhenOption(id: "tomorrow", name: "Tomorrow", line: "It leaves today and is in tomorrow's order.", notBefore: day.startOfTomorrow))
+        func date(_ at: Date) -> String { Words.date(at, now: now, calendar) }
+        out.append(
+            WhenOption(
+                id: "tomorrow", name: "Tomorrow, \(date(day.startOfTomorrow))", line: "It is in tomorrow's order.", notBefore: day.startOfTomorrow))
         let weekday = calendar.component(.weekday, from: now)  // 1 is Sunday
         if (2 ... 4).contains(weekday), let friday = calendar.date(byAdding: .day, value: 6 - weekday, to: day.startOfToday) {
-            out.append(WhenOption(id: "friday", name: "Friday", line: "It leaves today and comes back on Friday.", notBefore: friday))
+            out.append(WhenOption(id: "friday", name: date(friday), line: "It comes back that day.", notBefore: friday))
         }
         let toMonday = (9 - weekday) % 7 == 0 ? 7 : (9 - weekday) % 7
         if let monday = calendar.date(byAdding: .day, value: toMonday, to: day.startOfToday), toMonday > 1 {
-            out.append(WhenOption(id: "nextweek", name: "Next week", line: "It leaves today and comes back on Monday.", notBefore: monday))
+            out.append(WhenOption(id: "nextweek", name: date(monday), line: "It comes back that day.", notBefore: monday))
         }
         return out
     }
 
-    /// The option a task stands at.
-    func whenSelected(_ task: TaskItem) -> String {
-        guard let moved = task.notBefore, moved > now else { return "today" }
-        return whenOptions.first { $0.notBefore == moved }?.id ?? "other"
+    /// The option a task stands at: where it was moved to, else today for
+    /// one that is on today. A task that is on no day stands at none.
+    func whenSelected(_ task: TaskItem) -> String? {
+        if let moved = task.notBefore, moved > now { return whenOptions.first { $0.notBefore == moved }?.id ?? "other" }
+        return todaysTasks.contains { $0.id == task.id } ? "today" : nil
     }
 
     func whenDoor(_ task: TaskItem) -> Door {
@@ -62,11 +68,12 @@ extension DayEngine {
         if selected == "other", let moved = task.notBefore {
             rows.append(
                 OptionRow(
-                    id: "other", name: Words.cap(Words.when(moved, now: now, calendar)), line: "It is hidden until then.", selected: true,
+                    id: "other", name: Words.stamp(moved, now: now, calendar), line: "It is hidden until then.", selected: true,
                     command: .setWhen(task: task.id, option: "other")))
         }
+        // With nothing chosen the line says so: when it is due is the task's own line, and is not said again here.
         return Door(
-            id: "when", label: "When", value: rows.first { $0.selected }?.name ?? "Today, where it is", options: OptionList(.round, rows),
+            id: "when", label: "When", value: rows.first { $0.selected }?.name ?? "No day yet", options: OptionList(.round, rows),
             notes: task.deferrals >= 3 ? ["Put off \(Words.low(Words.num(task.deferrals))) times."] : [])
     }
 
@@ -117,8 +124,17 @@ extension DayEngine {
     ///     its own name, a task's title.
     func mossBox(_ subject: MossSubject, about label: String, named name: String, asks: [String]) -> MossBox {
         let scope = subject.scope(on: day.today)
+        // One line that opens the thing's conversation: a thing with a name of its own is asked about by it.
+        let line =
+            switch subject {
+            case .task: "Ask Moss about this task"
+            case .project: "Ask Moss about this project"
+            case .meeting: "Ask Moss about this meeting"
+            case .person: "Ask Moss about \(label)"
+            case .day: "Ask Moss"
+            }
         return MossBox(
-            subject: subject, title: "Moss, about \(label)",
+            subject: subject, title: line,
             asks: day.reachable ? asks.map { ButtonPresentation($0, glyph: .moss, role: .secondary, command: .ask(subject, $0)) } : [],
             exchanges: day.exchanges.filter { $0.subject == subject }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
             unreachable: day.reachable ? nil : "Moss cannot be reached right now.",

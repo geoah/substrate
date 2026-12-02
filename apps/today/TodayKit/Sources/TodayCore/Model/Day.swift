@@ -6,10 +6,9 @@ import SubstrateCore
 public struct Drafts: Codable, Equatable, Sendable {
     /// The pick for each suggested task, by its id.
     public var suggested: [String: SuggestedAnswer] = [:]
-    /// The groups of the suggested tasks' page that draw all they hold,
-    /// by the list's id or `none`: a group draws six until it is asked for
-    /// the rest, and its Save answers only what it draws.
-    public var suggestedShown: Set<String> = []
+    /// What each page's list is narrowed to (`Filters`). No draft of an
+    /// answer: a choice that writes nothing, kept while the app is open.
+    public var filters = Filters()
     /// The plan page's draft; nil while it shows what the assistant suggests.
     public var plan: PlanDraft?
     /// Where each unfinished thing goes, on the wrap.
@@ -28,7 +27,7 @@ public struct Drafts: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         suggested = try values.decodeIfPresent([String: SuggestedAnswer].self, forKey: .suggested) ?? [:]
-        suggestedShown = try values.decodeIfPresent(Set<String>.self, forKey: .suggestedShown) ?? []
+        filters = try values.decodeIfPresent(Filters.self, forKey: .filters) ?? Filters()
         plan = try values.decodeIfPresent(PlanDraft.self, forKey: .plan)
         carry = try values.decodeIfPresent([String: String].self, forKey: .carry) ?? [:]
         held = try values.decodeIfPresent([String: Flag].self, forKey: .held) ?? [:]
@@ -213,6 +212,9 @@ public struct Day: Sendable {
     public var lists: [ListItem] = []
     public var tasks: [TaskItem] = []
     public var advice: [String: Advice] = [:]
+    /// Who asked for each task and when, by the task's id, as its advice
+    /// says (`Asked`).
+    public var asked: [String: Asked] = [:]
     /// The owner's latest words about each record, by the record's path.
     public var corrections: [String: Correction] = [:]
     /// The links of each dossier the owner said are not related, by the
@@ -321,7 +323,10 @@ public struct Day: Sendable {
             switch record.kind {
             case TodayKinds.list: if let item = ListItem(record) { lists.append(item) }
             case TodayKinds.task: if let item = TaskItem(record) { tasks.append(item) }
-            case TodayKinds.advice: if let item = Advice(record) { advice[item.task] = item }
+            case TodayKinds.advice:
+                guard let item = Advice(record) else { break }
+                advice[item.task] = item
+                asked[item.task] = Asked(record)
             case TodayKinds.correction:
                 guard let item = Correction(record) else { break }
                 if item.reason == Correction.notRelated, let link = item.link {

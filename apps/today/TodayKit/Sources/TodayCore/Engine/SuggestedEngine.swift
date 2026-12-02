@@ -3,19 +3,16 @@ import SubstrateCore
 
 // Suggested tasks: a `tasks/task` in `proposed`. Its options, always: make
 // it a task, already done, dismiss, and the owner's own words ("Other",
-// where the repository keeps them). Above a Save the assistant's answer is
-// selected where it is to make the task; an answer that would close the
-// suggestion carries the Suggested pill and is never selected for the
-// owner, and where the assistant is not sure no option is marked at all.
-// Nothing takes effect until Save. They are answered on a page of their
-// own, grouped by project, each group with its own Save.
+// where the repository keeps them). Drawn alone, above a Save of its own,
+// the assistant's answer is selected where it is to make the task; an
+// answer that would close the suggestion carries the Suggested pill and is
+// never selected for the owner, and where the assistant is not sure no
+// option is marked at all. Nothing takes effect until Save. They are
+// answered on a page of their own (SuggestedPage.swift), one row each,
+// where nothing is selected until the owner chooses.
 
 extension DayEngine {
     static let fadeRule = "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory."
-
-    /// How many of a project's suggestions its group draws until it is
-    /// asked for the rest.
-    static let suggestedShown = 6
 
     /// When a suggestion was heard: when what it was made from was said,
     /// else when its record was written, which is all an older record says.
@@ -176,6 +173,24 @@ extension DayEngine {
     /// answer that started selected; nil leaves it as it is.
     func pending(_ task: TaskItem) -> SuggestedAnswer? { pick(task) ?? preselected(task) }
 
+    /// The answer the assistant's advice marks for a suggestion. Where it
+    /// is not sure, and where it has not looked, it advises nothing.
+    func advised(_ task: TaskItem) -> SuggestedAnswer? {
+        day.advice[task.id].flatMap { $0.unsure ? nil : $0.answer }
+    }
+
+    static let answerNames: [SuggestedAnswer: String] = [
+        .task: "Make it a task", .done: "Already done", .dismiss: "Dismiss", .notMine: DayEngine.notMineWords, .other: "Other",
+    ]
+
+    /// What the assistant would do with a suggestion, in words: "Moss:
+    /// make it a task". Nil where it has not looked.
+    func advisedWords(_ task: TaskItem) -> String? {
+        guard let advice = day.advice[task.id] else { return nil }
+        if advice.unsure { return "Moss is not sure" }
+        return DayEngine.answerNames[advice.answer].map { "Moss: \(Words.low($0))" }
+    }
+
     /// The assistant's doubt about a suggestion, as one quiet line: its
     /// check could not tell whose it is or whether it was done.
     func doubt(_ advice: Advice?) -> String? {
@@ -184,35 +199,33 @@ extension DayEngine {
     }
 
     /// - Parameters:
-    ///   - own: drawn alone, with its own Save. Else it is in its project's
-    ///     group on the page, whose header names the project and whose Save
-    ///     is the group's.
+    ///   - own: drawn alone, with its own Save. Else it is a row of the
+    ///     suggested tasks' page, whose one Save is the page's.
     ///   - whole: on the task's own page, which shows all of what was said
     ///     at once. Anywhere else a long text is its opening words until
     ///     all of it is asked for.
-    ///   - named: its project is said in its chips. It is where no header
-    ///     over it names the project: drawn alone, and among what the
-    ///     assistant would drop, which is one group whatever the projects.
+    ///   - named: its project is said in its chips, where nothing over it
+    ///     names the project.
     func suggestedItem(_ task: TaskItem, own: Bool, whole: Bool = false, named: Bool? = nil) -> SuggestedItem {
         let advice = day.advice[task.id]
         let pick = pick(task)
-        let selected = pick ?? preselected(task)
+        // Above its own Save the assistant's answer starts selected. As a row of the page, under one Save
+        // for every row, nothing is selected until the owner chooses.
+        let selected = own ? pick ?? preselected(task) : pick
         // The option the assistant's advice marks. Where it is not sure it advises nothing.
-        let advised = advice.flatMap { $0.unsure ? nil : $0.answer }
+        let marked = advised(task)
         let lines: [SuggestedAnswer: String] = [
             .task: taskEffect(task), .done: "Closed. Nothing more is asked.", .dismiss: "Not a task. What was said stays in memory.",
             .notMine: "Dismissed, and kept for whoever suggests tasks: this was never yours to do.",
             .other: "Say what is wrong, or what to do instead.",
         ]
-        let names: [SuggestedAnswer: String] = [
-            .task: "Make it a task", .done: "Already done", .dismiss: "Dismiss", .notMine: DayEngine.notMineWords, .other: "Other",
-        ]
+        let names = DayEngine.answerNames
         let options = OptionList(
             .round,
             suggestedAnswers.map { answer in
                 OptionRow(
                     id: answer.rawValue, name: names[answer] ?? answer.rawValue, line: lines[answer], selected: selected == answer,
-                    suggested: advised == answer, reason: advised == answer ? advice?.reason : nil,
+                    suggested: marked == answer, reason: marked == answer ? advice?.reason : nil,
                     command: .suggest(task.id, answer))
             })
         // The assistant objects once, in place, when the owner picks Dismiss
@@ -242,6 +255,8 @@ extension DayEngine {
         item.waiting = advice?.waiting.map { "Waiting on you: \(Words.dot($0))" }
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
+        item.advised = advisedWords(task)
+        item.chosen = pick.flatMap { names[$0] }.map { "Your answer: \(Words.low($0))" }
         return item
     }
 
@@ -263,105 +278,6 @@ extension DayEngine {
         if dismissed > 0 { parts.append("\(Words.low(Words.num(dismissed))) dismissed") }
         if told > 0 { parts.append("\(Words.low(Words.num(told))) told to Moss") }
         return parts.isEmpty ? "Nothing was changed." : Words.cap(Words.list(parts)) + "."
-    }
-
-    // MARK: The page
-
-    /// A suggestion's place in its group: what the assistant advises making
-    /// a task first, then what it has not looked at or is not sure of,
-    /// then what it advises done or dismissed. A pick moves nothing, so a row never jumps under
-    /// a tap.
-    func suggestedRank(_ task: TaskItem) -> Int {
-        guard let advice = day.advice[task.id], !advice.unsure else { return 1 }
-        return advice.answer == .task ? 0 : 2
-    }
-
-    /// Every suggestion to answer, by project: the flagged projects first
-    /// in flag order, then the others by name, then what is on no project.
-    /// Within one, by `suggestedRank`, the newest first. What the
-    /// assistant would drop is in none of them (`droppedGroup`).
-    var suggestedGroups: [(list: ListItem?, tasks: [TaskItem])] {
-        let waiting = toAnswer
-        var byList: [String: [TaskItem]] = [:]
-        var none: [TaskItem] = []
-        for task in waiting {
-            if let list = day.list(task.list) { byList[list.id, default: []].append(task) } else { none.append(task) }
-        }
-        func ordered(_ tasks: [TaskItem]) -> [TaskItem] {
-            tasks.sorted { (suggestedRank($0), heard($1), $1.id) < (suggestedRank($1), heard($0), $0.id) }
-        }
-        let flagged = priorities.filter { byList[$0.id] != nil }
-        let others = day.lists.filter { list in byList[list.id] != nil && !flagged.contains { $0.id == list.id } }
-        var out: [(list: ListItem?, tasks: [TaskItem])] = (flagged + others).map { ($0, ordered(byList[$0.id] ?? [])) }
-        if !none.isEmpty { out.append((nil, ordered(none))) }
-        return out
-    }
-
-    var suggestedPage: SuggestedPage {
-        // What was answered in words stays under its project while its exchange is here.
-        let told = day.tasks.compactMap { task in toldItem(task, grouped: true).map { (task, $0) } }
-        var groups = suggestedGroups.map { group -> SuggestedPage.Group in
-            let id = group.list?.id ?? "none"
-            let all = day.drafts.suggestedShown.contains(id) || group.tasks.count <= DayEngine.suggestedShown
-            let drawn = all ? group.tasks : Array(group.tasks.prefix(DayEngine.suggestedShown))
-            let items = drawn.map { suggestedItem($0, own: false) }
-            let todo = items.filter(\.pending).count
-            let rest = group.tasks.count - drawn.count
-            return SuggestedPage.Group(
-                id: id, tile: group.list.map { tile($0) }, name: group.list.map(pathName) ?? "On no project", count: "\(group.tasks.count) suggested",
-                stripe: Stripe(group.list?.flag), opens: group.list.map { .project($0.id) }, items: items,
-                more: rest > 0 ? ButtonPresentation("Show the other \(rest)", role: .secondary, command: .showSuggested(group: id)) : nil,
-                told: told.filter { (day.list($0.0.list)?.id ?? "none") == id }.map(\.1),
-                save: SaveRow(
-                    button: ButtonPresentation(
-                        "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
-                        command: .saveSuggested(drawn.map(\.id), words: [:]))))
-        }
-        // A project whose every suggestion was answered in words keeps its card while an exchange is here.
-        for (task, item) in told where !groups.contains(where: { $0.told.contains { $0.id == item.id } }) {
-            let list = day.list(task.list)
-            let id = list?.id ?? "none"
-            if let index = groups.firstIndex(where: { $0.id == id }) {
-                groups[index].told.append(item)
-            } else {
-                groups.append(
-                    SuggestedPage.Group(
-                        id: id, tile: list.map { tile($0) }, name: list.map(pathName) ?? "On no project", count: "With Moss",
-                        stripe: Stripe(list?.flag),
-                        opens: list.map { .project($0.id) }, items: [], told: [item]))
-            }
-        }
-        let dropped = droppedGroup
-        return SuggestedPage(
-            line: proposed.isEmpty ? nil : suggestedLine(toAnswer, dropping: wouldDrop.count), rule: DayEngine.fadeRule, groups: groups,
-            dropped: dropped, empty: groups.isEmpty && dropped == nil ? "Nothing suggested is waiting for an answer." : nil)
-    }
-
-    /// The id of the group of what the assistant would drop, as the page's
-    /// draft knows it: what "Show the other 12" names.
-    static let droppedGroupID = "dropped"
-
-    /// What the assistant would drop, as one group at the end of the page,
-    /// the newest first: six drawn until the rest are asked for, each with
-    /// its reason, what the reason rests on and every option. None starts
-    /// selected: the assistant's carries the Suggested pill, and the
-    /// group's Save writes only the ones the owner chose an answer for.
-    var droppedGroup: SuggestedPage.Dropped? {
-        let tasks = wouldDrop.sorted { (heard($1), $1.id) < (heard($0), $0.id) }
-        guard !tasks.isEmpty else { return nil }
-        let all = day.drafts.suggestedShown.contains(DayEngine.droppedGroupID) || tasks.count <= DayEngine.suggestedShown
-        let drawn = all ? tasks : Array(tasks.prefix(DayEngine.suggestedShown))
-        let items = drawn.map { suggestedItem($0, own: false, named: true) }
-        let todo = items.filter(\.pending).count
-        let rest = tasks.count - drawn.count
-        return SuggestedPage.Dropped(
-            title: "Moss would drop \(Words.low(Words.things(tasks.count, "suggestion")))", items: items,
-            more: rest > 0
-                ? ButtonPresentation("Show the other \(rest)", role: .secondary, command: .showSuggested(group: DayEngine.droppedGroupID)) : nil,
-            save: SaveRow(
-                button: ButtonPresentation(
-                    "Save \(todo) \(todo == 1 ? "answer" : "answers")", role: .primary, wide: true, enabled: todo > 0,
-                    command: .saveSuggested(drawn.map(\.id), words: [:]))))
     }
 
     /// What matters about the ones to answer, in one line: how many are on

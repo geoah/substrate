@@ -237,7 +237,7 @@ enum TodayDebug {
     /// The fixture scene to draw, when one is named and exists.
     static let demo: TodayPresentation? = {
         guard let name = value("SUBSTRATE_TODAY_DEMO") else { return nil }
-        let all = TodayFixtures.all
+        let all = TodayFixtures.all + TodayFixtures.pages
         return (all.first { $0.name == name } ?? all.first { $0.name == "today-" + name } ?? all.first)?.app
     }()
 

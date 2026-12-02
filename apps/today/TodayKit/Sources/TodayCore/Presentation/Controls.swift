@@ -51,12 +51,15 @@ public struct OptionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// What leads the row after its mark: a flag's swatch, a project's tile.
     public var stripe: Stripe?
     public var icon: Icon?
+    /// How many it holds, at the end of its line, where the list is a
+    /// filter: "12" after "All projects". Said on every row, chosen or not.
+    public var count: String?
     /// What a tap sends.
     public var command: TodayCommand
 
     public init(
         id: String, name: String, line: String? = nil, selected: Bool = false, suggested: Bool = false, reason: String? = nil,
-        quote: String? = nil, stripe: Stripe? = nil, icon: Icon? = nil, command: TodayCommand
+        quote: String? = nil, stripe: Stripe? = nil, icon: Icon? = nil, count: String? = nil, command: TodayCommand
     ) {
         self.id = id
         self.name = name
@@ -67,6 +70,7 @@ public struct OptionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.quote = quote
         self.stripe = stripe
         self.icon = icon
+        self.count = count
         self.command = command
     }
 }

@@ -132,14 +132,14 @@ enum ComponentSheets {
             }
             Case(caption: "What only names someone here: one closed line") { MeetingCardView(card: held, scope: "sheet") }
             Case(caption: "Opened in place") { MeetingCardView(card: held, scope: "sheet").environment(opened("held:sheet")) }
-            Case(caption: "What Moss would drop: one closed group at the end of the page") { SuggestedDroppedView(group: h.dropped) }
-            Case(caption: "Opened in place: none selected until you pick, Moss's option marked Suggested, and Save counts what you picked") {
-                SuggestedDroppedView(group: h.dropped).environment(opened(h.dropped.id))
+            Case(caption: "What Moss would drop: the last group of the page, closed", carded: false) { SuggestedGroupView(group: h.dropped) }
+            Case(caption: "Opened in place: a row each, none chosen until you choose, and one opened to Moss's option marked Suggested", carded: false) {
+                SuggestedGroupView(group: h.dropped).environment(opened(h.dropped.id, SuggestedRowView.openID("d-farid")))
             }
             Case(caption: "Moss is not sure: no option selected or marked, and its reason as one quiet line") {
                 SuggestedItemView(item: h.unsureItem, first: true)
             }
-            Case(caption: "A suggestion to keep: the sentence that makes it yours, as a quotation, and who is waiting") {
+            Case(caption: "A suggestion to keep, alone on its page: the sentence that makes it yours, as a quotation, and who is waiting") {
                 SuggestedItemView(item: h.suggestedPage.groups[0].items[1], first: true)
             }
         }
@@ -455,9 +455,9 @@ enum ComponentSheets {
     }
 
     /// The view's own state with one thing open in place.
-    static func opened(_ id: String) -> PaneViewState {
+    static func opened(_ ids: String...) -> PaneViewState {
         let state = PaneViewState()
-        state.opened = [id]
+        state.opened = Set(ids)
         return state
     }
 
@@ -512,8 +512,15 @@ enum ComponentSheets {
 
     static var save: some View {
         Group {
-            Case(caption: "Draft: a project's suggestions, every list open, nothing in effect; Other with its field; one answered in words") {
+            Case(caption: "Suggestions someone waits for: a row each, what you chose said on its row, nothing in effect", carded: false) {
                 SuggestedGroupView(group: h.suggestedPage.groups[0])
+            }
+            Case(caption: "A row opened in place to its answers, and one answered in words", carded: false) {
+                SuggestedGroupView(group: h.suggestedPage.groups[1])
+                    .environment(opened(SuggestedRowView.openID("p-kenji"), SuggestedRowView.openID("p-origin")))
+            }
+            Case(caption: "The page's one Save, fixed at its bottom: what it will do, and how many answers it writes", carded: false) {
+                SaveBarView(bar: h.suggestedPage.save)
             }
             Case(caption: "A task yesterday left, on the plan page: nothing chosen until you choose") {
                 PlanLeftView(left: h.planPage.left[1])
@@ -550,14 +557,8 @@ enum ComponentSheets {
 
     static var moss: some View {
         Group {
-            Case(caption: "Ready") { MossBoxView(box: h.moss("the Vigil triage", asks: ["Who else could take this?", "What changed this week?"])) }
-            Case(caption: "After an answer") { MossBoxView(box: h.personPage.moss!) }
-            Case(caption: "Cannot be reached") {
-                MossBoxView(
-                    box: MossBox(
-                        subject: .day, title: "Moss, about the Vigil triage", placeholder: "",
-                        unreachable: "Moss cannot be reached right now. What you ask is sent when it can."))
-            }
+            Case(caption: "One line that opens the thing's conversation: a task's") { MossBoxView(box: h.moss("this task", asks: [])) }
+            Case(caption: "A person's, by name") { MossBoxView(box: h.personPage.moss!) }
         }
     }
 

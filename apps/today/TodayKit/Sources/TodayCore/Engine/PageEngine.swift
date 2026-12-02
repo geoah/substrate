@@ -56,180 +56,373 @@ extension DayEngine: PageMaking {
                 }), addEmpty: rest.isEmpty ? (day.lists.isEmpty ? "No projects yet." : "Every project is on your list.") : nil)
     }
 
-    // MARK: All projects
+    // MARK: Projects
 
-    /// What a page of projects reads of each, counted once for the page.
+    /// What a page of projects reads of each, counted in one pass over the
+    /// tasks: how many of its own tasks are open, who waits, its most
+    /// pressing open thing, and what is suggested on it.
     struct ProjectFacts {
-        var standings: [String: Standing]
+        /// One open thing of a project and why it presses, lowest first.
+        struct Pressing {
+            /// 0 urgent, 1 was due, 2 due today, 3 someone is waiting.
+            var rank: Int
+            /// The earliest first within a rank: what was due longest, who
+            /// has waited longest.
+            var at: Date
+            var line: String
+        }
+
+        /// The open tasks of its own, by the list's id: a step is its task's.
+        var open: [String: Int] = [:]
+        /// Who waits on it, each once, in the order found.
+        var waiting: [String: [String]] = [:]
+        var pressing: [String: Pressing] = [:]
         /// The lists that hold something urgent and open.
-        var urgent: Set<String>
+        var urgent: Set<String> = []
+        /// The suggestions on it that wait for an answer, and the ones
+        /// among them the assistant would drop.
+        var suggested: [String: Int] = [:]
+        var dropping: [String: Int] = [:]
     }
 
     func projectFacts() -> ProjectFacts {
-        ProjectFacts(standings: standings(), urgent: Set(day.tasks.filter { $0.urgent && $0.isOpen }.compactMap(\.list)))
-    }
-
-    /// A project as a row that opens its page. A compact one, as a project
-    /// inside another stands, is one line: its name and its tally. A full
-    /// one says how today stands on it, where anything is on today, and
-    /// what is new on it.
-    func projectLine(_ list: ListItem, nesting: Nesting = .none, compact: Bool = false, facts: ProjectFacts? = nil) -> ProjectLine {
-        let facts = facts ?? projectFacts()
-        let pill: Pill? = facts.urgent.contains(list.id) ? .urgent : nil
-        if compact {
-            return ProjectLine(
-                id: list.id, tile: tile(list), name: list.name, pill: pill, stripe: Stripe(list.flag), nesting: nesting, compact: true,
-                tally: tally(list, in: facts.standings))
+        var facts = ProjectFacts()
+        func press(_ list: String, _ rank: Int, _ at: Date, _ line: String) {
+            if let held = facts.pressing[list], (held.rank, held.at) <= (rank, at) { return }
+            facts.pressing[list] = ProjectFacts.Pressing(rank: rank, at: at, line: line)
         }
-        let digest = day.digests.first { $0.key == list.id }
-        let fresh = digest.map { digest in dayItems(digest).filter { isNew($0, in: digest) } } ?? []
-        let stand = stand(list, in: facts.standings)
-        return ProjectLine(
-            id: list.id, tile: tile(list), name: list.name, line: stand == DayEngine.nothingToday ? nil : stand,
-            news: fresh.first.map { "New at \(clock($0.at)). \($0.text)" + (fresh.count > 1 ? " And \(Words.low(Words.num(fresh.count - 1))) more." : "") },
-            pill: pill, stripe: Stripe(list.flag), nesting: nesting)
+        func waits(_ task: TaskItem, on list: String) {
+            guard let who = waiter(task) else { return }
+            if !(facts.waiting[list] ?? []).contains(who) { facts.waiting[list, default: []].append(who) }
+            press(list, 3, day.asked[task.id]?.at ?? heard(task), "\(who) is waiting: \(task.name)")
+        }
+        for task in day.tasks {
+            guard let list = task.list, day.list(list) != nil else { continue }
+            if task.isProposed {
+                guard correction(of: task) == nil else { continue }
+                facts.suggested[list, default: 0] += 1
+                if drops(task) { facts.dropping[list, default: 0] += 1 } else { waits(task, on: list) }
+                continue
+            }
+            guard task.isOpen else { continue }
+            if !isStep(task) { facts.open[list, default: 0] += 1 }
+            // What is put off until another day presses on nobody today.
+            guard !hidden(task) else { continue }
+            if task.urgent {
+                facts.urgent.insert(list)
+                press(list, 0, task.updatedAt, task.name)
+            }
+            if let due = task.dueDay, due < day.today {
+                let at = due.start(in: calendar, hour: 12)
+                press(list, 1, at, "Was due \(Words.date(at, now: now, calendar)): \(task.name)")
+            } else if let due = task.dueAt, isToday(due) {
+                press(list, 2, due, "Due at \(clock(due)): \(task.name)")
+            } else if task.dueDay == day.today {
+                press(list, 2, day.startOfTomorrow, "Due today: \(task.name)")
+            }
+            waits(task, on: list)
+        }
+        return facts
     }
 
-    /// Every open project as a tree: the flagged ones at the top first, in
-    /// flag order, then the rest by name, each followed by the projects
-    /// inside it, one compact line each. A project stands once, in its
-    /// place.
+    /// "9 open, 1 waiting": how many of a project's own tasks are open and
+    /// how many people wait on it. With nothing open, what is suggested on
+    /// it. Nil where it holds none of them.
+    func counts(_ list: ListItem, in facts: ProjectFacts) -> String? {
+        let (open, waiting, suggested) = (facts.open[list.id] ?? 0, facts.waiting[list.id]?.count ?? 0, facts.suggested[list.id] ?? 0)
+        var parts: [String] = []
+        if open > 0 { parts.append("\(open) open") } else if suggested > 0 { parts.append("\(suggested) suggested") }
+        if waiting > 0 { parts.append("\(waiting) waiting") }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// A project as a row that opens its page: its name, how many of its
+    /// tasks are open and how many people wait, and its most pressing open
+    /// thing where it has one. A compact one, as a project inside another
+    /// stands, is one line: its name and the counts.
+    /// - Parameter path: it stands where the projects it is inside are not
+    ///   drawn, so its name says them.
+    func projectLine(_ list: ListItem, nesting: Nesting = .none, compact: Bool = false, path: Bool = false, facts: ProjectFacts? = nil) -> ProjectLine {
+        let facts = facts ?? projectFacts()
+        return ProjectLine(
+            id: list.id, tile: tile(list), name: path ? pathName(list) : list.name, line: counts(list, in: facts),
+            pressing: compact ? nil : facts.pressing[list.id]?.line, pill: facts.urgent.contains(list.id) ? .urgent : nil, stripe: Stripe(list.flag),
+            nesting: nesting, compact: compact)
+    }
+
+    /// The filter of the list of projects, as the device holds it: the
+    /// ones that need the owner until another is chosen.
+    var projectsFilter: ProjectsFilter { day.drafts.filters.projects ?? .needs }
+
+    /// The projects a filter lists.
+    func listed(_ filter: ProjectsFilter, in facts: ProjectFacts) -> [ListItem] {
+        switch filter {
+        case .needs: day.lists.filter { $0.active && facts.pressing[$0.id] != nil }
+        case .open: day.lists.filter { $0.active && (facts.open[$0.id] ?? 0) > 0 }
+        case .flagged: day.lists.filter { $0.active && $0.flag != nil }
+        case .all: day.lists.filter(\.active)
+        case .closed: day.lists.filter { !$0.active && ((facts.open[$0.id] ?? 0) > 0 || (facts.suggested[$0.id] ?? 0) > 0) }
+        }
+    }
+
+    /// Some projects as the lines of a tree: each under the nearest of them
+    /// above it, and one with none of them above it at the top, named with
+    /// its path where it is inside a project that is not listed. The
+    /// flagged ones first, in flag order, then the rest by name: at the
+    /// top a project counts by the best flag in its branch, so a flag
+    /// counts wherever in the tree it is.
+    func projectTree(_ listed: [ListItem], facts: ProjectFacts) -> [ProjectLine] {
+        let ordered = listed.sorted { (rank($0.flag), $0.name.lowercased(), $0.id) < (rank($1.flag), $1.name.lowercased(), $1.id) }
+        let shown = Set(ordered.map(\.id))
+        let tree = Tree(ordered.map { list in (list.id, lists.ancestors(of: list.id).first(where: shown.contains)) })
+        func best(_ id: String) -> Int { ([id] + tree.descendants(of: id)).compactMap { day.list($0) }.map { rank($0.flag) }.min() ?? 3 }
+        let roots = tree.roots.compactMap(day.list).sorted { (best($0.id), $0.name.lowercased(), $0.id) < (best($1.id), $1.name.lowercased(), $1.id) }
+        return roots.flatMap { root in
+            tree.branch(root.id).compactMap { id, depth -> ProjectLine? in
+                guard let list = day.list(id) else { return nil }
+                let inside = tree.children[id]?.count ?? 0
+                let fold =
+                    inside == 0
+                    ? nil
+                    : Disclosure(
+                        key: "project:" + id, count: Words.things(inside, "project") + " inside", show: "Show projects inside",
+                        hide: "Hide projects inside", short: String(inside))
+                return projectLine(
+                    list, nesting: Nesting(under: tree.ancestors(of: id).reversed().map { "project:" + $0 }, disclosure: fold), compact: depth > 0,
+                    path: depth == 0, facts: facts)
+            }
+        }
+    }
+
+    /// The projects under a filter and a search field: what the filter
+    /// lists as a tree, and every project on its own for the search.
     var projectsPage: ProjectsPage {
-        let roots = projects.roots.compactMap(day.list)
         let facts = projectFacts()
+        let chosen = projectsFilter
+        let rows = ProjectsFilter.allCases.map { filter in
+            OptionRow(
+                id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed(filter, in: facts).count),
+                command: .filter(.projects(filter)))
+        }
+        let shown = listed(chosen, in: facts)
+        let reach = listed(.all, in: facts) + listed(.closed, in: facts)
+        let empty: String? =
+            day.lists.isEmpty
+            ? "No projects yet."
+            : shown.isEmpty
+                ? [
+                    ProjectsFilter.needs: "No project needs you now.", .open: "No project has an open task.", .flagged: "No project is flagged.",
+                    .all: "No project is open.", .closed: "No closed project holds open work.",
+                ][chosen] : nil
         return ProjectsPage(
-            priorities: roots.filter { $0.flag != nil }.flatMap { projectBranch($0, facts: facts) },
-            others: roots.filter { $0.flag == nil }.flatMap { projectBranch($0, facts: facts) },
-            empty: day.lists.isEmpty ? "No projects yet." : nil)
+            filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)), lines: projectTree(shown, facts: facts),
+            everything: reach.map { projectLine($0, path: true, facts: facts) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) },
+            empty: empty)
     }
 
     // MARK: A project
 
+    /// How many of a project's tasks its page lists before the rest are
+    /// asked for.
+    static let projectTasksShown = 10
+
+    /// The filter of a project's tasks, as the device holds it: the open
+    /// ones until another is chosen.
+    func tasksFilter(_ list: ListItem) -> TasksFilter { day.drafts.filters.tasks[list.id] ?? .open }
+
+    /// When a task is due, for the order of a project's list: its time,
+    /// else its day, else never.
+    func dueDate(_ task: TaskItem) -> Date { task.dueAt ?? task.dueDay?.start(in: calendar) ?? .distantFuture }
+
+    /// A task's one line on a page: why it matters where its record says,
+    /// else when it is due, with a real date, or until when it is put off
+    /// (`moved`: left out on the task's own page, where "When" says it).
+    /// Nil where it has none of them.
+    func pageLine(_ task: TaskItem, moved shown: Bool = true) -> String? {
+        switch task.status {
+        case .done:
+            return task.completedAt.map { isToday($0) ? "Done at \(clock($0))." : "Done \(Words.date($0, now: now, calendar))." } ?? "Done."
+        case .abandoned: return "Dropped."
+        case .proposed: return "A suggestion, not answered yet."
+        case .open: break
+        }
+        if let reason = task.reason { return reason }
+        // A task still on its way to the server has no stamp of its own yet.
+        if day.notes.added.contains(task.id) { return "You added it at \(clock(task.createdAt == .distantPast ? now : task.createdAt))." }
+        if let due = task.dueAt, isToday(due) { return "Due at \(clock(due))." }
+        if let due = task.dueDay {
+            let at = due.start(in: calendar, hour: 12)
+            return due == day.today ? "Due today." : "\(due < day.today ? "Was due" : "Due") \(Words.date(at, now: now, calendar))."
+        }
+        if shown, let moved = task.notBefore, moved > now {
+            return isToday(moved) ? "From \(clock(moved))." : "From \(Words.date(moved, now: now, calendar))."
+        }
+        return nil
+    }
+
+    /// The tick that ends a task's line: open, it finishes the task;
+    /// filled, on one that is done, it takes that back.
+    func tick(_ task: TaskItem) -> ButtonPresentation? {
+        switch task.status {
+        case .open: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
+        case .done: ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(task.id))
+        case .proposed, .abandoned: nil
+        }
+    }
+
+    /// A task with its steps under it, as lines of a project's page, each
+    /// with its tick. A step's line says only what dates it or flags it.
+    func pageBranch(_ task: TaskItem) -> [TaskLine] {
+        taskBranch(task).map { line in
+            var line = line
+            guard let step = day.task(line.id) else { return line }
+            line.line = line.nesting.depth == 0 || dated(step) ? pageLine(step) : nil
+            line.tick = tick(step)
+            // Its filled tick says it is done: the mark that leads its line stays a task's, and is not a second tick.
+            if line.tick != nil, line.glyph == .done {
+                line.glyph = .task
+                line.done = true
+            }
+            return line
+        }
+    }
+
+    /// A project's description as its page draws it: as Markdown the
+    /// kit's text reads, and for a long one its opening words and the
+    /// button that shows all of it, "Show all, 1,526 words".
+    func description(_ list: ListItem) -> (text: String, brief: Brief?)? {
+        guard let summary = list.summary else { return nil }
+        let text = Words.blocks(summary, under: list.name)
+        guard !text.isEmpty else { return nil }
+        let lines = text.split(separator: "\n").count
+        guard Words.letters(text) > Words.descriptionWholeLimit || lines > Words.descriptionWholeLines else { return (text, nil) }
+        return (
+            text,
+            Brief(
+                text: Words.excerpt(text, limit: Words.descriptionOpeningLimit),
+                more: "Show all, \(Words.grouped(Decimal(Words.wordCount(text)))) words")
+        )
+    }
+
     func projectPage(_ list: ListItem) -> ProjectPage {
+        let facts = projectFacts()
         let mine = day.tasks.filter { $0.list == list.id }
         // Its own tasks, each with its steps under it: a step stands under its task, whatever list it names.
         let own = mine.filter { !isStep($0) }
-        let today = Set(todaysTasks.map(\.id))
-        let open = own.filter { $0.isOpen && today.contains($0.id) }.sorted { rank($0.shownFlag) < rank($1.shownFlag) }
-        let notToday = own.filter { $0.isOpen && !today.contains($0.id) }.sorted { rank($0.shownFlag) < rank($1.shownFlag) }
-        let doneToday = own.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
-        let done = mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
-        let suggested = mine.filter(\.isProposed)
-        let coming = todaysMeetings.filter { $0.end > now && tasks(of: $0).contains { $0.list == list.id } }
-        let timeline = timeline(list, done: done, coming: coming)
-        let urgent = mine.first { $0.urgent && $0.isOpen }
-        return ProjectPage(
-            id: list.id, tile: tile(list), name: list.name, flag: list.flag == nil && flagSuggestion(list.path) == nil ? nil : priorityControl(list),
-            makePriority: list.flag == nil && flagSuggestion(list.path) == nil
-                ? ButtonPresentation("Make it a priority", role: .secondary, command: .togglePriority(project: list.id)) : nil,
-            summary: list.summary, urgent: urgent.map(taskLine),
-            moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]),
-            projects: (projects.children[list.id] ?? []).compactMap(day.list).flatMap {
-                projectBranch($0, under: list.id, facts: projectFacts(), compact: true)
-            },
-            tasks: open.flatMap(taskBranch), tasksEmpty: open.isEmpty && doneToday.isEmpty ? "No task of yours here today." : nil,
-            done: doneToday.flatMap(taskBranch),
-            // Under the label "Not today" a line that only says so again is left out.
-            notToday: notToday.flatMap(taskBranch).map { line in
-                var line = line
-                if line.line == "Not today." { line.line = nil }
-                return line
-            }, suggested: suggested.compactMap(listedSuggestion),
-            suggestedEmpty: suggested.allSatisfy { listedSuggestion($0) == nil } ? "Nothing suggested here that you have not answered." : nil,
-            timeline: timeline,
-            timelineEmpty: timeline.isEmpty ? "Nothing is recorded for this project in the sources checked." : nil,
-            meetings: coming.map {
-                MeetingLine(id: $0.id, title: $0.title, line: "\(clock($0.start)) to \(clock($0.end))" + ($0.start <= now ? ", on now." : "."))
-            })
-    }
-
-    // MARK: A project's timeline
-
-    /// The day a line of a project's timeline stands under. Today is two:
-    /// what came in since waking, and the night before it.
-    enum TimelineDay: Hashable {
-        case today
-        case night
-        /// An earlier day, by where it starts.
-        case day(Date)
-    }
-
-    /// Where the night starts on a project's timeline: at the last look of
-    /// the day before, where that was in its evening. A last look after
-    /// midnight leaves the night starting at midnight, and one longer ago
-    /// than the evening leaves it starting where a night with no look
-    /// before it does, so every line under "Overnight" is of one night and
-    /// its clock time says when.
-    var timelineNightFrom: Date { min(max(nightFrom, day.startOfToday.addingTimeInterval(-8 * 3600)), day.startOfToday) }
-
-    func timelineDay(_ at: Date) -> TimelineDay {
-        if at > wokeAt { return .today }
-        if at > timelineNightFrom || at >= day.startOfToday { return .night }
-        return .day(calendar.startOfDay(for: at))
-    }
-
-    /// A project's timeline: one group for each day, said once ("Today",
-    /// "Overnight", "Yesterday", then the date), and inside a day one
-    /// section for each place its lines came from: first what was written
-    /// from no record, then the places in order of each one's newest line.
-    /// A line's time is its clock time alone.
-    func timeline(_ list: ListItem, done: [TaskItem], coming: [Meeting]) -> [ProjectPage.TimelineGroup] {
-        var out: [ProjectPage.TimelineGroup] = []
-        if !coming.isEmpty {
-            let lines = coming.map {
-                TimelineLine(id: "m-" + $0.id, time: clock($0.start), text: $0.title + ($0.start <= now ? ", on now." : "."), opens: .meeting($0.id))
-            }
-            out.append(.init(id: "coming", label: "Coming up", sections: [.init(id: "coming:", lines: lines)]))
+        // The owner's flags first, then when each is due, then the most recent; what is urgent is not the
+        // owner's to set, and leads.
+        let open = own.filter(\.isOpen).sorted {
+            ($0.urgent ? 0 : 1, rank($0.shownFlag), dueDate($0), $1.createdAt, $0.id) < (
+                $1.urgent ? 0 : 1, rank($1.shownFlag), dueDate($1), $0.createdAt, $1.id
+            )
         }
-        var entries: [(at: Date, source: String?, line: TimelineLine)] = []
+        let done = own.filter { $0.status == .done }.sorted {
+            ($1.completedAt ?? $1.updatedAt, $1.id) < ($0.completedAt ?? $0.updatedAt, $0.id)
+        }
+        let chosen = tasksFilter(list)
+        let sizes: [TasksFilter: Int] = [.open: open.count, .done: done.count, .all: open.count + done.count]
+        let shown: [TaskItem] =
+            switch chosen {
+            case .open: open
+            case .done: done
+            case .all: open + done
+            }
+        let first = Array(shown.prefix(DayEngine.projectTasksShown))
+        let later = Array(shown.dropFirst(DayEngine.projectTasksShown))
+        let noun = [TasksFilter.open: " open", .done: " done", .all: ""][chosen] ?? ""
+        // With nothing done there is nothing to filter: the list is its open tasks, and no line says so.
+        let filter: Door? =
+            done.isEmpty && chosen == .open
+            ? nil
+            : Door(
+                id: "tasks", label: "Tasks", value: chosen.name,
+                options: OptionList(
+                    .round,
+                    TasksFilter.allCases.map { filter in
+                        OptionRow(
+                            id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(sizes[filter] ?? 0),
+                            command: .filter(.tasks(project: list.id, filter)))
+                    }))
+        let empty: String? =
+            !shown.isEmpty ? nil : filter == nil ? "No task here yet." : chosen == .done ? "Nothing is done here yet." : "Nothing is open here."
+        let described = description(list)
+        let above = lists.parents[list.id].flatMap(day.list)
+        let inside = (projects.children[list.id] ?? []).compactMap(day.list)
+        let timeline = timeline(list, done: mine.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) })
+        return ProjectPage(
+            id: list.id, tile: tile(list), name: list.name,
+            within: above.map { ButtonPresentation(pathName($0) + " \u{203A}", role: .quiet, opens: .project($0.id)) }, flag: priorityControl(list),
+            summary: described?.text, brief: described?.brief, filter: filter, tasks: first.flatMap(pageBranch), rest: later.flatMap(pageBranch),
+            more: later.isEmpty ? nil : "\(later.count) more\(noun)", empty: empty, suggested: suggestedDoor(list, facts: facts),
+            inside: inside.isEmpty ? nil : "\(inside.count) \(inside.count == 1 ? "project" : "projects") inside",
+            projects: inside.flatMap { projectBranch($0, under: list.id, facts: facts, compact: true) },
+            happened: timeline.first?.day.map { "What happened, \($0)" }, timeline: timeline,
+            moss: mossBox(.project(list.id), about: list.name, named: list.name, asks: ["What should I do next here?", "What changed this week?"]))
+    }
+
+    /// "1 suggested, Lena is waiting": the suggested tasks of one project,
+    /// as the line of its page that opens their page narrowed to it. Nil
+    /// where none waits for an answer.
+    func suggestedDoor(_ list: ListItem, facts: ProjectFacts) -> ButtonPresentation? {
+        let suggested = facts.suggested[list.id] ?? 0
+        guard suggested > 0 else { return nil }
+        let dropping = facts.dropping[list.id] ?? 0
+        let waiting = facts.waiting[list.id] ?? []
+        var words = "\(suggested) suggested"
+        // Who waits on its open tasks is said on those: here, who waits on what is suggested.
+        let asking = day.tasks.filter { $0.list == list.id && $0.isProposed && correction(of: $0) == nil && !drops($0) }.compactMap(waiter)
+        let who = waiting.filter(asking.contains)
+        if who.count == 1 {
+            words += ", \(who[0]) is waiting"
+        } else if who.count == 2 {
+            words += ", \(who[0]) and \(who[1]) are waiting"
+        } else if who.count > 2 {
+            words += ", \(who.count) people are waiting"
+        } else if dropping == suggested {
+            words += ", Moss would drop \(suggested == 1 ? "it" : "them")"
+        }
+        return ButtonPresentation(words, role: .quiet, command: .filter(.suggestedFrom(project: list.id)), opens: .suggested)
+    }
+
+    // MARK: What happened on a project
+
+    /// What happened on a project, the newest first, in one order by time.
+    /// The first line of each day says the day as a date, and a line
+    /// written from a record has one link: its page at the source, named
+    /// for where that is ("Slack, #api-reliability"), else the record.
+    func timeline(_ list: ListItem, done: [TaskItem]) -> [TimelineLine] {
+        var entries: [(at: Date, line: TimelineLine)] = []
         // A line is named by when it happened, so it keeps its place when a newer one arrives above it.
         var taken: Set<String> = []
         for item in day.digests.first(where: { $0.key == list.id })?.items ?? [] where item.at <= now {
             var id = "d-\(Int(item.at.timeIntervalSince1970))"
             while !taken.insert(id).inserted { id += "+" }
-            // Its section says where it came from, so its button does not.
-            let source = day.source(of: origin(item))
-            entries.append((item.at, source, line(item, id: id, placeSaid: source != nil)))
+            var line = line(item, id: id)
+            line.links = link(to: origin(item))
+            entries.append((item.at, line))
         }
         for task in done {
             guard let at = task.completedAt else { continue }
-            entries.append((at, nil, TimelineLine(id: "t-" + task.id, time: clock(at), who: "You", text: "finished: \(Words.low(task.name)).")))
+            entries.append((at, TimelineLine(id: "t-" + task.id, time: clock(at), who: "You", text: "finished: \(Words.low(task.name)).")))
         }
-        let days = Dictionary(grouping: entries) { timelineDay($0.at) }
-        func order(_ day: TimelineDay) -> Date {
-            switch day {
-            case .today: .distantFuture
-            case .night: wokeAt
-            case let .day(start): start
-            }
+        entries.sort { ($0.at, $0.line.id) > ($1.at, $1.line.id) }
+        var last: Date?
+        return entries.map { entry in
+            var line = entry.line
+            let start = calendar.startOfDay(for: entry.at)
+            if start != last { line.day = Words.date(entry.at, now: now, calendar) }
+            last = start
+            return line
         }
-        for key in days.keys.sorted(by: { order($0) > order($1) }) {
-            let id: String
-            let label: String
-            switch key {
-            case .today: (id, label) = ("today", "Today")
-            case .night: (id, label) = ("night", "Overnight")
-            case let .day(start):
-                id = "day-" + CivilDay(start, in: calendar).description
-                label = start == day.startOfYesterday ? "Yesterday" : Words.longDate(start, calendar)
-            }
-            // All of one place's lines in a day are one section, the newest line first. What was written from no
-            // record has no label, so it stands first, under the day's name: after a labelled section it would
-            // read as more of that one.
-            let sections = Dictionary(grouping: days[key] ?? []) { $0.source ?? "" }.map { source, entries in
-                (
-                    newest: source.isEmpty ? Date.distantFuture : entries.map(\.at).max() ?? .distantPast, source: source,
-                    lines: entries.sorted { ($0.at, $0.line.id) > ($1.at, $1.line.id) }.map(\.line)
-                )
-            }
-            out.append(
-                .init(
-                    id: id, label: label,
-                    sections: sections.sorted { ($0.newest, $1.source) > ($1.newest, $0.source) }.map {
-                        .init(id: "\(id):\($0.source)", source: $0.source.isEmpty ? nil : $0.source, lines: $0.lines)
-                    }))
-        }
-        return out
+    }
+
+    /// The one link of a line written from a record: its page at the
+    /// source, titled with where that is, else the record itself.
+    func link(to path: String?) -> [SourceLink] {
+        let links = day.links(for: path)
+        guard var page = links.first(where: { $0.id == "source" }) else { return Array(links.prefix(1)) }
+        if let place = day.source(of: path) { page.title = place }
+        return [page]
     }
 
     // MARK: A person
@@ -240,7 +433,14 @@ extension DayEngine: PageMaking {
         let open = mine.filter(\.isOpen)
         return PersonPage(
             id: person.path, badge: person.badge, name: person.name, sees: meetings.first.map { "You see \(person.short) at \(clock($0.start))." },
-            tasksTitle: "Tasks with \(person.short)", tasks: open.map(taskLine), tasksEmpty: open.isEmpty ? "No open task involves \(person.short)." : nil,
+            tasksTitle: "Tasks with \(person.short)",
+            // Each ends with its tick, and says why it matters or when it is due, as on a project's page.
+            tasks: open.map { task in
+                var line = taskLine(task)
+                line.line = pageLine(task)
+                line.tick = tick(task)
+                return line
+            }, tasksEmpty: open.isEmpty ? "No open task involves \(person.short)." : nil,
             suggested: mine.filter(\.isProposed).compactMap(listedSuggestion),
             meetings: meetings.map { MeetingLine(id: $0.id, title: $0.title, line: "\(clock($0.start)) to \(clock($0.end)).") },
             moss: mossBox(
@@ -272,7 +472,9 @@ extension DayEngine: PageMaking {
         // A step is added where the repository's tasks can hold one, to a task still open.
         if task.isOpen, day.discovery.steps, day.discovery.holds(TodayKinds.task) { card.addStep = StepField(task: task.id) }
         return TaskPage(
-            id: task.id, eyebrow: eyebrow, glyph: task.status == .done ? .done : .task, title: task.name, line: reason(task), stripe: stripe(task),
+            // An open task's day is said as its date here, as on its project's page; the day's rows name the day.
+            id: task.id, eyebrow: eyebrow, glyph: task.status == .done ? .done : .task, title: task.name,
+            line: task.isOpen ? pageLine(task, moved: false) : reason(task), stripe: stripe(task),
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
             suggestion: task.isProposed ? told ?? suggestedItem(task, own: true, whole: true) : nil)
     }

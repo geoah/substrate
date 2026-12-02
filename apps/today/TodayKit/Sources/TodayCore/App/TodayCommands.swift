@@ -191,14 +191,22 @@ public extension TodayApp {
 
         // MARK: Suggested tasks
         case let .suggest(id, answer):
-            drafts.suggested[id] = answer
+            // The answer picked again takes the pick back: nothing is chosen for the owner.
+            drafts.suggested[id] = drafts.suggested[id] == answer ? nil : answer
+        case let .suggestAdvised(ids):
+            // Moss's answer becomes the pick of each that has none. A draft: nothing is written until Save.
+            for task in engine.proposed where ids.contains(task.id) && engine.pick(task) == nil {
+                if let answer = engine.advised(task) { drafts.suggested[task.id] = answer }
+            }
         case let .saveSuggested(ids, words):
             let before = notes.suggestedSaved
             answer(engine.proposed.filter { ids.contains($0.id) }, words: words)
             // From here a new suggestion is a row of its own, while few wait.
             if notes.suggestedSaved != before { notes.suggestedSavedAt = now }
-        case let .showSuggested(group):
-            drafts.suggestedShown.insert(group)
+
+        // MARK: A page's filter
+        case let .filter(choice):
+            drafts.filters.take(choice)
 
         // MARK: The plan
         case let .planPick(id):
@@ -325,9 +333,13 @@ public extension TodayApp {
         case .settleFlags:
             drafts.held = [:]
             drafts.heldNone = []
-        case let .setWhen(id, option), let .moveTo(id, option):
+        case let .setWhen(id, option):
             guard let task = day.task(id) else { break }
             move(task, option: option)
+        case let .moveTo(id, option):
+            guard let task = day.task(id) else { break }
+            // Left where it is, nothing holds it back and no day is written: only "When" puts a task on today.
+            if option == "today" { wrote(writes.move(task, to: nil)) } else { move(task, option: option) }
         case let .setProject(id, project):
             guard let task = day.task(id) else { break }
             let suggestion = engine.listSuggestion(task.path)
@@ -465,6 +477,8 @@ public extension TodayApp {
                 wrote(writes.preference(["lastActiveAt": TodayWrites.stamp(now), "timezone": .string(zone)]))
             }
         case let .opened(route):
+            // The suggested tasks' page is on the screen: a narrowing lasts the visit it was made for.
+            if route == .suggested { drafts.filters.arrive() }
             out.append(.pageOpened(route))
         case .refresh:
             out.append(.records(.refreshAsked))

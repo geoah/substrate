@@ -150,22 +150,32 @@ The rules are the engine's, and a test pins each:
 - **A reminder asks for the permission.** The app asks to send notifications
   when there is a reminder to plan, not when something is ticked.
 - **Tasks and suggested tasks, nothing else.** A suggested task is a task in
-  `proposed`. They are answered on a page of their own, grouped by project:
-  the flagged projects first, and within one what the assistant would make
-  a task first. Each project is a save card with its own button, the
-  assistant's answer selected and marked Suggested, and one it has not
-  answered has nothing selected. One it checked and could not place (whose
-  it is, or whether it was done) is drawn the same way, with one quiet line,
-  "Moss is not sure: …", and no option marked. A group draws six until asked
-  for the rest, and its Save answers only what it draws.
-- **What the assistant would drop is one closed group.** A suggestion its
-  check found to be a task already, done, or not the owner's is in no
-  project's group: it is in one group at the end of the page, "Moss would drop 3 suggestions", closed until it is
-  opened. Each keeps its reason, what the reason rests on and every option.
-  No option starts selected there: the assistant's carries the Suggested
-  pill, and that group's own Save writes only the ones the owner chose an
-  answer for, so a wrong verdict closes nothing by one tap
-  ([what belongs](docs/relevance.md)).
+  `proposed`. They are answered on a page of their own, one row each: its
+  name, who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where
+  that says, else when it was heard or suggested), and what the assistant
+  would do, in words: "Moss: make it a task", "Moss: already done", "Moss is
+  not sure", and nothing where it was not checked. A row opens in place to
+  what was said, what the advice rests on, the links, the five answers and
+  the field under "Other", and says who asked once.
+- **The suggested tasks are answered in five groups, under one Save.**
+  Someone is waiting, Moss would make a task, Moss is not sure, Not checked
+  yet, Moss would drop: in that order, each with how many it holds, and
+  none drawn that holds nothing. Nothing is selected until the owner
+  chooses, and choosing the same answer again takes it back. A group's
+  "Take Moss's answer for all 8" selects that answer on every row of the
+  group that has none, and writes nothing. One Save is fixed at the bottom
+  of the page: it says what it will do and how many answers it writes
+  ("Save 3 answers"), and writes exactly the chosen ones the page lists. A
+  filter by project opens in place as one list; a project's page opens the
+  same page narrowed to that project. A narrowing lasts that visit: opened
+  again, the page lists every project, as the day counts them.
+- **What the assistant would drop is the last group, closed.** A suggestion
+  its check found to be a task already, done, or not the owner's is in the
+  page's last group, "Moss would drop", closed until it is opened, and
+  "Take Moss's answer" is not offered on it until then. Each keeps its reason, what the reason rests on and every
+  option, the assistant's with the Suggested pill. The Save writes only the
+  ones the owner chose an answer for, so a wrong verdict closes nothing by
+  one tap ([what belongs](docs/relevance.md)).
 - **Nothing is joined to a meeting.** A meeting's line is its purpose or
   nothing, and its card holds what its dossier holds: the records that bear
   on it, each with the line that proves it and why, what to raise, what the
@@ -198,9 +208,11 @@ The rules are the engine's, and a test pins each:
   Skip logs the others as skipped and leaves the ticks. The finished row
   says how many of each ("2 of 5 taken, 3 skipped, at 07:31"): it is not
   said to be taken while part of it was skipped.
-- **The assistant suggests and never acts.** Above a Save its option starts
-  selected and nothing takes effect until Save; where a tap takes effect at
-  once its option only carries the pill. A flag or a project it suggests on
+- **The assistant suggests and never acts.** Above a Save of one thing its
+  option starts selected and nothing takes effect until Save; on the
+  suggested tasks' page, where one Save answers many, its answer is said on
+  the row and selected only by the owner; where a tap takes effect at once
+  its option only carries the pill. A flag or a project it suggests on
   something that exists is a patch request, accepted by choosing it.
 - **A choice hides nothing.** An answered thing stays where it was with its
   choice filled and when it was chosen, and another tap moves the choice.
@@ -213,11 +225,43 @@ The rules are the engine's, and a test pins each:
   reminder a day at the first slot, whose words name no medicine.
 - **No durations.** Only real times: when something starts, how long until it.
 - **A project stands once, in its place.** A project inside another is under
-  it in the list of projects, which is a tree, and on its page with how many
-  tasks it has open; where it stands alone (the priorities, the suggested
-  tasks, every open task, choosing a task's project) it is named with its path,
-  "Home › Kitchen renovation". A parent that is gone reads as none, and a
-  cycle is broken at its lowest id, so nothing is drawn twice or lost.
+  it in the list of projects, which is a tree, as one compact row, and on
+  its page behind one line, "2 projects inside"; where it stands alone (the
+  priorities, the suggested tasks' filter, every open task, choosing a
+  task's project, over its own page's name) it is named with its path,
+  written one way everywhere, "Home › Kitchen renovation". A parent that is
+  gone reads as none, and a cycle is broken at its lowest id, so nothing is
+  drawn twice or lost.
+- **The list of projects is filtered and searched.** Its filter opens in
+  place as one list: Needs you (someone waits, or a task is urgent, overdue
+  or due today), With open tasks, Flagged, All, and Closed with open work,
+  which is where a closed project that still holds open tasks or
+  suggestions is reached. What is typed in its field narrows the
+  list as it is typed, across every project whatever the filter. Every row
+  says how many tasks are open and how many people wait ("9 open, 1
+  waiting") and, on one line, its most pressing open thing where it has
+  one. A project counts as flagged at any depth, in the filter and in the
+  priorities. No two projects show the same two letters on their tiles.
+- **A project's page is its tasks, then one line each.** Over its name, its
+  path; its description as Markdown, the opening words until "Show all,
+  1,526 words" opens it in place; then its open tasks, each with its tick,
+  in the order of the owner's flags, then dates, ten at first, behind a
+  filter that opens in place (Open, Done, All). Under them one line each,
+  and only where there is something: "20 more open", its suggestions ("1
+  suggested, Lena is waiting", which opens the suggested tasks narrowed to
+  the project), the projects inside it, "What happened" with its newest
+  day, and "Ask Moss about this project". Its flag is changed from the bar.
+  Nothing is headed that holds nothing.
+- **A tick ends its line.** On every list of tasks (the day, a project's
+  page, a person's, a task's steps) the tick stands at the trailing edge, at
+  the middle of the first line of its task's words.
+- **"When" offers real dates.** "Today", "Tomorrow, Fri 20 Nov", "Fri 20
+  Nov", "Mon 23 Nov": each day is said as its date, and "Today" is chosen
+  only for a task that is on today. One with no day says "No day yet", and
+  its page says when it is due as a date, once ("Due Wed 25 Nov.").
+- **The assistant is one line on a page.** On a task, a project, a person
+  and a meeting, "Ask Moss about this task" is one line that opens the
+  thing's conversation; a page holds no box to type in.
 - **A step goes with its task.** A task's steps stand under it in its card
   and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
   A step that is due or was put on today is in Next as itself and says its
@@ -229,10 +273,9 @@ The rules are the engine's, and a test pins each:
   project's timeline is written from a record (a message, a mail, an issue, an invitation). Under its words
   are the links out: its page at the source ("Slack", "Gmail") once that is read, and the record itself. It
   says its source in words, the channel included: "Slack, #api-reliability".
-- **A project's timeline says each day once.** "Coming up", "Today", "Overnight", "Yesterday", then a date,
-  "Tuesday 17 November", each over the lines of that day, and every line has its clock time alone. Inside a
-  day the lines are grouped by where they came from, each source said once over its lines
-  ([the seam](docs/seam.md#a-projects-timeline)).
+- **What happened on a project is in one order by time.** The newest first, behind the page's line "What
+  happened, Thu 19 Nov". The first line of each day says the day, as a date, and every line has its clock
+  time and one link, named for where it came from ([the seam](docs/seam.md#a-projects-timeline)).
 
 ## Widgets
 
@@ -314,11 +357,16 @@ watch. Routine occurrences and meetings come from window reads, kept on the
 device so the pane draws offline. Every write goes through the outbox in the
 shape `docs/records.md` gives it.
 
-Settings holds the app's own part above the kit's: **How Moss behaves** (the
-assistant's standing instructions, each with a switch and its text to edit,
-written as guarded patches) and **Preparing the day** (whether and when the
-assistant prepares, and how long an urgent mark nobody checked waits), from
-the one `today/preference`.
+Settings is one form, in the order a person reaches for it
+(`SettingsPart`, in `apple/UI/Views/SettingsViews.swift`): the link's
+standing, the server and repository with Sign Out, what the device keeps,
+then the app's own part, then speech, what is this device's alone, and the
+app. What waits to be sent is said as what it is, "3 changes". The app's
+own part is **How Moss behaves** (the assistant's standing instructions,
+one line each, which opens in place to all of its words, its switch and
+Edit, written as guarded patches) and **Preparing the day** (whether and
+when the assistant prepares, and how long an urgent mark nobody checked
+waits), from the one `today/preference`.
 
 ## Running it
 

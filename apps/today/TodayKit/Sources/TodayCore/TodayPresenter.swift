@@ -39,7 +39,7 @@ public enum TodayPresenter {
             pane: engine.pane, pages: PageSource(maker: engine, stamp: state.revision &+ Int(now.timeIntervalSince1970 / 60)),
             notices: linked.notice(state.linked).map { [$0] } ?? [],
             problem: state.problem.map { ProblemPresentation(title: "A change was not kept", message: $0) }, settings: TodaySettings.sections(day),
-            storage: SettingsPresenter.storage(state.usage ?? [], budget: nil),
+            storage: TodaySettings.storage(state.usage ?? [], waiting: state.linked.queue.count),
             about: AboutPresentation.present(
                 appName: TodayApp.appName, version: build.version, channel: build.channel, offered: state.offered,
                 privacyPolicy: build.privacyPolicy), reminders: reminds ? engine.reminders : [], nextChange: engine.nextChange)

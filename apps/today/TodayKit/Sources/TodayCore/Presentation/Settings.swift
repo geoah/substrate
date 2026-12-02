@@ -1,9 +1,10 @@
 import Foundation
 
 /// How the assistant behaves, as Settings draws it: its standing
-/// instructions, oldest first as it reads them, each with a switch and its
-/// text to edit. They are the assistant's everywhere it works, not this
-/// app's alone, and the footer says so.
+/// instructions, oldest first as it reads them, one line each, which opens
+/// in place to all of its words, its switch and its text to edit. They are
+/// the assistant's everywhere it works, not this app's alone, and the
+/// footer says so.
 public struct MossSettings: Codable, Equatable, Hashable, Sendable {
     public struct Row: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -28,6 +29,10 @@ public struct MossSettings: Codable, Equatable, Hashable, Sendable {
     /// The words of the editor: its title, and its two buttons.
     public var editTitle = "Edit instruction"
     public var edit = "Edit"
+    /// The switch of an opened instruction, and the word on the line of
+    /// one that is off.
+    public var on = "Moss reads it"
+    public var off = "Off"
     public var save = "Save"
     public var cancel = "Cancel"
 

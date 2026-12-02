@@ -4,15 +4,49 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Settings: how the assistant behaves (its standing instructions, each
-/// with a switch and its text to edit), then the app's own rows, then the
-/// kit's status, repository, storage and about, as one form.
+/// Settings, as one form, in the order a person reaches for it: the
+/// connection first (the server, signing out, what the device keeps), then
+/// how the assistant behaves and prepares, then what is this device's own,
+/// and what the app is last.
 public struct SettingsView: View {
     public init() {}
 
     public var body: some View {
         TodaySettingsScreen()
             .environment(Today.shell)
+    }
+}
+
+/// The parts of Settings, in the order they are drawn. A new part is a
+/// case here and a line in `TodaySettingsScreen.part(_:)`: nothing else
+/// knows the order.
+enum SettingsPart: CaseIterable {
+    /// The link's standing, and the writes the server refused.
+    case status
+    /// The server and the repository, with Sign Out, and what was approved.
+    case repository
+    /// What the device keeps, and what waits to be sent.
+    case storage
+    /// The assistant's standing instructions.
+    case moss
+    /// The app's own rows: when the assistant prepares.
+    case preparing
+    /// How speech becomes text.
+    case speech
+    /// What is this device's alone, kept on it and no record: how large a
+    /// Mac draws the day. A switch for the wide layout belongs here.
+    case device
+    case about
+
+    /// The kit's sections a part draws; none for a part that is the app's own view.
+    var sections: [SettingsSectionID] {
+        switch self {
+        case .status: [.status, .refused]
+        case .repository: [.repository, .approvedAccess]
+        case .storage: [.storage]
+        case .about: [.about]
+        case .moss, .preparing, .speech, .device: []
+        }
     }
 }
 
@@ -25,19 +59,13 @@ struct TodaySettingsScreen: View {
     var body: some View {
         if let screen = shell.settingsScreen {
             let shell = shell
-            Form {
-                if let moss = shell.presentation.app?.moss, !moss.rows.isEmpty || moss.empty != nil {
-                    MossSettingsSection(moss: moss, send: { shell.send($0) }, edit: { editing = $0 })
-                }
+            TodaySettingsForm(
+                screen: screen, moss: shell.presentation.app?.moss, words: shell.presentation.app?.words ?? ControlWords(),
+                perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
+                edit: { editing = $0 }
+            ) {
                 SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
-                #if os(macOS)
-                TextSizeSection(words: shell.presentation.app?.words ?? ControlWords())
-                #endif
-                ForEach(screen.sections) { section in
-                    SettingsSectionView(section) { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }
-                }
             }
-            .formStyle(.grouped)
             .navigationTitle(screen.title)
             .sheet(item: $editing) { row in
                 InstructionEditor(moss: shell.presentation.app?.moss ?? MossSettings(), row: row) { text in
@@ -45,6 +73,52 @@ struct TodaySettingsScreen: View {
                 }
             }
         }
+    }
+}
+
+/// Settings' form, from what it is handed: its parts, in `SettingsPart`'s
+/// order, each drawn by `part(_:)`.
+struct TodaySettingsForm<Speech: View>: View {
+    var screen: SettingsPresentation
+    var moss: MossSettings?
+    var words: ControlWords
+    var perform: (SettingsCommand) -> Void
+    var send: (TodayCommand) -> Void
+    var edit: (MossSettings.Row) -> Void
+    /// The instructions drawn open, for a gallery.
+    var opened: Set<String> = []
+    /// How speech becomes text: the kit's sections, which keep a store of their own.
+    @ViewBuilder var speech: () -> Speech
+
+    var body: some View {
+        Form {
+            ForEach(SettingsPart.allCases, id: \.self) { part($0) }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder private func part(_ part: SettingsPart) -> some View {
+        switch part {
+        case .status, .repository, .storage, .about:
+            kit(screen.sections.filter { part.sections.contains($0.id) })
+        case .preparing:
+            // Every section the app adds of its own, as the kit's rows.
+            kit(screen.sections.filter { if case .app = $0.id { true } else { false } })
+        case .moss:
+            if let moss, !moss.rows.isEmpty || moss.empty != nil {
+                MossSettingsSection(moss: moss, opened: opened, send: send, edit: edit)
+            }
+        case .speech:
+            speech()
+        case .device:
+            #if os(macOS)
+            TextSizeSection(words: words)
+            #endif
+        }
+    }
+
+    private func kit(_ sections: [SettingsSection]) -> some View {
+        ForEach(sections) { SettingsSectionView($0, send: perform) }
     }
 }
 
@@ -92,24 +166,32 @@ public struct TextSizeCommands: Commands {
 }
 #endif
 
-/// The assistant's standing instructions: each in full, with who wrote it,
-/// a switch and Edit. A switch and a saved edit take effect at once.
+/// The assistant's standing instructions, one line each: the start of its
+/// words, quieter where it is off. A line opens in place to all of its
+/// words, with its switch, who wrote it and Edit under them. A switch and a
+/// saved edit take effect at once.
 struct MossSettingsSection: View {
     var moss: MossSettings
     var send: (TodayCommand) -> Void
     var edit: (MossSettings.Row) -> Void
+    /// The lines opened: the view's own, as what is open is everywhere.
+    @State private var opened: Set<String> = []
+
+    /// - Parameter opened: the lines drawn open, for a gallery.
+    init(moss: MossSettings, opened: Set<String> = [], send: @escaping (TodayCommand) -> Void, edit: @escaping (MossSettings.Row) -> Void) {
+        self.moss = moss
+        self.send = send
+        self.edit = edit
+        _opened = State(initialValue: opened)
+    }
 
     var body: some View {
         Section {
             if let empty = moss.empty { Text(empty).foregroundStyle(.secondary) }
             ForEach(moss.rows) { row in
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) })) {
-                        Text(row.text)
-                            .foregroundStyle(row.on ? Color.primary : Color.secondary)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                let isOpen = opened.contains(row.id)
+                DisclosureGroup(isExpanded: open(row.id)) {
+                    Toggle(moss.on, isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) }))
                     HStack {
                         Text(row.source).font(.footnote).foregroundStyle(.secondary)
                         Spacer()
@@ -118,14 +200,33 @@ struct MossSettingsSection: View {
                             .controlSize(.small)
                             .accessibilityLabel("\(moss.edit): \(row.text)")
                     }
+                } label: {
+                    // The line is the instruction's own words: one line of them closed, all of them open, so
+                    // nothing is said twice. One that is off says so on its line.
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(row.text)
+                            .lineLimit(isOpen ? nil : 1)
+                            .foregroundStyle(row.on ? Color.primary : Color.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: isOpen)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !row.on, !isOpen { Text(moss.off).font(.footnote).foregroundStyle(.secondary) }
+                    }
                 }
-                .padding(.vertical, 2)
             }
         } header: {
             Text(moss.title)
         } footer: {
             if let footer = moss.footer { Text(footer) }
         }
+    }
+
+    private func open(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { opened.contains(id) },
+            set: { open in
+                if open { opened.insert(id) } else { opened.remove(id) }
+            })
     }
 }
 

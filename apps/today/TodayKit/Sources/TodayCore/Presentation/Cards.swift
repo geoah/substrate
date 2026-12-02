@@ -235,12 +235,17 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
     public var opens: TodayRoute?
     /// What the line was written from, as buttons that leave the app: its
     /// page at the source once that is read, and the record itself. None on
-    /// a line written from no record.
+    /// a line written from no record. A line of a project's page has one:
+    /// its page at the source, named for where that is, else the record.
     public var links: [SourceLink]
+    /// The day, as a date, on the first line of each day of a list in one
+    /// time order: "Thu 19 Nov". Nil on the lines after it, and where a
+    /// heading over the lines says the day.
+    public var day: String?
 
     public init(
         id: String, time: String, who: String? = nil, text: String, quote: String? = nil, source: Pill? = nil, opens: TodayRoute? = nil,
-        links: [SourceLink] = []
+        links: [SourceLink] = [], day: String? = nil
     ) {
         self.id = id
         self.time = time
@@ -250,6 +255,7 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
         self.source = source
         self.opens = opens
         self.links = links
+        self.day = day
     }
 }
 
@@ -524,6 +530,22 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     public var pending: Bool
     /// Set where the owner answered it in words: nothing else is drawn.
     public var told: Told?
+    /// Its line as a row of the suggested tasks' page: who asked and when,
+    /// with a real date, "Lena, Tue 1 Dec 18:55", where its advice says who
+    /// (today 8); else who is waiting and since when, in the check's own
+    /// words; else when its words were said and who it is with, "Heard Wed
+    /// 18 Nov 21:37, with Kenji". It names one person at most, and nothing
+    /// the opened row holds names that person again.
+    public var asked: String?
+    /// What the assistant would do, in words, on a closed row: "Moss: make
+    /// it a task", "Moss: already done", "Moss: dismiss", "Moss is not
+    /// sure". Nil where it was not checked, and where the head of the
+    /// row's group says the same. "With Moss" on one the owner answered
+    /// in words.
+    public var advised: String?
+    /// The owner's pick while it is a draft, on a closed row: "Your
+    /// answer: dismiss". An opened row says it by the option filled.
+    public var chosen: String?
     /// What it was made from, as buttons that leave the app: its page at
     /// the source ("Slack"), and the record itself. Empty where it was made
     /// from nothing: the owner typed it.
@@ -868,10 +890,18 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// under it, and its own steps.
     public var nesting: Nesting
     public var opens: TodayRoute?
+    /// The tick that ends its line, as a row of the day's does: open, it
+    /// finishes the task with the countdown every tick has; filled, on one
+    /// that is done, it takes that back. Nil on a line that only names a
+    /// task: what a suggestion repeats, what a meeting's dossier holds.
+    public var tick: ButtonPresentation?
+    /// Done, on a line whose filled tick says so: its glyph stays the
+    /// kind's and its title is crossed out, as a done row of the day's is.
+    public var done: Bool
 
     public init(
         id: String, glyph: Glyph = .task, title: String, line: String? = nil, pill: Pill? = nil, stripe: Stripe = .none, context: String? = nil,
-        nesting: Nesting = .none, opens: TodayRoute?
+        nesting: Nesting = .none, opens: TodayRoute?, tick: ButtonPresentation? = nil, done: Bool = false
     ) {
         self.id = id
         self.glyph = glyph
@@ -882,6 +912,8 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.context = context
         self.nesting = nesting
         self.opens = opens
+        self.tick = tick
+        self.done = done
     }
 }
 

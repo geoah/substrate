@@ -77,9 +77,9 @@ struct StepsCount: View {
 }
 
 /// A task's steps where the task is drawn: how many are done, with the
-/// fold's arrow at the trailing edge, then, unless folded, each step with
-/// its tick under the task's words. In a card the label "Steps" stands
-/// first.
+/// fold's arrow at the trailing edge, then, unless folded, each step under
+/// the task's words with its tick at the end of its line. In a card the
+/// label "Steps" stands first.
 struct StepsView: View {
     var steps: Steps
     /// "Steps", over them in a card or on a page; nil under a closed row.
@@ -105,13 +105,14 @@ struct StepsView: View {
     }
 }
 
-/// One step: its tick first, its box under the words of the task above,
-/// then its words, which open its page, a line only where it is dated or
-/// flagged, and how many of its own steps are done, with their fold's
-/// arrow at the end of the line. The tick stands in a column a
-/// whole target wide and tall, and the words' button takes the rest of the
-/// line, so no two targets meet. A tick counts down and can be taken back,
-/// as every tick does. No line parts it from the next step.
+/// One step: its words, under the words of the task above and one step in
+/// for each level, which open its page; a line only where it is dated or
+/// flagged; how many of its own steps are done, with their fold's arrow;
+/// and at the end of the line its tick, where a task's row has its own, so
+/// the ticks stand in one column down a list. The tick stands in a column
+/// a whole target wide and tall, and the words' button takes the rest of
+/// the line, so no two targets meet. A tick counts down and can be taken
+/// back, as every tick does. No line parts it from the next step.
 struct StepLineView: View {
     var step: Step
     var inset: CGFloat = 0
@@ -123,54 +124,49 @@ struct StepLineView: View {
     /// Crossed out: done, or finished a moment ago and not yet written.
     private var struck: Bool { step.done || state.phase("task:" + step.id) == .settled }
 
-    /// Where the tick's box stands: under the task's words, one step in a level.
-    private var mark: CGFloat { inset + CGFloat(max(0, step.nesting.indent - 1)) * sizes.nestStep }
+    /// Where its words start: under the task's words, one step in a level.
+    private var start: CGFloat { inset + CGFloat(max(0, step.nesting.indent - 1)) * sizes.nestStep }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            // The column is as tall as the words' first line and the room above and below it.
-            Text(verbatim: "H")
-                .font(sizes.text.bodyStrong)
-                .hidden()
-                .frame(width: sizes.target)
-                .padding(.vertical, sizes.stepPad)
-                .overlay { PaneButton(step.tick, small: true).environment(\.tickSide, sizes.smallMark) }
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    pane.open(step.opens)
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(step.title)
-                            .font(sizes.text.bodyStrong)
-                            .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                            .strikethrough(struck)
-                            .multilineTextAlignment(.leading)
+            Button {
+                pane.open(step.opens)
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(step.title)
+                        .font(sizes.text.bodyStrong)
+                        .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                        .strikethrough(struck)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let line = step.line {
+                        Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let line = step.line {
-                            Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let fold = step.nesting.disclosure { StepsCount(disclosure: fold) }
                     }
-                    .padding(.vertical, sizes.stepPad)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    if let fold = step.nesting.disclosure { StepsCount(disclosure: fold) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens its page")
+                .padding(.vertical, sizes.stepPad)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            // The fold of its own steps, at the end of its line, on the line's first words as the tick is.
-            if let fold = step.nesting.disclosure {
-                Text(verbatim: "H")
-                    .font(sizes.text.bodyStrong)
-                    .hidden()
-                    .frame(width: sizes.target)
-                    .padding(.vertical, sizes.stepPad)
-                    .overlay { FoldArrow(disclosure: fold) }
-            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens its page")
+            // The fold of its own steps, then its tick: each on the line's first words, in a column of its own.
+            if let fold = step.nesting.disclosure { column { FoldArrow(disclosure: fold) } }
+            column { PaneButton(step.tick, small: true).environment(\.tickSide, sizes.smallMark) }
         }
-        // The box stands at `mark`, in the middle of its column.
-        .padding(.leading, mark - (sizes.target - sizes.smallMark) / 2)
+        .padding(.leading, start)
+    }
+
+    /// A column a whole target wide, as tall as the words' first line and
+    /// the room above and below it, with a control in its middle.
+    private func column(@ViewBuilder _ control: () -> some View) -> some View {
+        Text(verbatim: "H")
+            .font(sizes.text.bodyStrong)
+            .hidden()
+            .frame(width: sizes.target)
+            .padding(.vertical, sizes.stepPad)
+            .overlay { control() }
     }
 }
 
