@@ -132,7 +132,9 @@ opens on a Mac and a screen reader offers as the row's actions:
 | An open task     | Done, Won't do                                           |
 | A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
 
-"Keep as a task" makes it an open task at once, and it no longer fades.
+"Keep as a task" makes it an open task at once, and it no longer fades;
+chosen while another choice of the menu still waits, it takes that choice
+back first, so the task that was just kept is not closed a moment later.
 "Done" is the tick. "Won't do" drops an open task as the plan's "Drop it"
 does, and dismisses a suggested one. "Bad suggestion" dismisses it and keeps
 the owner's correction for whoever suggests tasks; nothing is sent to the

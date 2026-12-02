@@ -45,7 +45,12 @@ own against the kit.
   back, for `Finishing.settle` (2 more) the thing is drawn finished where it stands and a tap on its tick
   still takes it back, then the command is sent. Leaving the foreground, or the screen going away, sends
   everything that waits at once. `Finishing` is a value with no clock: the view says what time it is. A
-  command that takes a finish back (`reopen`, `unlog`, `unlogRow`) is sent at once.
+  command that takes a finish back (`reopen`, `unlog`, `unlogRow`) is sent at once. So is "Keep as a task"
+  (`row(task:.keep)`), which closes nothing; and since the menu still offers it while another of its
+  choices waits, it takes back whatever waits to close its task first (`TodayCommand.takesBack`, read by
+  `Finishing.begin`), or that choice would be written five seconds later over the task the owner just
+  kept. Every command a view sends goes through the one `Finishing` the screen keeps
+  (`PaneViewState.send`, which `PaneActions.send` calls), so no view sends past it.
   After a command is sent the view goes on drawing the thing finished until the presentation no longer
   holds it as something that can be finished, and while it leaves its place, so it is never seen open again
   between its command and its record.

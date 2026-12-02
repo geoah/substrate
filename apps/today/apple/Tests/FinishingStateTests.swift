@@ -10,7 +10,7 @@ import TodayCore
 /// core; here it is what the screen does around them.
 @MainActor
 @Suite struct FinishingStateTests {
-    final class Sent {
+    @MainActor final class Sent {
         var commands: [TodayCommand] = []
     }
 
@@ -57,6 +57,66 @@ import TodayCore
         #expect(state.phase("meds") == .settled)
         try await Task.sleep(for: .milliseconds(1100))
         #expect(state.phase("meds") == nil && state.waiting("meds") == nil)
+    }
+
+    /// "Keep as a task" is still offered in a row's menu while another
+    /// choice of that menu waits to close the row. Chosen, it is written
+    /// at once: the choice that waited is taken back first, or it would be
+    /// written five seconds later over an open task and drop the task the
+    /// owner had just kept. The commands go the way a view sends them: a
+    /// menu's entry through the screen's actions, into what the screen
+    /// keeps.
+    @Test func keepAsATaskTakesBackTheChoiceThatWaitedToCloseItsRow() throws {
+        let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" }).row
+        let keep = try #require(row.menu.first { $0.title == "Keep as a task" })
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for closing in ["Won't do", "Bad suggestion", "Not mine", "Done"] {
+            let entry = try #require(row.menu.first { $0.title == closing })
+            let waits = try #require(entry.command)
+            let state = PaneViewState(showsDone: false)
+            let sent = Sent()
+            // The day's screen hands its views these: every command goes through what the screen keeps.
+            let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
+            state.frozen = began
+            actions.perform(entry)
+            #expect(sent.commands.isEmpty && state.waiting("task:t-wei") == waits && state.phase("task:t-wei") == .counting, "\(closing) waits")
+            // A second later, from the same menu.
+            state.frozen = began.addingTimeInterval(1)
+            actions.perform(keep)
+            #expect(sent.commands == [.row(task: "t-wei", .keep)], "Keep is sent at once, after \(closing)")
+            #expect(state.waiting("task:t-wei") == nil && state.phase("task:t-wei") == nil)
+            // The wait's time comes, and the screen is left: nothing that waited is sent after it.
+            state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
+            state.tick()
+            state.flush()
+            #expect(sent.commands == [.row(task: "t-wei", .keep)] && state.sent == 0, "\(closing) is never written")
+        }
+        // In the two seconds the row is drawn crossed out, it is taken back as well.
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        state.frozen = began
+        state.send(.row(task: "t-wei", .wontDo)) { sent.commands.append($0) }
+        state.frozen = began.addingTimeInterval(4)
+        #expect(state.phase("task:t-wei") == .settled)
+        state.send(.row(task: "t-wei", .keep)) { sent.commands.append($0) }
+        state.flush()
+        #expect(sent.commands == [.row(task: "t-wei", .keep)])
+        // With nothing waiting it is sent as it is, and another task's finish waits on.
+        state.send(.done("b")) { sent.commands.append($0) }
+        state.send(.row(task: "c", .keep)) { sent.commands.append($0) }
+        #expect(sent.commands == [.row(task: "t-wei", .keep), .row(task: "c", .keep)] && state.waiting("task:b") == .done("b"))
+    }
+
+    /// What was typed under "Other" goes with the Save it was typed above,
+    /// as before every command went through what the screen keeps.
+    @Test func whatWasTypedUnderOtherGoesWithItsSave() {
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        state.words = ["a": "It was Maya's to do.", "b": "Not this week."]
+        state.send(.saveSuggested(["a"], words: [:])) { sent.commands.append($0) }
+        #expect(sent.commands == [.saveSuggested(["a"], words: ["a": "It was Maya's to do."])])
+        #expect(state.words == ["b": "Not this week."])
     }
 
     @Test func aDrawingStandsWhereItsInstantPutsIt() {

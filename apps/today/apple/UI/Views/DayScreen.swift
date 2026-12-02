@@ -212,14 +212,9 @@ struct DayScreen<Notices: View>: View {
         let openURL = openURL
         let state = state
         return PaneActions(
-            send: { command in
-                // What finishes a thing waits where it can be taken back, and is sent when its time is up.
-                if command.finishing != nil { return state.finish(command, deliver: send) }
-                // What was typed under "Other" is the view's until its Save: it goes with that Save, and is the view's no more.
-                guard case let .saveSuggested(ids, _) = command else { return send(command) }
-                send(.saveSuggested(ids, words: state.words.filter { ids.contains($0.key) }))
-                for id in ids { state.words[id] = nil }
-            },
+            // Every command goes through what the screen keeps: what finishes a thing waits there where it can be
+            // taken back, and what keeps a thing takes back what waited to close it (`PaneViewState.send`).
+            send: { command in state.send(command, deliver: send) },
             open: { route in
                 // The page that was asked for has the page column: a conversation that stood over it gives it back.
                 if chatOverPage { asking = nil }

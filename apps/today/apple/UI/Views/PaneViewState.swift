@@ -194,11 +194,30 @@ final class PaneViewState {
 
     private var now: Date { frozen ?? Date() }
 
+    /// A command on its way from a view to the core: every command the
+    /// day's screen sends goes through here (`PaneActions.send`). What
+    /// finishes a thing waits where it can be taken back (`finish`); what
+    /// keeps a thing takes back whatever waited to close it; what was
+    /// typed under "Other" goes with the Save it was typed above; and
+    /// everything else goes at once.
+    func send(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
+        // What was typed under "Other" is the view's until its Save: it goes with that Save, and is the view's no more.
+        guard case let .saveSuggested(ids, _) = command else { return finish(command, deliver: deliver) }
+        deliver(.saveSuggested(ids, words: words.filter { ids.contains($0.key) }))
+        for id in ids { words[id] = nil }
+    }
+
     /// A control that finishes something was pressed: its command waits,
     /// and `deliver` is where it goes when its time is up. A command that
-    /// finishes nothing goes at once.
+    /// finishes nothing goes at once. "Keep as a task" goes at once too,
+    /// and whatever waited to close its task is taken back first
+    /// (`TodayCommand.takesBack`): the choice that waited is never written
+    /// over the task the owner just kept.
     func finish(_ command: TodayCommand, deliver: @escaping @MainActor (TodayCommand) -> Void) {
         self.deliver = deliver
+        if let kept = command.takesBack, finishing.command(kept) != nil { takeBack(kept) }
+        // What finishes nothing goes at once, and moves nothing that is drawn from what waits.
+        guard command.finishing != nil else { return deliver(command) }
         // The control becomes its countdown, and the other way of finishing the thing steps back.
         guard withAnimation(motion, { finishing.begin(command, at: now) }) else { return deliver(command) }
         begun += 1

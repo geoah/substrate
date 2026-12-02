@@ -1157,6 +1157,9 @@ which the same control takes it back and two more drawn finished, and leaving th
   a `reason`.
 - **A pick is a pick no more.** An answer chosen for the same suggestion on the suggested tasks' page and
   not saved yet is forgotten once its row's tick or menu writes.
+- **"Keep as a task" takes back a choice that still waits.** The menu offers it while "Won't do", "Bad
+  suggestion", "Not mine" or the tick waits to be written. Chosen then, what waited is never written: the
+  one write is `status: open`.
 - **Each is written only to a task that is still `open` or `proposed`.** The write comes five seconds after
   the tap, and the task may have closed by then: `fade` abandoned the suggestion, or the task was finished
   or dropped, here or on another device. Nothing is written over a closed task, so "Done" does not bring an

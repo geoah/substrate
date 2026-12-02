@@ -1337,6 +1337,68 @@ struct WriteTests {
         #expect(finishing.flush() == [.log(row: "r", done: false), .done("c")] && finishing.isEmpty)
     }
 
+    /// "Keep as a task" is offered in a row's menu while another choice of
+    /// that menu still waits to close the row. It is written at once, so
+    /// without this the choice that waited was written five seconds later
+    /// over an open task, and dropped the task the owner had just kept,
+    /// with its steps.
+    @Test func keepingATaskTakesBackWhateverWaitedToCloseIt() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+        let keep = TodayCommand.row(task: "t-wei", .keep)
+        #expect(keep.takesBack == "task:t-wei" && keep.finishing == nil)
+        // Nothing else takes a finish back: every other command of a task leaves what waits as it is.
+        let others: [TodayCommand] = [
+            .done("t-wei"), .row(task: "t-wei", .wontDo), .row(task: "t-wei", .bad), .row(task: "t-wei", .notMine), .reopen("t-wei"),
+            .setFlag(task: "t-wei", .high), .start(.send(task: "t-wei")), .log(row: "r", done: true),
+        ]
+        #expect(others.allSatisfy { $0.takesBack == nil })
+
+        // Whichever way of closing the row waited, while it counts and while the row is drawn crossed out: Keep
+        // is sent at once, since it finishes nothing, and nothing is left to be written after it.
+        for waits in [TodayCommand.row(task: "t-wei", .wontDo), .row(task: "t-wei", .bad), .row(task: "t-wei", .notMine), .done("t-wei")] {
+            for seconds in [1.0, 4.0] {
+                var finishing = Finishing()
+                let began = finishing.begin(waits, at: start)
+                #expect(began && finishing.command("task:t-wei") == waits)
+                let waited = finishing.begin(keep, at: at(seconds))
+                #expect(!waited, "Keep waits for nothing")
+                #expect(finishing.isEmpty && finishing.phase("task:t-wei", at: at(seconds)) == nil, "\(waits) after \(seconds) s")
+                let due = finishing.due(at: at(60)) + finishing.flush()
+                #expect(due.isEmpty)
+            }
+        }
+        // Another task's finish is its own, and Keep with nothing waiting takes nothing back.
+        var finishing = Finishing()
+        finishing.begin(.done("b"), at: start)
+        finishing.begin(.log(row: "r", done: true), at: start)
+        let waited = finishing.begin(keep, at: at(1))
+        #expect(!waited && finishing.pending.map(\.key) == ["task:b", "r"])
+
+        // What reaches the root, as a screen sends it: each command through the screen's one `Finishing`, what
+        // finishes nothing at once and the rest when its wait is over. "Won't do", then "Keep as a task" a second
+        // later: Keep alone is written, and the suggestion is an open task with its step still open.
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(harness, "08:20") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "s-room")] = Record(
+                id: "s-room", kind: TodayKinds.task,
+                properties: ["name": "Book a room", "status": "open", "parent": .string("\(TodayKinds.task)/t-wei")], version: 1)
+        }
+        var screen = Finishing()
+        var sent: [TodayCommand] = []
+        for (command, seconds) in [(TodayCommand.row(task: "t-wei", .wontDo), 0.0), (keep, 1.0)] {
+            if !screen.begin(command, at: at(seconds)) { sent.append(command) }
+        }
+        sent += screen.due(at: at(60))
+        #expect(sent == [keep])
+        for command in sent { await harness.send(command) }
+        let entries = writes(harness).flatMap(\.entries)
+        #expect(entries.map(\.recordID) == ["t-wei"] && entries.first?.properties?["status"] == "open")
+        let state = await harness.state
+        #expect(state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?["status"]?.text == "open")
+        #expect(state.linked.records[RecordFold.key(TodayKinds.task, "s-room")]?["status"]?.text == "open")
+    }
+
     @Test func whatIsFinishedStaysInTheDayAsARowThatTakesItBack() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:05"), performsEffects: false)
         await load(harness, "07:05")
