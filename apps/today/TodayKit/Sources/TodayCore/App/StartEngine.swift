@@ -117,6 +117,12 @@ extension TodayApp {
     /// may still have the whole run before the post, then the post. No
     /// clock of another device is read for it.
     static let seenSettles: TimeInterval = runLimit + postSettles
+    /// How long after a post was recorded as in doubt a look must be made
+    /// to count as not finding it, whenever the post could last have
+    /// begun. A request can reach the server long after it was handed
+    /// over, and the function's own thirty seconds start there: a post
+    /// the device gave up on may still land that much later.
+    static let doubtSettles: TimeInterval = 30
 
     static let partlyRead = "The thread holds more than could be read from here. Open it to look."
     static let cannotTell = "You wrote there since, and this reply cannot be told from that by its words. Open the thread to look."
@@ -209,9 +215,11 @@ extension TodayApp {
             case let .withdrawn(why): draft.notice = why + ReplyDraft.notSent
             case .unknown, .sent:
                 // The receipt says it from here: the row reads it, and offers no second Send. A look counts
-                // from the instant its post could last have begun, which the draft holds since then.
+                // from the instant its post could last have begun, which the draft holds since then, and no
+                // earlier than thirty seconds after this, the moment the doubt is recorded.
                 draft.notice = nil
                 draft.looks(for: receipt)
+                Self.doubted(&draft, at: at)
             }
             next.starts.replies[task] = draft
         case let .checking(task):
@@ -289,6 +297,20 @@ extension TodayApp {
         next.starts.placesAsking = []
         next.starts.sends = []
         next.starts.opened = nil
+    }
+
+    /// A post ended in doubt at this instant: a look that does not find
+    /// the reply counts no earlier than `doubtSettles` after it, as well
+    /// as by when the post could last have begun. With no instant (the
+    /// sign-in changed under the post, and no clock was read) nothing is
+    /// known of when: the reply is known of from the next instant the
+    /// device reads, as one this run did not post is (`seen`).
+    private static func doubted(_ draft: inout ReplyDraft, at: Date?) {
+        guard let at else {
+            draft.settlesFrom = nil
+            return
+        }
+        draft.settlesFrom = max(draft.settlesFrom ?? at.addingTimeInterval(seenSettles), at.addingTimeInterval(doubtSettles))
     }
 
     /// A look for a reply that may have gone begins: for this receipt, and
@@ -648,7 +670,12 @@ extension TodayApp {
             case .keeping where at.timeIntervalSince(zero) > Self.runLimit, .reading where at.timeIntervalSince(zero) > Self.runLimit:
                 withdraw(task, Self.tookTooLong, in: &next)
             case .posting where at.timeIntervalSince(sending.readAt ?? zero) > Self.postPatience:
-                next.starts.replies[task]?.phase = .writing
+                // In doubt from this tick: a look for it counts from here on as for any post that ended so.
+                var given = draft
+                given.phase = .writing
+                given.looks(for: sending.receipt)
+                Self.doubted(&given, at: at)
+                next.starts.replies[task] = given
             default: break
             }
         }

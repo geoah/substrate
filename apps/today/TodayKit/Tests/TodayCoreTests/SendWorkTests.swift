@@ -557,6 +557,58 @@ struct SendWorkTests {
         #expect(await rig.harness.state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?["status"]?.text == "done")
     }
 
+    /// The re-check's sixth finding, over the provider. The device gives the post up after forty-five seconds;
+    /// the request reaches the server only then, and the message lands twenty seconds later. A look made ten
+    /// seconds after the doubt was recorded used to be a miss, and "It did not go" then let the owner send the
+    /// reply a second time.
+    @Test func aPostThatLandsLateIsFoundAndNeverOfferedAsOneThatDidNotGo() async throws {
+        let chat = FakeChat()
+        let ask = TodayFixtures.slackTS("18:55", day: -1)
+        chat.say(.init(ts: ask, name: "Lena Fischer", text: "Which build should we give the pilot group on Monday?"))
+        chat.next(.lost)
+        let rig = try Rig(chat: chat)
+        await rig.load()
+        await rig.harness.send(.start(.reply(task: pilot)))
+        await rig.pump()
+        await rig.harness.send(.start(.send(task: pilot, text: words)))
+        await rig.pump()
+        // The call is with the provider for forty-five seconds, and no answer comes.
+        let clock = rig.clock
+        chat.whilePosting = { clock.advance(by: 45) }
+        await rig.tenSeconds()
+        chat.whilePosting = nil
+        #expect(chat.posts.count == 1)
+        #expect(await rig.card()?.state == .doubt)
+        // The doubt was recorded as the call ended, forty-five seconds and a moment after zero: a miss counts from
+        // thirty seconds after that, which is later than forty-five after the post could last begin.
+        let from = try #require(await rig.harness.state.starts.replies[pilot]?.settlesFrom)
+        let recorded = from.addingTimeInterval(-30)
+        #expect(recorded <= rig.clock.now && recorded > rig.clock.now.addingTimeInterval(-2))
+        // Ten seconds on the owner looks. The thread, read whole, does not hold the reply: it has not landed yet.
+        rig.clock.advance(to: recorded.addingTimeInterval(10))
+        await rig.harness.send(.start(.check(task: pilot)))
+        await rig.pump()
+        var doubt = try #require(await rig.card()?.doubt)
+        #expect(doubt.notGone == nil && doubt.checking, "no miss, and nothing to press")
+        await rig.harness.send(.start(.didNotGo(task: pilot)))
+        await rig.pump()
+        #expect(await rig.card()?.state == .doubt)
+        // The message lands, twenty seconds after the device gave it up.
+        let landed = "\(Int(recorded.addingTimeInterval(20).timeIntervalSince1970)).000100"
+        chat.say(.init(ts: landed, name: "You", text: words, mine: true))
+        // Thirty seconds after the doubt was recorded the thread is read again by itself, and finds it.
+        rig.clock.advance(to: recorded.addingTimeInterval(29.9))
+        await rig.harness.deliver(.ticked(rig.clock.now))
+        await rig.pump()
+        doubt = try #require(await rig.card()?.doubt)
+        #expect(doubt.checking && doubt.notGone == nil, "not read again a moment early")
+        rig.clock.advance(to: recorded.addingTimeInterval(30))
+        await rig.harness.deliver(.ticked(rig.clock.now))
+        await rig.pump()
+        #expect(await rig.card()?.state == .sent)
+        #expect(chat.posts.count == 1 && chat.messages.filter { $0.mine }.count == 1, "one message of the owner's, and no second post")
+    }
+
     /// The other half of it: a reply that may have gone went into the conversation, so it is looked for there
     /// and by no message. An ask deleted meanwhile, which a read that named it would fail on, costs the look nothing.
     @Test func aReplyThatMayHaveGoneIsLookedForInTheConversationAndNeverByTheAskedMessage() async throws {

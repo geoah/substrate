@@ -995,6 +995,70 @@ struct SendTests {
         #expect(await found(asked: 75)?.notGone != nil)
     }
 
+    /// The re-check's sixth finding. A post can end in doubt long after it was handed over, and the request may
+    /// reach the server only then, where the function's own thirty seconds begin. A look right after the doubt
+    /// was recorded is no miss, however long ago the post could last have begun. Held to the instant.
+    @Test func aMissCountsNoEarlierThanThirtySecondsAfterTheDoubtWasRecorded() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        // The read answered a second after zero: the post could begin until six seconds after zero, and by that
+        // alone a miss would count from fifty-one.
+        let receipt = try await sender.upToThePost()
+        sender.harness.clearTrace()
+        // The post ends in doubt a minute after zero.
+        await sender.harness.deliver(
+            .start(.posted(task: pilot, receipt: receipt, .unknown("Slack did not answer in time."), at: sender.zero.addingTimeInterval(60))))
+        _ = await sender.hand(sender.writes)
+        func looked(asked: TimeInterval) async -> ReplyCard.Doubt? {
+            await sender.harness.deliver(
+                .start(
+                    .threadRead(
+                        task: pilot, for: .settle(receipt: receipt), .read([], more: false), at: sender.zero.addingTimeInterval(asked + 0.5),
+                        asked: sender.zero.addingTimeInterval(asked))))
+            return await sender.card()?.doubt
+        }
+        await sender.harness.send(.start(.check(task: pilot)))
+        var doubt = try #require(await looked(asked: 61))
+        #expect(doubt.notGone == nil && doubt.checking, "past fifty-one, and still no miss: the doubt is a second old")
+        #expect(doubt.note == "Still being checked: a reply can take a minute to arrive. The thread is read again then.")
+        // The thread is read again by itself thirty seconds after the doubt was recorded, and not a moment before.
+        sender.harness.clearTrace()
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(89.9)))
+        #expect(sender.asked.isEmpty)
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(90)))
+        #expect(sender.asked == [.readThread(task: pilot, for: .settle(receipt: receipt), target: lookTarget, after: TodayFixtures.slackTS("09:02"))])
+        // A look made just inside the thirty seconds is no miss; one made as they end is.
+        doubt = try #require(await looked(asked: 89.9))
+        #expect(doubt.notGone == nil && doubt.checking)
+        await sender.harness.deliver(.ticked(sender.zero.addingTimeInterval(91)))
+        doubt = try #require(await looked(asked: 90))
+        #expect(doubt.notGone != nil && !doubt.checking)
+        // The existing rule stands beside it: a post that ended in doubt at once still waits its forty-five
+        // seconds from the last instant it could begin, which is the later of the two.
+        var quick = await Sender.make()
+        await quick.open()
+        let other = try await quick.upToThePost()
+        _ = await quick.end(other, .unknown("The network connection was lost."))
+        #expect(await quick.draft()?.settlesFrom == quick.zero.addingTimeInterval(51))
+        // A post given up on after its fifteen minutes is in doubt from that tick: the same thirty seconds from it.
+        var silent = await Sender.make()
+        await silent.open()
+        let third = try await silent.upToThePost()
+        await silent.harness.deliver(.ticked(silent.zero.addingTimeInterval(902)))
+        #expect(await silent.card()?.state == .doubt)
+        let given = try #require(await silent.draft())
+        #expect(given.checkFor == third && given.settlesFrom == silent.zero.addingTimeInterval(932))
+        // A post whose end carries no instant (the sign-in changed under it) is known to be in doubt from the next
+        // instant the device reads: nothing counts as a miss before then, nor for the full run and post after it.
+        var blind = await Sender.make()
+        await blind.open()
+        let fourth = try await blind.upToThePost()
+        await blind.harness.deliver(.start(.posted(task: pilot, receipt: fourth, .unknown("The sign-in changed while this was being sent."), at: nil)))
+        #expect(await blind.draft()?.settlesFrom == nil)
+        await blind.harness.deliver(.ticked(blind.zero.addingTimeInterval(200)))
+        #expect(await blind.draft()?.settlesFrom == blind.zero.addingTimeInterval(275))
+    }
+
     /// The reviewer's third finding: a busy conversation checked hours later answers only its newest messages,
     /// and the owner's reply would be among the oldest. A look that left any out is no miss.
     @Test func aLookThatCouldNotSeeTheWholeThreadIsNoMiss() async throws {

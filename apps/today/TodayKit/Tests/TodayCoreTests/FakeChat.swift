@@ -63,6 +63,8 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
     var missingIsNotFound = false
     /// How the provider keeps a posted text, and how it reads: nil keeps both as typed.
     var stores: (@Sendable (String) -> (text: String, raw: String))?
+    /// Run while a post is with the provider, before it answers: where a test lets time pass.
+    var whilePosting: (@Sendable () -> Void)?
 
     /// What the conversation holds, the oldest first.
     var messages: [Said] { lock.withLock { held } }
@@ -141,6 +143,7 @@ final class FakeChat: HTTPTransport, @unchecked Sendable {
     }
 
     private func post(_ input: JSONValue, _ request: URLRequest) throws -> (Int, String) {
+        whilePosting?()
         lock.lock()
         defer { lock.unlock() }
         postRequests.append(request)
