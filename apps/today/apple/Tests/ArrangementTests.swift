@@ -942,6 +942,45 @@ import TodayCore
         #expect(phone.opened == ["row:task:s-pilot"] && phone.sought == nil && phone.selected == nil)
     }
 
+    /// The joined day beside the page column, on a morning of the core's
+    /// own day: nothing of what came in is read, and the plan is not
+    /// saved. A row of updates stands over Next and selects nothing: it
+    /// opens in place. "Plan the day" leads Next and is the first row a
+    /// tap selects, so the plan stands in the column while nothing is
+    /// selected. And a row's first step, which is no button of the closed
+    /// row, is the first entry of its menu: taken there, it selects the
+    /// row and asks its page for where the step is taken.
+    @Test func besideThePageColumnThePlanLeadsWhatATapSelectsAndARowOfUpdatesSelectsNothing() throws {
+        let pane = TodayFixtures.present(TodayFixtures.state(at: "08:20") { TodayFixtures.starts(&$0) }, at: "08:20").pane
+        let updates = try #require(pane.updates?.items.map(\.id))
+        #expect(!updates.isEmpty && updates.allSatisfy { $0.hasPrefix("update:") } && pane.next.plan?.id == "plan")
+        // The rows of the things to work on: the plan's first, then Next's own. No row of updates is one.
+        #expect(pane.nextRows.first?.id == "plan" && Array(pane.nextRows.dropFirst().prefix(pane.next.rows.count).map(\.id)) == pane.next.rows.map(\.id))
+        let entries = PageColumn.entries(of: pane)
+        #expect(entries.first == PageColumn.Entry(id: "row:plan", route: .plan) && !entries.contains { $0.id.hasPrefix("update") })
+        #expect(PageColumn.of(path: [], selected: nil, entries: entries) == PageColumn(route: .plan, row: "row:plan"))
+        // A tap on a row of updates opens it in place and selects nothing: the plan keeps the column.
+        let state = PaneViewState(showsDone: false, folded: [])
+        state.selecting(entries.map(\.id))
+        state.toggle(updates[0])
+        #expect(state.isOpen(updates[0]) && state.selected == nil && state.picked == 0)
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries).route == .plan)
+        // A tap on a task's row selects it, and the row of updates stays open where it is.
+        let task = try #require(entries.dropFirst().first)
+        state.toggle(task.id)
+        #expect(state.selected == task.id && !state.isOpen(task.id) && state.isOpen(updates[0]) && state.picked == 1)
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries) == PageColumn(route: task.route, row: task.id))
+        // A step that is taken in its row: the menu's first entry, in the step's words, with nothing of its own
+        // to send or to open. A view opens the row for it, which beside the page column selects it.
+        let stepped = try #require(pane.next.rows.map(\.row).first { row in row.step.map { row.part(of: $0) != nil } ?? false })
+        let step = try #require(stepped.step)
+        let part = try #require(stepped.part(of: step))
+        #expect(stepped.stepEntry == stepped.menu.first && stepped.stepEntry?.spoken == step.label && stepped.stepEntry?.url == nil)
+        state.take(part, in: "row:" + stepped.id)
+        #expect(state.selected == "row:" + stepped.id && state.sought == part && state.isOpen(updates[0]))
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries).row == "row:" + stepped.id)
+    }
+
     /// The row the owner came back to stands opened: beside the page
     /// column that is its page, so the row is selected, once for each time
     /// they went, and what was opened over it gives way.
