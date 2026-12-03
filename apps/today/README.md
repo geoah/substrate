@@ -56,20 +56,21 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
 8. **What is happening** since the last look, directly above Next.
 9. **Next**: at most seven things to work on, each with why it is there and
    where it starts.
-10. One line for each thing that stands for more, only when it has something:
-    "Tasks that look done, 3", "Not with you now, 2", "All open tasks, 80".
-    Each names what it stands for and then says how many, in digits.
+10. One line for each thing that stands for more, only when it has something,
+    as one group in one order: "Tasks that look done, 3", "Not with you now,
+    2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
+    for and then says how many, in digits. The last counts the suggested
+    tasks to answer: what the assistant would drop is not counted, and where
+    nothing else waits the line says so, "Moss would drop 3 suggestions".
 11. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line. While
     the day's meetings have not been read yet it says so first, in one quiet
     line, "Reading the calendar…".
-12. "Suggested tasks, 4", which opens their page. It counts the ones to
-    answer: what the assistant would drop is not counted, and where nothing
-    else waits the line says so, "Moss would drop 3 suggestions".
-13. "Add or ask", fixed at the bottom.
+12. "Add or ask", fixed at the bottom.
 
 Those are four parts (what stands above Next, Next with its lines, the clock,
-and what is below), and a view draws them by name: one column draws them in
+and what is below, which holds nothing since the suggested tasks' line stands
+with the lines under Next), and a view draws them by name: one column draws them in
 this order, and a window with the room gives Next and the clock a column
 each with nothing made again ([A wide window](#a-wide-window)). "Earlier
 today" is in the first of the four, which it heads after the night; where the

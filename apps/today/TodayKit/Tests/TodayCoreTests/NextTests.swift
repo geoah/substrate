@@ -1013,7 +1013,8 @@ struct NextTests {
 
     @Test func theLinesStandForMoreAndEachSaysItsCountOnce() throws {
         let pane = pane("11:30", edit: TodayFixtures.heavy)
-        // Under Next: what looks done, then every open task. A line another part adds stands between the two.
+        // Under Next: what looks done, then every open task. A line another part adds stands between the two, and
+        // the suggested tasks' line, where any wait, is the last.
         #expect(pane.next.lines.map(\.id) == ["looksdone", "opentasks"])
         #expect(pane.next.lines.map(\.title) == ["Tasks that look done, 3", "All open tasks, 80"])
         #expect(pane.next.lines[1].opens == .page(.openTasks))
@@ -1025,7 +1026,7 @@ struct NextTests {
         }
         #expect(Set(counts).count == counts.count)
         let numbers = counts.flatMap { $0.split(whereSeparator: { !$0.isNumber }).map(String.init) }
-        #expect(numbers == ["3", "80", "12"], "three look done, eighty open, twelve done; no suggestion waits at 11:30")
+        #expect(numbers == ["3", "80", "11"], "three look done, eighty open, eleven done; no suggestion waits at 11:30")
         // The plan's row and the priorities say none of them again.
         let said = pane.above.flatMap { item -> [String] in
             switch item {
@@ -1037,13 +1038,21 @@ struct NextTests {
         #expect(!said.contains { $0.contains("80") || $0.contains("look done") })
     }
 
-    @Test func theDaysLastLineIsTheSuggestedTasksAndWhatIsDoneIsItsFirst() throws {
+    @Test func theSuggestedTasksAreTheLastLineUnderNextAndWhatIsDoneIsTheDaysFirst() throws {
         let pane = pane("08:20")
-        guard case let .line(suggested)? = pane.below.last else { return #expect(Bool(false)) }
+        // The lines that stand for more are one group under Next, in one order; the suggested tasks' is the last
+        // of them, and nothing stands under the clock.
+        let suggested = try #require(pane.next.lines.last)
         #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
+        #expect(pane.next.lines.map(\.id) == ["opentasks", "suggested"] && pane.below.isEmpty)
+        let started = TodayCoreTests.pane("11:30") { state in
+            TodayFixtures.heavy(&state)
+            TodayFixtures.starts(&state)
+        }
+        #expect(started.next.lines.map(\.id).filter { $0 != "suggested" } == ["looksdone", "notwithyou", "opentasks"])
         // What is done, closed, is the day's first line under the night's, and no longer its last.
         guard case let .earlier(earlier)? = pane.above.first(where: { $0.id == "earlier" }) else { return #expect(Bool(false)) }
-        #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done") && pane.below.count == 1)
+        #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done"))
         // It counts the ones to answer. What Moss would drop is not counted, and where only such wait the line
         // says so: they are still one tap away, in the page's last group.
         func line(_ keep: Set<String>) -> DayLine? {
@@ -1052,8 +1061,7 @@ struct NextTests {
                     if !keep.contains(record.id) { state.linked.records[key] = nil }
                 }
             }
-            guard case let .line(line)? = pane.below.last else { return nil }
-            return line
+            return pane.next.lines.first { $0.id == "suggested" }
         }
         // Casey's, Farid's and Maya's are the three Moss would drop.
         #expect(line(["p-casey", "o-farid", "o-maya"])?.title == "Moss would drop 3 suggestions")
@@ -1261,8 +1269,8 @@ struct OpenTasksTests {
         #expect(page.groups.contains { group in group.rows.contains { $0.suggested } && group.rows.contains { !$0.suggested } })
         // The page's count and the day's line count them; the suggested tasks' own line still says how many wait.
         #expect(page.filter.options.selected?.count == String(rows.count) && rows.count == open.count + 10)
-        #expect(app.pane.next.lines.last?.title == "All open tasks, \(rows.count)")
-        #expect(app.pane.below.contains { if case let .line(line) = $0 { line.title == "Suggested tasks, 10" } else { false } })
+        #expect(app.pane.next.lines.first { $0.id == "opentasks" }?.title == "All open tasks, \(rows.count)")
+        #expect(app.pane.next.lines.last?.title == "Suggested tasks, 10")
         // The filter has "Suggested", which lists them alone, in their groups; the search finds one by its name.
         let option = try #require(page.filter.options.rows.first { $0.id == "suggested" })
         #expect(option.name == "Suggested" && option.count == "10" && option.command == .filter(.openTasks(.suggested)))
@@ -1279,7 +1287,7 @@ struct OpenTasksTests {
         let after = await harness.presentation
         guard case let .openTasks(fewer) = after.page(.openTasks) else { return #expect(Bool(false)) }
         #expect(!fewer.groups.flatMap(\.rows).contains { $0.id == one.id } && fewer.groups.flatMap(\.rows).count == rows.count - 1)
-        #expect(after.pane.next.lines.last?.title == "All open tasks, \(rows.count - 1)")
+        #expect(after.pane.next.lines.first { $0.id == "opentasks" }?.title == "All open tasks, \(rows.count - 1)")
         // With none to answer the option counts none, and chosen it says so.
         let none = try self.page(edit: { state in
             TodayFixtures.heavy(&state)
@@ -1291,12 +1299,18 @@ struct OpenTasksTests {
     @Test func theFilterIsOneListAndAChoiceTakesEffectAtOnce() async throws {
         let all = try page()
         #expect(all.filter.options.mark == .round)
-        #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Suggested", "Flagged projects", "No project", "Closed projects"])
-        #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false, false])
+        // By this hour of the heavy day every suggestion was answered: none waits, and a choice that holds nothing
+        // is not offered.
+        #expect(all.filter.options.rows.map(\.name) == ["All", "Someone is waiting", "Flagged projects", "No project", "Closed projects"])
+        #expect(all.filter.options.rows.map(\.selected) == [true, false, false, false, false])
         // It is narrowed as every page is: each row sends the one filter command, and says how many it lists.
-        #expect(all.filter.options.rows.map(\.command) == OpenTasksFilter.allCases.map { .filter(.openTasks($0)) })
-        // By this hour of the heavy day every suggestion was answered: none waits, and the option says so.
-        #expect(all.filter.options.rows.map(\.count) == ["80", "4", "0", "40", "14", "2"])
+        #expect(all.filter.options.rows.map(\.command) == OpenTasksFilter.allCases.filter { $0 != .suggested }.map { .filter(.openTasks($0)) })
+        #expect(all.filter.options.rows.map(\.count) == ["80", "4", "40", "14", "2"])
+        // In the morning, with suggestions waiting, it is among them.
+        let morning = DayEngine(TodayPresenter.day(TodayFixtures.state(at: "08:20"), now: TodayFixtures.at("08:20"), calendar: TodayFixtures.calendar))
+            .openTasksPage
+        #expect(morning.filter.options.rows.contains { $0.id == "suggested" && $0.count == "10" })
+        #expect(!morning.filter.options.rows.contains { $0.count == "0" })
         #expect(all.filter.options.rows.allSatisfy { $0.line == nil })
 
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)

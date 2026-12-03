@@ -211,7 +211,6 @@ extension DayEngine {
             row.until = nil
             entries.append((meeting.start, .meeting(row)))
         }
-        if let read = nightReadAt { lines.append((read, .init(id: "night", time: clock(read), text: "Read the night."))) }
         if let saved = day.notes.suggestedSavedAt {
             lines.append((saved, .init(id: "suggested", time: clock(saved), text: "Suggested tasks saved: " + Words.low(savedLine(day.notes.suggestedSaved)))))
         }

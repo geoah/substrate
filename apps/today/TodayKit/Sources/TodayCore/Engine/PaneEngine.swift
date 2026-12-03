@@ -233,14 +233,15 @@ extension DayEngine {
         let rows = things.map(nextRow)
         let nextPart = NextPresentation(
             rows: rows, empty: rows.isEmpty ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
-            lines: [looksDoneLine, notWithYouLine, openTasksLine].compactMap { $0 })
+            // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
+            // every open task, and the suggested tasks, which stood alone under the clock.
+            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 })
 
         // 10. The clock.
         let clock = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
 
-        // 12. The suggested tasks as one line.
-        var below: [PaneItem] = []
-        if let suggested = suggestedLine { below.append(.line(suggested)) }
+        // Nothing stands under the clock.
+        let below: [PaneItem] = []
 
         // What the moment is, and what leads it, which a widget says first: what cannot wait, a meeting that is on or
         // about to start, a routine that is due, as a reminder says it, and else the first thing to act on in the
