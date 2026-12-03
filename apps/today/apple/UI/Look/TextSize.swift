@@ -8,7 +8,7 @@ import TodayCore
 /// its proportions and only takes less of the window. It is the device's
 /// own choice, kept in its defaults, not the repository's.
 public enum TextSize: String, CaseIterable, Identifiable, Sendable {
-    case standard, smaller, smallest
+    case largest, larger, standard, smaller, smallest
 
     public var id: String { rawValue }
 
@@ -18,6 +18,8 @@ public enum TextSize: String, CaseIterable, Identifiable, Sendable {
     /// What the pane's sizes are multiplied by.
     public var scale: CGFloat {
         switch self {
+        case .largest: 1.3
+        case .larger: 1.15
         case .standard: 1
         case .smaller: 0.9
         case .smallest: 0.8
@@ -26,6 +28,8 @@ public enum TextSize: String, CaseIterable, Identifiable, Sendable {
 
     public func label(_ words: ControlWords) -> String {
         switch self {
+        case .largest: words.textSizeLargest
+        case .larger: words.textSizeLarger
         case .standard: words.textSizeDefault
         case .smaller: words.textSizeSmaller
         case .smallest: words.textSizeSmallest

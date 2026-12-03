@@ -62,6 +62,8 @@ public struct ControlWords: Codable, Equatable, Hashable, Sendable {
     /// How large a Mac draws the pane, chosen in Settings and from the View
     /// menu: the setting's name, each size's, and the menu's three items.
     public var textSize = "Text size"
+    public var textSizeLargest = "Largest"
+    public var textSizeLarger = "Larger"
     public var textSizeDefault = "Default"
     public var textSizeSmaller = "Smaller"
     public var textSizeSmallest = "Smallest"
