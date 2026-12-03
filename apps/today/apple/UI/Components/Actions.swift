@@ -292,31 +292,28 @@ extension ButtonPresentation {
 struct SourceLinksView: View {
     @Environment(\.sizes) private var sizes
     var links: [SourceLink]
-    /// Under a line of a timeline, where there is a pair under every line.
-    /// It no longer changes how a link is drawn: a link has one size.
-    var quiet = false
+    var body: some View {
+        WrapLayout(spacing: sizes.betweenChips) {
+            ForEach(links) { SourceLinkButton(link: $0) }
+        }
+    }
+}
 
+struct SourceLinkButton: View {
+    var link: SourceLink
     @Environment(\.pane) private var pane
     @Environment(\.rowStep) private var step
 
     var body: some View {
-        HStack(spacing: sizes.betweenChips) {
-            ForEach(links) { link in
-                Button {
-                    // In an opened row, the link to the place of the row's first step is that step.
-                    if let step, step.leaves, step.url == link.url, let command = step.command { pane.send(command) }
-                    pane.openURL(link.url)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(link.title).lineLimit(1)
-                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
-                    }
-                }
-                .buttonStyle(.today(.link))
-                .accessibilityLabel(link.label)
-                .transition(.face)
-            }
+        Button {
+            if let step, step.leaves, step.url == link.url, let command = step.command { pane.send(command) }
+            pane.openURL(link.url)
+        } label: {
+            ButtonWord(text: link.title, glyph: .link)
         }
+        .buttonStyle(.today(.link))
+        .accessibilityLabel(link.label)
+        .transition(.face)
     }
 }
 

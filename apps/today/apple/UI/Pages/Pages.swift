@@ -16,15 +16,31 @@ struct PageView<Bottom: View>: View {
 
     var body: some View {
         if island, case let .openTasks(open) = page {
-            PageScaffold(back: back, carded: false) { IslandTasksPage(page: open) } bottom: { field() }
+            PageScaffold(back: back, carded: false) {
+                IslandTasksPage(page: open)
+            } bottom: {
+                field()
+            }
         } else if island, case let .updates(updates) = page {
-            PageScaffold(back: back, carded: false) { IslandUpdatesPage(page: updates) } bottom: { field() }
+            PageScaffold(back: back, carded: false) {
+                IslandUpdatesPage(page: updates)
+            } bottom: {
+                field()
+            }
         } else if island, case let .task(task) = page {
-            PageScaffold(back: nil, carded: false) { IslandTaskPage(page: task, back: back) } bottom: { field() }
-                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            PageScaffold(back: nil, carded: false) {
+                IslandTaskPage(page: task, back: back)
+            } bottom: {
+                field()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
         } else if island, case let .meeting(meeting) = page {
-            PageScaffold(back: nil, carded: false) { IslandMeetingPage(page: meeting, back: back) } bottom: { field() }
-                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+            PageScaffold(back: nil, carded: false) {
+                IslandMeetingPage(page: meeting, back: back)
+            } bottom: {
+                field()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
         } else {
             pages
         }

@@ -1,5 +1,6 @@
 import SwiftUI
 import TodayCore
+
 #if os(macOS)
 import AppKit
 #endif
@@ -314,33 +315,6 @@ struct IslandSizes: View {
 #endif
 
 // MARK: - One pattern for the three tabs
-
-/// A tab's head, on the ground with no card: its name, one quiet line, and
-/// at most one small button. The same on Timeline, Tasks and Updates.
-struct IslandHeader<Trailing: View>: View {
-    @Environment(\.sizes) private var sizes
-    var title: String
-    var line: String?
-    @ViewBuilder var trailing: () -> Trailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(sizes.font(.title2, weight: .bold)).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
-                if let line { Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1) }
-            }
-            Spacer(minLength: 6)
-            trailing()
-        }
-        .padding(.leading, sizes.row.leading)
-        .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2)
-        .frame(minHeight: sizes.target)
-    }
-}
-
-extension IslandHeader where Trailing == EmptyView {
-    init(title: String, line: String?) { self.init(title: title, line: line) { EmptyView() } }
-}
 
 /// One small chip: a filter's choice, or a line that opens a page.
 struct IslandChip: View {

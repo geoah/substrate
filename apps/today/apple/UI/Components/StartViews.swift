@@ -977,11 +977,11 @@ struct SentSectionView: View {
                             status(line)
                             Spacer(minLength: 0)
                             // The line is taken only where both have room: the link keeps its word on it.
-                            if let link = line.link { SourceLinksView(links: [link], quiet: true).fixedSize() }
+                            if let link = line.link { SourceLinksView(links: [link]).fixedSize() }
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             status(line)
-                            if let link = line.link { SourceLinksView(links: [link], quiet: true) }
+                            if let link = line.link { SourceLinksView(links: [link]) }
                         }
                     }
                 }

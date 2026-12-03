@@ -174,36 +174,36 @@ struct DayScreen<Notices: View>: View {
                 if island {
                     islandContent(page)
                 } else {
-                switch arrangement {
-                case .day:
-                    let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
-                    let pageBeside = columns == .beside || columns == .all
-                    HStack(spacing: 0) {
-                        layout(
-                            page, beside: pageBeside,
-                            side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth, sizes: sizes) : nil,
-                            // The conversation's column has the chat's own field: the day needs none under it.
-                            field: !columns.showsChat,
-                            // With a column beside it, whatever stands in one stands under the bar's room.
-                            lead: columns == .one ? nil : lead,
-                            // The row whose page stands beside the day is drawn as selected.
-                            selected: pageBeside ? rows.first { $0.route == state.path.last }?.id : nil
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // The day's ink is its tint; the conversation beside it keeps the chat's own.
-                        .tint(TodayLook.ink.color)
-                        if columns.showsChat, let dayDoor {
-                            chatColumn(day: dayDoor, lead: lead).frame(width: chatWidth)
+                    switch arrangement {
+                    case .day:
+                        let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
+                        let pageBeside = columns == .beside || columns == .all
+                        HStack(spacing: 0) {
+                            layout(
+                                page, beside: pageBeside,
+                                side: columns == .all ? columns.sideWidth(in: proxy.size.width - chatWidth, sizes: sizes) : nil,
+                                // The conversation's column has the chat's own field: the day needs none under it.
+                                field: !columns.showsChat,
+                                // With a column beside it, whatever stands in one stands under the bar's room.
+                                lead: columns == .one ? nil : lead,
+                                // The row whose page stands beside the day is drawn as selected.
+                                selected: pageBeside ? rows.first { $0.route == state.path.last }?.id : nil
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // The day's ink is its tint; the conversation beside it keeps the chat's own.
+                            .tint(TodayLook.ink.color)
+                            if columns.showsChat, let dayDoor {
+                                chatColumn(day: dayDoor, lead: lead).frame(width: chatWidth)
+                            }
                         }
+                        // The room the system's window controls take is every column's, so their first cards stay on
+                        // one line. One column leaves it by itself, above the day alone: a page's bar stands beside them.
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if columns != .one { WindowControlsRoom() }
+                        }
+                    case .next:
+                        parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
                     }
-                    // The room the system's window controls take is every column's, so their first cards stay on
-                    // one line. One column leaves it by itself, above the day alone: a page's bar stands beside them.
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        if columns != .one { WindowControlsRoom() }
-                    }
-                case .next:
-                    parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
-                }
                 }
                 if island, let over = IslandNav.shared.page {
                     islandPage(over).transition(.opacity).zIndex(2)
@@ -1019,35 +1019,38 @@ struct DayScreen<Notices: View>: View {
     ) -> AnyView {
         // The columns beside the day stand under the bar's room, in both arrangements.
         return AnyView(
-            erasing: PaneView(pane: island ? app.pane.timeline : app.pane, sections: island ? sections.filter { $0 == .above || $0 == .today } : sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
-                // Before the field: it keeps the column's own width.
-                .shadowRoom(shadowRoom)
-                // Over the day's own field, and so placed before it: the nearer to the day, the higher.
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !covered { sendLines(one: one, pageCovered: pageCovered) }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if island {
-                        // The day scrolls on under the island (`contentMargins` in PaneView).
-                    } else if shown {
-                        if covered {
-                            // The page over the day has the one field. The day's own is not kept under it: it was
-                            // found by a screen reader there, a second "Add or ask" with its microphone and its
-                            // conversation. Its room is kept, so the day stands where it was scrolled.
-                            Color.clear.frame(height: fieldRoom).accessibilityHidden(true)
-                        } else {
-                            field.onGeometryChange(for: CGFloat.self) { proxy in
-                                proxy.size.height
-                            } action: { height in
-                                fieldRoom = height
-                            }
+            erasing: PaneView(
+                pane: island ? app.pane.timeline : app.pane, sections: island ? sections.filter { $0 == .above || $0 == .today } : sections,
+                openSettings: openSettings, barRoom: { measured($0) }, header: notices
+            )
+            // Before the field: it keeps the column's own width.
+            .shadowRoom(shadowRoom)
+            // Over the day's own field, and so placed before it: the nearer to the day, the higher.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !covered { sendLines(one: one, pageCovered: pageCovered) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if island {
+                    // The day scrolls on under the island (`contentMargins` in PaneView).
+                } else if shown {
+                    if covered {
+                        // The page over the day has the one field. The day's own is not kept under it: it was
+                        // found by a screen reader there, a second "Add or ask" with its microphone and its
+                        // conversation. Its room is kept, so the day stands where it was scrolled.
+                        Color.clear.frame(height: fieldRoom).accessibilityHidden(true)
+                    } else {
+                        field.onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.height
+                        } action: { height in
+                            fieldRoom = height
                         }
                     }
                 }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if controls { WindowControlsRoom() }
-                }
-                .edgeFade(.top))
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if controls { WindowControlsRoom() }
+            }
+            .edgeFade(.top))
     }
 
     /// The bar was laid out at a height. The first is taken as it is; a

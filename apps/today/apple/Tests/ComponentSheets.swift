@@ -131,7 +131,7 @@ enum ComponentSheets {
                 Finishes([.notRelated(meeting: "tomas", link: "l-arranged")], after: 4) { RelatedLinkView(link: links[0]) }
             }
             Case(caption: "What the invitation links: one button a link") {
-                LinkButtons(links: h.meeting("tomas", "", "", "Tomas", people: ["TV"], line: nil).card.invite)
+                SourceLinksView(links: h.meeting("tomas", "", "", "Tomas", people: ["TV"], line: nil).card.invite)
             }
             Case(caption: "What only names someone here: one closed line") { MeetingCardView(card: held, scope: "sheet") }
             Case(caption: "Opened in place") { MeetingCardView(card: held, scope: "sheet").environment(opened("held:sheet")) }

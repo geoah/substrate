@@ -2,37 +2,19 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// The assistant, about one thing: one line that opens the thing's
-/// conversation in the chat's own screen, with nothing sent ("Ask Moss
-/// about this task"). It is a line of its card, as the lines that open a
-/// page are (`PageDoor`): its words in ink, and at its trailing edge the
-/// arrow right, the whole line its button and a whole target tall. It is
-/// no pill and has no hue of its own: a card has one filled button at
-/// most, and this is not it. What is asked and answered is the
-/// conversation's: it is drawn there, once, and not in a box here as well.
-/// Where the app has no such screen (a drawing, a fixture) it opens
-/// nothing.
+/// Opens the record's conversation without sending a message.
 struct MossBoxView: View {
-    @Environment(\.sizes) private var sizes
-    var box: MossBox
-
     @Environment(\.pane) private var pane
+    var box: MossBox
 
     var body: some View {
         Button {
-            if let chat = pane.chat, let door = box.chat { chat(door, nil) }
+            if let door = box.chat { pane.chat?(door, nil) }
         } label: {
             Label(box.title, systemImage: "sparkles")
-                .font(sizes.text.footnote.weight(.semibold))
-                .foregroundStyle(.ink)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .fixedSize()
+        .buttonStyle(.today(.small))
+        .disabled(box.chat == nil || pane.chat == nil)
         .accessibilityHint("Opens the conversation")
     }
 }

@@ -34,30 +34,6 @@ struct IslandTabsView: View {
     }
 }
 
-/// A head's quiet line and title for every tab: the tab's name, one line.
-struct IslandTabHead<Trailing: View>: View {
-    @Environment(\.sizes) private var sizes
-    var title: String
-    var line: String?
-    @ViewBuilder var trailing: () -> Trailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(sizes.text.pageTitle).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
-                if let line { Text(line).font(sizes.text.body).foregroundStyle(.inkSecond).lineLimit(1) }
-            }
-            Spacer(minLength: 6)
-            trailing()
-        }
-        .padding(.horizontal, 12)
-    }
-}
-
-extension IslandTabHead where Trailing == EmptyView {
-    init(title: String, line: String?) { self.init(title: title, line: line) { EmptyView() } }
-}
-
 // MARK: - Timeline
 
 /// The day in time order: what is done folded at the top, then the meetings
@@ -76,7 +52,7 @@ struct IslandTimelineTab: View {
 
     var body: some View {
         let items = (pane_.above + pane_.today.items)
-        IslandTabHead(title: "Today", line: pane_.bar.date)
+        IslandHeader(title: "Today", line: pane_.bar.date)
         if !runs.isEmpty {
             let active = runs.filter(\.isRunning)
             IslandSection(id: "timeline:activity", title: "Agent activity", count: "\(active.count) running") {
@@ -166,7 +142,9 @@ struct IslandTimelineTab: View {
                 // Context strip: detected meeting subtype + full attendee names.
                 if m.card.subtype != nil || !m.card.attendeeNames.isEmpty {
                     WrapLayout(spacing: 6) {
-                        if let subtype = m.card.subtype { MeetingSubtypeBadge(subtype: subtype) }
+                        if let subtype = m.card.subtype {
+                            PillView(Pill(subtype == .interview || subtype == .external ? .caution : .neutral, subtype.label), symbol: subtype.symbol)
+                        }
                         ForEach(Array(zip(m.people, m.card.attendeeNames).prefix(6).enumerated()), id: \.offset) { _, pair in
                             HStack(spacing: 5) {
                                 BadgeView(badge: pair.0)
@@ -177,12 +155,7 @@ struct IslandTimelineTab: View {
                         }
                     }
                 }
-                MeetingCardView(card: m.card, scope: m.id, showFooter: false)
-                if !m.card.liveRelated.isEmpty {
-                    RelatedRecordsView(heading: "Linked to this meeting", records: m.card.liveRelated)
-                }
-                InlineAgentRunsView(runs: matchingRuns)
-                RecordActionBar(actions: m.card.actions, links: m.card.links)
+                MeetingCardView(card: m.card, scope: m.id, runs: matchingRuns)
             }
             .padding(.leading, sizes.leadBox + sizes.gap)
         }
@@ -230,14 +203,14 @@ struct IslandTasksTab: View {
         let projects = page.everything.map { group in
             IslandProject(
                 id: group.id, name: IslandProject.short(group.name), tile: group.tile, important: group.stripe.flag != nil,
-                count: group.rows.count, counted: group.rows.count == 1 ? "1 task" : "\(group.rows.count) tasks")
+                counted: group.rows.count == 1 ? "1 task" : "\(group.rows.count) tasks")
         }
         let groups = page.everything.filter { group in
             if let picked { return group.id == picked }
             return scope == .all || group.stripe.flag != nil
         }
         let total = groups.reduce(0) { $0 + $1.rows.count }
-        IslandTabHead(title: "Tasks", line: "\(total) open" + (scope == .important && picked == nil ? " on important projects" : ""))
+        IslandHeader(title: "Tasks", line: "\(total) open" + (scope == .important && picked == nil ? " on important projects" : ""))
             .task(id: groups.count) {
                 // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
                 guard !IslandNav.peeked, TodayDebug.value("SUBSTRATE_TODAY_PEEK") == "task", let row = groups.dropFirst().first?.rows.first
@@ -281,8 +254,8 @@ struct IslandTasksTab: View {
             VStack(alignment: .leading, spacing: 10) {
                 if row.originKind != nil || row.pill != nil || row.suggested {
                     WrapLayout(spacing: 6) {
-                        if let kind = row.originKind { RecordKindBadge(kind: kind) }
-                        if row.suggested { RecordKindBadge(kind: .suggestedTask) }
+                        if let kind = row.originKind { PillView(Pill(kind.tone, kind.label), symbol: kind.symbol) }
+                        if row.suggested { PillView(.suggested) }
                         if let pill = row.pill { PillView(pill) }
                     }
                 }
@@ -318,13 +291,13 @@ struct IslandUpdatesTab: View {
             let fresh = row.items.filter { !$0.read }.count
             return IslandProject(
                 id: row.id, name: IslandProject.short(row.name), tile: row.tile, important: row.stripe.flag != nil,
-                count: fresh, counted: fresh == 0 ? "Nothing new" : "\(fresh) new")
+                counted: fresh == 0 ? "Nothing new" : "\(fresh) new")
         }
         let shown = rows.filter { row in
             if let picked { return row.id == picked }
             return scope == .all || row.stripe.flag != nil
         }
-        IslandTabHead(title: "Updates", line: page.coverage ?? page.read) {
+        IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
             if let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
         .task(id: shown.count) {
@@ -371,7 +344,7 @@ struct IslandUpdatesTab: View {
         } opened: {
             VStack(alignment: .leading, spacing: 10) {
                 WrapLayout(spacing: 6) {
-                    RecordKindBadge(kind: item.recordKind)
+                    PillView(Pill(item.recordKind.tone, item.recordKind.label), symbol: item.recordKind.symbol)
                     if let pill = item.pill { PillView(pill) }
                 }
                 if let marked = item.marked { MarkedBlockView(block: marked) }
@@ -399,14 +372,9 @@ struct IslandTaskPage: View {
         if page.suggestion != nil {
             TaskPageView(page: page, head: false)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                TaskCardView(card: page.card, scope: "page:" + page.id)
-                if !page.card.actions.isEmpty {
-                    RecordActionBar(actions: page.card.actions)
-                }
-            }
-            .padding(14)
-            .islandCard()
+            TaskCardView(card: page.card, scope: "page:" + page.id)
+                .padding(14)
+                .islandCard()
         }
     }
 }
@@ -419,14 +387,8 @@ struct IslandMeetingPage: View {
 
     var body: some View {
         IslandDetailHeader(back: back, place: page.eyebrow, glyph: .meeting, title: page.title, line: page.card.meta) { EmptyView() }
-        VStack(alignment: .leading, spacing: 12) {
-            MeetingCardView(card: page.card, scope: "page:" + page.id, showFooter: false)
-            if !page.card.liveRelated.isEmpty {
-                RelatedRecordsView(heading: "Linked to this meeting", records: page.card.liveRelated)
-            }
-            RecordActionBar(actions: page.card.actions, links: page.card.links)
-        }
-        .padding(14)
-        .islandCard()
+        MeetingCardView(card: page.card, scope: "page:" + page.id)
+            .padding(14)
+            .islandCard()
     }
 }

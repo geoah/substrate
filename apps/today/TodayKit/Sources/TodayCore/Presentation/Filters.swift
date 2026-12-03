@@ -126,7 +126,7 @@ public struct Filters: Codable, Equatable, Sendable {
         case let .suggestedFrom(project): (suggested, arriving) = (project, true)
         case let .projects(filter): projects = filter
         case let .tasks(project, filter): tasks[project] = filter == .open ? nil : filter
-        case let .openTasks(filter): openTasks = filter == .flagged ? nil : filter
+        case let .openTasks(filter): openTasks = filter == .all ? nil : filter
         }
     }
 

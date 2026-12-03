@@ -1,8 +1,43 @@
 import Foundation
 import SubstrateCore
 
-// Record enrichment, live fallback related records, contextual actions
-// (including subagent dispatch), and background agent run presentations.
+/// A record supplies the same subject and context to each action on its card.
+private struct ActionTarget {
+    var title: String
+    var subject: MossSubject
+    var context: [String]
+
+    func run(_ id: String, _ label: String, symbol: String, agent: RecordAgent = .moss, prompt: String) -> RecordAction {
+        RecordAction(
+            id: id, title: label, symbol: symbol,
+            kind: .command(
+                .runAgent(
+                    agent: agent.path, agentName: agent.rawValue, title: title,
+                    actionTitle: label, subject: subject, prompt: prompt, context: context)))
+    }
+}
+
+private enum RecordAgent: String {
+    case moss = "Moss"
+    case architect = "Architect"
+    case secretary = "Secretary"
+    case librarian = "Librarian"
+
+    var path: String {
+        switch self {
+        case .moss: TodayKinds.assistant
+        case .architect: TodayKinds.architect
+        case .secretary: TodayKinds.secretary
+        case .librarian: TodayKinds.librarian
+        }
+    }
+}
+
+private extension RecordAction {
+    static func askMoss(_ door: ChatDoor) -> Self {
+        Self(id: "ask-moss", title: "Ask Moss", symbol: "bubble.left.and.sparkles", kind: .askMoss(door))
+    }
+}
 
 extension DayEngine {
     // MARK: - Background agent runs
@@ -92,89 +127,67 @@ extension DayEngine {
         let firstOther = who.first.map { $0.person?.short ?? ($0.name.split(separator: " ").first.map(String.init) ?? $0.name) }
         let contactContext = who.compactMap { $0.person?.path }
 
+        let target = ActionTarget(title: meeting.title, subject: subject, context: subtype == .focus ? [] : contactContext)
         if day.reachable {
             switch subtype {
             case .oneOnOne:
                 if !over {
                     actions.append(
-                        RecordAction(
-                            id: "prep-1on1", title: "Prep 1:1", symbol: "sparkles",
-                            kind: .backgroundRun(
-                                agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                                prompt:
-                                    "Prepare me for my 1:1 \"\(meeting.title)\" with \(firstOther ?? "them"): open tasks between us, recent Slack/email threads, and 3 concrete talking points.",
-                                context: contactContext)))
+                        target.run(
+                            "prep-1on1", "Prep 1:1", symbol: "sparkles",
+                            prompt:
+                                "Prepare me for my 1:1 \"\(meeting.title)\" with \(firstOther ?? "them"): open tasks between us, recent Slack/email threads, and 3 concrete talking points."
+                        ))
                 }
                 actions.append(
-                    RecordAction(
-                        id: "open-with", title: "Open items with \(firstOther ?? "them")", symbol: "checklist",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                            prompt: "List all open tasks, PRs, and unanswered threads between me and \(firstOther ?? attendeeNames.joined(separator: ", ")).",
-                            context: contactContext)))
+                    target.run(
+                        "open-with", "Open items with \(firstOther ?? "them")", symbol: "checklist",
+                        prompt: "List all open tasks, PRs, and unanswered threads between me and \(firstOther ?? attendeeNames.joined(separator: ", "))."))
             case .interview:
                 actions.append(
-                    RecordAction(
-                        id: "prep-interview", title: "Prep interview brief", symbol: "person.text.rectangle",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                            prompt:
-                                "Prepare an interview brief for \"\(meeting.title)\": summarize any candidate context, resume/notes, role focus areas, and suggest 4 high-signal questions.",
-                            context: contactContext)))
+                    target.run(
+                        "prep-interview", "Prep interview brief", symbol: "person.text.rectangle",
+                        prompt:
+                            "Prepare an interview brief for \"\(meeting.title)\": summarize any candidate context, resume/notes, role focus areas, and suggest 4 high-signal questions."
+                    ))
                 actions.append(
-                    RecordAction(
-                        id: "draft-scorecard", title: "Draft rubric", symbol: "list.bullet.clipboard",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.secretary, agentName: "Secretary", title: meeting.title, subject: subject,
-                            prompt: "Draft a concise interview evaluation rubric and note-taking template for \"\(meeting.title)\".",
-                            context: contactContext)))
+                    target.run(
+                        "draft-scorecard", "Draft rubric", symbol: "list.bullet.clipboard", agent: .secretary,
+                        prompt: "Draft a concise interview evaluation rubric and note-taking template for \"\(meeting.title)\"."))
             case .external:
                 actions.append(
-                    RecordAction(
-                        id: "external-brief", title: "Attendee & org brief", symbol: "globe",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.librarian, agentName: "Librarian", title: meeting.title, subject: subject,
-                            prompt:
-                                "Brief me on the external attendees (\(attendeeNames.joined(separator: ", "))) for \"\(meeting.title)\": recent emails, shared docs, and open commitments.",
-                            context: contactContext)))
+                    target.run(
+                        "external-brief", "Attendee & org brief", symbol: "globe", agent: .librarian,
+                        prompt:
+                            "Brief me on the external attendees (\(attendeeNames.joined(separator: ", "))) for \"\(meeting.title)\": recent emails, shared docs, and open commitments."
+                    ))
                 if !over {
                     actions.append(
-                        RecordAction(
-                            id: "prep-3lines", title: "Prep in 3 lines", symbol: "sparkles",
-                            kind: .backgroundRun(
-                                agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                                prompt: "Prepare me for \"\(meeting.title)\" in 3 concise bullet points.", context: contactContext)))
+                        target.run(
+                            "prep-3lines", "Prep in 3 lines", symbol: "sparkles",
+                            prompt: "Prepare me for \"\(meeting.title)\" in 3 concise bullet points."))
                 }
             case .standup, .team:
                 if !over {
                     actions.append(
-                        RecordAction(
-                            id: "prep-3lines", title: "Prep in 3 lines", symbol: "sparkles",
-                            kind: .backgroundRun(
-                                agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                                prompt:
-                                    "Prepare me for \"\(meeting.title)\" in 3 concise bullet points: what moved since last time and what I should raise.",
-                                context: contactContext)))
+                        target.run(
+                            "prep-3lines", "Prep in 3 lines", symbol: "sparkles",
+                            prompt: "Prepare me for \"\(meeting.title)\" in 3 concise bullet points: what moved since last time and what I should raise."))
                 }
                 actions.append(
-                    RecordAction(
-                        id: "summarize-blockers", title: "Check blockers", symbol: "exclamationmark.triangle",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                            prompt: "Check recent Slack/Linear/GitHub activity for any blockers relevant to \"\(meeting.title)\".",
-                            context: contactContext)))
+                    target.run(
+                        "summarize-blockers", "Check blockers", symbol: "exclamationmark.triangle",
+                        prompt: "Check recent Slack/Linear/GitHub activity for any blockers relevant to \"\(meeting.title)\"."))
             case .focus:
                 actions.append(
-                    RecordAction(
-                        id: "suggest-focus", title: "Pick best task", symbol: "target",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: meeting.title, subject: subject,
-                            prompt: "Which single highest-leverage open task should I tackle during \"\(meeting.title)\"?", context: [])))
+                    target.run(
+                        "suggest-focus", "Pick best task", symbol: "target",
+                        prompt: "Which single highest-leverage open task should I tackle during \"\(meeting.title)\"?"))
             }
         }
 
         if let door = moss?.chat {
-            actions.append(RecordAction(id: "ask-moss", title: "Ask Moss", symbol: "bubble.left.and.sparkles", kind: .askMoss(door)))
+            actions.append(.askMoss(door))
         }
         return (subtype, attendeeNames, liveRelated, actions)
     }
@@ -193,55 +206,42 @@ extension DayEngine {
             + (links.isEmpty ? "" : "\nLinks: " + links.map(\.url).joined(separator: ", "))
         var actions: [RecordAction] = []
 
+        let target = ActionTarget(title: shortTitle, subject: subject, context: ctx)
         if day.reachable {
             switch kind {
             case .githubPR:
                 actions.append(
-                    RecordAction(
-                        id: "review-pr", title: "Review PR (Architect)", symbol: "arrow.triangle.pull",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.architect, agentName: "Architect", title: shortTitle, subject: subject,
-                            prompt:
-                                "\(lead)\n\nReview this pull request: summarize the change, check for risks/regressions, and list concrete review comments.",
-                            context: ctx)))
+                    target.run(
+                        "review-pr", "Review PR (Architect)", symbol: "arrow.triangle.pull", agent: .architect,
+                        prompt: "\(lead)\n\nReview this pull request: summarize the change, check for risks/regressions, and list concrete review comments."))
                 actions.append(
-                    RecordAction(
-                        id: "summarize-pr", title: "Summarize changes", symbol: "text.alignleft",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: shortTitle, subject: subject,
-                            prompt: "\(lead)\n\nSummarize what changed and whether it needs my attention.", context: ctx)))
+                    target.run(
+                        "summarize-pr", "Summarize changes", symbol: "text.alignleft",
+                        prompt: "\(lead)\n\nSummarize what changed and whether it needs my attention."))
             case .githubIssue, .linearIssue:
                 actions.append(
-                    RecordAction(
-                        id: "investigate-issue", title: "Investigate (Architect)", symbol: "magnifyingglass",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.architect, agentName: "Architect", title: shortTitle, subject: subject,
-                            prompt: "\(lead)\n\nInvestigate this issue, identify root cause or open questions, and suggest next steps.", context: ctx)))
+                    target.run(
+                        "investigate-issue", "Investigate (Architect)", symbol: "magnifyingglass", agent: .architect,
+                        prompt: "\(lead)\n\nInvestigate this issue, identify root cause or open questions, and suggest next steps."))
             case .slack, .email:
                 actions.append(
-                    RecordAction(
-                        id: "summarize-thread", title: "Summarize thread", symbol: "text.alignleft",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: shortTitle, subject: subject,
-                            prompt: "\(lead)\n\nSummarize the full thread, decisions made, and whether anything is waiting on me.", context: ctx)))
+                    target.run(
+                        "summarize-thread", "Summarize thread", symbol: "text.alignleft",
+                        prompt: "\(lead)\n\nSummarize the full thread, decisions made, and whether anything is waiting on me."))
                 actions.append(
-                    RecordAction(
-                        id: "draft-reply", title: "Draft reply", symbol: "arrowshape.turn.up.left",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.secretary, agentName: "Secretary", title: shortTitle, subject: subject,
-                            prompt: "\(lead)\n\nDraft a concise, ready-to-send reply for me to review.", context: ctx)))
+                    target.run(
+                        "draft-reply", "Draft reply", symbol: "arrowshape.turn.up.left", agent: .secretary,
+                        prompt: "\(lead)\n\nDraft a concise, ready-to-send reply for me to review."))
             case .episode, .summary, .notionPage, .calendarEvent, .task, .suggestedTask, .routine, .agentRun, .record:
                 actions.append(
-                    RecordAction(
-                        id: "extract-actions", title: "Extract action items", symbol: "checklist",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: shortTitle, subject: subject,
-                            prompt: "\(lead)\n\nExtract any concrete action items or follow-ups for me from this.", context: ctx)))
+                    target.run(
+                        "extract-actions", "Extract action items", symbol: "checklist",
+                        prompt: "\(lead)\n\nExtract any concrete action items or follow-ups for me from this."))
             }
         }
 
         let door = ChatDoor(scope: "update:" + id, agent: TodayKinds.assistant, name: shortTitle, sends: day.reachable, about: ctx, lead: lead)
-        actions.append(RecordAction(id: "ask-moss", title: "Ask Moss", symbol: "bubble.left.and.sparkles", kind: .askMoss(door)))
+        actions.append(.askMoss(door))
         return (kind, actions)
     }
 
@@ -277,58 +277,41 @@ extension DayEngine {
         let ctx = [task.path, task.origin].compactMap { $0 }
         var actions: [RecordAction] = []
 
+        let target = ActionTarget(title: task.name, subject: subject, context: ctx)
         if day.reachable {
             switch originKind {
             case .githubPR:
                 actions.append(
-                    RecordAction(
-                        id: "review-pr", title: "Review PR (Architect)", symbol: "arrow.triangle.pull",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.architect, agentName: "Architect", title: task.name, subject: subject,
-                            prompt:
-                                "Review the GitHub PR for task \"\(task.name)\": inspect the diff, check CI/tests, flag risks, and draft review feedback.",
-                            context: ctx)))
+                    target.run(
+                        "review-pr", "Review PR (Architect)", symbol: "arrow.triangle.pull", agent: .architect,
+                        prompt: "Review the GitHub PR for task \"\(task.name)\": inspect the diff, check CI/tests, flag risks, and draft review feedback."))
                 actions.append(
-                    RecordAction(
-                        id: "check-ci", title: "Check CI & diff", symbol: "checkmark.shield",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.architect, agentName: "Architect", title: task.name, subject: subject,
-                            prompt: "Summarize the diff size, test/CI status, and existing review comments on the PR for \"\(task.name)\".",
-                            context: ctx)))
+                    target.run(
+                        "check-ci", "Check CI & diff", symbol: "checkmark.shield", agent: .architect,
+                        prompt: "Summarize the diff size, test/CI status, and existing review comments on the PR for \"\(task.name)\"."))
             case .slack, .email:
                 actions.append(
-                    RecordAction(
-                        id: "draft-reply", title: "Draft reply", symbol: "arrowshape.turn.up.left",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.secretary, agentName: "Secretary", title: task.name, subject: subject,
-                            prompt: "Draft a concise reply to resolve \"\(task.name)\" based on the linked thread.", context: ctx)))
+                    target.run(
+                        "draft-reply", "Draft reply", symbol: "arrowshape.turn.up.left", agent: .secretary,
+                        prompt: "Draft a concise reply to resolve \"\(task.name)\" based on the linked thread."))
                 actions.append(
-                    RecordAction(
-                        id: "summarize-context", title: "Summarize thread", symbol: "text.alignleft",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: task.name, subject: subject,
-                            prompt: "Summarize the latest messages in the thread for \"\(task.name)\" and whether it's still waiting on me.",
-                            context: ctx)))
+                    target.run(
+                        "summarize-context", "Summarize thread", symbol: "text.alignleft",
+                        prompt: "Summarize the latest messages in the thread for \"\(task.name)\" and whether it's still waiting on me."))
             case .githubIssue, .linearIssue:
                 actions.append(
-                    RecordAction(
-                        id: "investigate-issue", title: "Investigate (Architect)", symbol: "magnifyingglass",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.architect, agentName: "Architect", title: task.name, subject: subject,
-                            prompt: "Investigate the linked issue for \"\(task.name)\" and outline a concrete implementation plan.", context: ctx)))
+                    target.run(
+                        "investigate-issue", "Investigate (Architect)", symbol: "magnifyingglass", agent: .architect,
+                        prompt: "Investigate the linked issue for \"\(task.name)\" and outline a concrete implementation plan."))
             default:
                 actions.append(
-                    RecordAction(
-                        id: "break-steps", title: "Break into steps", symbol: "list.bullet.indent",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.assistant, agentName: "Moss", title: task.name, subject: subject,
-                            prompt: "Break \"\(task.name)\" into 3–5 concrete next steps and note any blockers or related context.", context: ctx)))
+                    target.run(
+                        "break-steps", "Break into steps", symbol: "list.bullet.indent",
+                        prompt: "Break \"\(task.name)\" into 3–5 concrete next steps and note any blockers or related context."))
                 actions.append(
-                    RecordAction(
-                        id: "research-context", title: "Gather context (Librarian)", symbol: "books.vertical",
-                        kind: .backgroundRun(
-                            agent: TodayKinds.librarian, agentName: "Librarian", title: task.name, subject: subject,
-                            prompt: "Search my notes, Slack, email, and docs for everything relevant to \"\(task.name)\".", context: ctx)))
+                    target.run(
+                        "research-context", "Gather context (Librarian)", symbol: "books.vertical", agent: .librarian,
+                        prompt: "Search my notes, Slack, email, and docs for everything relevant to \"\(task.name)\"."))
             }
         }
 
@@ -337,7 +320,7 @@ extension DayEngine {
             ?? ChatDoor(
                 scope: subject.scope(on: day.today), agent: TodayKinds.assistant, thread: day.threads[subject.scope(on: day.today)]?.thread,
                 name: task.name, sends: day.reachable, about: ctx)
-        actions.append(RecordAction(id: "ask-moss", title: "Ask Moss", symbol: "bubble.left.and.sparkles", kind: .askMoss(door)))
+        actions.append(.askMoss(door))
         return (originKind, actions, related)
     }
 }

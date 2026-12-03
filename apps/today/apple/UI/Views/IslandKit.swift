@@ -99,7 +99,8 @@ extension IslandRow where Accessory == EmptyView {
         title: String, line: String?, lines: Int = 2, tap: RowTap, open: Bool = false, dim: Bool = false, action: @escaping () -> Void = {},
         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder opened: @escaping () -> Opened
     ) {
-        self.init(title: title, line: line, lines: lines, tap: tap, open: open, dim: dim, action: action, lead: lead, accessory: { EmptyView() }, opened: opened)
+        self.init(
+            title: title, line: line, lines: lines, tap: tap, open: open, dim: dim, action: action, lead: lead, accessory: { EmptyView() }, opened: opened)
     }
 }
 
@@ -204,8 +205,6 @@ struct IslandProject: Identifiable, Equatable {
     var name: String
     var tile: Tile?
     var important: Bool
-    /// What the tab counts of it: open tasks, new updates.
-    var count: Int
     /// How the count is said: "3 tasks", "2 new".
     var counted: String
 
@@ -280,7 +279,10 @@ struct IslandProjectsPanel: View {
                 Spacer(minLength: 0)
             }
             .padding(8)
-            .background(on ? AnyShapeStyle(TodayLook.ink.color.opacity(0.14)) : AnyShapeStyle(.inkQuiet.opacity(0.10)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(
+                on ? AnyShapeStyle(TodayLook.ink.color.opacity(0.14)) : AnyShapeStyle(.inkQuiet.opacity(0.10)),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? TodayLook.ink.color.opacity(0.5) : .clear, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -290,52 +292,39 @@ struct IslandProjectsPanel: View {
     }
 }
 
-/// A dot that says an update is new, in the lead box.
-struct IslandNewDot: View {
-    var fresh: Bool
+/// A head's quiet line and title for every tab: the tab's name, one line.
+struct IslandHeader<Trailing: View>: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    var line: String?
+    @ViewBuilder var trailing: () -> Trailing
+
     var body: some View {
-        Circle().fill(fresh ? TodayLook.ink.color : .clear).frame(width: 8, height: 8)
-            .overlay(Circle().strokeBorder(fresh ? .clear : .inkQuiet, lineWidth: 1))
-            .accessibilityLabel(fresh ? "New" : "")
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(sizes.text.pageTitle).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
+                if let line { Text(line).font(sizes.text.body).foregroundStyle(.inkSecond).lineLimit(1) }
+            }
+            Spacer(minLength: 6)
+            trailing()
+        }
+        .padding(.horizontal, 12)
     }
 }
 
-/// A small action in a head: its words on glass, the one kind of button a
-/// head or a section's head has ("Got it").
+extension IslandHeader where Trailing == EmptyView {
+    init(title: String, line: String?) { self.init(title: title, line: line) { EmptyView() } }
+}
+
+/// A compact command in a section header or an activity card.
 struct IslandAction: View {
-    @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     var button: ButtonPresentation
 
     var body: some View {
-        Button {
-            pane.perform(button)
-        } label: {
-            Text(button.title).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
-                .padding(.horizontal, 11).padding(.vertical, 6).contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .disabled(!button.enabled)
-        .fixedSize()
-    }
-}
-
-/// A small glass button that asks Moss about the thing it stands under:
-/// the chat slides up from the bottom with the thing as its subject.
-struct IslandAskMoss: View {
-    @Environment(\.sizes) private var sizes
-    var title = "Ask Moss about this"
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: "sparkles").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
-                .padding(.horizontal, 11).padding(.vertical, 6).contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .fixedSize()
+        Button(button.title) { pane.perform(button) }
+            .buttonStyle(.today(.small))
+            .disabled(!button.enabled)
     }
 }
 
@@ -356,7 +345,9 @@ struct IslandDetailHeader<Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if back != nil || place != nil {
-                Button { back?() } label: {
+                Button {
+                    back?()
+                } label: {
                     HStack(spacing: 4) {
                         if back != nil { Image(systemName: "chevron.left").font(sizes.text.footnote.weight(.bold)) }
                         Text(place ?? words.back).font(sizes.text.footnote.weight(.semibold)).lineLimit(1)

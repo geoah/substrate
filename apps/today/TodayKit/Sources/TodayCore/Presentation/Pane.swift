@@ -395,7 +395,8 @@ public extension Row {
 }
 
 /// What an open row holds under its head, by what the row is.
-public enum RowBody: Codable, Equatable, Sendable {
+/// Keep the expanded card off the stack when lists copy and reorder their rows.
+public indirect enum RowBody: Codable, Equatable, Sendable {
     /// A routine, or a group of them at one time.
     case routine(RoutineCard)
     /// What was not logged yesterday: each routine with its option list,
