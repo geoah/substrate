@@ -135,7 +135,7 @@ arrow says what a tap does, the same on the day, on every page and in
 Settings: what opens or folds in place ends its line with an arrow down while
 closed and up while open, and what stands for a page ends with an arrow
 right: a line ("Suggested tasks, 4", a project's "1 suggested, Lena is
-waiting") and the door on a part's head ("All tasks, 80", "Plan"). A line of a list of things (a task, a
+waiting") and the door on a part's head ("All updates, 12", "All tasks, 80", "Plan"). A line of a list of things (a task, a
 project, a meeting) opens that thing's page and draws no arrow for it: its
 end is its own control's, a tick, its fold's arrow or its count. No button
 with a word carries a tick before it is pressed.

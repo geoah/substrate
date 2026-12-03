@@ -125,7 +125,7 @@ extension DayEngine {
     /// Said in place of a routine's line while its logs are not read.
     static let reading = "Reading\u{2026}"
 
-    /// A routine still to log, as a row of the clock. When it is due is
+    /// A routine still to log, as a row of Today. When it is due is
     /// the row's `time`, which a closed row draws in the column the
     /// meetings' times stand in. Its line is what it holds: how many items
     /// and how many of them are logged, or what one thing alone is (its

@@ -35,7 +35,7 @@ extension PaneSizes.DayRow {
 /// name in ink (for a session, what runs it and where), and the reason in
 /// the second ink, as one run of words beside the tile.
 ///
-/// A routine's line of the clock has its time before its title, where a
+/// A routine's line of Today has its time before its title, where a
 /// meeting's line has its own (`time`): glyph, time, name, on one grid
 /// down the day's list.
 struct RowHead: View {
@@ -661,7 +661,7 @@ struct RowView: View {
         return row.line
     }
 
-    /// A routine's time, while its row is a closed line of the clock: it
+    /// A routine's time, while its row is a closed line of Today: it
     /// stands before the title, in the column the meetings' times stand
     /// in (`RowHead.clock`). An opened row is as it was.
     private var time: String? { isCard ? nil : row.time }

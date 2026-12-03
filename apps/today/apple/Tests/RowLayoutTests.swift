@@ -302,7 +302,7 @@ import TodayCore
         return out
     }
 
-    /// A routine's row of the clock, as the engine makes it: when it is
+    /// A routine's row of Today, as the engine makes it: when it is
     /// due as a field of its own.
     private func routine(_ title: String, at time: String?, line: String? = nil) -> Row {
         Row(

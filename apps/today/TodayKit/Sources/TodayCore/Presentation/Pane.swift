@@ -248,7 +248,7 @@ public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
 
 /// One row of the day. Closed it is its glyph and its title, cut at two
 /// lines of its own, one line under it, and what ends it (`trailing`). A
-/// routine's row of the clock has when it is due before its title
+/// routine's row of Today has when it is due before its title
 /// (`time`). A thing of Next says its project before that line
 /// (`project`), the two as one paragraph that may run to a second line.
 /// Its first step (`step`) is no button on the closed row: a tap opens the
@@ -338,7 +338,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// When a routine is due, "07:30", written as a meeting's line writes
     /// its start. A closed row draws it before its title, in the column
     /// the day's times stand in, so a routine among meetings stands on
-    /// their grid: glyph, time, name. Set on a routine's row of the clock.
+    /// their grid: glyph, time, name. Set on a routine's row of Today.
     /// Nil on every other row, and on a routine's row where there are no
     /// times: what is done today, what was not logged yesterday.
     public var time: String?
