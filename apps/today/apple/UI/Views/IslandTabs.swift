@@ -207,6 +207,14 @@ struct IslandTasksTab: View {
         }
         let total = groups.reduce(0) { $0 + $1.rows.count }
         IslandTabHead(title: "Tasks", line: "\(total) open" + (scope == .important && picked == nil ? " on important projects" : ""))
+            .task(id: groups.count) {
+                // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
+                guard !IslandNav.peeked, TodayDebug.value("SUBSTRATE_TODAY_PEEK") == "task", let row = groups.dropFirst().first?.rows.first
+                else { return }
+                IslandNav.peeked = true
+                try? await Task.sleep(for: .seconds(4))
+                pane.open(row.opens)
+            }
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
         ForEach(groups) { group in
             IslandSection(id: "tasks:" + group.id, tile: group.tile, title: IslandProject.short(group.name), count: "\(group.rows.count)") {
@@ -251,6 +259,15 @@ struct IslandUpdatesTab: View {
         IslandTabHead(title: "Updates", line: page.coverage ?? page.read) {
             if let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
+        .task(id: shown.count) {
+            // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown, =ask asks Moss about it too.
+            guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update" || peek == "ask", let row = shown.first,
+                  let item = (row.items + row.earlier).first
+            else { return }
+            IslandNav.peeked = true
+            if peek == "update" || peek == "ask" { IslandNav.shared.flip("island:update:" + item.id) }
+            if peek == "ask" { try? await Task.sleep(for: .seconds(2)); ask(item, in: row) }
+        }
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
         ForEach(shown) { row in
             let items = row.items + row.earlier
@@ -258,14 +275,20 @@ struct IslandUpdatesTab: View {
                 if let gotIt = row.gotIt { IslandAction(button: gotIt) }
             } content: {
                 IslandList(items: items) { item in
-                    let link = item.links.first
+                    let id = "island:update:" + item.id
                     IslandRow(
                         title: item.text, line: [item.day, item.time, item.source].compactMap(\.self).joined(separator: ", "), lines: 3,
-                        tap: link == nil ? .none : .link, action: { if let link { pane.openURL(link.url) } }
+                        tap: .expand, open: IslandNav.shared.isOpen(id), action: { IslandNav.shared.flip(id) }
                     ) {
                         IslandNewDot(fresh: !item.read)
-                    } accessory: {
-                        EmptyView()
+                    } opened: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if let pill = item.pill { PillView(pill) }
+                            if !item.links.isEmpty { SourceLinksView(links: item.links, quiet: true) }
+                            if let marked = item.marked { MarkedBlockView(block: marked) }
+                            IslandAskMoss { ask(item, in: row) }
+                        }
+                        .padding(.leading, sizes.leadBox + sizes.gap)
                     }
                 }
             }
@@ -274,5 +297,51 @@ struct IslandUpdatesTab: View {
             Text(page.empty ?? "Nothing here.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
         if let quiet = page.quiet { Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12) }
+    }
+
+    /// The chat slides up about this one update: its project, when, where
+    /// from and its words go before what is asked, so Moss reads it as it is.
+    private func ask(_ item: UpdateItem, in row: UpdateRow) {
+        guard let chat = pane.chat else { return }
+        let when = [item.day, item.time].compactMap(\.self).joined(separator: " ")
+        var lead = "About this update in \(IslandProject.short(row.name)), \(when)"
+        if let source = item.source { lead += " (\(source.trimmingCharacters(in: CharacterSet(charactersIn: "."))))" }
+        lead += ": \(item.text)"
+        if !item.links.isEmpty { lead += "\nLinks: " + item.links.map(\.url).joined(separator: ", ") }
+        let name = item.text.count > 48 ? String(item.text.prefix(46)) + "…" : item.text
+        chat(ChatDoor(scope: "update:" + item.id, agent: TodayKinds.assistant, name: name, lead: lead), nil)
+    }
+}
+
+// MARK: - Record pages
+
+/// A task's page beside the tabs: the island's head, then what the task
+/// card says on one card. A suggested task keeps its own page's parts.
+struct IslandTaskPage: View {
+    var page: TaskPage
+    var back: (() -> Void)?
+
+    var body: some View {
+        IslandDetailHeader(back: back, place: page.eyebrow, title: page.title, line: page.line) {
+            if let tick = page.tick { PaneButton(tick, small: true) }
+        }
+        if let within = page.within { WithinLink(button: within) }
+        if page.suggestion != nil {
+            TaskPageView(page: page, head: false)
+        } else {
+            TaskCardView(card: page.card, scope: "page:" + page.id).padding(14).islandCard()
+        }
+    }
+}
+
+/// A meeting's page beside the tabs: the same head, its when and where
+/// as the quiet line, then the meeting's card.
+struct IslandMeetingPage: View {
+    var page: MeetingPage
+    var back: (() -> Void)?
+
+    var body: some View {
+        IslandDetailHeader(back: back, place: page.eyebrow, glyph: .meeting, title: page.title, line: page.card.meta) { EmptyView() }
+        MeetingCardView(card: page.card, scope: "page:" + page.id).padding(14).islandCard()
     }
 }

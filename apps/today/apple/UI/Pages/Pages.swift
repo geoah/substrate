@@ -19,6 +19,12 @@ struct PageView<Bottom: View>: View {
             PageScaffold(back: back, carded: false) { IslandTasksPage(page: open) } bottom: { field() }
         } else if island, case let .updates(updates) = page {
             PageScaffold(back: back, carded: false) { IslandUpdatesPage(page: updates) } bottom: { field() }
+        } else if island, case let .task(task) = page {
+            PageScaffold(back: nil, carded: false) { IslandTaskPage(page: task, back: back) } bottom: { field() }
+                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+        } else if island, case let .meeting(meeting) = page {
+            PageScaffold(back: nil, carded: false) { IslandMeetingPage(page: meeting, back: back) } bottom: { field() }
+                .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
         } else {
             pages
         }
@@ -267,17 +273,21 @@ struct MeetingPageView: View {
 struct TaskPageView: View {
     @Environment(\.sizes) private var sizes
     var page: TaskPage
+    /// False under the island's own head (IslandTaskPage).
+    var head = true
 
     var body: some View {
-        // The task it is a step of, above its title, and the way to it.
-        if let within = page.within { WithinLink(button: within) }
-        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
-            // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
-            // open task, which it finishes after the countdown every tick has; filled on a finished one, which it
-            // opens again.
-            if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
+        if head {
+            // The task it is a step of, above its title, and the way to it.
+            if let within = page.within { WithinLink(button: within) }
+            PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
+                // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
+                // open task, which it finishes after the countdown every tick has; filled on a finished one, which
+                // it opens again.
+                if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
+            }
+            if let line = page.line { PageText(line, quiet: true) }
         }
-        if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
             // Not drawn where the line over its quoted ask says the same.
             if !suggestion.origin.isEmpty {

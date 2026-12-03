@@ -46,7 +46,7 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                     HStack(alignment: .center, spacing: sizes.gap) {
                         lead().frame(width: sizes.leadBox)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(lines)
+                            Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             if let line, !line.isEmpty {
                                 Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
@@ -318,5 +318,71 @@ struct IslandAction: View {
         .glassEffect(.regular.interactive(), in: Capsule())
         .disabled(!button.enabled)
         .fixedSize()
+    }
+}
+
+/// A small glass button that asks Moss about the thing it stands under:
+/// the chat slides up from the bottom with the thing as its subject.
+struct IslandAskMoss: View {
+    @Environment(\.sizes) private var sizes
+    var title = "Ask Moss about this"
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "sparkles").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
+                .padding(.horizontal, 11).padding(.vertical, 6).contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .fixedSize()
+    }
+}
+
+/// A record page's head, on the ground and scrolling with the page: a way
+/// back that reads as where the record sits ("‹ External API"), the
+/// record's title at a size a page's title takes beside the tabs' heads,
+/// its quiet line, and its one control at the end of the title's first line.
+struct IslandDetailHeader<Trailing: View>: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.words) private var words
+    var back: (() -> Void)?
+    var place: String?
+    var glyph: Glyph?
+    var title: String
+    var line: String?
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if back != nil || place != nil {
+                Button { back?() } label: {
+                    HStack(spacing: 4) {
+                        if back != nil { Image(systemName: "chevron.left").font(sizes.text.footnote.weight(.bold)) }
+                        Text(place ?? words.back).font(sizes.text.footnote.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.inkSecond)
+                    .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .disabled(back == nil)
+                .accessibilityLabel(words.back)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if let glyph { GlyphView(glyph: glyph) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(sizes.font(.title3, weight: .bold)).foregroundStyle(.ink)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                    if let line, !line.isEmpty {
+                        Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing()
+            }
+            .padding(.horizontal, 4)
+        }
+        .padding(.horizontal, 8)
     }
 }
