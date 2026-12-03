@@ -154,6 +154,11 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
     public var phase: Phase = .writing
     /// Why the last send did not go: withdrawn, or refused before it left.
     public var notice: String?
+    /// When Send was last pressed and its ten seconds began. It stays
+    /// once that send has ended, beside the notice that says why it did
+    /// not go: what the screen says of the sends wherever the owner is
+    /// (`SendLine`) is in the order they began.
+    public var began: Date?
     /// A reply that may have gone is being looked for in the thread.
     public var checking = false
     /// When the thread was last read for one, whole and late enough, and
@@ -198,6 +203,7 @@ public struct ReplyDraft: Codable, Equatable, Sendable {
         readProblem = try container.decodeIfPresent(String.self, forKey: .readProblem)
         phase = try container.decodeIfPresent(Phase.self, forKey: .phase) ?? .writing
         notice = try container.decodeIfPresent(String.self, forKey: .notice)
+        began = try container.decodeIfPresent(Date.self, forKey: .began)
         checking = try container.decodeIfPresent(Bool.self, forKey: .checking) ?? false
         notFoundAt = try container.decodeIfPresent(Date.self, forKey: .notFoundAt)
         checkProblem = try container.decodeIfPresent(String.self, forKey: .checkProblem)

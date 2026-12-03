@@ -45,6 +45,10 @@ struct DayRoot: View {
     let link: LinkPresentation<TodayPresentation>
     let app: TodayPresentation
     @State private var settings = false
+    /// What the day's screen keeps to itself, kept here: Settings' sheet
+    /// stands over that screen, and says of a reply on its way what the
+    /// screen under it would.
+    @State private var screen = PaneViewState()
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
     @Environment(\.openSettings) private var openSettingsWindow
@@ -52,7 +56,7 @@ struct DayRoot: View {
 
     var body: some View {
         let shell = shell
-        DayScreen(app: app, send: { shell.send($0) }, openSettings: settingsButton) {
+        DayScreen(app: app, screen: screen, send: { shell.send($0) }, openSettings: settingsButton) {
             // The link's banner already says a server that is not answering: the records' own line would say it twice.
             let lines = link.banner == nil ? app.notices : []
             // With nothing to say there is nothing above the bar: an empty stack there still took the gap
@@ -79,6 +83,8 @@ struct DayRoot: View {
         }
         #endif
         #if os(iOS)
+        // Under Settings' sheet nothing of the window is seen: a reply's card there shows its send to nobody.
+        .covered(settings)
         .sheet(isPresented: $settings) {
             NavigationStack {
                 SettingsView()
@@ -86,6 +92,16 @@ struct DayRoot: View {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { settings = false } }
                 }
             }
+            // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SendLinesOver(
+                    sends: app.pane.sends, state: screen, actions: PaneActions(send: { command in screen.send(command) { shell.send($0) } }),
+                    words: app.words)
+            }
+        }
+        // A line there asked for its reply: the sheet gives the window back, and the day's screen shows it.
+        .onChange(of: screen.wanted) { _, wanted in
+            if wanted != nil { settings = false }
         }
         #endif
     }

@@ -226,6 +226,29 @@ no reply, one list with nothing chosen and its own Save: Not now, Not mine,
 Wrong and why. [The order of a send](docs/records.md#the-order-of-a-send)
 has what is written and when.
 
+**A send follows the owner inside the app.** The ten seconds are the reply's
+and not its card's: they run on while the owner closes the row, opens a
+page, selects another row, or opens the conversation or Settings. So
+wherever no card on the screen shows that send, it has one line at the
+bottom of the window, over the day's field as the assistant's answer arrives
+over it: where the reply goes and the same countdown with its Stop while it
+counts; "Sending…" and where it goes once the ten seconds are over; and for
+a send that did not go, why, where it was to go, "Open the reply" (the
+task's page with the reply brought into view) and "Close". A reply that went
+needs no line. There is never a second Stop for one send on one screen: the
+line is drawn only while no card shows the send, and a card shows it only
+while that part of it is inside what its scroll view shows and nothing
+covers it. Why a send did not go is said until the owner has had it once, on
+the reply's card on the screen or by "Close". A page that covers the day on
+one column has the line at its own bottom, over its field or its Save. The
+two sheets (the conversation and Settings) each have every line in a bar at
+their bottom, since no card under a sheet is seen, and the window under a
+sheet draws none. Two sends at once are two lines on one surface, in the
+order they began. Leaving the app still takes back a send that is not yet
+with its provider: on the way back the reply's card says "The app was away
+when the ten seconds ended. Not sent." where it is on the screen, and the
+line says it, with the way to the reply, where it is not.
+
 **The brief** for an agent session is made by the app from records, and no
 model writes it: one fixed line that says to look and to change nothing; who
 asked, when and where, with the ask as a quotation (the line a check quoted,

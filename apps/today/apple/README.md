@@ -36,6 +36,7 @@ second app draws them.
 | Rows                | `RowView`, `MeetingRowView`; a task as a line of a list is `TaskLineView` (in `TaskLines`), its tick at the trailing edge. A row of Next ends its first line with its tick (a task's, and a suggested task's, which is a task's row led by the assistant's mark) or the arrow of what opens in place (a session's); under its title it says its project (`ProjectMark`) and its reason, and its first step is a `StepButton` in a `FirstLineControl`, at the end of the first line under the title. A task's row has its menu behind a long press (`rowMenu`, and `rowActions` for a screen reader). A row of Next whose page stands beside the day is drawn as selected by `SelectedLine` |
 | A line that stands for more | `DayLineView` over `LineFace` ("3 look done", "Not with you now, 2", "All open tasks, 80", "Suggested tasks, 4"), with `LooksDoneRowView` for a task that looks done, which ends with its tick and has "Still open" under what the check rests on; `EarlierView` is such a line over what is done, the day's first under the bar; `NoteLineView` is one quiet line of what is still being read |
 | Where a thing starts | `StartViews`: `ReplyCardView` (the ask, `ReplySinceView`, `ReplyFoundView`, `ReplyFieldView` with dictation, `ReplySendView` whose Send becomes `SendCountdownView`, `ReplyAnswersView`, `ReplyDoubtView`, `ReplySentView`); `SessionBriefView`, and `SessionBriefDoor` where the brief is not the first step; `OpenedMarkView`; `HoldingLineView`; `SessionCardView` and `HeldTasksView`; `SentSectionView` in the close. The part a step is taken in is named for the scroll view around it (`startPlace`, over `ScrollPlace`), which brings it into view and keeps it there while its field has the keyboard |
+| A send, wherever the owner is | `SendLines`: `SendLinesView` (the lines on one surface at the bottom of the window, a hairline between two) over `SendLineView` (where it goes with `SendCountdownView`, "Sending…", or why it did not go with "Open the reply" and "Close"); `SendLinesOver` is the same as a bar at the bottom of a sheet; a card says it shows its send with `showsSend(of:notice:)`, and what covers a card says so with `covered(_:)` |
 | What is not with the owner | `NotWithYouPageView`: `WaitingRowView` and `SessionLineView`, over `LineWithButton`: the line under the title ends with its button ("Give it to me", a `LineEndButton`; "Open", a `StepButton`) where both fit, and the button has a line of its own where they do not |
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
@@ -84,6 +85,13 @@ The rules the guide gives hold in the views, not in each screen:
   a field and an option list have their bed, a quotation its rule, and nothing else is framed. A send's ten
   seconds are drawn as a finish's three are, a fill draining under the button's word, and say in words that
   nothing has gone ("Sending in 7 seconds").
+- A send is never without its Stop on the screen, and never has two. A reply's card shows its send while
+  that part of it is in view (`showsSend`); wherever it is not, the send has a line at the bottom of the
+  window (`SendLinesView`), over the day's field, over the field or the Save of a page that covers the
+  day (`overField`), and in a bar at the bottom of each sheet (`SendLinesOver`). The line holds nothing
+  new: where the reply goes, the reply's own countdown, and for a send that did not go its notice with
+  one button to the reply and one to put the line away. It stands on the window's own ground
+  (`groundUnder`), so what scrolls under it is not seen through it.
 - What goes is what the owner has finished. While the microphone listens for a reply, its Send and its
   "Copy and open" are drawn as over an empty field and do nothing (`PaneViewState.ready`), and the
   microphone's own tick ends the listening first. A field that is locked on a send listens to nothing.
@@ -217,6 +225,15 @@ with them; a session's row opened; what looks done with "Still open"; the close 
 Settings' two fields about a brief (`settings-brief-fields-…`). `Tests/StartStateTests.swift` holds what the
 screen keeps of them: how far a send's countdown has run, the reply while it is typed, and the row the owner
 came back to.
+
+A send that left its card is drawn by `Tests/SendLineGalleryTests.swift` (`send-line-…`): the line in
+each state (counting three seconds in, past zero, not sent) on a phone in light and in dark, at the
+narrowest phone and at a large text size; beside the page column at each size the arrangements are looked
+at, in three columns and in two; two sends at once and three; on a page that covers the day, over its
+field and over a Save; over a keyboard's frame while another reply is typed; in the other arrangement;
+and at the bottom of each sheet. `Tests/SendLineTests.swift` holds what the screen keeps of them: which
+sends have a line, that a card in view takes its line away and one below the fold, under a page or under
+a conversation's card does not, and that a notice is said until the owner has had it.
 
 `Tests/PagesGallery.swift` draws the pages under the loads they must hold, from `TodayFixtures.pages`
 (`pages-…`): the suggested tasks with seventy to answer and with four, rows opened, the last group opened,

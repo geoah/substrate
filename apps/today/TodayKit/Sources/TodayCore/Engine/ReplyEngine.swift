@@ -257,17 +257,68 @@ public extension DayEngine {
             card.state = .counting
             card.field = ReplyCard.Field(text: sending.text, locked: true)
             card.goes = sending.target.words
-            card.countdown = ReplyCard.Countdown(
-                began: sending.since, ends: sending.since.addingTimeInterval(ReplyDraft.countdown),
-                line: "Sending in \(Int(ReplyDraft.countdown)) seconds",
-                stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task.id))))
+            card.countdown = countdown(sending, task: task.id)
         case let .reading(sending), let .keeping(sending, _), let .posting(sending):
             card.state = .sending
             card.field = ReplyCard.Field(text: sending.text, locked: true)
             card.goes = sending.target.words
-            card.sending = "Sending…"
+            card.sending = DayEngine.sendingWords
         }
         return card
+    }
+
+    /// What a send says past zero, on its card and on its line.
+    static let sendingWords = "Sending\u{2026}"
+
+    /// The ten seconds of a send, with the button that stops it: one
+    /// value for the reply's card and for its line (`SendLine`).
+    internal func countdown(_ sending: ReplyDraft.Sending, task: String) -> ReplyCard.Countdown {
+        ReplyCard.Countdown(
+            began: sending.since, ends: sending.since.addingTimeInterval(ReplyDraft.countdown),
+            line: "Sending in \(Int(ReplyDraft.countdown)) seconds",
+            stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task))))
+    }
+
+    // MARK: The replies on their way
+
+    /// The replies on their way and the ones whose last send did not go,
+    /// each as a line a view draws wherever the owner is (`SendLine`), in
+    /// the order the sends began:
+    /// - one for every reply whose send is past its Send and not yet
+    ///   answered: its ten seconds with their Stop, then "Sending…";
+    /// - one for every reply whose last send did not go and whose card
+    ///   says why (`ReplyDraft.notice`): the notice, where it was to go,
+    ///   and the way to its task's page. Not while a reply of the task may
+    ///   have gone: its card then says that, and draws no notice.
+    /// A reply that went has none: its draft is gone with it.
+    var sendLines: [SendLine] {
+        var lines: [(began: Date, line: SendLine)] = []
+        for (id, draft) in day.starts.replies {
+            let task = day.task(id)
+            var line = SendLine(id: id, title: task?.name ?? "", state: .notSent)
+            switch draft.phase {
+            case let .counting(sending):
+                line.state = .counting
+                line.goes = sending.target.words
+                line.countdown = countdown(sending, task: id)
+            case let .keeping(sending, _), let .reading(sending), let .posting(sending):
+                line.state = .sending
+                line.goes = sending.target.words
+                line.sending = DayEngine.sendingWords
+            case .writing:
+                guard let notice = draft.notice, task.flatMap(doubt) == nil else { continue }
+                line.notice = notice
+                line.goes = task.flatMap(sendTarget)?.words ?? draft.target?.words
+                if let task {
+                    // The page holds the reply while the task still takes one; a task closed since has its page.
+                    line.open = ButtonPresentation(reply(task)?.field == nil ? "Open the task" : "Open the reply", role: .secondary, opens: .task(id))
+                }
+                line.close = ButtonPresentation("Close", role: .quiet)
+            }
+            line.said = [line.goes.map { "Your reply. \($0)" } ?? "Your reply", task?.name].compactMap { $0 }.joined(separator: ". ")
+            lines.append((draft.phase.sending?.since ?? draft.began ?? .distantPast, line))
+        }
+        return lines.sorted { ($0.began, $0.line.id) < ($1.began, $1.line.id) }.map(\.line)
     }
 
     internal func replyAsk(_ task: TaskItem, _ advice: Advice?) -> ReplyCard.Ask {

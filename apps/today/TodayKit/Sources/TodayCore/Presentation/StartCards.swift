@@ -394,6 +394,77 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var leads: Bool { send != nil || countdown != nil || copy != nil }
 }
 
+/// One reply on its way, or one whose last send did not go, as the screen
+/// says it wherever the owner is in the app. A send follows the owner:
+/// pressing Send was their decision and its ten seconds are a way back, as
+/// a mail's "Undo send" is, so a tap on another row takes nothing back, and
+/// the way back does not leave the screen with the reply's card. A view
+/// draws a line of this at the bottom of the window whenever that reply's
+/// own card is not on the screen showing it, and never beside the card:
+/// one Stop for one send on one screen.
+///
+/// The pane holds one for every reply past its Send and not yet answered
+/// by its provider, and one for every reply whose last send did not go, in
+/// the order the sends began (`PanePresentation.sends`). A reply that went
+/// has none: its task is finished, as a tick finishes one.
+public struct SendLine: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum State: String, Codable, Hashable, Sendable {
+        /// The ten seconds: `countdown` is drawn, and its button stops it.
+        case counting
+        /// Past zero: the receipt is kept, the thread read, the message
+        /// posted. No tap takes it back any more.
+        case sending
+        /// It did not go: `notice` says why, and the words are in the
+        /// reply's field again.
+        case notSent
+    }
+
+    /// The task's id.
+    public var id: String
+    /// The task's name. It is not drawn: where the reply goes says which
+    /// it is. A screen reader is told it (`said`).
+    public var title: String
+    public var state: State
+    /// "To Leo, direct message": where it goes, or where it was to go.
+    public var goes: String?
+    /// What a screen reader is told the line is of: where the reply goes
+    /// and the task it answers.
+    public var said: String
+    /// The ten seconds, with their Stop: the reply's own (`ReplyCard.countdown`).
+    public var countdown: ReplyCard.Countdown?
+    /// "Sending…", past zero.
+    public var sending: String?
+    /// "Marcus Bell wrote since. Not sent."
+    public var notice: String?
+    /// "Open the reply": on a line that did not go, the way to the task's
+    /// page (`opens`), where a view brings the reply into view. Nil where
+    /// the task is no longer there.
+    public var open: ButtonPresentation?
+    /// "Close": puts a line that did not go away without opening it. It
+    /// sends nothing: the notice stays on the reply's card, and a view
+    /// remembers that the owner has had it.
+    public var close: ButtonPresentation?
+
+    public init(
+        id: String, title: String, state: State, goes: String? = nil, said: String = "", countdown: ReplyCard.Countdown? = nil,
+        sending: String? = nil, notice: String? = nil, open: ButtonPresentation? = nil, close: ButtonPresentation? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.state = state
+        self.goes = goes
+        self.said = said
+        self.countdown = countdown
+        self.sending = sending
+        self.notice = notice
+        self.open = open
+        self.close = close
+    }
+
+    /// The task's page, where the reply is.
+    public var page: TodayRoute { .task(id) }
+}
+
 /// The brief for an agent session on a task: what the session is started
 /// with, composed by the app from records and never written by a model.
 /// One fixed opening line that says to look and change nothing; who asked,

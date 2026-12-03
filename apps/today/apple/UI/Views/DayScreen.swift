@@ -50,6 +50,15 @@ struct DayScreen<Notices: View>: View {
     /// out: where the arrangement leads with Next, every column's first
     /// card stands under that much room. Nil until the bar is laid out.
     @State private var barRoom: CGFloat?
+    /// Whoever holds the screen put something over the whole window, and
+    /// says so: Settings' sheet.
+    @Environment(\.covered) private var under
+    /// The screen has been drawn once: the cards on it have said which
+    /// sends they show (`sendLines`).
+    @State private var settled = false
+    /// The lines of the replies on their way are seen to arrive and to
+    /// leave: from the drawing after the one in which the screen settled.
+    @State private var linesMove = false
 
     /// A conversation opened from the field or from a thing's box: which,
     /// and the words to send as it opens, until they are sent.
@@ -83,24 +92,32 @@ struct DayScreen<Notices: View>: View {
     ///     gallery: the page is drawn with that part brought into view.
     ///   - writing: a field of a card holds the keyboard, for a gallery:
     ///     the day's own field has stepped aside.
+    ///   - screen: what the views keep to themselves, where whoever holds
+    ///     the screen keeps it: the app's root does, so a sheet it puts
+    ///     over the window (Settings) says the same of a send as the
+    ///     screen under it. Nil makes the screen's own, from the
+    ///     parameters before this one, which a given one leaves unread.
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
-        seeking: StartPart? = nil, writing: Bool = false, send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in },
-        openSettings: (() -> Void)? = nil, @ViewBuilder notices: @escaping () -> Notices
+        seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil,
+        send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
+        @ViewBuilder notices: @escaping () -> Notices
     ) {
         self.app = app
         self.send = send
         self.openSettings = openSettings
         self.notices = notices
-        let state = PaneViewState(showsDone: showsDone, folded: folded)
-        state.path = path
-        state.opened = opened
-        state.selected = selected
-        state.sought = seeking
-        state.writing = writing
-        if let finishing {
-            for command in finishing.commands { state.draw(command, began: finishing.began, at: finishing.at) }
+        let state = screen ?? PaneViewState(showsDone: showsDone, folded: folded)
+        if screen == nil {
+            state.path = path
+            state.opened = opened
+            state.selected = selected
+            state.seek(seeking)
+            state.writing = writing
+            if let finishing {
+                for command in finishing.commands { state.draw(command, began: finishing.began, at: finishing.at) }
+            }
         }
         _state = State(initialValue: state)
         _asking = State(initialValue: asking.map { Asking(door: $0, message: nil) })
@@ -146,11 +163,19 @@ struct DayScreen<Notices: View>: View {
             // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
             // whatever the system's mode, the conversation's card with the rest.
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
+            // The ground spans the window's whole height: what is fixed over the day draws it as it lies there.
+            .environment(\.windowHeight, height)
+            // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
+            // to nobody, and the sheet has the send's line.
+            .covered(sheetAsking.wrappedValue != nil)
             .onChange(of: stands, initial: true) { _, stands in
                 chatBeside = stands.chatBeside
                 chatOverPage = stands.chatOverPage
                 state.selecting(stands.selects)
             }
+            // Every card of the first drawing has appeared, and said which send it shows.
+            .onAppear { settled = true }
+            .onChange(of: settled) { _, _ in linesMove = true }
             // A page is on the screen: the core is told, since a project's page has what its timeline was written from read.
             .onChange(of: stands.onScreen, initial: true) { _, route in
                 if let route { send(.opened(route)) }
@@ -161,8 +186,16 @@ struct DayScreen<Notices: View>: View {
         // read. While an answer is being written the day changes with every word, and is drawn at once.
         .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices))
         .onChange(of: reduced, initial: true) { _, reduced in state.reduced = reduced }
-        // What was just sent is in the day now: it is drawn from its records again.
-        .onChange(of: app.pane) { _, pane in state.followed(open: pane.unfinished) }
+        // What was just sent is in the day now: it is drawn from its records again. And the replies on their
+        // way are followed.
+        .onChange(of: app.pane) { _, pane in
+            state.followed(open: pane.unfinished)
+            state.followed(sends: pane.sends)
+        }
+        // A line of a reply that did not go asked for it, from here or from a sheet over the window.
+        .onChange(of: state.wanted) { _, wanted in
+            if let wanted { show(reply: wanted.task) }
+        }
         // A row of Next was selected: its page has the page column, and a conversation that stood over that
         // column gives it back.
         .onChange(of: state.picked) { _, _ in
@@ -193,6 +226,10 @@ struct DayScreen<Notices: View>: View {
         .sheet(item: sheetAsking) { asking in
             NavigationStack {
                 conversation(asking.door, request: asking.id, closes: true, writes: true)
+            }
+            // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
             }
             #if os(macOS)
             .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
@@ -244,6 +281,76 @@ struct DayScreen<Notices: View>: View {
     private func back() {
         guard !state.path.isEmpty else { return }
         withAnimation(state.motion) { _ = state.path.removeLast() }
+    }
+
+    // MARK: The replies on their way
+
+    /// The replies on their way that no card on the screen shows, and the
+    /// ones that did not go and the owner has not had yet
+    /// (`PaneViewState.lines`): fixed at the bottom of the window's first
+    /// column, over the field where there is one, as the assistant's
+    /// answer arrives over it. There is one such place: the day's own
+    /// bottom, or that of the page that covers the day. On the ground's
+    /// own colour, as everything fixed there stands.
+    ///
+    /// None while a sheet stands over the window: the sheet has every
+    /// line at its own bottom (`SendLinesOver`), and a second one behind
+    /// it, where the window shows round a sheet, would be a second Stop
+    /// that cannot be pressed.
+    ///
+    /// And in the screen's first drawing, none for a send whose reply's
+    /// card may be on the screen (`mayShow`). A card says that it shows
+    /// its send as it appears, which is after that drawing: the line
+    /// would be drawn beside its own card until the next one, a second
+    /// Stop for a moment. From the second drawing on the cards have
+    /// spoken, and a line that is drawn then for the first time stands
+    /// there at once, as one drawn in the first would.
+    @ViewBuilder private var sendLines: some View {
+        let lines = sheeted ? [] : state.lines(of: app.pane.sends).filter { settled || !mayShow(reply: $0.id) }
+        if !lines.isEmpty {
+            SendLinesView(lines: lines, moves: linesMove).groundUnder().transition(linesMove ? .arrive : .identity)
+        }
+    }
+
+    /// Whether this screen may be drawing the reply's card of a task: a
+    /// row of the task is open in place, or the task's page is on the
+    /// screen. Not whether the card is in view or under something, which
+    /// only the card can say.
+    private func mayShow(reply task: String) -> Bool {
+        if ["row:task:" + task, "row:heard:" + task].contains(where: state.inPlace.contains) { return true }
+        if state.path.last == .task(task) { return true }
+        guard arrangement == .next else { return false }
+        return PageColumn.of(path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane.next)).route == .task(task)
+    }
+
+    /// A sheet stands over the window: the conversation's, or the one
+    /// whoever holds the screen put up.
+    private var sheeted: Bool { under || sheetAsking.wrappedValue != nil }
+
+    /// The reply's card of a task as the day has it now: on its page,
+    /// whether or not any view draws it.
+    private func reply(of task: String) -> ReplyCard? {
+        guard case let .task(page) = app.page(.task(task)) else { return nil }
+        return page.card.reply ?? page.suggestion?.reply
+    }
+
+    /// A line of a reply that did not go asked for it: its task's page,
+    /// with the reply's field, why it did not go and its Send brought
+    /// into view. Where the task is a row of Next beside the page column,
+    /// the row is selected, as its Answer selects it; elsewhere the page
+    /// is opened. A conversation that stands over the window, or over the
+    /// page column, gives way first.
+    private func show(reply task: String) {
+        if asking != nil, !chatBeside || chatOverPage { asking = nil }
+        if let row = ["row:task:" + task, "row:heard:" + task].first(where: state.selects.contains) {
+            state.take(.reply(task), in: row)
+        } else {
+            actions.open(.task(task))
+            // After the page was asked for: asking for a page drops what was asked to be seen of the one before.
+            // Only where the page has the reply to bring into view: a task closed since has none, and nothing
+            // would answer the asking.
+            if let card = reply(of: task), card.doubt == nil, card.sent == nil { state.seek(.reply(task)) }
+        }
     }
 
     // MARK: What the window's columns decide
@@ -449,12 +556,13 @@ struct DayScreen<Notices: View>: View {
                     day(
                         field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases,
                         // Where the clock has a column, what is done today heads it and is not said here.
-                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter
+                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered
                     )
                     .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
                     .opacity(covered ? 0 : 1)
                     .allowsHitTesting(!covered)
                     .accessibilityHidden(covered)
+                    .covered(covered)
                     // The row whose page stands in the page column is drawn as selected.
                     .environment(\.selectedRow, columns == .one ? nil : column.row)
                     if columns != .one {
@@ -487,6 +595,8 @@ struct DayScreen<Notices: View>: View {
                     .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     .tint(TodayLook.ink.color)
                     .zIndex(1)
+                    // The page covers the day: the replies on their way stand over its field, or its Save.
+                    .environment(\.overField, AnyView(sendLines))
             }
         }
         // The card comes over its column and gives it back as a panel of the day opens and closes.
@@ -584,11 +694,12 @@ struct DayScreen<Notices: View>: View {
         let centred = beside && width == nil
         return ZStack {
             HStack(alignment: .top, spacing: 0) {
-                day(field: shown)
+                day(field: shown, covered: covered)
                     .frame(minWidth: centred ? 420 : nil, idealWidth: centred ? 640 : nil, maxWidth: centred ? 700 : .infinity)
                     .opacity(covered ? 0 : 1)
                     .allowsHitTesting(!covered)
                     .accessibilityHidden(covered)
+                    .covered(covered)
                 if beside {
                     // One page fades as the next comes, beside the day.
                     ZStack(alignment: .top) {
@@ -614,6 +725,8 @@ struct DayScreen<Notices: View>: View {
                 .id(route)
                 .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 .zIndex(1)
+                // The page covers the day: the replies on their way stand over its field, or its Save.
+                .environment(\.overField, AnyView(sendLines))
             }
         }
     }
@@ -629,15 +742,21 @@ struct DayScreen<Notices: View>: View {
     ///   - shadowRoom: how far into the gutters the day's cards cast their
     ///     shadows (`shadowRoom`); none where the day has no column beside it
     ///     that is a card's neighbour.
+    ///   - covered: a page covers the day: the replies on their way are
+    ///     said at that page's bottom, and not here under it.
     private func day(
         field shown: Bool, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, controls: Bool = true,
-        shadowRoom: CGFloat = 0
+        shadowRoom: CGFloat = 0, covered: Bool = false
     ) -> some View {
         // Only where the arrangement leads with Next do the columns beside the day stand under the bar's room.
         let barRoom: ((CGFloat) -> Void)? = arrangement == .next ? { measured($0) } : nil
         return PaneView(pane: app.pane, sections: sections, earlier: earlier, openSettings: openSettings, barRoom: barRoom, header: notices)
             // Before the field: it keeps the column's own width.
             .shadowRoom(shadowRoom)
+            // Over the day's own field, and so placed before it: the nearer to the day, the higher.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !covered { sendLines }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shown { field }
             }
@@ -692,7 +811,7 @@ extension View {
     /// touched or read out. It keeps its place, and is there when the
     /// conversation is closed.
     fileprivate func givingWay(_ covered: Bool) -> some View {
-        opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered)
+        opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered).covered(covered)
     }
 }
 
@@ -771,12 +890,12 @@ extension DayScreen where Notices == EmptyView {
     init(
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
-        seeking: StartPart? = nil, writing: Bool = false, send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in },
-        openSettings: (() -> Void)? = nil
+        seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil,
+        send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
     ) {
         self.init(
             app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, selected: selected, asking: asking,
-            seeking: seeking, writing: writing, send: send, openSettings: openSettings
+            seeking: seeking, writing: writing, screen: screen, send: send, openSettings: openSettings
         ) {
             EmptyView()
         }

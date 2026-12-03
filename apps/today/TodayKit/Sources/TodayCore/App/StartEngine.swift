@@ -181,6 +181,7 @@ extension TodayApp {
             draft.text = sending.text
             draft.phase = .counting(sending)
             draft.notice = nil
+            draft.began = sending.since
             next.starts.replies[task] = draft
         case let .notSent(task, text, words):
             var draft = next.starts.replies[task] ?? ReplyDraft()

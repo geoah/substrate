@@ -24,6 +24,10 @@ struct PageScaffold<Content: View, Bottom: View>: View {
 
     @Environment(\.words) private var words
     @Environment(\.accessibilityReduceMotion) private var still
+    /// What stands over whatever the page fixes at its bottom, where the
+    /// page is what the window's first column shows: the replies on their
+    /// way.
+    @Environment(\.overField) private var overField
 
     private static var top: String { "page:top" }
 
@@ -54,6 +58,10 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                         withAnimation(Motion.panel(still: still)) { proxy.scrollTo(Self.top, anchor: .top) }
                     }
                 }
+            }
+            // Over the page's own field or Save, and so placed before it: the nearer to the page, the higher.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let overField { overField }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // With nothing fixed there (a page beside the day) the fade would be the inset's whole content, and

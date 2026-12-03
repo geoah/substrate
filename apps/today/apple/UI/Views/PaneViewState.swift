@@ -103,7 +103,7 @@ final class PaneViewState {
     func take(_ part: StartPart?, in row: String) {
         guard selects.contains(row) else { return toggle(row) }
         select(row)
-        sought = part
+        seek(part)
     }
 
     /// What is drawn open in place. A row a tap selects is a closed line
@@ -406,6 +406,173 @@ final class PaneViewState {
         guard !locked.contains(task) else { return false }
         words[Self.replyKey(task)] = joined
         return true
+    }
+
+    // MARK: The replies on their way, wherever the owner is
+
+    /// The cards on the screen that show a reply's send (why it did not
+    /// go, where it goes, Send or its countdown with Stop), by the task's
+    /// id. Each card names itself, so a row and its page that show the
+    /// same reply are two. A card counts while that part of it is in the
+    /// hierarchy, under nothing that covers it, and inside what its
+    /// scroll view shows, or new there and not yet said to be outside it
+    /// (`showsSend`).
+    private var showing: [String: Set<UUID>] = [:]
+    /// Those of them the system has said are inside what their scroll
+    /// view shows.
+    private var seeing: [String: Set<UUID>] = [:]
+    /// The notice of each reply that the owner has had, by the task's id:
+    /// drawn on the reply's card while that was on the screen, or put
+    /// away from its line. It is not said again for that send.
+    private(set) var noticed: [String: String] = [:]
+
+    /// A card began to show a reply's send on the screen, or stopped.
+    /// - Parameters:
+    ///   - shown: the card shows the send. A card that has just appeared
+    ///     is taken to, until the system says where it is: the send's
+    ///     line is then never drawn beside its own card for a moment,
+    ///     and nothing scrolls to make room for it.
+    ///   - seen: the system has said that part of the card is inside what
+    ///     its scroll view shows. Nil is as `shown` says.
+    ///   - notice: why the reply's last send did not go, where the card
+    ///     says so: seen there, the owner has had it.
+    ///   - moving: the line this hides or brings is seen to leave or
+    ///     arrive. False for what a card says as it first appears: a
+    ///     screen first drawn with the card on it never had the line.
+    func shows(send task: String, on card: UUID, _ shown: Bool, seen: Bool? = nil, notice: String? = nil, moving: Bool = true) {
+        let seen = shown && (seen ?? true)
+        var cards = showing[task] ?? []
+        var sure = seeing[task] ?? []
+        let changed = shown ? cards.insert(card).inserted : cards.remove(card) != nil
+        let found = seen ? sure.insert(card).inserted : sure.remove(card) != nil
+        let had = seen ? notice : nil
+        // Found in view, a reply that was asked for is there: its card shows its send from here.
+        let brought = seen && bringing[task] != nil
+        guard changed || found || brought || (had != nil && noticed[task] != had) else { return }
+        withAnimation(moving ? motion : nil) {
+            showing[task] = cards.isEmpty ? nil : cards
+            seeing[task] = sure.isEmpty ? nil : sure
+            if brought { bringing[task] = nil }
+            if let had { noticed[task] = had }
+        }
+    }
+
+    /// Whether a card on the screen shows a reply's send now.
+    func showsSend(of task: String) -> Bool { showing[task] != nil }
+
+    /// Whether the system has said that a card's part with a reply's send
+    /// is inside what its scroll view shows now.
+    func seesSend(of task: String) -> Bool { seeing[task] != nil }
+
+    /// The replies the screen was asked to bring into view, by the task's
+    /// id with the number of the asking: until a card of the reply is
+    /// found in view, or for `bringTime` where none is.
+    private var bringing: [String: Int] = [:]
+    @ObservationIgnored private var asked = 0
+    /// How long a reply that was asked for keeps its line away while no
+    /// card of it is found in view. Its page brings it at once; were it
+    /// ever not to, the send has its line again after this long.
+    static let bringTime: Duration = .seconds(2)
+
+    /// A part of a task's page is asked to be brought into view
+    /// (`sought`), by a first step taken in its row or by the line of a
+    /// reply. A reply that is asked for has no line while it is brought:
+    /// the page that brings it clears `sought` as it starts to scroll,
+    /// before any card has said where it stands, so the asking is kept
+    /// here until a card is found in view.
+    func seek(_ part: StartPart?) {
+        sought = part
+        guard case let .reply(task)? = part else { return }
+        asked += 1
+        let asking = asked
+        bringing[task] = asking
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.bringTime)
+            guard let self, self.bringing[task] == asking else { return }
+            withAnimation(self.motion) { self.bringing[task] = nil }
+        }
+    }
+
+    /// Since when each send's line has stood at the bottom of the window,
+    /// as the line's own view says, by the task's id, with how many views
+    /// draw it.
+    private var standing: [String: (since: Date, views: Int)] = [:]
+    /// How long a line has stood before the owner has seen it there.
+    static let moment: TimeInterval = 0.25
+
+    /// A send's line came onto the screen at the bottom of the window, or
+    /// left it.
+    func stands(line task: String, _ stands: Bool) {
+        var entry = standing[task] ?? (since: Date(), views: 0)
+        entry.views += stands ? 1 : -1
+        standing[task] = entry.views > 0 ? entry : nil
+    }
+
+    /// Whether a view draws a send's line at the bottom of the window now.
+    func lineStands(of task: String) -> Bool { standing[task] != nil }
+
+    /// Whether a send's line has stood on the screen for more than a
+    /// moment. A card that appears then does not take the line away
+    /// before it is found in view: were it out of view, the line would be
+    /// seen to leave and come back. With no line there, or one that is
+    /// only now being drawn with the card (a screen's first drawing), the
+    /// card is taken to show its send at once (`shows`).
+    func lineStood(for task: String) -> Bool {
+        standing[task].map { Date().timeIntervalSince($0.since) >= Self.moment } ?? false
+    }
+
+    /// The lines the screen draws of the replies on their way and of the
+    /// ones that did not go (`PanePresentation.sends`): every one whose
+    /// own card is not on the screen showing it, so a send is never
+    /// without its Stop in view, and never has two. A line that did not
+    /// go is drawn until the owner has had its notice: on its card, or by
+    /// putting the line away.
+    ///
+    /// None for a reply the screen was asked to bring into view (`seek`):
+    /// its card is what is about to be seen. Its page scrolls to the reply
+    /// by the room it has, and a line still drawn at the bottom for that
+    /// moment took some of it, so the reply came to rest higher than it
+    /// should.
+    /// - Parameter covering: the lines stand on something that covers the
+    ///   window (a sheet). No card under it is seen, so every send has
+    ///   its line there.
+    func lines(of sends: [SendLine], covering: Bool = false) -> [SendLine] {
+        sends.filter { line in
+            if line.state == .notSent, noticed[line.id] == line.notice { return false }
+            if bringing[line.id] != nil { return false }
+            return covering || showing[line.id] == nil
+        }
+    }
+
+    /// "Close", on a line that did not go: the owner has had its notice.
+    func putAway(_ line: SendLine) {
+        guard let notice = line.notice, noticed[line.id] != notice else { return }
+        withAnimation(motion) { noticed[line.id] = notice }
+    }
+
+    /// The day was drawn again with these sends. A reply that is on its
+    /// way again has no notice the owner has had: why its next send did
+    /// not go is new, whatever its words.
+    func followed(sends: [SendLine]) {
+        for line in sends where line.state != .notSent && noticed[line.id] != nil { noticed[line.id] = nil }
+    }
+
+    /// The reply a line asked to see, until the day's screen has shown
+    /// it: its task's page, with the reply brought into view. A line may
+    /// stand where the day's screen is not (a sheet over the window), so
+    /// it asks here and the screen follows.
+    struct Wanted: Equatable {
+        var task: String
+        /// One more for every asking, so the same reply asked for twice is two.
+        var number: Int
+    }
+
+    private(set) var wanted: Wanted?
+    @ObservationIgnored private var wants = 0
+
+    func want(reply task: String) {
+        wants += 1
+        wanted = Wanted(task: task, number: wants)
     }
 
     // MARK: A send's countdown

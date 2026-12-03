@@ -1,0 +1,365 @@
+#if os(macOS)
+import Foundation
+import SubstrateCore
+import SubstrateRuntime
+import SubstrateUI
+import SwiftUI
+import Testing
+import TodayCore
+
+@testable import SubstrateTodayUI
+
+/// A send follows the owner inside the app. What the screen keeps for it:
+/// which replies a card on the screen is showing, which notices the owner
+/// has had, and from them the lines it draws at the bottom of the window.
+/// A reply that counted on after its card left the screen had no Stop in
+/// view, and went out with nothing said. The send itself is the core's,
+/// tested there; here it is when its line is drawn, and that a card on the
+/// screen is told from one that is not.
+@MainActor
+@Suite struct SendLineTests {
+    private static let pilot = "s-pilot"
+    private static let checklist = "s-checklist"
+
+    /// The pilot reply's line in each state, and a second reply's.
+    private func line(_ state: SendLine.State, of task: String = pilot, notice: String? = nil) -> SendLine {
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        return SendLine(
+            id: task, title: "A task", state: state, goes: task == Self.pilot ? "To Lena, direct message" : "In the thread in #launch",
+            said: "Your reply",
+            countdown: state == .counting
+                ? ReplyCard.Countdown(
+                    began: began, ends: began.addingTimeInterval(10), line: "Sending in 10 seconds",
+                    stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task)))) : nil,
+            sending: state == .sending ? "Sending\u{2026}" : nil, notice: notice,
+            open: state == .notSent ? ButtonPresentation("Open the reply", role: .secondary, opens: .task(task)) : nil,
+            close: state == .notSent ? ButtonPresentation("Close", role: .quiet) : nil)
+    }
+
+    // MARK: What the screen keeps
+
+    @Test func aSendHasItsLineWheneverNoCardOnTheScreenShowsItAndNeverBesideOne() {
+        let state = PaneViewState(showsDone: false)
+        let counting = line(.counting)
+        let sending = line(.sending, of: Self.checklist)
+        // Nothing on the screen shows either: both have their line, in the order given.
+        #expect(state.lines(of: [counting, sending]) == [counting, sending])
+        // The pilot reply's card comes on the screen: its countdown is there, so its line is not. One Stop.
+        let row = UUID()
+        state.shows(send: Self.pilot, on: row, true)
+        #expect(state.showsSend(of: Self.pilot) && state.lines(of: [counting, sending]) == [sending])
+        // Its page shows it too, beside the day: the row's card scrolled away leaves the page's, and still no line.
+        let page = UUID()
+        state.shows(send: Self.pilot, on: page, true)
+        state.shows(send: Self.pilot, on: row, false)
+        #expect(state.lines(of: [counting, sending]) == [sending])
+        // The last card that showed it left the screen (another row was tapped, a page was opened): the line is there.
+        state.shows(send: Self.pilot, on: page, false)
+        #expect(!state.showsSend(of: Self.pilot) && state.lines(of: [counting, sending]) == [counting, sending])
+        // Said twice by one card, or taken away twice, it is one card still.
+        state.shows(send: Self.pilot, on: row, true)
+        state.shows(send: Self.pilot, on: row, true)
+        state.shows(send: Self.pilot, on: row, false)
+        #expect(!state.showsSend(of: Self.pilot))
+        state.shows(send: Self.pilot, on: row, false)
+        #expect(state.lines(of: [counting]) == [counting])
+        // Past zero it is the same: "Sending…" is on the card, or on the line.
+        state.shows(send: Self.checklist, on: row, true)
+        #expect(state.lines(of: [counting, sending]) == [counting])
+    }
+
+    /// A reply the screen was asked to bring into view has no line: its
+    /// card is what is about to be seen. A line still drawn for that
+    /// moment took room from the page as it scrolled to the reply, which
+    /// then came to rest higher than it should (seen in the pictures of a
+    /// reply over a keyboard, which no longer matched the ones before).
+    /// The page clears the asking as it starts to scroll, before any card
+    /// has said where it stands, so the screen keeps it until a card of
+    /// the reply is found in view.
+    @Test func aReplyThatWasAskedForHasNoLineUntilItsCardIsFoundInView() async throws {
+        let state = PaneViewState(showsDone: false)
+        let counting = line(.counting)
+        let sending = line(.sending, of: Self.checklist)
+        state.seek(.reply(Self.pilot))
+        #expect(state.sought == .reply(Self.pilot))
+        #expect(state.lines(of: [counting, sending]) == [sending] && state.lines(of: [counting, sending], covering: true) == [sending])
+        // The page starts to scroll and clears the asking; a card that is out of view until the scroll lands says so.
+        state.sought = nil
+        let card = UUID()
+        state.shows(send: Self.pilot, on: card, true, seen: false)
+        state.shows(send: Self.pilot, on: card, false)
+        #expect(state.lines(of: [counting, sending]) == [sending], "no line while the reply is brought")
+        // Found in view: its card shows the send from here, and the line is the card's to give back.
+        state.shows(send: Self.pilot, on: card, true, seen: true)
+        #expect(state.lines(of: [counting, sending]) == [sending])
+        state.shows(send: Self.pilot, on: card, false)
+        #expect(state.lines(of: [counting, sending]) == [counting, sending])
+        // A brief that is asked for is no reply's.
+        state.seek(.brief(Self.pilot))
+        #expect(state.lines(of: [counting, sending]) == [counting, sending])
+        // Asked for and never found in view (its page has no such reply): the send has its line again after a moment.
+        let lost = PaneViewState(showsDone: false)
+        lost.seek(.reply(Self.pilot))
+        #expect(lost.lines(of: [counting]).isEmpty)
+        try await Task.sleep(for: PaneViewState.bringTime + .milliseconds(400))
+        #expect(lost.lines(of: [counting]) == [counting])
+    }
+
+    /// A line that has stood on the screen for a moment is what the owner
+    /// sees: a card that appears then leaves it there until the card is
+    /// found in view. A line that is only now being drawn is not.
+    @Test func aLineHasStoodOnceItHasBeenOnTheScreenForAMoment() async throws {
+        let state = PaneViewState(showsDone: false)
+        #expect(!state.lineStood(for: Self.pilot))
+        state.stands(line: Self.pilot, true)
+        #expect(state.lineStands(of: Self.pilot) && !state.lineStood(for: Self.pilot), "drawn this moment, with the card")
+        try await Task.sleep(for: .milliseconds(Int(PaneViewState.moment * 1000) + 150))
+        #expect(state.lineStood(for: Self.pilot) && !state.lineStood(for: Self.checklist))
+        // Drawn in a second place too (a page that covers the day has it at its own bottom) and gone from the first.
+        state.stands(line: Self.pilot, true)
+        state.stands(line: Self.pilot, false)
+        #expect(state.lineStood(for: Self.pilot))
+        state.stands(line: Self.pilot, false)
+        #expect(!state.lineStood(for: Self.pilot) && !state.lineStands(of: Self.pilot))
+    }
+
+    @Test func onASheetEverySendHasItsLineWhateverTheCardsUnderItShow() {
+        let state = PaneViewState(showsDone: false)
+        let counting = line(.counting)
+        state.shows(send: Self.pilot, on: UUID(), true)
+        // The window draws none: its card shows the countdown. A sheet over the window covers that card.
+        #expect(state.lines(of: [counting]).isEmpty && state.lines(of: [counting], covering: true) == [counting])
+    }
+
+    /// The system says where a card stands a moment after the card
+    /// appears. For that moment the card is taken to show its send: taken
+    /// not to, the line was drawn beside its own card, a second Stop, and
+    /// the page scrolled to make room for it (seen in the pictures of a
+    /// reply over a keyboard, which came out scrolled further than they
+    /// were). Why a send did not go is the owner's only once the card is
+    /// found in view.
+    @Test func aCardThatHasJustAppearedIsTakenToShowItsSendUntilTheSystemSaysWhereItIs() {
+        let wrote = "Marcus Bell wrote since. Not sent."
+        let state = PaneViewState(showsDone: false)
+        let counting = line(.counting)
+        let card = UUID()
+        // It appeared, and nothing is known of where it stands: no line beside it.
+        state.shows(send: Self.pilot, on: card, true, seen: false)
+        #expect(state.showsSend(of: Self.pilot) && !state.seesSend(of: Self.pilot) && state.lines(of: [counting]).isEmpty)
+        // It is in view: nothing changes for the line.
+        state.shows(send: Self.pilot, on: card, true, seen: true)
+        #expect(state.seesSend(of: Self.pilot) && state.lines(of: [counting]).isEmpty)
+        // It is below the fold after all: the line has the send.
+        state.shows(send: Self.pilot, on: card, false)
+        #expect(!state.showsSend(of: Self.pilot) && !state.seesSend(of: Self.pilot) && state.lines(of: [counting]) == [counting])
+        // A card that says why a send did not go and is not yet found in view: no line for that moment, and
+        // the owner has not had the notice.
+        let notSent = line(.notSent, notice: wrote)
+        state.shows(send: Self.pilot, on: card, true, seen: false, notice: wrote)
+        #expect(state.noticed.isEmpty && state.lines(of: [notSent]).isEmpty)
+        // Found below the fold, the line says it; found in view, the owner has had it there.
+        state.shows(send: Self.pilot, on: card, false, notice: wrote)
+        #expect(state.noticed.isEmpty && state.lines(of: [notSent]) == [notSent])
+        state.shows(send: Self.pilot, on: card, true, seen: true, notice: wrote)
+        #expect(state.noticed == [Self.pilot: wrote] && state.lines(of: [notSent]).isEmpty)
+    }
+
+    @Test func aSendThatDidNotGoIsSaidUntilTheOwnerHasHadItOnItsCardOrPutItAway() {
+        let wrote = "Marcus Bell wrote since. Not sent."
+        let away = "The app was away when the ten seconds ended. Not sent."
+        var state = PaneViewState(showsDone: false)
+        var notSent = line(.notSent, notice: wrote)
+        // No card on the screen says it: the line does, in the window and on a sheet.
+        #expect(state.lines(of: [notSent]) == [notSent] && state.lines(of: [notSent], covering: true) == [notSent] && state.noticed.isEmpty)
+        // Put away: it is not said again, anywhere, though the reply's card still says it.
+        state.putAway(notSent)
+        #expect(state.noticed == [Self.pilot: wrote] && state.lines(of: [notSent]).isEmpty && state.lines(of: [notSent], covering: true).isEmpty)
+
+        // Drawn on its card while that is on the screen: the owner has had it there, and the line is not drawn.
+        state = PaneViewState(showsDone: false)
+        let card = UUID()
+        state.shows(send: Self.pilot, on: card, true, notice: wrote)
+        #expect(state.noticed == [Self.pilot: wrote] && state.lines(of: [notSent]).isEmpty)
+        // The card leaves the screen: the notice was had, and is not said again for that send.
+        state.shows(send: Self.pilot, on: card, false)
+        #expect(state.lines(of: [notSent]).isEmpty && state.lines(of: [notSent], covering: true).isEmpty)
+
+        // The notice arrives while the card is on the screen: the card says so as it draws it.
+        state = PaneViewState(showsDone: false)
+        state.shows(send: Self.pilot, on: card, true)
+        #expect(state.noticed.isEmpty && state.lines(of: [notSent]).isEmpty, "the card is on the screen: no line, even before it says so")
+        state.shows(send: Self.pilot, on: card, true, notice: wrote)
+        #expect(state.noticed == [Self.pilot: wrote])
+        // A card that is not on the screen shows the notice to nobody.
+        state = PaneViewState(showsDone: false)
+        state.shows(send: Self.pilot, on: card, false, notice: wrote)
+        #expect(state.noticed.isEmpty && state.lines(of: [notSent]) == [notSent])
+
+        // The reply is sent again, and that send does not go either, for the same reason or another: it is new.
+        state.putAway(notSent)
+        state.followed(sends: [line(.counting)])
+        #expect(state.noticed.isEmpty)
+        #expect(state.lines(of: [notSent]) == [notSent], "the same words, of another send")
+        notSent.notice = away
+        state.putAway(line(.notSent, notice: wrote))
+        #expect(state.lines(of: [notSent]) == [notSent], "other words are another notice")
+        // A line on its way is not put away: it is stopped, or it goes.
+        state.putAway(line(.counting))
+        #expect(state.noticed == [Self.pilot: wrote] && state.lines(of: [line(.counting)]).count == 1)
+    }
+
+    @Test func aLineAsksTheScreenForItsReplyAndEachAskingIsItsOwn() {
+        let state = PaneViewState(showsDone: false)
+        #expect(state.wanted == nil)
+        state.want(reply: Self.pilot)
+        let first = state.wanted
+        #expect(first?.task == Self.pilot)
+        state.want(reply: Self.pilot)
+        #expect(state.wanted?.task == Self.pilot && state.wanted != first, "asked for twice, it is shown twice")
+    }
+
+    // MARK: A card on the screen, true to the eye
+
+    /// What a drawing of the day's screen told the test's own state while
+    /// it was drawn. An offscreen drawing takes its views down as it ends,
+    /// and a card that leaves says it shows nothing, as it must: read
+    /// afterwards, the state says of every drawing that no card shows the
+    /// send. So a view of the test's own, drawn with the screen, keeps
+    /// what was said. Each drawing is one scene in which nothing changes:
+    /// a card that is in view is found there once and stays, and a line
+    /// that has no place in the scene is drawn at no moment of it, the
+    /// first drawing included.
+    @MainActor private final class Told {
+        /// The system said a card's part with the pilot reply's send is in view.
+        var seen = false
+        /// A view drew the pilot reply's line at the bottom of the window.
+        var drawn = false
+    }
+
+    private struct Reads: View {
+        var state: PaneViewState
+        var told: Told
+
+        var body: some View {
+            let sees = state.seesSend(of: SendLineTests.pilot)
+            let draws = state.lineStands(of: SendLineTests.pilot)
+            Color.clear
+                .onChange(of: [sees, draws], initial: true) { _, now in
+                    if now[0] { told.seen = true }
+                    if now[1] { told.drawn = true }
+                }
+        }
+    }
+
+    /// The day's screen drawn with a state of the test's own, so the test
+    /// reads what the views told it. The pilot reply counts in every one.
+    private func drawn(
+        _ size: CGSize, arrangement: Arrangement = .day, _ set: (PaneViewState) -> Void = { _ in }, asking: ChatDoor? = nil
+    ) async throws -> Told {
+        let counting = try #require(TodayFixtures.replyStates.first { $0.name == "reply-counting" })
+        let app = GalleryTests.startDay("11:30", counting.edit)
+        #expect(app.pane.sends.map(\.id) == [Self.pilot] && app.pane.sends.first?.state == .counting)
+        let state = PaneViewState(showsDone: false)
+        set(state)
+        let told = Told()
+        let view = DayScreen(app: app, asking: asking, screen: state)
+            .background { Reads(state: state, told: told) }
+            .environment(\.chatScreen, GalleryTests.conversationOverAColumn)
+            .environment(\.chatColumn, true)
+            .environment(\.arrangement, arrangement)
+            .environment(\.drawsGlass, false)
+            .environment(\.drawnAt, TodayFixtures.at("11:30").addingTimeInterval(3))
+        _ = try await OffscreenDrawing.png(view, size: size)
+        return told
+    }
+
+    private static let row = "row:task:s-pilot"
+    private static let phone = CGSize(width: 393, height: 2700)
+
+    @Test func theCardOfAnOpenedRowShowsItsSendWhileItIsInViewAndNotBelowTheFold() async throws {
+        // The row is opened and all of its card is in view: the countdown is on the card, and no line is drawn.
+        var told = try await drawn(Self.phone) { $0.opened = [Self.row] }
+        #expect(told.seen && !told.drawn)
+        // The same row in a window too short for its card: the countdown is below the fold, and the line has it.
+        told = try await drawn(CGSize(width: 393, height: 560)) { $0.opened = [Self.row] }
+        #expect(!told.seen && told.drawn)
+        // The row is closed: no card is in the hierarchy at all.
+        told = try await drawn(Self.phone)
+        #expect(!told.seen && told.drawn)
+    }
+
+    @Test func aCardUnderAPageIsNotOnTheScreen() async throws {
+        // One column, and a page was opened over the day: the day is kept alive under it with its row still open.
+        var told = try await drawn(Self.phone) {
+            $0.opened = [Self.row]
+            $0.path = [.openTasks]
+        }
+        #expect(!told.seen && told.drawn)
+        // The task's own page over the day shows the reply: the countdown is on the screen there.
+        told = try await drawn(Self.phone) { $0.path = [.task(Self.pilot)] }
+        #expect(told.seen && !told.drawn)
+    }
+
+    /// A page that arrives with its reply asked for stands too low for
+    /// the reply at first, and scrolls to it: the reply's line is drawn at
+    /// no moment of that, so the page has all of its room as it scrolls.
+    @Test func aPageThatIsBroughtToItsReplyNeverDrawsThatRepliesLine() async throws {
+        let short = CGSize(width: 393, height: 480)
+        let told = try await drawn(short) {
+            $0.path = [.task(Self.pilot)]
+            $0.seek(.reply(Self.pilot))
+        }
+        #expect(told.seen && !told.drawn)
+        // The same window with nothing asked for: the reply is below the fold, and the line has its send.
+        let below = try await drawn(short) { $0.path = [.task(Self.pilot)] }
+        #expect(!below.seen && below.drawn)
+    }
+
+    @Test func besideThePageColumnTheSendIsShownByThePageOfTheSelectedRowAlone() async throws {
+        let side = CGSize(width: 1180, height: 1600)
+        // The reply's row is selected: its page, in the page column, shows the countdown.
+        var told = try await drawn(side, arrangement: .next) { $0.selected = Self.row }
+        #expect(told.seen && !told.drawn)
+        // Another row of Next is tapped while it counts: the page column holds that row's page.
+        told = try await drawn(side, arrangement: .next) { $0.selected = "row:task:s-export" }
+        #expect(!told.seen && told.drawn)
+        // A page is opened in the page column over the selected row's.
+        told = try await drawn(side, arrangement: .next) {
+            $0.selected = Self.row
+            $0.path = [.openTasks]
+        }
+        #expect(!told.seen && told.drawn)
+        // A conversation stands over the page column, the last of two: the page under it is covered.
+        let counting = try #require(TodayFixtures.replyStates.first { $0.name == "reply-counting" })
+        let door = try #require(GalleryTests.startDay("11:30", counting.edit).pane.composer.chat)
+        told = try await drawn(CGSize(width: 820, height: 1600), arrangement: .next, { $0.selected = Self.row }, asking: door)
+        #expect(!told.seen && told.drawn)
+        // With no conversation over it, the same window shows the page and its countdown.
+        told = try await drawn(CGSize(width: 820, height: 1600), arrangement: .next) { $0.selected = Self.row }
+        #expect(told.seen && !told.drawn)
+    }
+
+    /// A notice drawn on the reply's card while that is on the screen is
+    /// one the owner has had: the views say so as they draw it.
+    @Test func aNoticeDrawnOnItsCardOnTheScreenIsOneTheOwnerHasHad() async throws {
+        let withdrawn = try #require(TodayFixtures.replyStates.first { $0.name == "reply-withdrawn" })
+        let app = GalleryTests.startDay("11:30", withdrawn.edit)
+        let line = try #require(app.pane.sends.first)
+        #expect(line.state == .notSent && line.notice == "Lena Fischer wrote since. Not sent.")
+        func draw(_ set: (PaneViewState) -> Void) async throws -> PaneViewState {
+            let state = PaneViewState(showsDone: false)
+            set(state)
+            _ = try await OffscreenDrawing.png(DayScreen(app: app, screen: state).environment(\.drawsGlass, false), size: Self.phone)
+            return state
+        }
+        // The row is open: the card says why the send did not go, and the line does not say it too.
+        var state = try await draw { $0.opened = [Self.row] }
+        #expect(state.noticed == [Self.pilot: "Lena Fischer wrote since. Not sent."] && state.lines(of: app.pane.sends).isEmpty)
+        // The row is closed: nothing on the screen says it, so the line does, until it is put away.
+        state = try await draw { _ in }
+        #expect(state.noticed.isEmpty && state.lines(of: app.pane.sends) == [line])
+        state.putAway(line)
+        #expect(state.lines(of: app.pane.sends).isEmpty)
+    }
+}
+#endif

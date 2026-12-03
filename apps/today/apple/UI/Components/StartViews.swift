@@ -140,14 +140,20 @@ struct ReplyCardView: View {
                 // or has to put the keyboard away to send them.
                 VStack(alignment: .leading, spacing: 12) {
                     if let field = card.field { ReplyFieldView(task: card.id, field: field, typing: $typing) }
-                    if let notice = card.notice {
-                        Text(notice)
-                            .font(sizes.text.second.weight(.medium))
-                            .foregroundStyle(.urgentWords)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(.unfold)
+                    // What says how the reply's send stands: why the last one did not go, where the words go,
+                    // and Send or its countdown with Stop. While this is on the screen the send needs no line
+                    // at the bottom of the window, and has none: one Stop for one send (`showsSend`).
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let notice = card.notice {
+                            Text(notice)
+                                .font(sizes.text.second.weight(.medium))
+                                .foregroundStyle(.urgentWords)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .transition(.unfold)
+                        }
+                        ReplySendView(card: card)
                     }
-                    ReplySendView(card: card)
+                    .showsSend(of: card.id, notice: card.notice)
                 }
                 .startPlace(.reply(card.id), typing: typing)
                 if let answers = card.answers { ReplyAnswersView(task: card.id, answers: answers) }

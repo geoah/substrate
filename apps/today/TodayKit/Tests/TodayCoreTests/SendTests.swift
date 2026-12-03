@@ -2208,3 +2208,194 @@ struct SendTests {
         #expect(ReplyCard.Countdown(began: began, ends: began, line: "", stop: ButtonPresentation("Stop")).left(at: began) == 0)
     }
 }
+
+// MARK: A send follows the owner
+
+private let checklist = "s-checklist"
+
+/// What the pane says of the replies on their way and of the ones that did
+/// not go (`SendLine`), whatever the screen is showing: a send whose card
+/// left the screen counted on with no Stop in view, and went out or was
+/// taken back with nothing said.
+@Suite("A send follows the owner", .timeLimit(.minutes(10)))
+struct SendLineTests {
+    private func lines(_ sender: Sender) async -> [SendLine] { await sender.harness.presentation.pane.sends }
+
+    @Test func aReplyThatIsOnlyWrittenHasNoLine() async throws {
+        var sender = await Sender.make()
+        #expect(await lines(sender).isEmpty)
+        await sender.open()
+        await sender.harness.send(.start(.typed(task: pilot, text: words)))
+        await sender.harness.send(.start(.answer(task: pilot, .notNow)))
+        #expect(await lines(sender).isEmpty, "typing, reading the thread and picking another answer send nothing")
+        // No day the fixtures draw holds one: nothing is on its way in a picture that does not say so.
+        for fixture in TodayFixtures.all + TodayFixtures.next { #expect(fixture.app.pane.sends.isEmpty, "\(fixture.name)") }
+    }
+
+    @Test func whileItCountsTheLineIsWhereItGoesAndTheRepliesOwnTenSecondsWithTheirStop() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        let card = try #require(await sender.card())
+        let line = try #require(await lines(sender).first)
+        #expect(await lines(sender).count == 1)
+        #expect(line.id == pilot && line.title == "Tell Lena which build goes to the pilot" && line.page == .task(pilot))
+        #expect(line.state == .counting && line.goes == "To Lena, direct message" && line.sending == nil && line.notice == nil)
+        #expect(line.open == nil && line.close == nil, "a send on its way is stopped, not put away")
+        // The same ten seconds the reply's card draws, and the same Stop: one send, counted once.
+        #expect(line.countdown == card.countdown && line.countdown?.began == sender.now && line.countdown?.ends == sender.now.addingTimeInterval(10))
+        #expect(line.countdown?.stop.command == .start(.stop(task: pilot)))
+        #expect(line.said == "Your reply. To Lena, direct message. Tell Lena which build goes to the pilot")
+        // Stop, from the line as from the card: the send is taken back, and with nothing to say the line is gone.
+        if let stop = line.countdown?.stop.command { await sender.harness.send(stop) }
+        #expect(await lines(sender).isEmpty)
+        #expect(await sender.card()?.state == .writing && sender.asked.last == .stopCounting(task: pilot))
+    }
+
+    @Test func pastZeroItSaysSendingUntilTheProviderAnswersAndAReplyThatWentHasNoLine() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        // The receipt is being kept.
+        var receipt = try await sender.sendAndCount()
+        var line = try #require(await lines(sender).first)
+        #expect(line.state == .sending && line.sending == "Sending\u{2026}" && line.countdown == nil && line.goes == "To Lena, direct message")
+        #expect(line.notice == nil && line.open == nil && line.close == nil)
+        // The thread is read, and the message is with the provider: the same line, which no tap takes back.
+        sender = await Sender.make()
+        await sender.open()
+        _ = try await sender.upToTheRead()
+        #expect(await lines(sender).map(\.state) == [.sending])
+        sender = await Sender.make()
+        await sender.open()
+        receipt = try await sender.upToThePost()
+        line = try #require(await lines(sender).first)
+        let said = await sender.card()?.sending
+        #expect(line.state == .sending && line.sending == said)
+        // It went: the task is finished, as a tick finishes one, and nothing more is said of the send.
+        _ = await sender.end(receipt, .sent(ts: "1795174211.000300", url: nil))
+        #expect(await lines(sender).isEmpty)
+        #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "done")
+    }
+
+    @Test func aSendThatDidNotGoSaysWhyWhereItWasToGoAndTheWayToItsReply() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        let receipt = try await sender.upToTheRead()
+        let newer = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 300), at: sender.now, name: "Lena Fischer", text: "Never mind, Tomas told me: 4.2.")
+        await sender.harness.deliver(
+            .start(.threadRead(task: pilot, for: .send(receipt: receipt), .read([newer], more: false), at: sender.zero.addingTimeInterval(1))))
+        var line = try #require(await lines(sender).first)
+        #expect(await lines(sender).count == 1)
+        #expect(line.state == .notSent && line.notice == "Lena Fischer wrote since. Not sent." && line.goes == "To Lena, direct message")
+        #expect(line.notice == (await sender.card())?.notice, "the words the reply's own card says")
+        #expect(line.countdown == nil && line.sending == nil)
+        // One button opens the task's page, where the reply is; the other puts the line away, and sends nothing.
+        #expect(line.open == ButtonPresentation("Open the reply", role: .secondary, opens: .task(pilot)) && line.page == .task(pilot))
+        #expect(line.close == ButtonPresentation("Close", role: .quiet))
+        // Sent again: it is on its way again, and what it said of the send before is said no more.
+        _ = try await sender.sendAndCount(text: nil)
+        line = try #require(await lines(sender).first)
+        #expect(line.state == .sending && line.notice == nil && line.open == nil)
+
+        // The provider refused it: its own words.
+        var refused = await Sender.make()
+        await refused.open()
+        let second = try await refused.upToThePost()
+        _ = await refused.end(second, .refused("Slack cannot find this conversation."))
+        #expect(await lines(refused).map(\.notice) == ["Not sent. Slack cannot find this conversation."])
+        // It ended in doubt: the reply may have gone, which its card says in place of a field. That is no notice
+        // of a send that did not go, and there is no line.
+        var doubt = await Sender.make()
+        await doubt.open()
+        let third = try await doubt.upToThePost()
+        _ = await doubt.end(third, .unknown("Slack did not answer in time."))
+        #expect(await doubt.card()?.state == .doubt)
+        #expect(await lines(doubt).isEmpty)
+    }
+
+    /// Leaving the app takes back a send that is counting, as before. Back
+    /// in the app, the line says so wherever the owner is, with the way to
+    /// the reply.
+    @Test func aSendTakenBackBecauseTheAppWasLeftIsSaidOnTheWayBack() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        #expect(await lines(sender).map(\.state) == [.counting])
+        await sender.harness.send(.leftFront)
+        var line = try #require(await lines(sender).first)
+        #expect(line.state == .notSent && line.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect(line.goes == "To Lena, direct message" && line.open?.title == "Open the reply" && line.open?.opens == .task(pilot))
+        // Back in front, a minute later: it still says so, until the owner has had it.
+        await sender.harness.advance(by: 60)
+        await sender.harness.send(.foreground)
+        line = try #require(await lines(sender).first)
+        #expect(line.state == .notSent && line.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect(await sender.card()?.field?.text == words, "the words are in the field")
+        // Past zero, likewise.
+        var later = await Sender.make()
+        await later.open()
+        _ = try await later.upToTheRead()
+        await later.harness.send(.leftFront)
+        #expect(await lines(later).map(\.notice) == ["The app was away when the ten seconds ended. Not sent."])
+    }
+
+    @Test func twoSendsAreTwoLinesInTheOrderTheyBegan() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.open(checklist, since: [])
+        // The checklist's first, four seconds before the pilot's: by when each began, not by name.
+        await sender.harness.send(.start(.send(task: checklist, text: "Ines owns it.")))
+        await sender.harness.advance(by: 4)
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        var both = await lines(sender)
+        #expect(both.map(\.id) == [checklist, pilot] && both.map(\.state) == [.counting, .counting])
+        #expect(both.map(\.goes) == ["In the thread in #launch", "To Lena, direct message"])
+        try #require(both.count == 2)
+        #expect(both[0].countdown?.began == sender.now.addingTimeInterval(-4) && both[1].countdown?.began == sender.now)
+        #expect(both[0].countdown?.stop.command == .start(.stop(task: checklist)) && both[1].countdown?.stop.command == .start(.stop(task: pilot)))
+        // The first is taken back by a message that arrived, and stays where it stood: its send began first.
+        let newer = ThreadMessage(ts: TodayFixtures.slackTS("11:30", 300), at: sender.now, name: "Ines Duarte", text: "I have it.")
+        await sender.harness.deliver(.start(.threadRead(task: checklist, for: .open, .read([newer], more: false), at: sender.now)))
+        both = await lines(sender)
+        #expect(both.map(\.id) == [checklist, pilot] && both.map(\.state) == [.notSent, .counting])
+        #expect(both.first?.notice == "Ines Duarte wrote since. Not sent." && both.first?.goes == "In the thread in #launch")
+        // Stopping one leaves the other as it is.
+        await sender.harness.send(.start(.stop(task: pilot)))
+        #expect(await lines(sender).map(\.id) == [checklist])
+        // Sent again later, it stands after a send that began before it.
+        await sender.harness.advance(by: 30)
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        await sender.harness.advance(by: 2)
+        await sender.harness.send(.start(.send(task: checklist, text: "Ines owns it.")))
+        #expect(await lines(sender).map(\.id) == [pilot, checklist])
+    }
+
+    @Test func aLineOfATaskThatWasClosedOpensTheTaskAndSaysNothingOfAReplyThatMayHaveGone() async throws {
+        // The task was ticked done on another device while its reply counted: the send is taken back at zero.
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        guard case let .count(_, receipt, until)? = sender.asked.last else { return #expect(Bool(false)) }
+        await sender.close(as: "done")
+        await sender.harness.deliver(.start(.due(task: pilot, receipt: receipt, at: until)))
+        let line = try #require(await lines(sender).first)
+        #expect(line.state == .notSent && line.notice == "This task was closed. Not sent.")
+        // Its page holds no reply any more: the button says what it opens.
+        #expect(line.open == ButtonPresentation("Open the task", role: .secondary, opens: .task(pilot)))
+        // The lines are the engine's, from the drafts alone: a state laid down by hand says the same.
+        let engine = DayEngine(
+            TodayPresenter.day(
+                TodayFixtures.state(at: "11:30") { state in
+                    TodayFixtures.starts(&state)
+                    var gone = ReplyDraft()
+                    gone.notice = "It took too long. Not sent."
+                    state.starts.replies["no-such-task"] = gone
+                    state.starts.replies[checklist] = ReplyDraft()
+                }, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        // A task that is no longer there has a line with no way to open it, and a draft with nothing to say has none.
+        let gone = try #require(engine.sendLines.first)
+        #expect(engine.sendLines.map(\.id) == ["no-such-task"] && gone.open == nil && gone.close?.title == "Close")
+        #expect(gone.title.isEmpty && gone.said == "Your reply")
+        #expect(engine.pane.sends == engine.sendLines)
+    }
+}

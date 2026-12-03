@@ -104,6 +104,33 @@ own against the kit.
   Nothing is drawn twice: there is one Send, and pressing it gives the keyboard up, as before. An opened
   row of the day, a task's page and the page column are each such a scroll view, so it is the same in all
   three.
+- **A send, wherever the owner is.** The ten seconds are the core's and run whatever is on the screen, so
+  a send must never count with no Stop in view. The core says every reply on its way and every one whose
+  last send did not go (`PanePresentation.sends`, a `SendLine` each), and the view draws a line for each
+  that no card on the screen shows (`PaneViewState.lines(of:covering:)`), in one place: the bottom of the
+  window's first column, over the day's field (`SendLinesView`, on the window's own ground so nothing that
+  scrolls is seen through it). A reply's card says while it shows its send (`showsSend(of:notice:)`,
+  around its notice, where the words go and Send or Stop): while that part is inside what its scroll view
+  shows (`onScrollVisibilityChange`), in the hierarchy, and not covered (`covered`, an environment value
+  the screen sets on the day under a page, on a column under a conversation's card and on the window under
+  a sheet). The system says where a card stands a moment after it appears, and for that moment the card
+  goes by what the owner sees (`ShowsSend`): with no line of the send on the screen, as where a screen is
+  first drawn with the card on it, the card is taken to show its send, so a line is never drawn beside its
+  own card; where the line has stood there (`lineStood`), it stays until the card is found in view, so a
+  card that appears below the fold does not make it leave and come back. Nor is a line drawn for a reply
+  the screen was asked to bring into view (`seek`), until a card of it is found in view: its page scrolls
+  to the reply by the room it has, and the line would take some of it. And in the screen's first drawing a
+  send whose card may be on it (a row of its task open in place, its task's page on the screen:
+  `DayScreen.mayShow`) has no line, since a card speaks only once it has appeared, which is after that
+  drawing. So one send never has two Stops on a screen, and never none. Why a send did not go is drawn
+  until the owner has had it: on its card on the screen, or by the line's "Close" (`putAway`); a reply
+  that is on its way again has had nothing (`followed(sends:)`). "Open the reply" asks the screen for the
+  reply (`want(reply:)`, since a line may stand on a sheet), which selects the task's row where a tap
+  selects it and opens the task's page elsewhere, with the reply sought (`sought`). A page that covers the
+  day draws the lines over its own field or Save (`overField`, read by `PageScaffold`). Each sheet draws
+  every line in a bar at its bottom (`SendLinesOver`), and the window under it draws none: the
+  conversation's sheet is the screen's own, and Settings' is the root's, which is why the root holds the
+  screen's `PaneViewState` and hands it to `DayScreen`.
 - **The row the owner came back to.** A task's card says where they went (`TaskCard.opened`), and where
   that is the place opened last from this device (`OpenedMark.returned`) its row stands opened: once for
   each mark (`PaneViewState.cameBack(to:mark:moving:)`), so a row closed by hand stays closed until they go
@@ -181,6 +208,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation, `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes`, and how its send stands (`state`) |
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Check the thread", "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
+| `SendLine`                                                   | A reply on its way, or one that did not go, for wherever the owner is (`PanePresentation.sends`, in the order the sends began): the task's id and name, where it goes (`goes`), and by `state` the reply's own `countdown` with its Stop (`counting`), `sending` ("Sending…"), or the `notice` with `open` ("Open the reply", the task's page) and `close` (`notSent`). `said` names it to a screen reader |
 | `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`), the owner's `recipe` under "Added to every brief", "Start a session", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
 | `OpenedMark`                                                 | "You opened this at 11:42", and whether it is the place opened last from this device                    |
 | `Holding`                                                    | Who has an open task, on its opened row and page: `line` ("Waiting on Dana since Thu 3 Dec", "In a session: …"), `give` ("Give it to me") beside it, and `door`, "Waiting on…", one round `OptionList` of people with nobody selected for the owner |
@@ -526,6 +554,14 @@ command picks it (`.start(.answer(task:_:))`) and writes nothing. While "Wrong, 
 once something is picked; a view sends it as `.start(.saveAnswer(task:words:))` with what was typed, as it
 sends a suggested task's Save with its words. [Records](records.md#the-other-answers-under-a-replys-field)
 has what each writes.
+
+**A reply on its way is said twice by the core, and drawn once.** `PanePresentation.sends` has a
+`SendLine` for every draft that is not `writing` and for every one with a `notice`: `counting` with the
+same `Countdown` the card has (its Stop sends the same `start(.stop(task:))`), `sending`, and `notSent`
+with the notice. A reply in `doubt` has none: nothing is on its way, and its card asks the owner. The
+lines are in the order the sends began (`ReplyDraft.began`, which the ten seconds set and a send taken
+back keeps), and which of them a view draws is the view's
+([above](#what-a-view-keeps-to-itself)).
 
 **The reply is drawn in the order it is used** (`ReplyCardView`): the ask (who and when where the row has
 not said so, the quotation, the links); `since`; the question and the facts under the assistant's mark,

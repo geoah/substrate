@@ -274,7 +274,8 @@ extension DayEngine {
             composer: ComposerPresentation(
                 added: day.notes.added.last.map { "task:" + $0 }.flatMap { id in rows.contains { $0.row.id == id } ? id : nil }, chat: dayChat),
             answer: asked.map(answerCard), lead: lead,
-            empty: nothing ? "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository." : nil)
+            empty: nothing ? "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository." : nil,
+            sends: sendLines)
     }
 
     /// Said in place of Next's rows when nothing is in it.

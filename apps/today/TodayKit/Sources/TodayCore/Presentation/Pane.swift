@@ -4,7 +4,9 @@ import Foundation
 /// in the order it is drawn: what stands above Next, Next with its lines,
 /// the clock, and what is below. On one column they follow each other
 /// (`items`); a window with the room may draw Next and the clock side by
-/// side, and reads the parts for it. Then the field.
+/// side, and reads the parts for it. Then the field, and over it what is
+/// said wherever the owner is: the assistant's answer, and the replies on
+/// their way (`sends`).
 public struct PanePresentation: Codable, Equatable, Sendable {
     /// The bar: the date and "Projects". A view puts Settings at its end
     /// where the system gives the app no menu for it.
@@ -28,6 +30,11 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public var composer: ComposerPresentation
     /// The answer to what was typed into the field, in place over it.
     public var answer: AnswerCard?
+    /// The replies on their way and the ones whose last send did not go,
+    /// in the order the sends began: what a view says at the bottom of
+    /// the window of a send whose own card is not on the screen
+    /// (`SendLine`). Empty on most days, at most moments.
+    public var sends: [SendLine]
     /// The id of what leads the day, which a widget says first: what
     /// cannot wait, else a meeting that is on or about to start, else a
     /// routine that is due, else the first thing to act on in the order
@@ -39,7 +46,7 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public init(
         bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), clock: [PaneItem] = [], below: [PaneItem] = [],
         ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
-        empty: String? = nil
+        empty: String? = nil, sends: [SendLine] = []
     ) {
         self.bar = bar
         self.above = above
@@ -49,6 +56,7 @@ public struct PanePresentation: Codable, Equatable, Sendable {
         self.ground = ground
         self.composer = composer
         self.answer = answer
+        self.sends = sends
         self.lead = lead
         self.empty = empty
     }
