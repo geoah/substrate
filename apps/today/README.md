@@ -172,6 +172,17 @@ and "Open the project". The opened row is the row's own card, as a task's
 row opens: no second panel stands under the line, and nothing is nested in
 it.
 
+**An opened row is short: it lists three things at most**, the newest three
+of what it holds, so "Got it" and "Open the project" are on the screen when
+it opens. Where it holds more, one line under the three says how many came
+in before them, in digits as the row's end counts ("9 earlier"), with the
+arrow of what opens in place. A tap lists them where the line stood, and
+the line is gone: there is no "show less", and closing the row puts it
+back, so a row opens short every time. Something marked urgent that waits
+is still first, and is one of the three. What the row's end and the door
+count does not change: they count all that is new. The page of every
+update lists a row the same way, a read one too.
+
 **Where the updates may be the owner's, the row holds one list of two
 options, "Take it" and "Not mine".** What asks gives its reason in one of
 two ways. Where the reason is one of the project's items, in that item's
@@ -179,7 +190,8 @@ own sentence, the options stand directly under that item, wherever it stands
 in the list, and no question is said: the item's words are it. "Take it"
 makes a task of that item, on the project. An item that is read, or older
 than what the row holds, is listed for its options all the same, last and
-dimmed. Where the reason is a sentence of its own ("Nobody has these in the
+dimmed; and one that is not among the three a row lists is listed after
+them with its options, and not a second time among the earlier ones. Where the reason is a sentence of its own ("Nobody has these in the
 sources checked. Are they yours?"), it is about the project: it is said over
 the options after the row's items, before "Got it", so it is read after the
 things it is about and not under one of them, and "Take it" makes a task of

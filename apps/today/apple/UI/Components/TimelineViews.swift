@@ -88,13 +88,19 @@ struct UnderTime<Content: View>: View {
 ///
 /// Opened, it is the row's own card, as a task's row opens: the same head,
 /// which stays where it is and grows, with the button that closes the row
-/// at the card's top right; under it that project's items and no other's;
-/// the options of whose they are directly under the item they are about,
-/// or after all the items, with the reason said over them, where they are
-/// about the project; then "Got it" and "Open the project". It is one
-/// surface that changes from the list's to a card's (`PanelSurface`), so
-/// the row is seen to open and to close, and nothing is put under the line
-/// as a second panel.
+/// at the card's top right; under it that project's items and no other's,
+/// three at most; the options of whose they are directly under the item
+/// they are about, or after all the items, with the reason said over them,
+/// where they are about the project; then "Got it" and "Open the project".
+/// It is one surface that changes from the list's to a card's
+/// (`PanelSurface`), so the row is seen to open and to close, and nothing
+/// is put under the line as a second panel.
+///
+/// Where the row holds more than it lists, one line under what is listed
+/// says how many ("9 earlier"), with the arrow of what opens in place. A
+/// tap lists them where the line stood, and the line is gone: there is no
+/// way to fold them again but to close the row, which forgets that they
+/// were shown (`earlierID`), so a row opens short every time.
 struct UpdateRowView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
@@ -113,6 +119,27 @@ struct UpdateRowView: View {
     private var openID: String { opens ?? PaneItem.update(row).id }
 
     private var isCard: Bool { state.isOpen(openID) }
+
+    /// What keeps a row's earlier items listed while the row is open, by
+    /// what keeps the row open: the day's row and the page's keep their
+    /// own.
+    static func earlierID(_ open: String) -> String { open + ":earlier" }
+
+    /// Opens a row that is closed and closes one that is open, in one move,
+    /// and either way its earlier items are listed no more: the row opens
+    /// short every time, with the line that stands for them.
+    static func flip(_ open: String, in state: PaneViewState) { state.toggle(open, closing: earlierID(open)) }
+
+    /// What an opened row lists under its name: the three it lists, and
+    /// under them its earlier ones once their line was tapped.
+    static func listed(_ row: UpdateRow, open: String, in state: PaneViewState) -> [UpdateItem] {
+        row.items + (state.isOpen(earlierID(open)) ? row.earlier : [])
+    }
+
+    /// The line that stands for the earlier ones, while they are not listed.
+    static func line(_ row: UpdateRow, open: String, in state: PaneViewState) -> String? {
+        state.isOpen(earlierID(open)) ? nil : row.earlierLine
+    }
 
     private var titleFont: Font { RowHead.font(isCard ? .open : .line, sizes) }
 
@@ -136,7 +163,7 @@ struct UpdateRowView: View {
             // button and not inside it.
             head.overlay(alignment: .topTrailing) {
                 if isCard {
-                    EndRoom(font: titleFont) { IconButton(Symbol.closes, label: words.close, small: true) { state.toggle(openID) } }
+                    EndRoom(font: titleFont) { IconButton(Symbol.closes, label: words.close, small: true) { Self.flip(openID, in: state) } }
                         .transition(.face)
                 }
             }
@@ -160,7 +187,7 @@ struct UpdateRowView: View {
     private var head: some View {
         Button {
             guard !isCard else { return }
-            state.toggle(openID)
+            Self.flip(openID, in: state)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
                 // The tile's box is kept where there is none (what is on no project), so every name starts on one edge.
@@ -244,18 +271,29 @@ struct UpdateRowView: View {
 
     // MARK: Opened
 
-    /// What the opened row holds, under its name: its items, the newest
-    /// first; the decision of whose they are, directly under the item it
-    /// is about, or after them all where it is the project's; then what
-    /// is done with them.
+    /// What the opened row holds, under its name: the items it lists, the
+    /// newest first, three at most; the decision of whose they are,
+    /// directly under the item it is about; one line for the earlier ones,
+    /// or those themselves once it was tapped; the decision that is the
+    /// project's, after them all; then what is done with them.
     private var opened: some View {
         // One view that arrives, with the spacing of the list it is: a transition on several views at once lays them out as its own.
         VStack(alignment: .leading, spacing: sizes(14)) {
-            ForEach(row.items) { item in
-                VStack(alignment: .leading, spacing: sizes(10)) {
-                    UpdateItemView(item: item)
-                    if let decision = row.decision, decision.under == item.id { UpdateDecisionView(decision: decision) }
+            ForEach(row.items) { item($0) }
+            if let line = Self.line(row, open: openID, in: state) {
+                // The line is a whole target tall, and its words stand where an item's do.
+                OpensToList(id: Self.earlierID(openID), font: sizes.text.bodyStrong) {
+                    Text(line).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityLabel(row.earlierSpoken ?? line)
+                .transition(.face)
+            } else if !row.earlier.isEmpty {
+                // They are listed where their line stood, as one list that unfolds from it.
+                VStack(alignment: .leading, spacing: sizes(14)) {
+                    ForEach(row.earlier) { item($0) }
+                }
+                .transition(.unfold)
             }
             // A decision that is the project's, and no item's, is read after the things it is about: it stands
             // after the last of them and before what is done with them.
@@ -268,12 +306,20 @@ struct UpdateRowView: View {
                     if let gotIt = row.gotIt {
                         PaneButton(gotIt) {
                             pane.perform(gotIt)
-                            state.toggle(openID)
+                            Self.flip(openID, in: state)
                         }
                     }
                     if let open = row.open { PaneButton(open) }
                 }
             }
+        }
+    }
+
+    /// One thing the row lists, with the decision that is about it under it.
+    private func item(_ item: UpdateItem) -> some View {
+        VStack(alignment: .leading, spacing: sizes(10)) {
+            UpdateItemView(item: item)
+            if let decision = row.decision, decision.under == item.id { UpdateDecisionView(decision: decision) }
         }
     }
 }

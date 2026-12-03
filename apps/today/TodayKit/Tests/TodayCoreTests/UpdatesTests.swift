@@ -206,7 +206,8 @@ struct UpdatesTests {
         #expect(read.updates?.rows.map(\.id) == ["lantern"])
         let quiet = try #require(page(read).rows.first { $0.id == "hiring" })
         #expect(quiet.read && quiet.end == nil && quiet.gotIt == nil && quiet.open != nil && quiet.when == "10:40")
-        #expect(quiet.items.map(\.text) == ["The newest.", "The first new one.", "Read with the mark.", "The oldest."] && quiet.items.allSatisfy(\.read))
+        #expect(quiet.items.map(\.text) == ["The newest.", "The first new one.", "Read with the mark."] && quiet.earlier.map(\.text) == ["The oldest."])
+        #expect(quiet.items.allSatisfy(\.read) && quiet.earlier.allSatisfy(\.read))
     }
 
     @Test func whatIsOnNoProjectIsOneRowNamedSoWithNoTile() throws {
@@ -226,9 +227,10 @@ struct UpdatesTests {
             ])
         let away: (inout TodayApp.State) -> Void = { $0.notes?.nightFrom = at("09:00", day: -4) }
         let row = try #require(engine("11:30", only([digest], also: away)).updates?.rows.first)
-        // A time is a clock time, and the day is said where it changes down the list, which starts at today.
-        #expect(row.items.map(\.time) == ["03:00", "20:00", "10:00", "10:00"])
-        #expect(row.items.map(\.day) == [nil, "Wed 18 Nov", nil, "Tue 17 Nov"] && row.when == "03:00")
+        // A time is a clock time, and the day is said where it changes down the list, which starts at today and
+        // goes on through the earlier ones.
+        #expect(row.items.map(\.time) == ["03:00", "20:00", "10:00"] && row.earlier.map(\.time) == ["10:00"])
+        #expect(row.items.map(\.day) == [nil, "Wed 18 Nov", nil] && row.earlier.map(\.day) == ["Tue 17 Nov"] && row.when == "03:00")
         // Where the newest is of an earlier day, the closed row says its date before its time.
         let older = TodayCoreTests.digest("lantern", [(at("20:00", day: -1), "Yesterday evening."), (at("10:00", day: -2), "Two days ago.")])
         let late = try #require(engine("11:30", only([older], also: away)).updates?.rows.first)
@@ -357,6 +359,99 @@ struct UpdatesTests {
         let after = try #require(day.updates?.rows.first)
         #expect(after.items.first?.text == "A scanner was added." && after.decision?.question == Self.asked && after.decision?.under == nil)
         #expect(after.decision?.options.selected?.line == "A task on Tally: Nobody has taken the findings.")
+    }
+
+    // MARK: An opened row lists three, and the rest are earlier
+
+    static let numbers = ["One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven.", "Eight.", "Nine."]
+
+    /// So many things on one project, an hour apart from 02:00, each named by its number: the newest is the last.
+    static func things(_ count: Int = 9, on key: String = "tally", needsOwner: String? = nil) -> Record {
+        digest(key, needsOwner: needsOwner, (0 ..< count).map { (at("02:00").addingTimeInterval(TimeInterval($0) * 3600), numbers[$0]) })
+    }
+
+    @Test func anOpenedRowListsThreeAndTheRestAreEarlier() throws {
+        let day = engine("11:30", only([Self.things()]))
+        let row = try #require(day.updates?.rows.first)
+        // The newest three, the first being what the closed row shows; and the six before them, the newest first.
+        #expect(row.items.map(\.text) == ["Nine.", "Eight.", "Seven."] && row.when == "10:00")
+        #expect(row.earlier.map(\.text) == ["Six.", "Five.", "Four.", "Three.", "Two.", "One."] && row.earlier.allSatisfy { !$0.read })
+        // One line stands for them, with the number in digits, and a screen reader hears what they are.
+        #expect(row.earlierLine == "6 earlier" && row.earlierSpoken == "6 earlier updates")
+        // Nothing is listed twice, and nothing is left out.
+        #expect(Set((row.items + row.earlier).map(\.id)).count == 9)
+        // What the row's end and the door count is all that is new, as before.
+        #expect(row.end == .count("9 new") && day.updates?.door.title == "All updates, 9" && row.gotIt != nil)
+        // A row with exactly three lists them all, and has no line.
+        let three = try #require(engine("11:30", only([Self.things(3)])).updates?.rows.first)
+        #expect(three.items.count == 3 && three.earlier.isEmpty && three.earlierLine == nil && three.earlierSpoken == nil)
+        // With four, one is earlier.
+        let four = try #require(engine("11:30", only([Self.things(4)])).updates?.rows.first)
+        #expect(four.items.map(\.text) == ["Four.", "Three.", "Two."] && four.earlier.map(\.text) == ["One."])
+        #expect(four.earlierLine == "1 earlier" && four.earlierSpoken == "1 earlier update" && four.end == .count("4 new"))
+        // The same on the page: the row that is new is the day's own, and one that is read lists three of all that
+        // came in on it, read, with the rest earlier.
+        #expect(page(day).rows.first == row)
+        let read = try #require(page(engine("11:30", only([Self.things()], marks: ["tally": at("10:00")]))).rows.first)
+        #expect(read.read && read.items.map(\.text) == ["Nine.", "Eight.", "Seven."] && read.earlier.count == 6 && read.earlierLine == "6 earlier")
+        #expect(read.items.allSatisfy { $0.read } && read.earlier.allSatisfy { $0.read })
+        // The day is said where it changes down the whole list, the earlier ones after the three.
+        let away: (inout TodayApp.State) -> Void = { $0.notes?.nightFrom = at("09:00", day: -4) }
+        let days = digest(
+            "tally",
+            [
+                (at("10:00"), "Today."), (at("09:00"), "Also today."), (at("20:00", day: -1), "Yesterday evening."),
+                (at("10:00", day: -1), "Yesterday morning."), (at("10:00", day: -2), "Two days ago."),
+            ])
+        let long = try #require(engine("11:30", only([days], also: away)).updates?.rows.first)
+        #expect(long.items.map(\.day) == [nil, nil, "Wed 18 Nov"] && long.earlier.map(\.day) == [nil, "Tue 17 Nov"])
+    }
+
+    @Test func somethingUrgentThatWaitsCountsAsOneOfTheThree() throws {
+        let urgent: (inout TodayApp.State) -> Void = { state in
+            let task = heldUrgent("u-tally", "Renew the signing certificate", list: "tally", held: "10:20")
+            state.linked.records[RecordFold.key(task.kind, task.id)] = task
+        }
+        let row = try #require(engine("11:30", only([Self.things()], also: urgent)).updates?.rows.first)
+        // It is still first, and with it the two newest of what came in.
+        #expect(row.items.map(\.text) == ["Renew the signing certificate.", "Nine.", "Eight."] && row.items[0].pill == .urgent)
+        #expect(row.earlier.count == 7 && row.earlier.first?.text == "Seven." && row.earlierLine == "7 earlier")
+        // It is no new item: the row's end is its pill, and the door counts the nine.
+        #expect(row.end == .pill(.urgent) && engine("11:30", only([Self.things()], also: urgent)).updates?.door.title == "All updates, 9")
+        // Something marked urgent is never among the earlier ones: with four that wait, all four are listed, and
+        // all that came in is earlier.
+        let four: (inout TodayApp.State) -> Void = { state in
+            for (index, clock) in ["10:20", "10:30", "10:40", "10:50"].enumerated() {
+                let task = heldUrgent("u-\(index)", "Renew the signing certificate", list: "tally", held: clock)
+                state.linked.records[RecordFold.key(task.kind, task.id)] = task
+            }
+        }
+        let many = try #require(engine("11:30", only([Self.things()], also: four)).updates?.rows.first)
+        #expect(many.items.count == 4 && many.items.allSatisfy { $0.pill == .urgent } && many.earlier.count == 9 && many.earlier.allSatisfy { $0.pill == nil })
+    }
+
+    @Test func theItemADecisionIsAboutIsListedAfterTheThreeAndNotAmongTheEarlierOnes() throws {
+        // The reason names the fifth newest of nine, in its own word.
+        let row = try #require(engine("11:30", only([Self.things(needsOwner: "five")])).updates?.rows.first)
+        // It is listed after the three, with its options under it, and it is new: it is not dimmed.
+        #expect(row.items.map(\.text) == ["Nine.", "Eight.", "Seven.", "Five."] && row.items.allSatisfy { !$0.read })
+        #expect(row.decision?.under == row.items[3].id && row.decision?.question == nil)
+        // It is not listed a second time among the earlier ones, which the line counts without it.
+        #expect(row.earlier.map(\.text) == ["Six.", "Four.", "Three.", "Two.", "One."] && row.earlierLine == "5 earlier")
+        #expect(Set((row.items + row.earlier).map(\.id)).count == 9 && row.end == .pill(Pill(.caution, "Yours?")))
+        // Read with the mark while four newer ones are new: after the three all the same, dimmed, and one is earlier.
+        let marked = try #require(engine("11:30", only([Self.things(needsOwner: "five")], marks: ["tally": at("06:00")])).updates?.rows.first)
+        #expect(marked.items.map(\.text) == ["Nine.", "Eight.", "Seven.", "Five."] && marked.items.map(\.read) == [false, false, false, true])
+        #expect(marked.decision?.under == marked.items[3].id && marked.earlier.map(\.text) == ["Six."])
+        // Where it is one of the three it stands where it is, and six are earlier.
+        let second = try #require(engine("11:30", only([Self.things(needsOwner: "eight")])).updates?.rows.first)
+        #expect(second.items.count == 3 && second.decision?.under == second.items[1].id && second.earlier.count == 6)
+        // With four things and the reason the fourth, all four are listed and there is no line.
+        let last = try #require(engine("11:30", only([Self.things(4, needsOwner: "one")])).updates?.rows.first)
+        #expect(last.items.map(\.text) == ["Four.", "Three.", "Two.", "One."] && last.earlier.isEmpty && last.earlierLine == nil)
+        // A question that is about the project lists no item for itself: three, and six earlier.
+        let projects = try #require(engine("11:30", only([Self.things(needsOwner: Self.asked)])).updates?.rows.first)
+        #expect(projects.items.count == 3 && projects.earlier.count == 6 && projects.decision?.under == nil && projects.decision?.question == Self.asked)
     }
 
     // MARK: Something marked urgent that waits
@@ -512,22 +607,29 @@ struct UpdatesTests {
                 #expect(Bool(false), "\(fixture.name): the page of every update")
                 continue
             }
-            // The door counts the page's new items, which are what its unread rows open to, what waits marked urgent aside.
-            let new = page.rows.filter { !$0.read }.flatMap(\.items).filter { !$0.read && $0.pill == nil }.count
+            // The door counts the page's new items, which are what its unread rows hold, listed or earlier, what
+            // waits marked urgent aside.
+            let new = page.rows.filter { !$0.read }.flatMap { $0.items + $0.earlier }.filter { !$0.read && $0.pill == nil }.count
             #expect(part.door.title == (new > 0 ? "All updates, \(new)" : "All updates"), "\(fixture.name)")
             for row in part.rows {
                 // A row of the day is a row of the page, and holds only what is not read, but for the one item a
-                // decision stands under, which is then the last.
+                // decision stands under, which is then the last it lists.
                 let read = row.items.filter(\.read)
-                #expect(page.rows.contains { $0.id == row.id } && !row.read, "\(fixture.name) \(row.id)")
+                #expect(page.rows.contains { $0.id == row.id } && !row.read && row.earlier.allSatisfy { !$0.read }, "\(fixture.name) \(row.id)")
                 #expect(read.isEmpty || (read.map(\.id) == [row.items.last?.id] && row.decision?.under == read[0].id), "\(fixture.name) \(row.id)")
-                // The one small thing: never a count of one, and the count is of the new items.
-                let new = row.items.count - read.count
+                // It lists three, and a fourth only for the decision that stands under it; the rest are earlier.
+                let asked = row.items.count == DayEngine.updatesListed + 1 && row.decision?.under == row.items.last?.id
+                #expect(row.items.count <= DayEngine.updatesListed || asked, "\(fixture.name) \(row.id)")
+                #expect(row.earlier.isEmpty || row.items.count >= DayEngine.updatesListed, "\(fixture.name) \(row.id)")
+                // The one small thing: never a count of one, and the count is of all the new items, listed or earlier.
+                let new = row.items.count + row.earlier.count - read.count
                 if case let .count(words)? = row.end { #expect(words == "\(new) new" && new > 1, "\(fixture.name) \(row.id)") }
-                // A decision that is an item's stands under an item of the row, with no question; the project's says its reason.
+                // A decision that is an item's stands under an item the row lists, with no question; the project's says its reason.
                 if let under = row.decision?.under { #expect(row.items.contains { $0.id == under }, "\(fixture.name) \(row.id)") }
                 if let decision = row.decision { #expect((decision.under == nil) == (decision.question != nil), "\(fixture.name) \(row.id)") }
-                #expect(Set(row.items.map(\.id)).count == row.items.count, "\(fixture.name) \(row.id)")
+                // Nothing is listed twice.
+                let all = (row.items + row.earlier).map(\.id)
+                #expect(Set(all).count == all.count, "\(fixture.name) \(row.id)")
             }
             #expect(Set(page.rows.map(\.id)).count == page.rows.count, "\(fixture.name): a project is one row")
         }

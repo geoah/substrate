@@ -144,10 +144,12 @@ public struct UpdatesPresentation: Codable, Equatable, Sendable {
 /// its own name, the one small thing that ends the name's line (`end`),
 /// and under the name the first of `items` with when it happened before
 /// its words (`when`), two lines at most: the closed row shows the thing
-/// the opened row starts with. Opened in place it is the row's own card:
-/// `items`, each in full; `decision` directly under the item it is about,
-/// or after them all where it is about the project; then `gotIt` and
-/// `open`.
+/// the opened row starts with. Opened in place it is the row's own card,
+/// and a short one: `items`, three at most, each in full; `decision`
+/// directly under the item it is about, or after them all where it is
+/// about the project; one line for what came in before them, where there
+/// is more (`earlier`, `earlierLine`); then `gotIt` and `open`, which are
+/// so on the screen when the row opens.
 public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// The one small thing a closed row ends its name's line with.
     public enum End: Codable, Equatable, Hashable, Sendable {
@@ -175,14 +177,24 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// Nothing in it is new and nothing marked urgent waits in it: a view
     /// draws the closed row quiet. Only the page lists such a row.
     public var read: Bool
-    /// What the row opens to, the newest first: its new items and nothing
-    /// else, and all of its items since the owner stopped where none is
-    /// new (each then `read`). Something marked urgent that the assistant
-    /// holds back is first among them, with its pill and its options.
-    /// The one item a `decision` is about is listed with it though it is
-    /// read, or older than what the row holds: last, and `read`. Never
+    /// What the opened row lists, the newest first: the first three of
+    /// what it holds, which is its new items and nothing else, and all of
+    /// its items since the owner stopped where none is new (each then
+    /// `read`). Something marked urgent that the assistant holds back is
+    /// first among them, with its pill and its options, and counts as one
+    /// of the three; where more than three such things wait, all of them
+    /// are listed. The one item a `decision` is about is listed with it
+    /// whatever its place: after the three where it is not one of them,
+    /// `read` where it is read or older than what the row holds. Never
     /// empty.
     public var items: [UpdateItem]
+    /// What the row holds besides `items`, the newest first: what came in
+    /// before the three it lists. A view lists them under `items`, in
+    /// place, once the line that stands for them is tapped
+    /// (`earlierLine`), and puts the line back when the row closes. None
+    /// of them is in `items`: nothing is listed twice. Empty where the row
+    /// lists all it holds.
+    public var earlier: [UpdateItem]
     /// Where the project's updates may be the owner's: its two options,
     /// drawn directly under the item it is about (`UpdateDecision.under`),
     /// and after the last of `items`, with its reason said, where it is
@@ -195,7 +207,7 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, tile: Tile?, name: String, stripe: Stripe = .none, end: End? = nil, when: String, read: Bool = false, items: [UpdateItem],
-        decision: UpdateDecision? = nil, gotIt: ButtonPresentation? = nil, open: ButtonPresentation? = nil
+        earlier: [UpdateItem] = [], decision: UpdateDecision? = nil, gotIt: ButtonPresentation? = nil, open: ButtonPresentation? = nil
     ) {
         self.id = id
         self.tile = tile
@@ -205,10 +217,19 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
         self.when = when
         self.read = read
         self.items = items
+        self.earlier = earlier
         self.decision = decision
         self.gotIt = gotIt
         self.open = open
     }
+
+    /// The line that stands for `earlier` under what the row lists, until
+    /// it is tapped: how many they are, in digits as the row's end counts
+    /// ("9 earlier"). Nil where the row lists all it holds.
+    public var earlierLine: String? { earlier.isEmpty ? nil : "\(earlier.count) earlier" }
+
+    /// The same line as a screen reader hears it: "9 earlier updates".
+    public var earlierSpoken: String? { earlier.isEmpty ? nil : earlier.count == 1 ? "1 earlier update" : "\(earlier.count) earlier updates" }
 }
 
 /// One thing that came in, in an opened row of updates: its time, all of
