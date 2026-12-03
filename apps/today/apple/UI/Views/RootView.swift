@@ -49,6 +49,11 @@ struct DayRoot: View {
     /// stands over that screen, and says of a reply on its way what the
     /// screen under it would.
     @State private var screen = PaneViewState()
+    #if os(iOS)
+    /// Whether this window can have two columns, held as it is or turned
+    /// (`Arrangement.applies`): Settings draws "Columns" only where it can.
+    @State private var columnsApply = false
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
     @Environment(\.openSettings) private var openSettingsWindow
@@ -85,6 +90,16 @@ struct DayRoot: View {
         #if os(iOS)
         // Under Settings' sheet nothing of the window is seen: a reply's card there shows its send to nobody.
         .covered(settings)
+        // The room the window gives the day, as the day's screen reads it for its columns: its width between
+        // the safe edges, and its whole height. Turned, it is as wide as it is tall between its safe edges now.
+        .onGeometryChange(for: Bool.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return Arrangement.applies(
+                held: CGSize(width: proxy.size.width, height: proxy.size.height + insets.top + insets.bottom),
+                turned: CGSize(width: proxy.size.height, height: proxy.size.width + insets.leading + insets.trailing))
+        } action: { applies in
+            columnsApply = applies
+        }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 SettingsView()
@@ -98,6 +113,11 @@ struct DayRoot: View {
                     sends: app.pane.sends, state: screen, actions: PaneActions(send: { command in screen.send(command) { shell.send($0) } }),
                     words: app.words)
             }
+            // "Columns" is drawn only where this window can have two, held as it is or turned.
+            .environment(\.columnsApply, columnsApply)
+            // The sheet is light or dark as the ground under it says: on the closing ground the day is dark
+            // whatever the system's mode, and a bright sheet over it was the one white thing on the screen.
+            .preferredColorScheme(app.pane.ground.sheetScheme)
         }
         // A line there asked for its reply: the sheet gives the window back, and the day's screen shows it.
         .onChange(of: screen.wanted) { _, wanted in

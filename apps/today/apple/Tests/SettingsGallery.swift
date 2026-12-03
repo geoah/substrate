@@ -8,9 +8,12 @@ import TodayCore
 @testable import SubstrateTodayUI
 
 extension GalleryTests {
-    /// Settings in its order: the server, signing out and what the device
-    /// keeps, then the assistant's instructions, one line each, closed and
-    /// with one opened in place; then how it prepares, and the app last.
+    /// Settings in its order: the server and signing out, what is this
+    /// device's own (a Mac's text size and "Columns", each a list of rows
+    /// with one chosen) and what the device keeps, then the assistant's
+    /// instructions behind one line, closed and opened in place to all of
+    /// them; then how it prepares, and the app last. And the form where
+    /// the window can never have two columns, which has no "Columns".
     @Test func settingsDrawInTheirOrder() async throws {
         let moss = MossSettings(
             rows: [
@@ -51,16 +54,20 @@ extension GalleryTests {
         let suite = "SettingsGallery-\(UUID().uuidString)"
         let device = try #require(UserDefaults(suiteName: suite))
         defer { device.removePersistentDomain(forName: suite) }
-        func form(opened: Set<String> = []) -> some View {
+        func form(opened: Bool = false, columns: Bool = true) -> some View {
             TodaySettingsForm(
-                screen: screen, moss: moss, words: ControlWords(), perform: { _ in }, send: { _ in }, edit: { _ in }, opened: opened, device: device
+                screen: screen, moss: moss, words: ControlWords(), perform: { _ in }, send: { _ in }, edit: { _ in }, opened: opened,
+                columns: columns, device: device
             ) {
                 EmptyView()
             }
         }
-        try await both("settings-form", size: CGSize(width: 393, height: 1300)) { form() }
-        try await both("settings-form-instruction-open", size: CGSize(width: 393, height: 1500)) { form(opened: ["a", "b"]) }
-        try await write("settings-form-mac", form(opened: ["a"]), size: CGSize(width: 620, height: 1300))
+        #expect(moss.line == "Moss's instructions, 3")
+        try await both("settings-form", size: CGSize(width: 393, height: 1500)) { form() }
+        try await both("settings-form-instructions-open", size: CGSize(width: 393, height: 2100)) { form(opened: true) }
+        try await write("settings-form-mac", form(opened: true), size: CGSize(width: 620, height: 1900))
+        // A window that can never have two columns (an iPhone's) has nothing to choose about them.
+        try await write("settings-form-no-columns", form(columns: false), size: CGSize(width: 393, height: 1300))
     }
 }
 #endif

@@ -716,8 +716,11 @@ room, on the line the day's date is on
 ([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own
-([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)). Settings
-is a sheet on an iPhone and an iPad and a window on a Mac, in either.
+([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)); the row
+whose page was opened beside the day is drawn as selected there too. Settings
+is a sheet on an iPhone and an iPad and a window on a Mac, in either. The
+sheet, and the conversation's where it is one, is light or dark as the day
+under it is: dark over the closing ground whatever the system's mode.
 
 ## Widgets
 
@@ -809,21 +812,25 @@ shape `docs/records.md` gives it.
 
 Settings is one form, in the order a person reaches for it
 (`SettingsPart`, in `apple/UI/Views/SettingsViews.swift`): the link's
-standing, the server and repository with Sign Out, what the device keeps,
-then the app's own part, then speech, what is this device's alone, and the
+standing, the server and repository with Sign Out, what is this device's
+alone, what the device keeps, then the app's own part, then speech, and the
 app. What waits to be sent is said as what it is, "3 changes". The app's
-own part is **How Moss behaves** (the assistant's standing instructions,
-one line each, which opens in place to all of its words, its switch and
-Edit, written as guarded patches) and **Preparing the day** (whether and
+own part is **How Moss behaves** (the assistant's standing instructions
+behind one line, "Moss's instructions, 14", which opens in place to each of
+them with all of its words, its switch and Edit, written as guarded
+patches) and **Preparing the day** (whether and
 when the assistant prepares, and how long an urgent mark nobody checked
 waits, and the two fields about an agent session: "Added to every brief",
 the owner's own words, several lines, and "Where a session starts", the
 address that opens a new session at their agent host, which holds `{prompt}`
 where the brief goes), from the one `today/preference`. What is this
 device's alone is a Mac's text size and **Columns**, what a wide window
-draws beside the day ([A wide window](#a-wide-window)): one section of the
-form whose two options are its own rows, kept on the device and in no
-record.
+draws beside the day ([A wide window](#a-wide-window)). Each is one section
+of the form whose options are its own rows, with the round mark of a choice
+of one, kept on the device and in no record; both of Columns' options say
+what choosing them means. Columns is drawn only where the window can have
+two columns, held as it is or turned on its side: an iPad, an iPhone Duo
+while it is open, a Mac. A phone that never has two draws no such section.
 
 ## Running it
 

@@ -56,8 +56,9 @@ second app draws them.
 The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command. Inside a
-  section of a form (Settings' "Columns") the options are the section's own rows, an `OptionRowView` with
-  `formRow`, which draws no bed and no fill of its own: a panel inside the section's is one more box to read.
+  section of a form (Settings' "Columns", a Mac's text size) the options are the section's own rows
+  (`ChoiceRows`), each with the round mark, its name and what choosing it means, which draw no bed and no
+  fill of their own: a panel inside the section's is one more box to read.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
   priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
   for the priorities not drawn ("3 more projects"): the card is five such lines at most while that line is closed.

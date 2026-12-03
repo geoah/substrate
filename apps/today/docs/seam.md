@@ -239,7 +239,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `Chips`, `ProjectChip`, `PersonChip`, `StaleNote`, `Ground`  | Chips under a title, the stale pill with its sentence, the six grounds                                  |
 | `WrapLabels`, `MeetingLabels`, `PageLabels`, `ControlWords`  | The fixed words: the label over each part of a card or page, and each icon button's name                |
 | `BriefSettings`, `BriefSetting`                              | Settings, "Preparing the day": the two fields about a session's brief, each a label, the text the preference holds, a placeholder and one line of what it is for. A view keeps what is typed until the field is left and then sends `setBrief(_:_:)` |
-| `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction as one line, which opens in place to all of its words, its switch (`on`) and its text to edit, and ends with the arrow of what opens in place; one that is off says `off` on its closed line |
+| `MossSettings`                                               | Settings, "How Moss behaves": the standing instructions behind one `line` that counts them ("Moss's instructions, 14") and opens in place, with the arrow of what does, to each of them: all of its words, its switch (`on`), where it came from and its text to edit. Nothing folds inside what the line opened |
 | `TaskPlace`                                                  | A task's place outside the app, which its first step Open opens ([below](#where-each-thing-starts)) |
 | `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation (its `line` says who said it and when by the records alone, `DayEngine.speaker`: "Lena, Tue 1 Dec 18:55" for who the advice says asked or the person who wrote the message quoted, "You said Wed 18 Nov 21:37" for the owner's own words, the time alone where no record says who, and never the first person the task names; it is set where a quotation is drawn, and where none is and the task's description does not name who said it; a description that says only the quoted ask is not drawn beside it, `DayEngine.saysOnlyTheAsk`), `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes` (it names who it is to by the same records, `DayEngine.repliedTo`: who asked, else who wrote the message it goes under), and how its send stands (`state`) |
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
@@ -862,11 +862,16 @@ chosen.
 
 - **The choice** is the device's own, kept in its defaults under `TodayArrangement` and in no record. A
   device that never chose draws `Arrangement.standard`, which is `next`. Settings draws it as one section
-  of its form, "Columns", in the part that is the device's own (`SettingsPart.device`, after a Mac's text
-  size): `ArrangementSection`, its words in `ArrangementWords`, on an iPhone, an iPad and a Mac. Its two
-  options are the section's own rows, each an option's mark and name with no bed and no fill of its own
-  (`OptionRowView(formRow:)`), so the choice is drawn as the form's other sections are and no panel stands
-  inside the section's. Its footer says it applies where the window is wide enough for two columns. A
+  of its form, "Columns", in the part that is the device's own (`SettingsPart.device`, the form's second
+  part, after a Mac's text size): `ArrangementSection`, its words in `ArrangementWords`. Its two options
+  are the section's own rows, each an option's mark, its name and what choosing it means, on both rows so
+  the other is read before it is chosen, with no bed and no fill of their own (`ChoiceRows`); a Mac's text
+  size is the same control, a row for each size (`TextSizeSection`). So a choice is drawn as the form's
+  other sections are and no panel stands inside a section's. The section is drawn only where the window
+  can have two columns, held as it is or turned on its side (`Arrangement.applies`, which the app's root
+  works out from the room the window gives the day and hands to the sheet as `columnsApply`): an iPad, an
+  iPhone Duo while it is open, and a Mac, whose window can always be made wide enough. Its footer says it
+  applies where the window is wide enough for two columns. A
   tap sends the row's command, as in every option list (`settings(.choose(row:option:))` on the row
   `TodayArrangement`), and the section keeps it on the device: it is not sent to the root. The app's root
   hands the choice to the day's screen in its environment (`followingArrangement`). A drawing that names

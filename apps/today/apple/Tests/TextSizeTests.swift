@@ -56,6 +56,22 @@ import TodayCore
         }
     }
 
+    /// The setting is one list of rows, one of them chosen, as "Columns"
+    /// is: a tap on a row chooses its size and no other command does.
+    @Test func theSettingIsOneListOfRows() {
+        let words = ControlWords()
+        for chosen in TextSize.allCases {
+            let list = TextSize.options(chosen: chosen, words: words)
+            #expect(list.mark == .round && list.rows.map(\.id) == ["standard", "smaller", "smallest"])
+            #expect(list.rows.map(\.name) == [words.textSizeDefault, words.textSizeSmaller, words.textSizeSmallest])
+            #expect(list.selected?.id == chosen.rawValue && list.rows.filter(\.selected).count == 1)
+            #expect(list.rows.map { TextSize.chosen(by: $0.command) } == TextSize.allCases)
+        }
+        // A choice of columns is no choice of size, nor the other way round.
+        #expect(TextSize.chosen(by: Arrangement.next.command) == nil && Arrangement.chosen(by: TextSize.smaller.command) == nil)
+        #expect(TextSize.chosen(by: .settings(.choose(row: .app(TextSize.key), option: "larger"))) == nil && TextSize.chosen(by: .refresh) == nil)
+    }
+
     @Test func aNewSizeKeepsTheOpenPagesAndTheConversation() async throws {
         let working = try #require(TodayFixtures.all.first { $0.name == "today-working" })
         let first = try #require(working.routes.first { if case .project = $0 { true } else { false } })

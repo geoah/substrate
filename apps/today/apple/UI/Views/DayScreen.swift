@@ -237,7 +237,7 @@ struct DayScreen<Notices: View>: View {
         .sensoryFeedback(.impact(weight: .light), trigger: state.begun)
         .sensoryFeedback(.success, trigger: state.sent)
         // The chat's screen is its own: it stands over the day in the app's
-        // colours, not the ground's, so it is attached outside them. Where
+        // tint, not the day's ink, so it is attached outside them. Where
         // the conversation has a place beside the day there is no sheet:
         // that place shows what was asked for.
         .sheet(item: sheetAsking) { asking in
@@ -250,6 +250,10 @@ struct DayScreen<Notices: View>: View {
             }
             #if os(macOS)
             .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
+            #else
+            // Light or dark as the ground under it says, as the conversation's card beside the day is: a bright
+            // sheet over the closing ground was the one white thing on the screen.
+            .preferredColorScheme(app.pane.ground.sheetScheme)
             #endif
         }
         #if DEBUG

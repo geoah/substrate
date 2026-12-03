@@ -56,6 +56,32 @@ import TodayCore
         #expect(!words.title.isEmpty && !words.footer.isEmpty && words.next != words.day)
     }
 
+    /// "Columns" is drawn only where the window can have two columns, held
+    /// as it is or turned on its side: on an iPad, and on an iPhone Duo
+    /// while it is open. An iPhone never has two, on its side either, and
+    /// has nothing to choose.
+    @Test func columnsAreChosenOnlyWhereTheWindowCanHaveTwo() {
+        /// A window `width` by `height` whose safe edges take `top` and
+        /// `bottom` from its height: the room the day has in it as it is
+        /// held, and once it is turned.
+        func applies(_ width: CGFloat, _ height: CGFloat, top: CGFloat = 24, bottom: CGFloat = 20) -> Bool {
+            Arrangement.applies(held: CGSize(width: width, height: height), turned: CGSize(width: height - top - bottom, height: width))
+        }
+        // iPhones, upright: turned, the largest is 860 points between its safe edges and 440 high, short of two.
+        #expect(!applies(393, 852, top: 59, bottom: 34) && !applies(402, 874, top: 62, bottom: 34) && !applies(440, 956, top: 62, bottom: 34))
+        // And on their side, as they are held then.
+        #expect(!Arrangement.applies(held: CGSize(width: 832, height: 440), turned: CGSize(width: 419, height: 956)))
+        // An iPhone Duo: closed it has one column whichever way; opened it has two, flat and upright.
+        #expect(!applies(466, 678, top: 59, bottom: 34))
+        #expect(applies(951, 669) && applies(669, 951))
+        // iPads, upright and on their side.
+        #expect(applies(744, 1133) && applies(834, 1210) && applies(1032, 1376) && applies(1210, 834) && applies(1376, 1032))
+        // An iPad's window drawn narrow beside another app has one column, and two once it is turned.
+        #expect(applies(507, 1032))
+        // A drawing, and a Mac, say nothing and have the setting.
+        #expect(EnvironmentValues().columnsApply)
+    }
+
     // MARK: The columns
 
     /// The windows the app is used in, in points, with the columns the
