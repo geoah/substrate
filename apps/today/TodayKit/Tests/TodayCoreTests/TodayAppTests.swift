@@ -140,7 +140,7 @@ struct OrderTests {
         // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
         #expect(earlier.lines.contains { $0.text == "Plan saved." && $0.button == nil })
-        #expect(earlier.lines.contains { $0.text == "From yesterday: verify the safety vendor endpoint claims, moved to today." })
+        #expect(earlier.lines.contains { $0.text == "From yesterday: Verify the safety vendor endpoint claims, moved to today." })
         // The page says it is saved, and has nothing to save until something changes.
         guard case let .plan(page) = page("11:30", .plan) else { return #expect(Bool(false)) }
         #expect(page.saved == "Plan saved at 08:44." && !page.save.enabled && page.left.isEmpty)
@@ -879,10 +879,10 @@ struct SaveCardTests {
         let page = try suggestedPage("08:30", edit: TodayFixtures.crowd)
         let items = page.items
         // The record names when the words were said: that, and not when the suggestion was written four minutes later.
-        #expect(items.first { $0.id == "p-kenji" }?.origin == "Heard Wed 18 Nov 21:37, from a message, with Kenji.")
-        #expect(items.first { $0.id == "p-marcus" }?.origin == "Heard Thu 22 Oct 17:00, from a message, with Marcus.")
+        #expect(items.first { $0.id == "p-kenji" }?.origin == "Heard Wed 18 Nov 21:37, from a message, with Kenji")
+        #expect(items.first { $0.id == "p-marcus" }?.origin == "Heard Thu 22 Oct 17:00, from a message, with Marcus")
         // An older record says only when it was written, and is not called heard.
-        #expect(items.first { $0.id == "b-091" }?.origin == "Suggested today 07:31.")
+        #expect(items.first { $0.id == "b-091" }?.origin == "Suggested today 07:31")
         // It fades by when it was said: one written yesterday from words two weeks old is gone tonight.
         let late = try suggestedPage("08:30") { state in
             let key = RecordFold.key(TodayKinds.task, "p-marco")
@@ -890,7 +890,7 @@ struct SaveCardTests {
             state.linked.records[key]?.properties["originAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("15:06", day: -15)))
         }
         let old = try #require(late.items.first { $0.id == "p-marco" })
-        #expect(old.origin == "Heard Wed 4 Nov 15:06, from a message, with Marco." && old.fade.level == 3)
+        #expect(old.origin == "Heard Wed 4 Nov 15:06, from a message, with Marco" && old.fade.level == 3)
     }
 
     @Test func thePlanListsNoSuggestedTaskAndHasADoorToTheirPage() throws {
@@ -1128,7 +1128,7 @@ struct SaveCardTests {
         let lines = await other.presentation.pane.items.compactMap { item -> [String]? in
             if case let .earlier(earlier) = item { earlier.lines.map(\.text) } else { nil }
         }.flatMap { $0 }
-        #expect(lines.contains("From yesterday: verify the safety vendor endpoint claims, won't do."))
+        #expect(lines.contains("From yesterday: Verify the safety vendor endpoint claims, won't do."))
         guard case let .plan(after) = await other.presentation.page(.plan) else { return #expect(Bool(false)) }
         #expect(after.left.isEmpty && after.leftTitle == nil)
     }
@@ -1514,7 +1514,7 @@ struct WriteTests {
             return card.items.first { $0.title == "Morning medication" }
         }
         // The row names both routines, and the card names the two doses: the three logged yesterday are not asked after.
-        #expect(row(await harness.presentation.pane, "yesterday")?.line == "Morning medication and weekly medication")
+        #expect(row(await harness.presentation.pane, "yesterday")?.line == "Morning medication and Weekly medication")
         let before = try #require(await item())
         #expect(before.text == "Two were due yesterday at 07:30. Not logged.")
         #expect(before.lines.map(\.id) == missed && before.lines.map(\.name) == ["Magnesium", "Omega-3"])
@@ -1543,7 +1543,7 @@ struct WriteTests {
         }
         // A tick taken back opens its line again, and the routine is asked after again.
         await harness.send(.unlog(missed[0]))
-        #expect(row(await harness.presentation.pane, "yesterday")?.line == "Morning medication and weekly medication")
+        #expect(row(await harness.presentation.pane, "yesterday")?.line == "Morning medication and Weekly medication")
         #expect(try #require(await item()).lines.map(\.logged) == [nil, "Skipped"])
     }
 
@@ -2138,9 +2138,9 @@ struct ReadTests {
         // A row's line says who it is with, once: the chips under it leave that person out.
         let odile = try #require(suggested.items.first { $0.id == "b-078" })
         #expect(odile.asked == "Suggested today 07:18, with Odile" && odile.chips.people.isEmpty)
-        #expect(odile.origin.hasSuffix(", with Odile."))
+        #expect(odile.origin.hasSuffix(", with Odile"))
         let sato = try #require(suggested.items.first { $0.id == "b-065" })
-        #expect(sato.asked?.hasSuffix(", with Rsato") == true && sato.origin.hasSuffix(", with Rsato."))
+        #expect(sato.asked?.hasSuffix(", with Rsato") == true && sato.origin.hasSuffix(", with Rsato"))
         // Alone on its page, the chip names the person.
         guard case let .task(alone) = page("08:30", .task("b-078"), edit: TodayFixtures.crowd) else { return #expect(Bool(false)) }
         #expect(alone.suggestion?.chips.people.map(\.label) == ["for Odile"] && alone.suggestion?.chips.people.first?.badge.initials == "OM")

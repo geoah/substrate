@@ -343,8 +343,9 @@ extension DayEngine {
                     command: .moveTo(task: task.id, option: "today")))
             return UnfinishedCard(
                 id: task.id,
-                line: "\(Words.cap(Words.low(task.name))) will not be finished before \(meeting.title) at \(clock(meeting.start)). Where does it go?",
-                left: day.returns[task.path].map { "Left at \(clock($0.at)): \(Words.low($0.text))" }, options: OptionList(.round, rows),
+                // A name and the owner's own note are written as they are: neither is lowered to fit the sentence.
+                line: "\(Words.cap(task.name)) will not be finished before \(meeting.title) at \(clock(meeting.start)). Where does it go?",
+                left: day.returns[task.path].map { "Left at \(clock($0.at)): \($0.text)" }, options: OptionList(.round, rows),
                 project: chip(task.list))
         }
         return (cards, meeting.id)

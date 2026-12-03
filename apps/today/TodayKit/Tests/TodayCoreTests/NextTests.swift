@@ -767,11 +767,11 @@ struct NextTests {
         #expect(rows.map(\.id) == ["d-rota", "d-invite", "d-quota"])
         let quota = rows[2]
         #expect(quota.title == "Raise the build cache quota" && quota.stripe.flag == .medium && quota.opens == .task("d-quota"))
-        #expect(quota.reason == "Petra raised the quota on Tue 17 Nov and said so in the channel." && quota.quote == "Quota is up to 2 TB as of this morning.")
+        #expect(quota.reason == "Petra raised the quota on Tue 17 Nov and said so in the channel" && quota.quote == "Quota is up to 2 TB as of this morning.")
         // Its evidence as the suggested page draws evidence: a label, and the buttons that open the record.
         #expect(quota.evidence?.label == "What shows it is done" && quota.evidence?.links.map(\.title) == ["Slack", "Record"])
         #expect(rows[1].evidence?.links.first?.label == "Open in Gmail" && rows[1].quote == nil)
-        #expect(rows[0].evidence == nil && rows[0].reason == "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov.")
+        #expect(rows[0].evidence == nil && rows[0].reason == "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov")
         // Nothing is ticked for him: each tick is empty and runs the countdown every tick does.
         for row in rows {
             #expect(row.tick.role == .secondary && row.tick.iconOnly && row.tick.command == .done(row.id) && row.tick.command?.finishing == "task:" + row.id)

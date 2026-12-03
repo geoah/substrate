@@ -972,7 +972,11 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   the line over its card already says that day, on its page and on its opened row. A finished task's title ends
   with its filled tick (`TaskPage.tick`), which opens it again, and the glyph that leads the title stays a task's; a
   view draws the tick in the title's trailing place. Over its title it says when it was done ("Done at 11:52"),
-  unless its reply says the same moment ("Sent at 11:43.").
+  unless its reply says the same moment ("Sent at 11:43."). A suggested task's page says where it came from
+  under its title (`SuggestedItem.origin`, a fragment: "Heard Wed 18 Nov 21:37, from a message, with Kenji"),
+  once: where the line over its quoted ask says the same moment and person, `origin` is empty and no line is
+  drawn for it; and with no quotation to stand over, the reply's "who, when" line is not set, since the origin
+  says it.
 - **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the
   task's, so one way back covers all of it.
 

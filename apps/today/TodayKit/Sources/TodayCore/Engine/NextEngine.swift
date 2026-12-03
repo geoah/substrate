@@ -511,7 +511,8 @@ extension DayEngine {
     func looksDoneRow(_ task: TaskItem) -> LooksDone {
         let advice = advice(task)
         return LooksDone(
-            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.dot),
+            // Why it looks done is the row's line under its name: a fragment, as every such line is.
+            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.fragment),
             quote: advice?.quote.map(Words.unmarked),
             evidence: advice.flatMap(evidence),
             tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
