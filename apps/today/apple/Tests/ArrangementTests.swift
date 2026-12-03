@@ -544,7 +544,10 @@ import TodayCore
     /// control of its own in its bar (a project's flag) or neither, and
     /// whether Next holds anything. On an iPad on its side and upright, and
     /// in a Mac's window. Measured in the picture itself, so a page that
-    /// changes what stands above its card is found here.
+    /// changes what stands above its card is found here. Where a named
+    /// part's head leads the first column (Updates, where what is done
+    /// heads the clock's column), the head's line stands at that height
+    /// and the column's first card one head lower.
     @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
@@ -574,10 +577,12 @@ import TodayCore
                     // The day's first card, under the bar's row; a page over the day, and each column beside it,
                     // from the window's top.
                     let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
-                    #expect(abs(first - line) <= 0.5, "\(said): the first column's first card at \(first)")
+                    // A part's head has no surface: it stands where the first card would, and its rows under it.
+                    let head = Self.headLeads(arrangement, in: window, scene.app.pane, covered: columns.dayCovered, sizes: sizes) ? sizes(28) + sizes.gap : 0
+                    #expect(abs(first - line - head) <= 0.5, "\(said): the first column's first card at \(first)")
                     for centre in columns.others {
                         let top = try #require(picture.edge(at: centre, from: 0))
-                        #expect(abs(top - first) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        #expect(abs(top - line) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
                         measured += 1
                     }
                 }
@@ -585,6 +590,18 @@ import TodayCore
         }
         // Every scene has a column beside its first, at every size.
         #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+    }
+
+    /// Whether the first column's first place is a named part's head, and
+    /// no surface: the first of three columns, where what is done heads
+    /// the clock's column and nothing else stands above the part.
+    static func headLeads(_ arrangement: Arrangement, in window: CGSize, _ pane: PanePresentation, covered: Bool, sizes: PaneSizes) -> Bool {
+        guard !covered else { return false }
+        let three = arrangement == .next && NextColumns.fit(width: window.width, height: window.height, sizes: sizes) == .three
+        let places = PanePlace.places(
+            of: pane, in: three ? PaneSection.besideTheClock : PaneSection.allCases, earlier: three ? .elsewhere : .day, open: [], showsDone: false)
+        if case .head = places.first?.kind { return true }
+        return false
     }
 
     /// Where to measure each column of a window: a line down the first
@@ -962,10 +979,13 @@ import TodayCore
             let places = PanePlace.places(of: pane, in: [.clock], earlier: .heads, open: [], showsDone: shown)
             #expect(places.first?.id == "earlier" && places.first?.joined == false && places.dropFirst().first?.joined == false)
         }
-        // With the night's line: the night stays in the first column, and what is done heads the clock's.
+        // With something unread from before the first look: Updates stays in the first column, under its head,
+        // and what is done heads the clock's.
         let waking = GalleryTests.startDay("08:00").pane
-        #expect(Array(ids(waking, PaneSection.allCases).prefix(2)) == ["night", "earlier"])
-        #expect(ids(waking, PaneSection.besideTheClock, .elsewhere).first == "night" && ids(waking, [.clock], .heads).first == "earlier")
+        #expect(ids(waking, PaneSection.allCases).first == "earlier" && ids(waking, PaneSection.allCases).contains("updates:head"))
+        let beside = ids(waking, PaneSection.besideTheClock, .elsewhere)
+        #expect(beside.contains("updates:head") && beside.filter { $0.hasPrefix("update:") }.count == waking.updates?.rows.count)
+        #expect(ids(waking, [.clock], .heads).first == "earlier" && !ids(waking, [.clock], .heads).contains { $0.hasPrefix("update") })
         // While the calendar is read the clock says so first: under what is done in its own column, and where the
         // clock begins in one column.
         let reading = GalleryTests.startDay { state in

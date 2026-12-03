@@ -27,6 +27,9 @@ public enum TodayRoute: Codable, Hashable, Sendable {
     /// What is not with the owner now: the tasks they are waiting on
     /// someone for, and the sessions that run (proposal 111).
     case notWithYou
+    /// Updates: everything that came in since the owner stopped the day
+    /// before, by project.
+    case updates
 }
 
 /// What the assistant is asked about: the thing its box sits under. The
@@ -116,7 +119,7 @@ public enum RowAnswer: String, Codable, Hashable, Sendable, CaseIterable {
 public enum UrgentChoice: String, Codable, Hashable, Sendable, CaseIterable {
     /// It becomes what cannot wait: it leads, and the current task waits.
     case takeNow
-    /// It stays in what is happening with the urgent pill.
+    /// It stays in Updates with the urgent pill.
     case leave
     /// The urgent pill comes off and the flag it had comes back.
     case notUrgent
@@ -132,7 +135,7 @@ public enum UrgentChoice: String, Codable, Hashable, Sendable, CaseIterable {
 /// - **A draft above a Save** (`suggest`, the `plan…` commands, `carry`):
 ///   nothing is written until the card's Save (`saveSuggested`, `planSave`,
 ///   `saveWrap`).
-/// - **An action** (`done`, `log`, `send`, `gotIt`, `readNight`).
+/// - **An action** (`done`, `log`, `send`, `gotIt`, `readUpdates`).
 public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     // MARK: Routines
 
@@ -155,14 +158,22 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// on the plan page (`planLeft`).
     case answerYesterday(item: String, option: String)
 
-    // MARK: The night and what is happening (actions)
+    // MARK: Updates (actions)
 
-    /// The night is read: "Got it, all read".
+    /// "Got it, all read", on the page of every update: the night is read,
+    /// as `readNight` writes it, and every project that holds something
+    /// new has its review mark moved, as its own "Got it" moves it.
+    case readUpdates
+    /// The night is read: what came in before today's first look is new
+    /// no more. It writes that and nothing else. No view sends it alone:
+    /// "Got it, all read" is `readUpdates`.
     case readNight
-    /// "Got it" on what is happening: one project's, or everything shown
-    /// (nil). It moves the review mark and nothing else.
+    /// "Got it" on a row of updates: one project's. It moves the
+    /// project's review mark and nothing else. Nil is every project that
+    /// holds something new since today's first look, which no view sends.
     case gotIt(project: String?)
-    /// The one thing the night left to decide, for a project: an option.
+    /// Whether a project's updates are the owner's to take: an option of
+    /// its row's one question, "take" or "no".
     case answerNight(project: String, option: String)
 
     // MARK: Suggested tasks (a draft, then Save)

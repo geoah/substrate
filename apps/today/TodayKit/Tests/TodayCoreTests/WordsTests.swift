@@ -47,7 +47,7 @@ private func words(_ value: some Encodable) throws -> String {
 
 /// The pane and every page of a day, as one text.
 private func everyWord(_ engine: DayEngine) throws -> String {
-    var routes: [TodayRoute] = [.priorities, .projects, .plan, .suggested, .openTasks, .notWithYou]
+    var routes: [TodayRoute] = [.priorities, .projects, .plan, .suggested, .openTasks, .notWithYou, .updates]
     routes += engine.day.lists.map { .project($0.id) } + engine.day.tasks.map { .task($0.id) } + engine.todaysMeetings.map { .meeting($0.id) }
     return try ([words(engine.pane)] + routes.map { try words(engine.page($0)) }).joined(separator: "\n")
 }
@@ -179,8 +179,8 @@ struct MomentTests {
         #expect(day.comesBack(moved) == "Comes back today at 16:30")
         moved.notBefore = TodayFixtures.at("09:00", day: 4)
         #expect(day.comesBack(moved) == "Comes back Mon 23 Nov" && day.comesBack(lin) == nil)
-        // Since when the night is read, and when a meeting's dossier was checked on another day.
-        #expect(day.night(leads: false).coverage?.firstMatch(of: /^Since (today|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}) \d{2}:\d{2}\.$/) != nil)
+        // Since when the updates are read, and when a meeting's dossier was checked on another day.
+        #expect(day.updatesPage.coverage?.firstMatch(of: /^Since (today|[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}) \d{2}:\d{2}\.$/) != nil)
     }
 }
 
@@ -662,7 +662,7 @@ struct AskOnceTests {
 @Suite("A link is named for where it goes", .timeLimit(.minutes(10)))
 struct LinkNameTests {
     @Test func everyLinkToASourceIsNamedForItAndOpenIsTheFirstStepsWordAlone() throws {
-        // The day with a reply written, what is happening, the night, a meeting's dossier, a sent reply and the close.
+        // The day with a reply written, the updates read and unread, a meeting's dossier, a sent reply and the close.
         let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
         for day in [engine(edit: writing.edit), engine("12:00") { TodayFixtures.starts(&$0) }, engine("08:20"), engine("21:30") { TodayFixtures.starts(&$0) }] {
             let all = try everyWord(day)
@@ -676,9 +676,8 @@ struct LinkNameTests {
         // The ask, and a passage Moss found under a line that already says its place in words.
         #expect(pilot.ask.links.map(\.title) == ["Slack", "Record"])
         #expect(pilot.facts.first?.source == "Slack, #launch" && pilot.facts.first?.links.map(\.title) == ["Slack", "Record"])
-        // What is happening: the line says "Slack, …" and its button says Slack too.
-        let happening = try #require(engine("11:30").happening)
-        let links = happening.groups.flatMap(\.items).flatMap(\.links)
+        // An update: the line says "Slack, …" and its button says Slack too.
+        let links = engine("11:30").updatesPage.rows.flatMap(\.items).flatMap(\.links)
         #expect(!links.isEmpty && links.allSatisfy { $0.title != "Open" })
         #expect(Set(links.map(\.title)).isSubset(of: ["Slack", "Gmail", "Linear", "GitHub", "Google Calendar", "Google Docs", "Record"]))
         // A reply that went: the way to the message is named for its place, on its task and in the close.
@@ -987,7 +986,7 @@ struct FragmentTests {
     private func everySecondLine(_ engine: DayEngine) throws -> [String] {
         var out: [String] = []
         let encoder = JSONEncoder()
-        var routes: [TodayRoute] = [.priorities, .projects, .plan, .suggested, .openTasks, .notWithYou]
+        var routes: [TodayRoute] = [.priorities, .projects, .plan, .suggested, .openTasks, .notWithYou, .updates]
         routes += engine.day.lists.map { .project($0.id) } + engine.day.tasks.map { .task($0.id) } + engine.todaysMeetings.map { .meeting($0.id) }
         secondLines(try JSONSerialization.jsonObject(with: encoder.encode(engine.pane)), into: &out)
         for route in routes { secondLines(try JSONSerialization.jsonObject(with: encoder.encode(engine.page(route))), into: &out) }
@@ -1151,12 +1150,12 @@ struct ListOrderTests {
         #expect(wrap.done.map(\.done) == wrap.done.map(\.done).sorted { $0 && !$1 })
     }
 
-    @Test func earlierTodayHoldsNoLineOfTheNightBeingRead() throws {
+    @Test func earlierTodayHoldsNoLineOfTheUpdatesBeingRead() throws {
         for clock in ["08:30", "11:30", "22:15"] {
             let day = engine(clock)
-            #expect(day.nightReadAt != nil, "the night was read by \(clock)")
+            #expect(day.nightReadAt != nil, "what came in before the first look was read by \(clock)")
             let earlier = try #require(day.earlier)
-            #expect(!earlier.lines.contains { $0.id == "night" || $0.text.contains("night") }, "\(clock)")
+            #expect(!earlier.lines.contains { $0.id == "night" || $0.text.contains("night") || $0.text.contains("read") }, "\(clock)")
         }
         // What the owner did there is still said: the plan saved, the suggested tasks saved.
         #expect(try #require(engine("11:30").earlier).lines.contains { $0.text == "Plan saved." })

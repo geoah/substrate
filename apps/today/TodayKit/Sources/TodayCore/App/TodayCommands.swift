@@ -142,6 +142,16 @@ public extension TodayApp {
             wrote(writes.move(task, to: choice.notBefore))
         }
 
+        /// "Got it": a project's review mark moves through the latest of
+        /// these items, and through the digest's own reach where that is
+        /// later and not ahead of now. Never backwards.
+        func mark(_ digest: Digest, through items: [Digest.Item]) {
+            guard let latest = items.map(\.at).max() else { return }
+            let through = max(latest, min(digest.until ?? latest, now))
+            guard through > (day.marks[digest.key] ?? .distantPast) else { return }
+            wrote(writes.mark(digest.key, through: through))
+        }
+
         switch command {
         // MARK: Routines
         case let .log(row, done):
@@ -182,22 +192,30 @@ public extension TodayApp {
             // The first answer's time stays: it is what "Chosen at" says, and what finds its logs.
             if notes.yesterdayAt[item] == nil { notes.yesterdayAt[item] = now }
 
-        // MARK: The night and what is happening
+        // MARK: Updates
+        case .readUpdates:
+            // "Got it, all read": the night is read, and every project that holds something new is marked as its
+            // own "Got it" marks it.
+            wrote(writes.preference(["nightReadAt": TodayWrites.stamp(now)]))
+            for digest in day.digests where engine.updateItems(digest).contains(where: { engine.isNew($0, in: digest) }) {
+                mark(digest, through: digest.items)
+            }
         case .readNight:
             wrote(writes.preference(["nightReadAt": TodayWrites.stamp(now)]))
         case let .gotIt(project):
             for digest in day.digests where project == nil || digest.key == project {
-                let items = project == nil ? engine.dayItems(digest).filter { engine.isNew($0, in: digest) } : digest.items
-                guard let latest = items.map(\.at).max() else { continue }
-                let through = max(latest, min(digest.until ?? latest, now))
-                guard through > (day.marks[digest.key] ?? .distantPast) else { continue }
-                wrote(writes.mark(digest.key, through: through))
+                // With no project named: what is new since today's first look.
+                mark(
+                    digest,
+                    through: project == nil ? engine.updateItems(digest).filter { $0.at > engine.wokeAt && engine.isNew($0, in: digest) } : digest.items)
             }
         case let .answerNight(project, option):
             notes.night[project] = option
-            // The task is the thing the option's line named: the night's first item on the project.
-            if option == "take", let digest = day.digests.first(where: { $0.key == project }), let text = engine.nightItems(digest).first?.text ?? digest.line {
-                var properties: JSONObject = ["name": .string(String(text.prefix(140)))]
+            // The task is the thing the option's line named: the item the project's row leads with.
+            if option == "take", let digest = day.digests.first(where: { $0.key == project }),
+                let text = engine.leading(digest).map(DayEngine.taskName) ?? digest.line.map({ String($0.prefix(140)) })
+            {
+                var properties: JSONObject = ["name": .string(text)]
                 if let list = day.list(project) { properties["list"] = TodayWrites.reference(list.path) }
                 let id = context.mint().uuidString.lowercased()
                 wrote(writes.writes.create(TodayKinds.task, id, properties: properties))

@@ -124,7 +124,7 @@ extension HandScenes {
     /// clock with a chain still to choose.
     static let full = pane(
         .working,
-        above: [.earlier(earlier), .happening(happening())],
+        above: [.earlier(earlier)], updates: updates(),
         next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
         below: [.priorities(priorities(suggesting: false)), .row(planRow)],
         clock: [

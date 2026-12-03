@@ -81,7 +81,7 @@ public struct DayEngine: Sendable {
         .high: "First in the order of the day.", .medium: "After what is flagged High.", .low: "Last, after what is flagged Medium.",
     ]
     static let priorityLines: [Flag: String] = [
-        .high: "First in what is happening, and in what Moss suggests.", .medium: "After what is flagged High.",
+        .high: "First in Updates, and in what Moss suggests.", .medium: "After what is flagged High.",
         .low: "Last, after what is flagged Medium.",
     ]
     static let urgentRule =
@@ -200,7 +200,7 @@ public struct DayEngine: Sendable {
     enum UrgentState: Equatable {
         /// It interrupts.
         case checked
-        /// It waits in what is happening.
+        /// It waits in Updates, in its project's row.
         case held
         /// Nobody checked it: it waits, then interrupts.
         case unchecked(interrupts: Bool)
@@ -225,7 +225,7 @@ public struct DayEngine: Sendable {
         }.sorted { $0.updatedAt < $1.updatedAt }
     }
 
-    /// The urgent things that wait in what is happening.
+    /// The urgent things that wait in Updates, each in its project's row.
     var waitingUrgent: [TaskItem] {
         day.tasks.filter { task in
             switch urgentState(task) {

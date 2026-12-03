@@ -1,0 +1,72 @@
+import SubstrateUI
+import SwiftUI
+import TodayCore
+
+// The page of every update: a card that names the page and says since when
+// it holds, then one row a project on the ground, in groups, as the day's
+// own rows of updates are, and a last card with what is said of them all.
+
+/// Updates, as a page: everything that came in since the owner stopped the
+/// day before. A row is the day's own row of updates (`UpdateRowView`) and
+/// opens in place the same way; one with nothing new is drawn quiet, and
+/// opens to its items, dimmed. The projects that had nothing and "Got it,
+/// all read" stand at the bottom.
+struct UpdatesPageView: View {
+    @Environment(\.sizes) private var sizes
+    var page: UpdatesPage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PageTitle(title: page.title)
+            if let coverage = page.coverage { PageText(coverage, quiet: true) }
+            if let stale = page.stale { StaleNoteView(note: stale) }
+            if let empty = page.empty { PageText(empty, quiet: true) }
+        }
+        .card()
+        ForEach(page.groups) { UpdatesGroupView(group: $0) }
+        if page.quiet != nil || page.gotIt != nil || page.read != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                if let quiet = page.quiet { NoteText(quiet) }
+                if let gotIt = page.gotIt { PaneButton(gotIt) }
+                if let read = page.read { SavedLine(read) }
+            }
+            .card()
+            .padding(.top, sizes(6))
+        }
+    }
+}
+
+/// One group of the page: its label, drawn as the head of a named part of
+/// the day is (`PartHeadView`), so it stands over its rows as "Updates"
+/// does in the day, and its rows. Closed rows that follow each other are
+/// one list; an opened row stands out of it as a card, and the rows around
+/// it close ranks.
+struct UpdatesGroupView: View {
+    @Environment(\.sizes) private var sizes
+    var group: UpdatesPage.Group
+
+    @Environment(PaneViewState.self) private var state
+
+    /// What keeps a row of the page open or closed.
+    static func openID(_ id: String) -> String { "updates:row:" + id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PartHeadView(head: PartHead(group.label)).padding(.bottom, sizes.gap)
+            let joins = joins
+            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                UpdateRowView(row: row, joins: joins[index], opens: Self.openID(row.id))
+                    .padding(.top, joins[index].above || index == 0 ? 0 : sizes.gap)
+            }
+        }
+        .padding(.top, sizes(6))
+    }
+
+    private var joins: [Joins] {
+        let closed = group.rows.map { !state.isOpen(Self.openID($0.id)) }
+        return closed.indices.map { index in
+            guard closed[index] else { return Joins() }
+            return Joins(above: index > 0 && closed[index - 1], below: index + 1 < closed.count && closed[index + 1])
+        }
+    }
+}

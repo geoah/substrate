@@ -3,7 +3,8 @@ import SubstrateCore
 
 // The pages: the priorities, the list of projects, a project, a person, a
 // meeting, a task, the plan, the suggested tasks and every open task. Each
-// is made on demand from the day.
+// is made on demand from the day. The page of every update is made with
+// the day's own rows of updates (Engine/Since.swift).
 
 extension DayEngine: PageMaking {
     public func page(_ route: TodayRoute) -> PagePresentation {
@@ -18,6 +19,7 @@ extension DayEngine: PageMaking {
         case let .meeting(id): return day.meeting(id).map { .meeting(meetingPage($0)) } ?? .missing(MissingPage())
         case let .task(id): return day.task(id).map { .task(taskPage($0)) } ?? .missing(MissingPage())
         case .notWithYou: return .notWithYou(notWithYou)
+        case .updates: return .updates(updatesPage)
         }
     }
 

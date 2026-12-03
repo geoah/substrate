@@ -223,7 +223,7 @@ struct DayScreen<Notices: View>: View {
             }
         }
         // What the day changes by itself moves as what a tap changes does (`Motion`): the current item is
-        // finished and the next takes its place, an answer arrives over the field, a line of the night is
+        // finished and the next takes its place, an answer arrives over the field, a row of updates is
         // read. While an answer is being written the day changes with every word, and is drawn at once.
         .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices))
         .onChange(of: reduced, initial: true) { _, reduced in state.reduced = reduced }

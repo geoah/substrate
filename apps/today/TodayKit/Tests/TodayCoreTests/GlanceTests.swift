@@ -271,7 +271,7 @@ struct GlanceTests {
             state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["completedAt"] = TodayFixtures.ts("11:20")
         }
         #expect(one.left == "16 tasks and 11 meetings left" && one.tasks.standing == "4 of 20 tasks done")
-        // What cannot wait is a task of today, once, whether it interrupts or waits in what is happening.
+        // What cannot wait is a task of today, once, whether it interrupts or waits in Updates.
         let urgent = glance("11:40")
         #expect(urgent.tasks.items.first?.id == "row:urgent:inc-2" && urgent.left?.hasPrefix("12 tasks") == true)
 

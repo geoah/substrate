@@ -3,14 +3,19 @@ import Foundation
 @testable import TodayCore
 
 /// A pane as indented text: what a reader checks a moment's order by. Its
-/// four parts, each under its name, in the order drawn.
+/// parts, each under its name, in the order drawn.
 func outline(_ pane: PanePresentation) -> String {
     var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
     func item(_ item: PaneItem) -> String {
         switch item {
-        case let .night(night):
-            return
-                "night\(night.leads ? "*" : ""): \(night.line) [\(night.groups.map { "\($0.label): \($0.items.map(\.name).joined(separator: ","))" }.joined(separator: "; "))]"
+        case let .update(row):
+            let end =
+                switch row.end {
+                case let .pill(pill)?: " [\(pill.word)]"
+                case let .count(count)?: " \(count)"
+                case nil: ""
+                }
+            return "update \(row.name)\(end): \(row.when) \(row.items.first?.text ?? "") {\(row.items.count)}"
         case let .priorities(priorities):
             func line(_ line: PriorityLine) -> String {
                 "\(line.name)[\(line.stripe.flag?.rawValue ?? "-")\(line.stripe.suggested ? "?" : "")] \(line.suggestion ?? line.standing ?? "")"
@@ -27,8 +32,6 @@ func outline(_ pane: PanePresentation) -> String {
                     case let .line(line): "\(line.time) \(line.text)"
                     }
                 }.joined(separator: " / ")
-        case let .happening(h):
-            return "happening: \(h.time ?? "") \(h.line) {\(h.groups.map { "\($0.name):\($0.items.count)" }.joined(separator: ","))}"
         case let .row(row):
             let ends =
                 switch row.trailing {
@@ -57,6 +60,8 @@ func outline(_ pane: PanePresentation) -> String {
     }
     out.append("above:")
     out += pane.above.map { "  " + item($0) }
+    out.append("updates: \(pane.updates?.door.title ?? "-")")
+    out += (pane.updates?.items ?? []).map { "  " + item($0) }
     out.append("next: \(pane.next.empty ?? "")")
     for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }
     out += pane.next.lines.map { "  " + item(.line($0)) }

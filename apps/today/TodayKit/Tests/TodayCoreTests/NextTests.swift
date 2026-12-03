@@ -991,7 +991,7 @@ struct NextTests {
         #expect(stefan.row.project != nil && stefan.row.chips == .none)
     }
 
-    @Test func earlierTodayIsTheDaysFirstLineUnderTheBarAfterTheNight() throws {
+    @Test func earlierTodayIsTheDaysFirstLineUnderTheBar() throws {
         // What is done today is one closed line where it is found without scrolling: first under the bar.
         let working = pane("11:30")
         guard case let .earlier(earlier)? = working.above.first else { return #expect(Bool(false), "the day's first line") }
@@ -999,11 +999,11 @@ struct NextTests {
         // It is a thing of what stands above Next, and of no other part.
         for part in [working.next.items, working.clock, working.below] { #expect(!part.contains { $0.id == "earlier" }) }
         #expect(working.items.filter { $0.id == "earlier" }.count == 1)
-        // While the night holds something unread, the night's line is first and this one follows it, before
-        // everything else of the day.
+        // While something that came in before the first look is unread it is the first line all the same:
+        // Updates is a part of its own, under what stands above Next.
         let waking = pane("07:55")
-        #expect(Array(waking.above.map(\.id).prefix(2)) == ["night", "earlier"] && waking.items.filter { $0.id == "earlier" }.count == 1)
-        // What cannot wait stands under it as under the night.
+        #expect(waking.above.first?.id == "earlier" && waking.items.filter { $0.id == "earlier" }.count == 1 && waking.updates?.rows.isEmpty == false)
+        // What cannot wait stands under it.
         let urgent = TodayFixtures.all.first { $0.name == "today-interrupt" }?.app.pane
         let ids = urgent?.above.map(\.id) ?? []
         #expect(ids.first == "earlier" && ids.dropFirst().first?.hasPrefix("row:urgent:") == true)
@@ -1296,7 +1296,7 @@ struct NextTests {
             TodayFixtures.starts(&state)
         }
         #expect(started.next.lines.map(\.id).filter { $0 != "suggested" } == ["looksdone", "notwithyou", "opentasks"])
-        // What is done, closed, is the day's first line under the night's, and no longer its last.
+        // What is done, closed, is the day's first line, and no longer its last.
         guard case let .earlier(earlier)? = pane.above.first(where: { $0.id == "earlier" }) else { return #expect(Bool(false)) }
         #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done"))
         // It counts the ones to answer. What Moss would drop is not counted, and where only such wait the line

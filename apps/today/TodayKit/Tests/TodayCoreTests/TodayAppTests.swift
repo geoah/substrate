@@ -71,14 +71,18 @@ struct OrderTests {
         }
     }
 
-    // The day leads with Next (proposal 111): on waking the night is one closed line, and the routine stands
-    // on the clock at its time, not drawn in full in the day's first place.
-    @Test func onWakingTheNightIsOneLineAndTheRoutineIsOnTheClock() {
+    // The day leads with Next (proposal 111): on waking what came in since the owner stopped is one named part
+    // over Next, Updates, and the routine stands on the clock at its time, not drawn in full in the day's first
+    // place.
+    @Test func onWakingWhatCameInIsOneNamedPartAndTheRoutineIsOnTheClock() throws {
         let pane = pane("07:05")
         #expect(pane.ground == .waking)
-        guard case let .night(night) = pane.above[0] else { return #expect(Bool(false), "the night is first while it is unread") }
-        #expect(night.unread && !night.leads)
-        #expect(night.line == "Overnight: twelve things on seven projects. One may be yours.")
+        // Twelve things on seven projects, all of them new: the head's door counts them, and three rows are drawn.
+        let updates = try #require(pane.updates, "something came in since the owner stopped")
+        #expect(updates.head == PartHead("Updates", door: ButtonPresentation("All updates, 12", role: .quiet, opens: .updates)))
+        #expect(updates.rows.map(\.name) == ["Security hardening", "EU AI Act", "External API reliability"])
+        // It is a part of its own: nothing of it stands among what is above Next.
+        #expect(!pane.above.contains { $0.id.hasPrefix("update") } && pane.items.filter { $0.id.hasPrefix("update:") }.count == 3)
         // One row and one tap for a group: five items, named inside the app only.
         let routine = rows(pane.clock)[0]
         #expect(routine.title == "Morning medication" && routine.line == "5 items" && routine.state == .next)
@@ -101,14 +105,15 @@ struct OrderTests {
         #expect(row(pane, "plan")?.line?.hasSuffix(", one left from yesterday") == true)
     }
 
-    // The suggested tasks are one line under Next, and no row of the day: the morning is the night's line and
-    // the plan's row above Next, since planning comes before working, and the priorities below it.
-    @Test func theMorningIsTheNightsLineAndThePlansRowAboveNextAndThePrioritiesBelowIt() throws {
+    // The suggested tasks are one line under Next, and no row of the day: the morning is what is done and the
+    // plan's row above Next, since planning comes before working, then Updates, and the priorities below Next.
+    @Test func theMorningIsThePlansRowAboveNextThenUpdatesAndThePrioritiesBelowIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
-        // What is done today is the first line under the night's, closed; the plan's row is all that stands
+        // What is done today is the day's first line, closed; the plan's row and Updates are all that stand
         // between it and Next while the plan is not saved.
-        #expect(pane.above.map(\.id) == ["night", "earlier", "row:plan"] && pane.below.map(\.id) == ["priorities"])
+        #expect(pane.above.map(\.id) == ["earlier", "row:plan"] && pane.below.map(\.id) == ["priorities"])
+        #expect(pane.updates?.rows.count == 3 && pane.items.map(\.id).prefix(5).last == "update:extapi")
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(pane.next.lines.last, "the suggested tasks are the last of the lines under Next")
@@ -119,7 +124,7 @@ struct OrderTests {
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication" && waking.glyph == .routine)
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
         // What yesterday left is asked after below Next, under the priorities: it is no thing to work from.
-        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night", "row:plan"])
+        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["row:plan"])
         #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["priorities", "row:yesterday"])
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")
@@ -138,9 +143,9 @@ struct OrderTests {
         #expect(plan.title == "Today's plan" && plan.line == "Saved at 08:44, thirteen tasks" && plan.trailing == .page(.plan))
         guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
-        // Saved, it stands below Next, after the priorities: above Next are what is done and what is happening
-        // alone, and what leads is the first of Next.
-        #expect(pane.above.map(\.id) == ["earlier", "happening"] && pane.below.map(\.id) == ["priorities", "row:plan"])
+        // Saved, it stands below Next, after the priorities: above Next are what is done and Updates alone, and
+        // what leads is the first of Next.
+        #expect(pane.above.map(\.id) == ["earlier"] && pane.updates != nil && pane.below.map(\.id) == ["priorities", "row:plan"])
         #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
         // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
@@ -214,42 +219,49 @@ struct OrderTests {
         #expect(closed.orderFlag(settled) == .high)
     }
 
-    @Test func whatIsHappeningSitsDirectlyAboveTheItemThatLeads() throws {
+    @Test func updatesStandDirectlyAboveTheItemThatLeadsOneRowAProject() throws {
         let pane = pane("11:30")
-        let index = try #require(pane.items.firstIndex { if case .happening = $0 { true } else { false } })
-        #expect(pane.items[index + 1].id == pane.lead)
-        #expect(index > 0, "not at the top of the page")
-        guard case let .happening(happening) = pane.items[index] else { return }
-        // Grouped by project in flag order.
-        #expect(happening.groups.map(\.name) == ["Lantern", "Security hardening", "Hiring"])
-        #expect(happening.time == "09:10" && happening.gotIt?.command == .gotIt(project: nil))
-        #expect(happening.line == "Callum accepted Friday at 16:30. The 17:20 slot is free. And three more on two projects.")
+        let index = try #require(pane.items.lastIndex { if case .update = $0 { true } else { false } })
+        #expect(pane.items[index + 1].id == pane.lead, "directly above the next thing to do")
+        let updates = try #require(pane.updates)
+        // One row a project: the one that may be the owner's first, then the flagged ones in flag order.
+        #expect(updates.rows.map(\.name) == ["Security hardening", "Lantern", "Hiring"] && updates.door.title == "All updates, 4")
+        // A row says its project by name, and under it the newest new thing itself, with its time.
+        let lantern = updates.rows[1]
+        #expect(lantern.when == "09:10" && lantern.items.first?.text == "Callum accepted Friday at 16:30. The 17:20 slot is free.")
+        #expect(lantern.end == nil && lantern.tile != nil && lantern.gotIt?.command == .gotIt(project: "lantern"))
+        // Opened, a row is its own project's new items and no other project's.
+        #expect(updates.rows[0].items.map(\.time) == ["11:12", "09:34"] && updates.rows[0].items.allSatisfy { $0.id.hasPrefix("security-") })
+        #expect(updates.rows[0].end == .pill(Pill(.caution, "Yours?")) && updates.rows[0].decision?.under == updates.rows[0].items[0].id)
     }
 
-    @Test func whatIsHappeningListsEveryProjectWithNothingFoldedInside() throws {
+    @Test func thePageOfUpdatesListsEveryProjectWithNothingFoldedInside() throws {
         // Something came in on a project with no flag, and something on no project.
-        let pane = pane("18:00") { state in
+        let edit: (inout TodayApp.State) -> Void = { state in
             state.linked.records[RecordFold.key(TodayKinds.digest, "northfield")] = TodayFixtures.digest(
                 "northfield", line: "Stefan gave the go-ahead on one node.",
                 [("06:23", "Stefan gave the go-ahead on one node.", nil), ("10:40", "Stefan asked when the cable swap can start.", nil)])
         }
-        guard case let .happening(happening)? = pane.items.first(where: { if case .happening = $0 { true } else { false } }) else {
-            return #expect(Bool(false), "something came in today")
-        }
-        // The flagged projects in flag order, then the others by name, then what is on no project: each with its own lines.
+        guard case let .updates(page) = page("18:00", .updates, edit: edit) else { return #expect(Bool(false), "the page of every update") }
+        // What may be the owner's; the flagged projects, the one where something urgent waits first and the rest
+        // in flag order; then the others, the newest first.
+        #expect(page.groups.map(\.label) == ["Yours to decide", "On your priorities", "The rest"])
         #expect(
-            happening.groups.map(\.name) == [
-                "EU AI Act", "External API reliability", "Lantern", "Security hardening", "Hiring", "Northfield bring-up", "On no project",
+            page.groups.map { $0.rows.map(\.name) } == [
+                ["Security hardening"], ["Lantern", "EU AI Act", "External API reliability", "Hiring"], ["On no project", "Northfield bring-up"],
             ])
-        let flagged = happening.groups.map { $0.stripe.flag != nil }
-        #expect(flagged == flagged.sorted { $0 && !$1 }, "no flagged project after one with no flag")
-        let northfield = try #require(happening.groups.first { $0.id == "northfield" })
-        #expect(northfield.stripe.flag == nil && northfield.opens == .project("northfield"))
-        #expect(northfield.items.map(\.text) == ["Stefan asked when the cable swap can start."])
-        let unfiled = try #require(happening.groups.last)
-        #expect(unfiled.name == "On no project" && unfiled.tile == nil && unfiled.opens == nil)
+        #expect(page.groups[1].rows.allSatisfy { $0.stripe.flag != nil } && page.groups[2].rows.allSatisfy { $0.stripe.flag == nil })
+        let northfield = try #require(page.rows.first { $0.id == "northfield" })
+        #expect(northfield.open?.opens == .project("northfield"))
+        #expect(northfield.items.map(\.text) == ["Stefan asked when the cable swap can start."], "its new items and nothing else")
+        let unfiled = try #require(page.rows.first { $0.id == TodayKinds.unfiled })
+        #expect(unfiled.name == "On no project" && unfiled.tile == nil && unfiled.open == nil)
         #expect(unfiled.items.map(\.text) == ["The Product Review moved to next Thursday."])
-        #expect(happening.gotIt?.title == "Got it")
+        #expect(unfiled.gotIt?.title == "Got it" && page.gotIt?.title == "Got it, all read")
+        // The day draws three of them, and its door counts every new item of the page.
+        let part = try #require(pane("18:00", edit: edit).updates)
+        #expect(part.rows.map(\.name) == ["Lantern", "Security hardening", "EU AI Act"] && part.door.title == "All updates, 9")
+        #expect(page.rows.map(\.items.count).reduce(0, +) == 10, "nine new items, and what is marked urgent and waits")
     }
 
     @Test func anEventOnACalendarThatIsNotTheOwnersIsDrawnNowhere() throws {
@@ -1241,21 +1253,23 @@ struct UrgentTests {
         #expect(pane.above.map(\.id).prefix(2) == ["earlier", "row:urgent:inc-2"] && pane.next.rows.first?.id == "task:t-vigil")
         // No option is selected in advance, and the owner can only take urgent off.
         #expect(card.options.selected == nil && card.options.rows.map(\.name) == ["Not now", "Not urgent"])
-        // What is happening never repeats the thing that leads.
-        guard case let .happening(happening)? = pane.items.first(where: { if case .happening = $0 { true } else { false } }) else { return }
-        #expect(!happening.groups.flatMap(\.items).contains { $0.id.contains("inc-2") })
+        // No row of updates repeats the thing that leads.
+        guard case let .updates(all) = page("11:40", .updates) else { return #expect(Bool(false)) }
+        #expect(!all.rows.flatMap(\.items).contains { $0.id.contains("inc-2") } && !all.rows.contains { $0.end == .pill(.urgent) })
     }
 
-    @Test func somethingTheAssistantHoldsBackWaitsInWhatIsHappening() throws {
+    @Test func somethingTheAssistantHoldsBackWaitsInItsProjectsRowOfUpdates() throws {
         let pane = pane("16:35")
         #expect(pane.ground != .urgent)
-        guard case let .happening(happening)? = pane.items.first(where: { if case .happening = $0 { true } else { false } }) else {
-            return #expect(Bool(false))
-        }
-        #expect(happening.pill == .urgent && happening.line.hasPrefix("One thing is marked urgent and waits here."))
-        let lantern = try #require(happening.groups.first { $0.name == "Lantern" })
+        // Its project's row stands first in the part, and says so with the one thing its name's line ends with.
+        let lantern = try #require(pane.updates?.rows.first)
+        #expect(lantern.name == "Lantern" && lantern.end == .pill(.urgent))
         let item = try #require(lantern.items.first)
-        #expect(item.pill == .urgent, "first in its project's group, with the urgent pill")
+        #expect(item.pill == .urgent, "first in its project's row, with the urgent pill")
+        // The closed row shows the thing the opened row starts with: when it was held back, and its name.
+        #expect(lantern.when == "16:23" && item.time == "16:23" && item.text == "Review Wei's refactor, PR 4188.")
+        // Under it, the project's new items and nothing else.
+        #expect(lantern.items.dropFirst().map(\.time) == ["16:12", "09:10"] && lantern.items.allSatisfy { !$0.read })
         let marked = try #require(item.marked)
         #expect(marked.options.rows.map(\.name) == ["Take it now", "Leave it here", "Not urgent"])
         // A tap takes effect at once: the assistant's option has the pill and nothing is selected.
@@ -1726,6 +1740,39 @@ struct WriteTests {
         #expect(writes(night).flatMap(\.entries).last?.properties == ["nightReadAt": "2026-11-19T08:20:00Z"])
     }
 
+    @Test func gotItOnARowMarksItsProjectAloneAndAllReadWritesBoth() async throws {
+        // "Got it" on a row of updates: that project's review mark, and nothing else.
+        let row = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(row, "11:30")
+        let lantern = try #require(await row.presentation.pane.updates?.rows.first { $0.id == "lantern" })
+        await row.send(try #require(lantern.gotIt?.command))
+        let one = writes(row).flatMap(\.entries)
+        #expect(one.map(\.kind) == [TodayKinds.reviewmark] && one.first?.recordID == "lantern")
+        // The row leaves the day, and the door counts what is left.
+        let after = await row.presentation.pane.updates
+        #expect(after?.rows.map(\.id) == ["security", "hiring"] && after?.door.title == "All updates, 3")
+        // On waking the project that may be the owner's stands first, and says so.
+        let waking = TodayCoreTests.pane("07:05").updates?.rows.first
+        #expect(waking?.id == "security" && waking?.end == .pill(Pill(.caution, "Yours?")) && waking?.decision?.under == waking?.items.first?.id)
+        // "Got it, all read": the night is read, as its own command writes it, and every project that holds
+        // something new is marked, as its own "Got it" marks it. One command, on one button.
+        let all = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+        await load(all, "08:20")
+        guard case let .updates(page) = await all.presentation.page(.updates) else { return #expect(Bool(false)) }
+        #expect(page.gotIt?.command == .readUpdates && page.read == nil)
+        await all.send(.readUpdates)
+        let both = writes(all).flatMap(\.entries)
+        #expect(both.first { $0.kind == TodayKinds.preference }?.properties == ["nightReadAt": "2026-11-19T08:20:00Z"])
+        let marked = both.filter { $0.kind == TodayKinds.reviewmark }
+        #expect(Set(marked.map(\.recordID)) == ["extapi", "euai", "lantern", "security", "hiring", "northfield", TodayKinds.unfiled])
+        #expect(marked.first { $0.recordID == "northfield" }?.properties?["through"] == "2026-11-19T08:20:00Z")
+        // Nothing is new after it: the part is its head alone, and the page says when it was read.
+        let read = await all.presentation
+        #expect(read.pane.updates?.rows.isEmpty == true && read.pane.updates?.door.title == "All updates")
+        guard case let .updates(done) = read.page(.updates) else { return #expect(Bool(false)) }
+        #expect(done.gotIt == nil && done.read == "Read at 08:20." && done.rows.allSatisfy { $0.read && $0.gotIt == nil })
+    }
+
     @Test func whatIsTypedGoesToTheAssistantAndIsKeptAsATaskWhereItCannotBeSent() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30")
@@ -2120,6 +2167,7 @@ struct ReadTests {
         #expect(pane.empty != nil && rows(pane).isEmpty)
         await harness.send(.addOrAsk("Buy milk"))
         await harness.send(.readNight)
+        await harness.send(.readUpdates)
         #expect(writes(harness).isEmpty, "a kind the repository lacks is never written")
         // And a read over no kinds is never asked for.
         #expect(!harness.effects.contains { if case .records(.read) = $0 { true } else { false } })
@@ -2794,11 +2842,8 @@ struct DigestSourceTests {
         #expect(outline(unreadDoc) == ["Thu 19 Nov | 05:30 | Record"])
     }
 
-    @Test func whatIsHappeningSaysWhereEachThingCameFromAndLinksToIt() throws {
-        guard case let .happening(happening)? = pane("11:30").items.first(where: { if case .happening = $0 { true } else { false } }) else {
-            return #expect(Bool(false))
-        }
-        let items = Dictionary(uniqueKeysWithValues: happening.groups.flatMap(\.items).map { ($0.text, $0) })
+    @Test func anUpdateSaysWhereItCameFromAndLinksToIt() throws {
+        let items = Dictionary(uniqueKeysWithValues: (pane("11:30").updates?.rows ?? []).flatMap(\.items).map { ($0.text, $0) })
         let kenji = try #require(items["Kenji replied: the VMs can stay stopped until Monday."])
         // The line says its place in words, so the button under it does not say it again.
         #expect(kenji.source == "Slack, direct message." && kenji.links.map(\.title) == ["Slack", "Record"])
@@ -2808,30 +2853,25 @@ struct DigestSourceTests {
         #expect(items["Callum accepted Friday at 16:30. The 17:20 slot is free."]?.source == "Google Calendar.")
         #expect(items["Grant's CV was updated before tonight's interview."]?.source == "Gmail.")
         // A chat with no page anywhere: no place is said, and the record is its one link.
-        guard case let .happening(evening)? = pane("18:00").items.first(where: { if case .happening = $0 { true } else { false } }) else {
-            return #expect(Bool(false))
-        }
-        let moved = try #require(evening.groups.last?.items.first { $0.text == "The Product Review moved to next Thursday." })
+        guard case let .updates(evening) = page("18:00", .updates) else { return #expect(Bool(false)) }
+        let moved = try #require(evening.rows.flatMap(\.items).first { $0.text == "The Product Review moved to next Thursday." })
         #expect(moved.source == nil && moved.links.map(\.title) == ["Record"])
         // What is marked urgent and waits keeps what it says, and is written from no record.
-        guard case let .happening(gap)? = pane("16:35").items.first(where: { if case .happening = $0 { true } else { false } }) else {
-            return #expect(Bool(false))
-        }
-        let urgent = try #require(gap.groups.flatMap(\.items).first { $0.pill == .urgent })
+        let afternoon = (pane("16:35").updates?.rows ?? []).flatMap(\.items)
+        let urgent = try #require(afternoon.first { $0.pill == .urgent })
         #expect(urgent.source?.hasPrefix("Moss thinks it can wait.") == true && urgent.links.isEmpty)
         // A channel is said by its name, and a group message by what it is.
-        let afternoon = gap.groups.flatMap(\.items)
         #expect(afternoon.first { $0.text.hasPrefix("Marcus thanked you") }?.source == "Slack, #lantern-dev.")
     }
 
-    @Test func theNightsLinesLinkToWhatTheyWereWrittenFrom() throws {
-        guard case let .night(night) = pane("07:05").items[0] else { return #expect(Bool(false)) }
-        let items = night.groups.flatMap(\.items)
-        let api = try #require(items.first { $0.id == "extapi" })
-        #expect(api.lines.map(\.time) == ["04:05", "03:47", "03:12", "02:50"])
-        #expect(api.lines.map { $0.links.map(\.title) } == [["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"]])
-        let unfiled = try #require(items.first { $0.name == "On no project" })
-        #expect(unfiled.lines.first?.links.map(\.title) == ["Slack", "Record"])
+    @Test func whatCameInBeforeTheFirstLookLinksToWhatItWasWrittenFrom() throws {
+        guard case let .updates(page) = page("07:05", .updates) else { return #expect(Bool(false)) }
+        let api = try #require(page.rows.first { $0.id == "extapi" })
+        // The newest first, the first being the one the closed row shows.
+        #expect(api.items.map(\.time) == ["04:05", "03:47", "03:12", "02:50"] && api.when == "04:05" && api.end == .count("4 new"))
+        #expect(api.items.map { $0.links.map(\.title) } == [["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"]])
+        let unfiled = try #require(page.rows.first { $0.name == "On no project" })
+        #expect(unfiled.items.first?.links.map(\.title) == ["Slack", "Record"])
     }
 
     @Test func aSlackMessageSaysItsChannel() throws {
@@ -3021,7 +3061,7 @@ struct DigestSourceTests {
         let cited = Array(asked.dropFirst(origins.count).prefix(3))
         #expect(cited == [TodayFixtures.file("f-checkpoint"), TodayFixtures.said("m-rename"), TodayFixtures.said("m-tomas-slot")])
         #expect(!asked.contains(TodayFixtures.said("m-euai-setup")))
-        // Then what the night and what is happening draw: every item since the night began, the newest first.
+        // Then what Updates draws: every item since the owner stopped the day before, the newest first.
         let drawn = Array(asked.dropFirst(origins.count + cited.count))
         #expect(drawn.first == TodayFixtures.said("m-cause") && drawn.last == TodayFixtures.said("m-vigil"))
         #expect(drawn.contains(TodayFixtures.mail("g-grant")) && drawn.contains(TodayFixtures.file("f-custody")) && drawn.count == 21)

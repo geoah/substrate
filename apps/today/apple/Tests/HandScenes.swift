@@ -93,51 +93,132 @@ enum HandScenes {
 
     // MARK: Parts of the day
 
-    static let nightRead = NightPresentation(line: "The night, read at 08:27.", unread: false, read: "Read at 08:27.")
+    // MARK: Updates
 
-    static let nightUnread = NightPresentation(
-        line: "Overnight: one incident on External API reliability, fixed at 03:47. 31 other things, one may be yours.", unread: true,
-        headline: "One incident on External API reliability, fixed at 03:47. One thing may be yours.",
-        coverage: "Checked through 06:51: Slack, mail, calendar, Linear and GitHub.",
-        stale: StaleNote("The chat bridge has not synced since Monday."),
+    /// One thing that came in, as an opened row of updates lists it.
+    static func update(
+        _ id: String, _ time: String, _ text: String, source: String? = "Slack, #security-ops.", read: Bool = false, day: String? = nil,
+        links: [SourceLink] = HandScenes.links
+    ) -> UpdateItem {
+        UpdateItem(id: id, time: time, day: day, text: text, source: source, read: read, links: links)
+    }
+
+    /// One project's updates as a row: its first item is what the closed row shows.
+    static func updateRow(
+        _ id: String, _ initials: String?, _ name: String, flag: Flag? = nil, end: UpdateRow.End? = nil, when: String? = nil, read: Bool = false,
+        items: [UpdateItem], decision: UpdateDecision? = nil
+    ) -> UpdateRow {
+        UpdateRow(
+            id: id, tile: initials.map { tile($0) }, name: name, stripe: Stripe(flag), end: end, when: when ?? items[0].time, read: read,
+            items: items, decision: decision,
+            gotIt: read || items.allSatisfy({ $0.pill != nil }) ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: id)),
+            open: initials == nil ? nil : ButtonPresentation("Open the project", role: .quiet, opens: .project(id)))
+    }
+
+    /// Whether a project's updates are the owner's to take, under the item named.
+    static func whose(_ item: String, project: String, on name: String, taking text: String, chosen: String? = nil) -> UpdateDecision {
+        UpdateDecision(
+            under: item, question: "Nobody has these in the sources checked. Are they yours?",
+            options: OptionList(
+                .round,
+                [
+                    OptionRow(
+                        id: "take", name: "Take it", line: "A task on \(name): \(text)", selected: chosen == "take",
+                        command: .answerNight(project: project, option: "take")),
+                    OptionRow(
+                        id: "no", name: "Not mine", line: "Nothing is made. It stays in the timeline as what happened.", selected: chosen == "no",
+                        command: .answerNight(project: project, option: "no")),
+                ]), chosen: chosen == nil ? nil : "Chosen.")
+    }
+
+    static let vigilFiled = "Vigil filed over 90 cluster findings in one minute. None is triaged in the sources checked."
+
+    /// Security hardening: three new things, and they may be the owner's.
+    static func securityUpdates(name: String = "Security hardening", chosen: String? = nil) -> UpdateRow {
+        updateRow(
+            "security", "SH", name, flag: .high, end: chosen == nil ? .pill(Pill(.caution, "Yours?")) : .count("3 new"),
+            items: [
+                update(
+                    "s3", "11:12", "Kenji replied: the VMs can stay stopped until Monday.",
+                    source: "Slack, direct message. It answers what you asked at 09:20."),
+                update("s2", "09:34", "Ned closed nine of the 26 noisy alert tickets.", source: "Linear.", links: [links[1]]),
+                update("s1", "02:03", vigilFiled),
+            ],
+            decision: whose("s3", project: "security", on: name, taking: "Kenji replied: the VMs can stay stopped until Monday.", chosen: chosen))
+    }
+
+    /// External API reliability: four new things overnight, the newest first.
+    static let apiUpdates = updateRow(
+        "api", "EA", "External API reliability", flag: .high, end: .count("4 new"),
+        items: [
+            update("a4", "04:05", "The on-call posted a first note: the cause is not known yet. Write-up by noon.", source: "Slack, #api-reliability."),
+            update("a3", "03:47", "Rolled back. Errors back to normal.", source: "Slack, #api-alerts."),
+            update("a2", "03:12", "The error rate rose to about one request in five. The alert fired.", source: "Slack, #api-alerts."),
+            // Not read yet: the place alone, and the record as its one link.
+            update("a1", "02:50", "A release went out.", source: "GitHub.", links: [links[1]]),
+        ])
+
+    /// What is on no project: one new thing, written from no record.
+    static let unfiledUpdates = updateRow(
+        "unfiled", nil, "On no project",
+        items: [update("u1", "09:50", "The dentist confirmed Thursday at 08:30.", source: "Mail.", links: [])])
+
+    /// Lantern, with something marked urgent that the assistant holds back: the first item of its row.
+    static let lanternUrgent = updateRow(
+        "lantern", "LA", "Lantern", flag: .high, end: .pill(.urgent), when: "16:23",
+        items: [
+            UpdateItem(
+                id: "urgent-t-wei", time: "16:23", text: "Review the backend refactor before Wei goes away.",
+                source: "Moss thinks it can wait. It is due on Friday and there is a gap today at 16:30.", pill: .urgent,
+                marked: MarkedBlock(
+                    id: "t-wei", by: "An automation marked it urgent at 16:22.",
+                    options: OptionList(
+                        .round,
+                        [
+                            option("take", "Take it now", "It becomes what cannot wait, and stands above everything else of the day."),
+                            option("leave", "Leave it here", "It stays in Updates with the urgent pill.", suggested: true),
+                            option("not", "Not urgent", "The urgent pill comes off and it is flagged Medium again."),
+                        ]))),
+            update("l2", "16:12", "Marcus thanked you for the list and asked one follow-up question.", source: "Slack, #lantern-dev."),
+            update("l1", "09:10", "Callum accepted Friday at 16:30. The 17:20 slot is free.", source: "Google Calendar."),
+        ])
+
+    /// Hiring, read: what the page lists quiet, and opens to dimmed. Its older items are of the day before.
+    static let hiringRead = updateRow(
+        "hiring", "HI", "Hiring", flag: .medium, read: true,
+        items: [
+            update("h2", "10:15", "Grant's CV was updated before tonight's interview.", source: "Gmail.", read: true, links: [links[1]]),
+            update("h1", "22:30", "Noor questioned one interview role as unapproved.", source: "Slack, #hiring-loop.", read: true, day: "Wed 18 Nov"),
+        ])
+
+    /// Updates as a part of the day: three rows, one that may be the owner's, one with several new things
+    /// and one on no project; with something marked urgent that waits, its project's row first.
+    static func updates(marked: Bool = false, long: Bool = false) -> UpdatesPresentation {
+        let security = securityUpdates(name: long ? "Customer onboarding and partner integrations" : "Security hardening")
+        return UpdatesPresentation(
+            door: ButtonPresentation(marked ? "All updates, 10" : "All updates, 8", role: .quiet, opens: .updates),
+            rows: marked ? [lanternUrgent, security, apiUpdates] : [security, apiUpdates, unfiledUpdates])
+    }
+
+    /// Everything was read: the part is its head alone.
+    static let updatesRead = UpdatesPresentation(door: ButtonPresentation("All updates", role: .quiet, opens: .updates))
+
+    /// The page of every update: the three groups, a source that has not synced, a project that is read, the
+    /// ones that had nothing, and "Got it, all read".
+    static let updatesPage = UpdatesPage(
+        coverage: "Since Wed 18 Nov 18:40.", stale: StaleNote("The chat bridge has not synced since Mon 16 Nov."),
         groups: [
-            NightPresentation.Group(
-                id: "yours", label: "Yours to decide",
-                items: [
-                    NightItem(
-                        id: "security", tile: tile("SH"), name: "Security hardening", count: "4 new", pill: Pill(.caution, "Yours?"),
-                        text: "Vigil filed over 90 cluster findings between 02:03 and 02:04, and nobody has them in the sources checked.",
-                        lines: [
-                            TimelineLine(
-                                id: "l1", time: "02:03", who: "Vigil", text: "filed 92 findings on the production cluster.", source: Pill(.neutral, "Vigil")),
-                            TimelineLine(
-                                id: "l2", time: "22:04", who: "Patrick", text: "said Imran will manage the Vigil sensor.",
-                                quote: "“Nobody needs adding to the access group.”", source: Pill(.neutral, "Slack")),
-                        ],
-                        decision: NightDecision(
-                            question: "Nobody has these in the sources checked. Are they yours?",
-                            options: OptionList(
-                                .round,
-                                [
-                                    option(
-                                        "mine", "They are mine", "A task for this morning, flagged High.", suggested: true, reason: "The 20:00 sync will ask."),
-                                    option("ask", "Ask Patrick who has them"), option("not", "Not mine"),
-                                ])),
-                        open: ButtonPresentation("Open the project", opens: .project("security")),
-                        gotIt: ButtonPresentation("Got it", command: .gotIt(project: "security")))
-                ]),
-            NightPresentation.Group(
-                id: "priorities", label: "On your priorities",
-                items: [
-                    NightItem(
-                        id: "api", tile: tile("EA"), name: "External API reliability", stripe: Stripe(.high), count: "6 new",
-                        text: "For 35 minutes about one request in five failed. The on-call rolled back the 02:50 release and it recovered."),
-                    NightItem(
-                        id: "lantern", tile: tile("LA"), name: "Lantern", stripe: Stripe(.high), count: "read 08:20",
-                        text: "Wei posted the backend refactor with you tagged.", seen: true),
-                ]),
+            UpdatesPage.Group(id: "mine", label: "Yours to decide", rows: [securityUpdates()]),
+            UpdatesPage.Group(id: "priorities", label: "On your priorities", rows: [lanternUrgent, apiUpdates, hiringRead]),
+            UpdatesPage.Group(id: "rest", label: "The rest", rows: [unfiledUpdates]),
         ],
-        quiet: "Three had nothing: Hiring, Tally and Home.", gotIt: ButtonPresentation("Got it, all read", role: .primary, command: .readNight))
+        quiet: "Three had nothing: EU AI Act, Tally and Home.",
+        gotIt: ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readUpdates))
+
+    /// The same page once all of it is read.
+    static let updatesPageRead = UpdatesPage(
+        coverage: "Since Wed 18 Nov 18:40.",
+        groups: [UpdatesPage.Group(id: "priorities", label: "On your priorities", rows: [hiringRead])], read: "Read at 08:27.")
 
     /// A thing finished today, as "Earlier today" holds it: closed, crossed
     /// out, with a filled tick that takes it back.
@@ -162,57 +243,6 @@ enum HandScenes {
                 )),
             .row(doneRow("t-vendor", .task, "Verify the safety vendor endpoint claims", "Done at 10:40", flag: .high)),
         ])
-
-    static func happening(marked: Bool = false) -> HappeningPresentation {
-        HappeningPresentation(
-            line: "Kenji replied: the VMs can stay stopped until Monday.", time: "11:12", tile: tile("SH"), pill: marked ? .urgent : nil,
-            groups: [
-                HappeningGroup(
-                    id: "lantern", tile: tile("LA"), name: "Lantern", stripe: Stripe(.high), opens: .project("lantern"),
-                    items: [
-                        HappeningItem(
-                            id: "h1", time: "09:10",
-                            text: marked ? "Review the backend refactor before Wei goes away" : "Callum accepted Friday at 16:30. The 17:20 slot is free.",
-                            source: marked ? "A rule on Wei's message marked it urgent at 16:22." : "Calendar.", pill: marked ? .urgent : nil,
-                            marked: marked
-                                ? MarkedBlock(
-                                    id: "t-wei", by: "Moss thinks it can wait: it is due on Friday and there is a gap today at 16:30.",
-                                    options: OptionList(
-                                        .round,
-                                        [
-                                            option("take", "Take it now", "It leads, and the Vigil triage waits."),
-                                            option(
-                                                "leave", "Leave it here", "It stays here with the urgent pill.", suggested: true,
-                                                reason: "There is a gap at 16:30."),
-                                            option("not", "Not urgent", "The pill comes off and High comes back."),
-                                        ])) : nil)
-                    ]),
-                HappeningGroup(
-                    id: "security", tile: tile("SH"), name: "Security hardening", stripe: Stripe(.high), opens: .project("security"),
-                    items: [
-                        HappeningItem(
-                            id: "h2", time: "11:12", text: "Kenji replied: the VMs can stay stopped until Monday.",
-                            source: "Slack, direct message. It answers what you asked at 09:20.", isNew: true, links: links),
-                        HappeningItem(
-                            id: "h3", time: "09:34", text: "Ned closed nine of the 26 noisy alert tickets.", source: "Slack, #security-ops.",
-                            links: links),
-                    ]),
-                HappeningGroup(
-                    id: "hiring", tile: tile("HI"), name: "Hiring", stripe: Stripe(.medium), opens: .project("hiring"),
-                    items: [
-                        // Not read yet: the place alone, and the record as its one link.
-                        HappeningItem(
-                            id: "h4", time: "10:15", text: "Grant's CV was updated before tonight's interview.", source: "Gmail.", links: [links[1]])
-                    ]),
-                HappeningGroup(
-                    id: "home", tile: tile("HO"), name: "Home", opens: .project("home"),
-                    items: [HappeningItem(id: "h5", time: "10:02", text: "A parcel is out for delivery.", source: "Mail.", isNew: true)]),
-                HappeningGroup(
-                    id: "unfiled", tile: nil, name: "On no project", opens: nil,
-                    items: [HappeningItem(id: "h6", time: "09:50", text: "The dentist confirmed Thursday at 08:30.", source: "Mail.")]),
-            ],
-            gotIt: ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)))
-    }
 
     static func moss(_ about: String, asks: [String], exchanges: [AnswerCard] = []) -> MossBox {
         MossBox(
@@ -371,15 +401,16 @@ enum HandScenes {
 
     // MARK: Scenes
 
-    /// A hand-made day, in its four parts, in the order drawn: what stands
-    /// above Next, Next with its lines, what stands below it, the clock.
+    /// A hand-made day, in its parts, in the order drawn: what stands
+    /// above Next, Updates, Next with its lines, what stands below it, the
+    /// clock.
     static func pane(
-        _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], below: [PaneItem] = [],
-        clock: [PaneItem] = [], answer: AnswerCard? = nil
+        _ ground: Ground, above: [PaneItem] = [], updates: UpdatesPresentation? = nil, next: [NextRow] = [], empty: String? = nil,
+        lines: [DayLine] = [], below: [PaneItem] = [], clock: [PaneItem] = [], answer: AnswerCard? = nil
     ) -> PanePresentation {
         PanePresentation(
             bar: bar, above: above, next: NextPresentation(rows: next, empty: empty, lines: lines), below: below, clock: clock, ground: ground,
-            answer: answer)
+            answer: answer, updates: updates)
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
@@ -418,7 +449,7 @@ enum HandScenes {
     static func focus(marked: Bool = false, answer: AnswerCard? = nil) -> PanePresentation {
         pane(
             .working,
-            above: [.earlier(earlier), .happening(happening(marked: marked))],
+            above: [.earlier(earlier)], updates: updates(marked: marked),
             next: [
                 next(
                     .due,
@@ -489,7 +520,7 @@ enum HandScenes {
     /// 07:05: waking.
     static let wake = pane(
         .waking,
-        above: [.night(nightUnread)],
+        updates: updates(),
         next: [
             next(
                 .due,
@@ -801,8 +832,8 @@ enum HandScenes {
                     Row(
                         id: "t-api", glyph: .urgent, title: "External API is failing again", state: .now,
                         body: .urgent(urgent(unchecked: unchecked, chosen: chosen)))),
-                .happening(happening()),
             ],
+            updates: updates(),
             next: [
                 next(
                     .due,
@@ -831,9 +862,14 @@ enum HandScenes {
                         "t-budget", "Bring the tooling budget numbers", "For your 14:20 with Tomas", flag: .medium, state: .next,
                         chips: Chips(project: lantern))),
                 .meeting(tomas),
-                .happening(
-                    HappeningPresentation(line: "Two more people accepted your 19:30 call. Eight are coming.", time: "13:05", tile: tile("EU"))),
             ],
+            updates: UpdatesPresentation(
+                door: ButtonPresentation("All updates, 1", role: .quiet, opens: .updates),
+                rows: [
+                    updateRow(
+                        "eu", "EU", "EU AI Act", flag: .high,
+                        items: [update("e1", "13:05", "Two more people accepted your 19:30 call. Eight are coming.", source: "Google Calendar.")])
+                ]),
             next: [
                 next(
                     .due,
@@ -1098,7 +1134,7 @@ enum HandScenes {
     static let pages: [TodayRoute: PagePresentation] = [
         .priorities: .priorities(priorities), .projects: .projects(projects), .project("api"): .project(projectPage),
         .person("tomas"): .person(personPage), .meeting("tomas"): .meeting(meetingPage), .task("t-vigil"): .task(taskPage),
-        .plan: .plan(planPage), .suggested: .suggested(suggestedPage), .openTasks: .openTasks(openTasksPage),
+        .plan: .plan(planPage), .suggested: .suggested(suggestedPage), .openTasks: .openTasks(openTasksPage), .updates: .updates(updatesPage),
     ]
 
     static func app(_ pane: PanePresentation) -> TodayPresentation {

@@ -64,7 +64,7 @@ extension GalleryTests {
     /// the end of its reason's line; a session's row has no tick. Each row
     /// says its project before its reason, on one line where both fit and
     /// on two where they do not. "Earlier today" is the day's first line
-    /// under the bar, after the night's where there is one.
+    /// under the bar, whatever of Updates is read.
     @Test func aRowOfNextSaysItsProjectAndEndsWithItsTickAndItsFirstStep() async throws {
         let day = Self.startDay()
         try await everySize("start-day", height: 1700, wide: 500) { DayScreen(app: day) }
@@ -74,8 +74,8 @@ extension GalleryTests {
         // The full day at the same moment: seven tasks, each with its project and its tick.
         let full = TodayFixtures.present(TodayFixtures.state(at: "11:30") { TodayFixtures.starts(&$0) }, at: "11:30")
         try await everySize("start-day-full", height: 1700, wide: 500) { DayScreen(app: full) }
-        // With the night's line: what is done stands under it, before the priorities.
-        try await gallery.both("start-day-night", size: CGSize(width: 393, height: 1300)) { DayScreen(app: Self.startDay("07:05")) }
+        // With nothing of what came in read yet: Updates stands over Next, three rows under its head.
+        try await gallery.both("start-day-updates", size: CGSize(width: 393, height: 1300)) { DayScreen(app: Self.startDay("07:05")) }
         // What is done, shown in place under its line.
         try await gallery.write("start-day-earlier-open", DayScreen(app: day, showsDone: true), size: CGSize(width: 393, height: 2200))
     }

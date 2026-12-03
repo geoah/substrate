@@ -42,7 +42,7 @@ second app draws them.
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
 | The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project, and the line that opens in place to the ones not drawn |
-| What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
+| Updates             | `UpdateRowView`, one project's updates: a line of its list that opens in place as its own card, with `UpdateItemView` for each thing that came in (its links under its words, `SourceLinksView`) and `UpdateDecisionView` under the item it is asked of. The part is headed by `PartHeadView`, as every named part is. `UpdatesPageView` over `UpdatesGroupView` is the page of every update |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
 | The suggested tasks | `SuggestedPageView`: `SuggestedGroupView` (a group's head, the button that takes the assistant's answer, its rows; closed until opened where the group is), `SuggestedRowView` (one suggestion as a suggested task's row, drawn by `RowView`: the assistant's mark, its project, its tick and its menu, opening in place to its `SuggestedItemView`), and `SaveBarView`, the page's one Save |
@@ -73,7 +73,7 @@ The rules the guide gives hold in the views, not in each screen:
   for the priorities not drawn ("3 more projects"): the card is five such lines at most while that line is closed.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
   does, the same on the day, on a page and in Settings: down for what opens or folds in place, turned up while
-  open (a row, a meeting, the night, "Earlier today", what looks done, "3 more projects" under the priorities, a
+  open (a row, a meeting, a row of updates, "Earlier today", what looks done, "3 more projects" under the priorities, a
   suggestion's row and the group of what would be dropped, a door and a page's filter, a project's or a task's
   fold, `FoldArrow`, a page's line that opens in place, `PageFold`, an instruction in Settings), and right for
   a line that stands for a page (`DayLineView`, the plan's row, a project's head on the page of every open
@@ -135,20 +135,21 @@ The rules the guide gives hold in the views, not in each screen:
   scroll view brings that part into view when its room shrinks, when the part grows by a line, and once the
   keyboard is up, moving no further than shows it whole, and where the room is too low, its end. The same
   name is what a first step taken beside the page column asks its page for (`PaneViewState.sought`).
-- Every line of the day stands on one grid: the bar's date, the name over Next, a priority's tile, a row's
-  glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
-  them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
+- Every line of the day stands on one grid: the bar's date, the name over a part, a priority's tile, a row's
+  glyph, a line's mark and the tile of a project's updates start on one edge, their words on another, and
+  what ends them (a tick, a button, an arrow, a count, the bar's buttons, a part's door) ends on a third.
 - A list on a card has no surface of its own: a project's tasks, a person's, a meeting's, the projects and
   the open tasks stand on the card they are drawn on, parted by hairlines, and on one grid
   (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a
   glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
   target wide at the card's other edge. A panel inside a card is one more box to read.
-- The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
-  it, the clock). Above Next stand only the night's line and "Earlier today", what cannot wait, a meeting that
-  is on or about to start with what is owed at it directly above it, "Plan the day" while the plan is not
-  saved, and what is happening; the priorities, what yesterday left and the saved plan's row are below Next,
-  over the clock. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
-  all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
+- The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Updates,
+  Next, below it, the clock). Above Next stand only "Earlier today", what cannot wait, a meeting that is on
+  or about to start with what is owed at it directly above it, and "Plan the day" while the plan is not
+  saved; then Updates, under its head, one row a project; the priorities, what yesterday left and the saved
+  plan's row are below Next, over the clock. `PaneSectionsView` draws the parts it is given as one list of
+  places, so one column draws all five and a thing that changes part is seen to move (the plan's row as the
+  plan is saved), and a window
   that gives the clock a column of its own draws two lists side by side (`PaneView(sections:)`: every part
   but the clock, `PaneSection.besideTheClock`, and the clock); no part draws a name over nothing.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
@@ -221,7 +222,7 @@ meeting about to start with what is owed at it directly above it, the evening an
 task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
 same drawn long, with what looks done opened, a row opened, a row opened with its steps, a chain of four
 meetings to choose between and a cold open; the morning that had the most above Next before the day led
-with it (the night unread, what yesterday left, the plan not saved: `next-heaviest-morning-…`), where four
+with it (nothing of what came in read, what yesterday left, the plan not saved: `next-heaviest-morning-…`), where four
 whole rows of Next are on an iPhone's first screen; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
 `Tests/NextScenes.swift`. The two arrangements of a wide window are drawn from
 `Tests/ArrangementGalleryTests.swift`, at an iPhone Duo opened and held upright (669 points wide), an iPad
@@ -241,8 +242,20 @@ invitation's links, two with no dossier, "Not related" while it counts and once 
 suggested tasks with what the assistant would drop closed and opened, and one the assistant is not sure
 of on its own page. What the
 day's lines were written from is drawn from the core's own day (`sources-…`): a project's timeline by day
-and by source, what is happening and the night opened, each line with its links, and the same before any
-page is read (`sources-unread-…`), where a line has its record alone and a source says no channel.
+and by source, rows of updates opened in the day and on their page, each item with its links, and the same
+before any page is read (`sources-unread-…`), where a line has its record alone and a source says no
+channel.
+
+Updates is drawn by `Tests/UpdatesGalleryTests.swift` (`updates-…`), from hand-made scenes and from the
+core's own day (`updates-core-…`), on a phone in light and in dark, at the narrowest phone and at a large
+text size: the part under its head with its three rows (one that may be the owner's, one with several new
+things, one on no project), with a project's name too long for its line, with something marked urgent
+that waits, and with nothing new, its head alone (`updates-part-…`); a row opened in place as its own
+card, with its new items, the question under the first and its links, answered, and holding something
+marked urgent (`updates-row-open-…`); the page of every update with its three groups, rows opened, one
+of them read, and the page once all of it is read (`updates-page-…`); and the part in the first column of
+three, with a row opened there and the page in the page column, in two columns and in the other
+arrangement (`updates-columns-…`). The component sheet `guide-updates` has each state of a row.
 
 Where each thing starts is drawn from the core's own day by `Tests/StartGalleryTests.swift` (`start-…`),
 each scene at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark: the day

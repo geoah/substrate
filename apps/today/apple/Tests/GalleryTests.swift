@@ -54,22 +54,23 @@ import TodayCore
     }
 
     /// What the day's lines were written from, from the core's own day: a
-    /// project's timeline by day and by source, what is happening and the
-    /// night opened, each line with its links; and the same with no page
-    /// read yet, where a line has its record alone and a source no channel.
+    /// project's timeline by day and by source, a row of updates opened in
+    /// the day and on the page of all of them, each item with its links;
+    /// and the same with no page read yet, where an item has its record
+    /// alone and a source no channel.
     @Test func theSourcesOfTheDaysLinesDraw() async throws {
         let afternoon = TodayFixtures.present(TodayFixtures.state(at: "13:00"), at: "13:00")
         try await both("sources-project-extapi", size: CGSize(width: 393, height: 2500)) { DayScreen(app: afternoon, path: [.project("extapi")]) }
         try await write("sources-project-security", DayScreen(app: afternoon, path: [.project("security")]), size: CGSize(width: 393, height: 2500))
         try await write("sources-wide-project-extapi", DayScreen(app: afternoon, path: [.project("extapi")]), size: CGSize(width: 1180, height: 1900))
-        try await both("sources-happening", size: CGSize(width: 393, height: 2200)) { DayScreen(app: afternoon, opened: ["happening"]) }
+        let rows: Set<String> = ["update:security", "update:extapi", "update:lantern"]
+        try await both("sources-updates", size: CGSize(width: 393, height: 2200)) { DayScreen(app: afternoon, opened: rows) }
         let waking = TodayFixtures.present(TodayFixtures.state(at: "07:05"), at: "07:05")
-        try await write(
-            "sources-night", DayScreen(app: waking, opened: ["night", "night:extapi", "night:lantern", "night:\(TodayKinds.unfiled)"]),
-            size: CGSize(width: 393, height: 2600))
+        let page = Set(["extapi", "lantern", TodayKinds.unfiled].map(UpdatesGroupView.openID))
+        try await write("sources-updates-waking", DayScreen(app: waking, path: [.updates], opened: page), size: CGSize(width: 393, height: 2600))
         let unread = TodayFixtures.present(TodayFixtures.state(at: "13:00") { $0.sources = [:] }, at: "13:00")
         try await write("sources-unread-project-extapi", DayScreen(app: unread, path: [.project("extapi")]), size: CGSize(width: 393, height: 2500))
-        try await write("sources-unread-happening", DayScreen(app: unread, opened: ["happening"]), size: CGSize(width: 393, height: 2200))
+        try await write("sources-unread-updates", DayScreen(app: unread, opened: rows), size: CGSize(width: 393, height: 2200))
     }
 
     /// A meeting is eight minutes away and a morning's routines were not
@@ -275,6 +276,7 @@ import TodayCore
         case .suggested: "suggested"
         case .openTasks: "tasks"
         case .notWithYou: "not-with-you"
+        case .updates: "updates"
         }
     }
 
@@ -361,15 +363,15 @@ import TodayCore
 
     /// The same scenes drawn long, so what is below the fold is seen too.
     @Test func theDayBelowTheFold() async throws {
-        let opened: Set<String> = ["happening", "night", "earlier"]
+        let opened: Set<String> = ["update:security", "earlier"]
         try await write("long-focus", DayScreen(app: HandScenes.app(HandScenes.focus()), opened: opened), size: CGSize(width: 393, height: 3400))
         try await write(
             "long-focus", DayScreen(app: HandScenes.app(HandScenes.focus()), opened: opened), size: CGSize(width: 393, height: 3400), scheme: .dark)
         try await write(
-            "long-marked", DayScreen(app: HandScenes.app(HandScenes.focus(marked: true)), opened: ["happening", "happening:rest"]),
+            "long-marked", DayScreen(app: HandScenes.app(HandScenes.focus(marked: true)), opened: ["update:lantern"]),
             size: CGSize(width: 393, height: 2600))
         try await write(
-            "long-wake", DayScreen(app: HandScenes.app(HandScenes.wake), opened: ["night", "night:security", "row:y-b12"]),
+            "long-wake", DayScreen(app: HandScenes.app(HandScenes.wake), opened: ["update:security", "row:y-b12"]),
             size: CGSize(width: 393, height: 3000))
         try await write("long-gate", DayScreen(app: HandScenes.app(HandScenes.gate)), size: CGSize(width: 393, height: 2600))
         try await write("long-premeet", DayScreen(app: HandScenes.app(HandScenes.premeet)), size: CGSize(width: 393, height: 2600))
@@ -387,7 +389,7 @@ import TodayCore
         let pages: [(String, TodayRoute, CGFloat)] = [
             ("priorities", .priorities, 1500), ("projects", .projects, 1100), ("project", .project("api"), 2600), ("person", .person("tomas"), 1700),
             ("meeting", .meeting("tomas"), 1800), ("task", .task("t-vigil"), 1300), ("plan", .plan, 3400), ("suggested", .suggested, 3400),
-            ("missing", .task("gone"), 852),
+            ("updates", .updates, 1700), ("missing", .task("gone"), 852),
         ]
         for (name, route, height) in pages {
             try await both("page-\(name)") { DayScreen(app: app, path: [route]) }

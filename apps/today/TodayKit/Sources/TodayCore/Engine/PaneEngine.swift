@@ -214,8 +214,6 @@ extension DayEngine {
         let next = DayEngine.tasks(of: parts.things)
         var above: [PaneItem] = []
 
-        // 2. The night: one closed line, only while it holds something unread.
-        if nightWaits { above.append(.night(night(leads: false))) }
         // What is done today and the meetings that ended, closed: the day's first line under the bar, where it is
         // found without scrolling past the clock.
         if let earlier { above.append(.earlier(earlier)) }
@@ -232,8 +230,8 @@ extension DayEngine {
         // 4. "Plan the day", only while today's plan is not saved: planning comes before working.
         let plan = planRow(state: .next)
         if let plan { above.append(.row(plan)) }
-        // 5. What is happening, directly above the next thing to act on.
-        if let happening { above.append(.happening(happening)) }
+        // 5. Updates, a part of its own directly above Next: what came in since the owner stopped, by project.
+        let updates = updates
 
         // 6. Next, and one line for each thing that stands for more.
         let rows = things.map(nextRow)
@@ -298,7 +296,7 @@ extension DayEngine {
                 added: day.notes.added.last.map { "task:" + $0 }.flatMap { id in drawn.contains(id) ? id : nil }, chat: dayChat),
             answer: asked.map(answerCard), lead: lead,
             empty: nothing ? "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository." : nil,
-            sends: sendLines)
+            sends: sendLines, updates: nothing ? nil : updates)
     }
 
     /// What is owed at a meeting that stands above Next, of the tasks

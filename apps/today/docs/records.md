@@ -49,8 +49,8 @@ Rules:
 - A task whose `priority` is `urgent` is in one of three states:
   - **checked**: `prioritySetBy` is `assistant`, or `urgentCheckedAt` is set, or `prioritySetBy` is `owner`
     or absent (set in another app by the owner's hand). It interrupts.
-  - **held**: `urgentHeldAt` is set and `urgentCheckedAt` is not. It waits in what is happening, with the
-    urgent pill and `urgentHeldReason`.
+  - **held**: `urgentHeldAt` is set and `urgentCheckedAt` is not. It waits in Updates, the first item of
+    its project's row, with the urgent pill and `urgentHeldReason`.
   - **not checked**: `prioritySetBy` is `automation` or `api` and neither stamp is set. It waits for
     `today/preference.urgentWait` (two minutes) from the write that set it, then interrupts, and its card
     says nobody has checked it.
@@ -226,11 +226,15 @@ and `sessionStart` to the preference: what the package holds is
 [after that](#where-each-thing-starts-version-8). Everything in it is additive: a reader of version 7 reads
 on, and on a repository that holds version 7 the app draws the day as before.
 
-What the digest means: for one project, what came in after `since` and up to `until`. The app shows the
-items newer than that project's `today/reviewmark.through` as "what is happening", and the items between
-`today/preference.lastActiveAt` of the day before and waking as the night. "Got it" writes the review mark
-at the digest's `until`. A digest whose items are all at or before the mark is not drawn. Whatever writes
-digests keeps the items newer than the mark and may drop the rest.
+What the digest means: for one project, what came in after `since` and up to `until`. The app draws the
+items since the owner stopped the day before (`today/preference.lastActiveAt` of that day) as Updates, one
+row a project, and one rule says which of them are new: an item is new while it is later than that
+project's `today/reviewmark.through`, and, where it came in at or before the day's first look, while
+`today/preference.nightReadAt` is not of today either. "Got it" on a project's row writes its review mark
+at the digest's `until`; "Got it, all read" writes `nightReadAt` and the mark of every project that holds
+something new. The day draws a row only for a project that holds something new; the page of every update
+lists the read ones too. A digest's `needsOwner` is the project's: the app asks it under the newest item
+its row shows. Whatever writes digests keeps the items newer than the mark and may drop the rest.
 
 An item's `sources` are the records it was written from, its thread's opener first: a Slack message, a
 Gmail message or thread, a calendar event, a tracker's issue. The app links a line to the first of them and
@@ -1627,13 +1631,12 @@ order:
    `url` of its own and is not a task's, and what the advice on a suggested task rests on (`evidence`);
 3. where a project's page is on the screen, what its timeline was written from: the first of `sources` of
    every item of that project's digest, the newest first;
-4. what the day draws of every digest, the newest first: the first of `sources` of each item newer than its
-   project's review mark, and of each item since the night began, which is what "what is happening" and the
-   night show;
+4. what Updates draws of every digest, the newest first: the first of `sources` of each item newer than its
+   project's review mark, and of each item since the owner stopped the day before;
 5. the timelines of the project pages opened earlier since the app opened.
 
-The items of a project nobody opened that are older than both its mark and the night are not read: a
-repository holds dozens of digests of up to thirty items.
+The items of a project nobody opened that are older than both its mark and the owner's last look of the
+day before are not read: a repository holds dozens of digests of up to thirty items.
 
 What is found is kept on the device (`today-sources.json` in the repository's folder), so the links are
 there offline and are not read again. A record that is gone or that the app may not read names no page and
@@ -1772,7 +1775,8 @@ says so), from their page or from a suggested task's own row, whose menu has "Ba
 open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent)). Set a flag (the rule above). Take urgent off. Set or remove a project's
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
-(`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point
+(`today/reviewmark`). Mark all that came in as read (`nightReadAt`) and the last look
+(`today/preference`). Keep a return point
 that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, each update on
 the version seen, and finish the task it answered (`today/receipt`). Say of an ask, in place of a reply,
 that it is not for now, not the owner's, or wrong

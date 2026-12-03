@@ -104,6 +104,8 @@ enum PaneSection: String, CaseIterable, Sendable {
     /// on or about to start, with what is owed at it directly above it;
     /// "Plan the day" while the plan is not saved; what is happening.
     case above
+    /// Updates, under its head: one row a project, three at most.
+    case updates
     /// Next, under its name, and the lines under it.
     case next
     /// What stands below Next: the priorities, what yesterday left, and
@@ -136,6 +138,7 @@ extension PanePresentation {
     func items(in section: PaneSection) -> [PaneItem] {
         switch section {
         case .above: above
+        case .updates: updates?.items ?? []
         case .next: next.items
         case .below: below
         case .clock: clock
@@ -169,6 +172,7 @@ enum PaneRun: Equatable {
     static func of(_ item: PaneItem, open: Set<String>, showsDone: Bool = false) -> PaneRun? {
         switch item {
         case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
+        case .update where !open.contains(item.id): .rows
         case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
         case .line: .stands
         case .earlier where !showsDone: .stands
@@ -254,6 +258,8 @@ struct PanePlace: Identifiable {
             }
         }
         for section in sections {
+            // Updates is headed while it is drawn at all, over its rows and over none.
+            if section == .updates, let updates = pane.updates { out.append(PanePlace(id: "updates:head", kind: .head(updates.head))) }
             if section == .next {
                 // No empty part draws a name: over rows the name, over none what it says in their place.
                 if let empty = pane.next.empty {
@@ -451,10 +457,9 @@ struct PaneSlotView: View {
 
     var body: some View {
         switch slot.item {
-        case let .night(night): NightView(night: night)
+        case let .update(row): UpdateRowView(row: row, joins: slot.joins)
         case let .priorities(priorities): PrioritiesView(priorities: priorities)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
-        case let .happening(happening): HappeningView(happening: happening)
         // A row that stands open in place is a card, which is what is being read: only a closed line is drawn
         // as selected.
         case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow && !state.isOpen(slot.id), in: selection)
