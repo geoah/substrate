@@ -688,7 +688,10 @@ Where the day leads with Next:
 - **Leaving the front takes back a send that is counting**, whichever column
   its field is in.
 
-Every column's first card stands at one height
+Every column's first card stands at one height, in both arrangements: under
+the room the day's bar takes. A page beside the day has no bar of its own
+there: its way back and its one control (a project's flag) stand in that
+room, on the line the day's date is on
 ([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own

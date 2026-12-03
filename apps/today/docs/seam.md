@@ -830,10 +830,13 @@ two since proposal 111: the device chooses, and the other is [below](#next-a-pag
   (`containerBackground` gives the navigation stack the card's fill), `PaneSizes.side` from the window's
   edges and from the column beside it, and no line. It is light or dark as the ground says, with the day's
   cards, so it is dark on the closing ground whatever the system's mode; its tint stays the chat's own.
-- **Every column's first card stands at one height** (`PaneSizes.columnTop`): the day's bar, the projects
-  beside the day and the conversation. The day's first card had stood 10 points under a page's card, by the
-  gap an empty stack of notices took above it; the day's screen now puts notices there only when there is
-  one.
+- **Every column's first card stands at one height.** The day's first card stands under its bar, so the
+  page beside the day (the list of projects, or the page that was opened), the conversation's card, and a
+  page that covers the day beside the conversation's column all stand under as much room: the bar's height
+  as it was laid out and the gap under it, as in the other arrangement ([below](#next-a-page-the-clock)).
+  Until 3 December the bar itself was taken for the day's first surface, and the page and the conversation
+  began 54 points above the day's first card. The room the system's window controls take on an iPad is left
+  above every column where the window has more than one.
 - **A Mac has the same columns.** `DayColumns.chatHasColumn` is true on every platform, so a Mac's window
   has the conversation's column at the same widths, each scaled by its text size, and the sheet only where
   it is too narrow for two. `EnvironmentValues.chatColumn` starts at it, and a drawing sets it
@@ -937,6 +940,14 @@ chosen.
   line, a page's card stays where it is when a way back appears over it, and the margins are the other
   arrangement's (`PaneSizes.side` from the window's edges and from the column beside). The room the
   system's window controls take on an iPad is left above every column, not above the first alone.
+- **A page's bar is the bar's row.** In a window with more than one column a page has no bar of its own
+  over its card: the way back and the page's one control (a project's flag, the edit button of the list of
+  projects) stand in the room above the card, on the line the day's date is on, the way back's circle
+  starting where the card does and the control's ending where the card ends (`PageScaffold`, told the room
+  by `columnLead`; `inColumn`). So a project's page begins where every other page does. It did not: its
+  flag's bar pushed its card 42 points further down, and the flag itself was hidden under the ground drawn
+  over the bar's row. The row is fixed while the page scrolls under the ground there (`GroundCover`). A
+  page that has the window's one column keeps its own bar, fixed at its top, as on a phone.
 - **Nothing parts the columns.** A column is a scroll view, which cuts what it holds at its bounds, so a
   card's shadow stopped half way across the gutter as a straight line down the window. Each column's
   scroll view reaches as far as the cards of the column beside it and keeps what it holds where it was
@@ -949,7 +960,8 @@ chosen.
 functions, and the screen in a window that goes from three columns to two, to one and back, and from one
 arrangement to the other and back, with what was selected kept. It also holds, in the pictures themselves,
 that one column is the same picture in either arrangement, point for point, and that every column's first
-card starts at one height, with a way back and without. And it holds where each thing starts beside the
+card starts at one height in both arrangements: with a way back, with a control in the page's bar, with a
+conversation open and with nothing in Next, on an iPad both ways and in a Mac's window. And it holds where each thing starts beside the
 page column: that a task's page holds what its opened row holds, that a session's row has no page and
 opens in place, that a step taken in a row selects it and asks its page for the part, that Answer brings
 the reply's field into view in a window that is too low to show it, that the row the owner came back to is

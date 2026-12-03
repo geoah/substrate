@@ -509,11 +509,13 @@ import TodayCore
         #expect(plain == selected)
     }
 
-    /// Every column's first card stands at one height: the day's first card
-    /// under its bar, the page's card, the clock's first line and a
-    /// conversation's card, whether the page has a way back or not and
-    /// whether Next holds anything. Measured in the picture itself, so a
-    /// page that changes what stands above its card is found here.
+    /// Every column's first card stands at one height, in both arrangements:
+    /// the day's first card under its bar, a page's card, the clock's first
+    /// line and a conversation's card, whether the page has a way back, a
+    /// control of its own in its bar (a project's flag) or neither, and
+    /// whether Next holds anything. On an iPad on its side and upright, and
+    /// in a Mac's window. Measured in the picture itself, so a page that
+    /// changes what stands above its card is found here.
     @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
@@ -523,29 +525,62 @@ import TodayCore
         let line = sizes.columnTop + sizes.target + sizes.gap
         let stand = ChatScreen { _, _, _, _, _ in AnyView(Color.white) }
         let scenes: [(name: String, app: TodayPresentation, path: [TodayRoute], asking: ChatDoor?)] = [
-            ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil), ("a conversation", full, [], door),
+            ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil),
+            ("a page with a control in its bar", full, [.project("extapi")], nil), ("a conversation", full, [], door),
             ("the projects", quiet, [], nil),
         ]
-        for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180)] {
-            let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
-            let widths = columns.widths(in: window.width, sizes: sizes)
-            for scene in scenes {
-                let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking)
-                    .environment(\.drawsGlass, false)
-                    .environment(\.chatScreen, stand)
-                    .environment(\.chatColumn, true)
-                    .environment(\.arrangement, .next)
-                let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
-                // The day's first card, under the bar's row; then each column beside it, from the window's top.
-                let first = try #require(picture.edge(at: widths.first * 0.3, from: sizes.columnTop + sizes.target + 1))
-                #expect(abs(first - line) <= 0.5, "\(scene.name), \(columns): the day's first card at \(first)")
-                var centres = [widths.first + widths.page / 2]
-                if columns == .three { centres.append(widths.first + widths.page + widths.clock / 2) }
-                for centre in centres {
-                    let top = try #require(picture.edge(at: centre, from: 0))
-                    #expect(abs(top - first) <= 0.5, "\(scene.name), \(columns): a column's first card at \(top), the day's at \(first)")
+        var measured = 0
+        for arrangement in Arrangement.allCases {
+            for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180), OffscreenDrawing.mac] {
+                for scene in scenes {
+                    // Where each column stands, and whether the first of them is the day or a page over it.
+                    let columns = Self.columns(arrangement, in: window, paged: !scene.path.isEmpty, sizes: sizes)
+                    let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking)
+                        .environment(\.drawsGlass, false)
+                        .environment(\.chatScreen, stand)
+                        .environment(\.chatColumn, true)
+                        .environment(\.arrangement, arrangement)
+                    let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
+                    let said = "\(arrangement), \(Int(window.width)) by \(Int(window.height)), \(scene.name)"
+                    // The day's first card, under the bar's row; a page over the day, and each column beside it,
+                    // from the window's top.
+                    let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
+                    #expect(abs(first - line) <= 0.5, "\(said): the first column's first card at \(first)")
+                    for centre in columns.others {
+                        let top = try #require(picture.edge(at: centre, from: 0))
+                        #expect(abs(top - first) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        measured += 1
+                    }
                 }
             }
+        }
+        // Every scene has a column beside its first, at every size.
+        #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+    }
+
+    /// Where to measure each column of a window: a line down the first
+    /// column that crosses its first card and nothing of its bar, and one
+    /// down the middle of each column beside it.
+    /// - Parameter paged: a page is open, which in the other arrangement
+    ///   covers the day where the day has only the conversation beside it.
+    static func columns(_ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat]) {
+        switch arrangement {
+        case .next:
+            let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
+            let widths = columns.widths(in: window.width, sizes: sizes)
+            var others = [widths.first + widths.page / 2]
+            if columns == .three { others.append(widths.first + widths.page + widths.clock / 2) }
+            return (widths.first * 0.3, false, others)
+        case .day:
+            let columns = DayColumns.fit(width: window.width, height: window.height, chat: true, sizes: sizes)
+            let chat = columns.chatWidth(in: window.width, sizes: sizes)
+            let side = columns.sideWidth(in: window.width - chat, sizes: sizes)
+            let day = window.width - chat - side
+            var others = [window.width - chat / 2]
+            if columns == .all { others.insert(day + side / 2, at: 0) }
+            // Beside the conversation alone a page covers the day, and its own card is the first column's.
+            let covered = paged && columns == .chat
+            return (covered ? day * 0.5 : day * 0.3, covered, others)
         }
     }
 
