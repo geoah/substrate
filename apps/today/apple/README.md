@@ -86,7 +86,9 @@ The rules the guide gives hold in the views, not in each screen:
   seconds are drawn as a finish's three are, a fill draining under the button's word, and say in words that
   nothing has gone ("Sending in 7 seconds").
 - A send is never without its Stop on the screen, and never has two. A reply's card shows its send while
-  that part of it is in view (`showsSend`); wherever it is not, the send has a line at the bottom of the
+  that part of it is in view (`showsSend`) and its place is what the screen draws (`cardPlace`, which
+  whoever draws a page or opens a row sets; `ScreenPlaces`), so the line comes in the same drawing as the
+  tap that takes the card away. Wherever the card is not, the send has a line at the bottom of the
   window (`SendLinesView`), over the day's field, over the field or the Save of a page that covers the
   day (`overField`), and in a bar at the bottom of each sheet (`SendLinesOver`). The line holds nothing
   new: where the reply goes, the reply's own countdown, and for a send that did not go its notice with

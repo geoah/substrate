@@ -347,7 +347,13 @@ struct RowView: View {
             .overRoom {
                 if let step { stepControl(step).transition(.face) }
             }
-            if isCard { RowBodyView(row: row).transition(.unfold) }
+            if isCard {
+                RowBodyView(row: row)
+                    .transition(.unfold)
+                    // Where a reply's card stands: in this row while it is open in place, or in the day where the
+                    // row is drawn in full. It shows its send only while that holds (`CardPlace`).
+                    .environment(\.cardPlace, state.isOpen(openID) ? .row(openID) : .day)
+            }
         }
         .padding(insets)
         // A closed line shorter than the least height stands in the middle of it.
