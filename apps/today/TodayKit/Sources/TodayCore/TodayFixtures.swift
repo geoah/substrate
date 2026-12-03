@@ -945,6 +945,14 @@ public enum TodayFixtures {
             change("p-casey", ["status": "done", "completedAt": ts("08:38")])
             for id in ["o-farid", "o-maya"] { change(id, ["status": "abandoned"]) }
         }
+        // With the plan saved the triage of the findings is on today, and whatever keeps the digests wrote the
+        // project's again: it asks no longer whose they are. A digest's question is about its latest thing.
+        if past("08:44"), var security = byKey["\(TodayKinds.digest)/security"] {
+            security.properties["needsOwner"] = false
+            security.properties["needsOwnerReason"] = nil
+            security.version += 1
+            set(security)
+        }
         let planned = [
             "p-kenji", "p-vendor", "t-proxy", "t-stefan", "t-vigil", "t-incident", "p-marcus", "t-lin", "t-pharmacy", "t-henrik", "p-dataplatform", "p-ticket",
             "t-contrib",

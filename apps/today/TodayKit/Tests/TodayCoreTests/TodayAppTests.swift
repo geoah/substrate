@@ -224,15 +224,15 @@ struct OrderTests {
         let index = try #require(pane.items.lastIndex { if case .update = $0 { true } else { false } })
         #expect(pane.items[index + 1].id == pane.lead, "directly above the next thing to do")
         let updates = try #require(pane.updates)
-        // One row a project: the one that may be the owner's first, then the flagged ones in flag order.
-        #expect(updates.rows.map(\.name) == ["Security hardening", "Lantern", "Hiring"] && updates.door.title == "All updates, 4")
+        // One row a project, the flagged ones in flag order.
+        #expect(updates.rows.map(\.name) == ["Lantern", "Security hardening", "Hiring"] && updates.door.title == "All updates, 4")
         // A row says its project by name, and under it the newest new thing itself, with its time.
-        let lantern = updates.rows[1]
+        let lantern = updates.rows[0]
         #expect(lantern.when == "09:10" && lantern.items.first?.text == "Callum accepted Friday at 16:30. The 17:20 slot is free.")
         #expect(lantern.end == nil && lantern.tile != nil && lantern.gotIt?.command == .gotIt(project: "lantern"))
         // Opened, a row is its own project's new items and no other project's.
-        #expect(updates.rows[0].items.map(\.time) == ["11:12", "09:34"] && updates.rows[0].items.allSatisfy { $0.id.hasPrefix("security-") })
-        #expect(updates.rows[0].end == .pill(Pill(.caution, "Yours?")) && updates.rows[0].decision?.under == updates.rows[0].items[0].id)
+        #expect(updates.rows[1].items.map(\.time) == ["11:12", "09:34"] && updates.rows[1].items.allSatisfy { $0.id.hasPrefix("security-") })
+        #expect(updates.rows[1].end == .count("2 new") && updates.rows[1].decision == nil)
     }
 
     @Test func thePageOfUpdatesListsEveryProjectWithNothingFoldedInside() throws {
@@ -243,14 +243,14 @@ struct OrderTests {
                 [("06:23", "Stefan gave the go-ahead on one node.", nil), ("10:40", "Stefan asked when the cable swap can start.", nil)])
         }
         guard case let .updates(page) = page("18:00", .updates, edit: edit) else { return #expect(Bool(false), "the page of every update") }
-        // What may be the owner's; the flagged projects, the one where something urgent waits first and the rest
-        // in flag order; then the others, the newest first.
-        #expect(page.groups.map(\.label) == ["Yours to decide", "On your priorities", "The rest"])
+        // The flagged projects, the one where something urgent waits first and the rest in flag order; then the
+        // others, the newest first. Nothing is the owner's to decide by now.
+        #expect(page.groups.map(\.label) == ["On your priorities", "The rest"])
         #expect(
             page.groups.map { $0.rows.map(\.name) } == [
-                ["Security hardening"], ["Lantern", "EU AI Act", "External API reliability", "Hiring"], ["On no project", "Northfield bring-up"],
+                ["Lantern", "EU AI Act", "External API reliability", "Security hardening", "Hiring"], ["On no project", "Northfield bring-up"],
             ])
-        #expect(page.groups[1].rows.allSatisfy { $0.stripe.flag != nil } && page.groups[2].rows.allSatisfy { $0.stripe.flag == nil })
+        #expect(page.groups[0].rows.allSatisfy { $0.stripe.flag != nil } && page.groups[1].rows.allSatisfy { $0.stripe.flag == nil })
         let northfield = try #require(page.rows.first { $0.id == "northfield" })
         #expect(northfield.open?.opens == .project("northfield"))
         #expect(northfield.items.map(\.text) == ["Stefan asked when the cable swap can start."], "its new items and nothing else")
@@ -260,7 +260,7 @@ struct OrderTests {
         #expect(unfiled.gotIt?.title == "Got it" && page.gotIt?.title == "Got it, all read")
         // The day draws three of them, and its door counts every new item of the page.
         let part = try #require(pane("18:00", edit: edit).updates)
-        #expect(part.rows.map(\.name) == ["Lantern", "Security hardening", "EU AI Act"] && part.door.title == "All updates, 9")
+        #expect(part.rows.map(\.name) == ["Lantern", "EU AI Act", "External API reliability"] && part.door.title == "All updates, 9")
         #expect(page.rows.map(\.items.count).reduce(0, +) == 10, "nine new items, and what is marked urgent and waits")
     }
 
