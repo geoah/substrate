@@ -106,8 +106,8 @@ enum PaneSection: String, CaseIterable, Sendable {
     case above
     /// Next, under its name, and the lines under it.
     case next
-    /// What stands below Next: the priorities, what yesterday left, and
-    /// "Today's plan" once it is saved.
+    /// What stands below Next: what yesterday left, and "Today's plan"
+    /// once it is saved.
     case below
     /// The clock: meetings, routines, the wrap. The day's last part.
     case clock
@@ -452,7 +452,6 @@ struct PaneSlotView: View {
     var body: some View {
         switch slot.item {
         case let .night(night): NightView(night: night)
-        case let .priorities(priorities): PrioritiesView(priorities: priorities)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
         case let .happening(happening): HappeningView(happening: happening)
         // A row that stands open in place is a card, which is what is being read: only a closed line is drawn

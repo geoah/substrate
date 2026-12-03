@@ -41,7 +41,7 @@ second app draws them.
 | A meeting in full   | `MeetingCardView`: each link of its dossier is a `RelatedLinkView` (a quotation is `QuotationView`), what the invitation links are `LinkButtons`, and what only names someone is a line that opens to a list (`OpensToList`) |
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
-| The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project, and the line that opens in place to the ones not drawn |
+| The bar             | `BarView`: the date, "Projects", and Settings where the system has no menu for it |
 | What is happening   | `HappeningView`, with each line's links under its words (`SourceLinksView`, quiet) |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
@@ -49,7 +49,7 @@ second app draws them.
 | Add or ask          | `ComposerBar`                                                           |
 | Moss's line         | `MossBoxView`, one line of its card that opens the conversation, its words in ink with the arrow right; `AnswerCardView` |
 | A page              | `PageScaffold`, `PageTitle`, `PageView`; a line of a page that opens in place is `PageFold`, one that opens a page `PageDoor`, which ends with the arrow right |
-| Projects            | `ProjectsPageView` (its field, its filter, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `TaskLines`, `MeetingLines` behind "2 meetings today", `HappenedView` over `TimelineLineView`) |
+| Projects            | `ProjectsPageView` (the line that opens the priorities, a `PageLines` of one `PageLineView`: a line that stands for more, drawn on the page's card and on its list's grid; its field, its filter, `ProjectLines`), `ProjectPageView` (`ProjectDescription`, `ProjectFlagButton` in the bar, `TaskLines`, `MeetingLines` behind "2 meetings today", `HappenedView` over `TimelineLineView`) |
 | Every open task     | `OpenTasksPageView` (its field, its filter, `OpenTasksGroupView` over `OpenTaskRowView`, a `TaskRowLine` with the task's mark, the assistant's on a suggested one) |
 | Ground colours      | `GroundView`                                                            |
 
@@ -68,12 +68,10 @@ The rules the guide gives hold in the views, not in each screen:
   is drawn (`SourceLinksView`). A face is a whole target tall where it stands by itself and low (28 points)
   where it ends a line of words, with the same target around it. Nothing is outlined, and the assistant's
   line is no pill.
-- Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
-  priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
-  for the priorities not drawn ("3 more projects"): the card is five such lines at most while that line is closed.
+- Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target.
 - `RowChevron` is the only arrow, at the trailing edge of its line, in the second ink, and it says what a tap
   does, the same on the day, on a page and in Settings: down for what opens or folds in place, turned up while
-  open (a row, a meeting, the night, "Earlier today", what looks done, "3 more projects" under the priorities, a
+  open (a row, a meeting, the night, "Earlier today", what looks done, a
   suggestion's row and the group of what would be dropped, a door and a page's filter, a project's or a task's
   fold, `FoldArrow`, a page's line that opens in place, `PageFold`, an instruction in Settings), and right for
   a line that stands for a page (`DayLineView`, the plan's row, a project's head on the page of every open
@@ -135,9 +133,9 @@ The rules the guide gives hold in the views, not in each screen:
   scroll view brings that part into view when its room shrinks, when the part grows by a line, and once the
   keyboard is up, moving no further than shows it whole, and where the room is too low, its end. The same
   name is what a first step taken beside the page column asks its page for (`PaneViewState.sought`).
-- Every line of the day stands on one grid: the bar's date, the name over Next, a priority's tile, a row's
-  glyph, a line's mark and what is happening's tile start on one edge, their words on another, and what ends
-  them (a tick, a button, an arrow, a count, the bar's buttons) ends on a third.
+- Every line of the day stands on one grid: the bar's date, the name over Next, a row's glyph, a line's
+  mark and what is happening's tile start on one edge, their words on another, and what ends them (a tick, a
+  button, an arrow, the bar's buttons) ends on a third.
 - A list on a card has no surface of its own: a project's tasks, a person's, a meeting's, the projects and
   the open tasks stand on the card they are drawn on, parted by hairlines, and on one grid
   (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a
@@ -146,8 +144,8 @@ The rules the guide gives hold in the views, not in each screen:
 - The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
   it, the clock). Above Next stand only the night's line and "Earlier today", what cannot wait, a meeting that
   is on or about to start with what is owed at it directly above it, "Plan the day" while the plan is not
-  saved, and what is happening; the priorities, what yesterday left and the saved plan's row are below Next,
-  over the clock. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
+  saved, and what is happening; what yesterday left and the saved plan's row are below Next, over the
+  clock. The priorities are no part of it: the list of projects has the way to them. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
   all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
   that gives the clock a column of its own draws two lists side by side (`PaneView(sections:)`: every part
   but the clock, `PaneSection.besideTheClock`, and the clock); no part draws a name over nothing.
@@ -216,7 +214,7 @@ with its states (`guide-<id>`), each scene of `TodayFixtures.all` and each page 
 whole day drawn long (`long-…`), the wide layout at an iPad's and a Mac's size (`wide-…`), and the states one
 invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). The day that
 leads with Next is drawn by the same suite from `Tests/NextGalleryTests.swift` (`next-…`): a full Next over
-eighty open tasks, with four of seven priorities drawn and the rest folded, an empty one, a morning, a
+eighty open tasks, an empty one, a morning, a
 meeting about to start with what is owed at it directly above it, the evening and the page of every open
 task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
 same drawn long, with what looks done opened, a row opened, a row opened with its steps, a chain of four

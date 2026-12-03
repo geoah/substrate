@@ -46,11 +46,11 @@ extension GalleryTests {
     /// it: the night unread, something done, what yesterday left still
     /// to answer, the plan not saved. At an iPhone's size Next's rows are
     /// on the first screen, under the two closed lines and "Plan the
-    /// day"; the priorities and what yesterday left are below Next.
+    /// day"; what yesterday left is below Next.
     @Test func theHeaviestMorningLeadsWithNextOnAPhone() async throws {
         let app = Self.heaviestMorning()
         #expect(app.pane.above.map(\.id) == ["night", "earlier", "row:plan"])
-        #expect(app.pane.below.map(\.id) == ["priorities", "row:yesterday"] && app.pane.next.rows.count == 7)
+        #expect(app.pane.below.map(\.id) == ["row:yesterday"] && app.pane.next.rows.count == 7)
         try await gallery.both("next-heaviest-morning-phone", size: OffscreenDrawing.phone) { DayScreen(app: app) }
         try await gallery.write("next-long-heaviest-morning", DayScreen(app: app), size: CGSize(width: 393, height: 2900))
     }

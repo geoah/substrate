@@ -4,7 +4,7 @@ import Foundation
 /// in the order it is drawn: what stands above Next, Next with its lines,
 /// what stands below it, and the clock. The day leads with Next: only
 /// what comes before working stands above it, and what is looked up
-/// (the priorities, the saved plan) is below it. On one column the parts
+/// (the saved plan) is below it. On one column the parts
 /// follow each other (`items`); a window with the room may draw Next and
 /// the clock side by side, and reads the parts for it. Then the field,
 /// and over it what is said wherever the owner is: the assistant's
@@ -27,8 +27,10 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     /// meeting that is on or about to start is not among its rows: it
     /// stands above that meeting (`above`), and is listed once.
     public var next: NextPresentation
-    /// What stands below Next, between it and the clock: the priorities,
-    /// what yesterday left, and "Today's plan" once it is saved.
+    /// What stands below Next, between it and the clock: what yesterday
+    /// left, and "Today's plan" once it is saved. The priorities are no
+    /// thing of the day: the list of projects has the way to them
+    /// (`ProjectsPage.priorities`).
     public var below: [PaneItem]
     /// The clock: the rest of today's meetings, each its own line, the
     /// routines still to log at the time each is due, and the wrap at the
@@ -99,8 +101,6 @@ public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
     /// One line with the moon glyph, which opens in place: there while
     /// the night holds something unread.
     case night(NightPresentation)
-    /// The owner's priorities: one line a flagged project.
-    case priorities(PrioritiesPresentation)
     /// What is done, folded into one line with a count.
     case earlier(EarlierPresentation)
     /// What came in since the last look, directly above Next.
@@ -124,7 +124,6 @@ public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
     public var id: String {
         switch self {
         case .night: "night"
-        case .priorities: "priorities"
         case .earlier: "earlier"
         case .happening: "happening"
         case let .row(row): "row:" + row.id
@@ -167,7 +166,7 @@ public struct PartHead: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-// MARK: The bar and the priorities
+// MARK: The bar
 
 /// The bar on top of the day: the date, and "Projects".
 public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
@@ -183,90 +182,6 @@ public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
         self.date = date
         self.dateShort = dateShort
         self.projects = projects
-    }
-}
-
-/// The owner's priorities in the day: the projects flagged, one line each,
-/// under a head whose edit icon button opens the page where they are set.
-/// Each is its own name and how many tasks are open on it. The ones that
-/// ask something of the owner stand first (a thing of Next is on the
-/// project, or the assistant suggests a flag for it), then the rest in
-/// flag order. Four are drawn at most where there are more than
-/// five, and the rest are behind the card's last line, "3 more projects", which
-/// opens in place: seven lines took a third of a phone's first screen. It
-/// changes only when the owner changes it: what the assistant suggests is
-/// said on the line and takes effect only when chosen.
-public struct PrioritiesPresentation: Codable, Equatable, Sendable {
-    /// "Priorities".
-    public var title: String
-    /// The lines drawn.
-    public var lines: [PriorityLine]
-    /// The lines behind `more`, in the same order. Empty where every line
-    /// is drawn.
-    public var rest: [PriorityLine]
-    /// "3 more projects": the card's last line, a fold that opens in place to
-    /// `rest`. Nil where every line is drawn.
-    public var more: String?
-    /// The edit icon button, which opens the priorities page.
-    public var edit: ButtonPresentation
-    /// Said in place of the lines when no project is flagged.
-    public var empty: String?
-
-    public init(
-        title: String = "Priorities", lines: [PriorityLine], rest: [PriorityLine] = [], more: String? = nil,
-        edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
-        empty: String? = nil
-    ) {
-        self.title = title
-        self.lines = lines
-        self.rest = rest
-        self.more = more
-        self.edit = edit
-        self.empty = empty
-    }
-
-    /// Every line, the drawn ones and then the ones behind the fold.
-    public var all: [PriorityLine] { lines + rest }
-}
-
-/// One priority as one line: its stripe, its tile, its name, and at the
-/// end what is open on it. It opens the project's page. Nothing sits on
-/// the tile.
-public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable {
-    public var id: String
-    public var tile: Tile
-    /// The project's own name, alone: the projects it is inside are said
-    /// on its own page and in the list of projects, not after it here.
-    public var name: String
-    /// Not set by the day: a project is named by its own name alone.
-    public var context: String?
-    /// How many tasks are open on it: "9 open". Nil where none is. Never
-    /// "needs you": Next says what does.
-    public var standing: String?
-    /// Not set by the day: no line is drawn heavier for what Next says.
-    public var needsYou: Bool
-    /// The flag the assistant suggests, as the flag alone, "Low", "High":
-    /// a view draws it in the assistant's hue after its mark, the
-    /// sparkles, on the project's own line and on a line of its own alike
-    /// (there the stripe is hollow and the tile outlined).
-    public var suggestion: String?
-    public var stripe: Stripe
-    /// The project's page, or the priorities page for a suggested addition.
-    public var opens: TodayRoute
-
-    public init(
-        id: String, tile: Tile, name: String, context: String? = nil, standing: String? = nil, needsYou: Bool = false, suggestion: String? = nil,
-        stripe: Stripe, opens: TodayRoute
-    ) {
-        self.id = id
-        self.tile = tile
-        self.name = name
-        self.context = context
-        self.standing = standing
-        self.needsYou = needsYou
-        self.suggestion = suggestion
-        self.stripe = stripe
-        self.opens = opens
     }
 }
 

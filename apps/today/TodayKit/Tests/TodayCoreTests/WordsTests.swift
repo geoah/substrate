@@ -348,10 +348,11 @@ struct CountLineTests {
         for (id, title) in titles { #expect(title.first?.isNumber == false, "\(id): \(title)") }
     }
 
-    @Test func thePrioritiesFoldNamesItsNoun() throws {
-        // Seven flagged projects: four are drawn, and the line that stands for the rest says what they are.
-        let priorities = try #require(engine(edit: TodayFixtures.heavy).priorities(needing: []))
-        #expect(priorities.lines.count == 4 && priorities.rest.count == 3 && priorities.more == "3 more projects")
+    @Test func theLineThatOpensThePrioritiesNamesThemAndThenSaysHowMany() throws {
+        // Seven flagged projects: the line at the head of the list of projects says what and then how many, as
+        // every line that stands for items does, and never the number first.
+        let line = try #require(engine(edit: TodayFixtures.heavy).prioritiesLine)
+        #expect(line.title == "Priorities, 7" && line.title.first?.isNumber == false)
     }
 
     @Test func takingMossAnswerSaysBothForTwoAndAllFromThree() {

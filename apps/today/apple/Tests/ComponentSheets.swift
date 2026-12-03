@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
-        ("card", 2500), ("priorities", 1250), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 560), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -470,17 +470,14 @@ enum ComponentSheets {
             Case(caption: "The bar: the date, Projects, and Settings where the system has no menu for it", carded: false) {
                 BarView(bar: h.bar, openSettings: {})
             }
-            Case(caption: "Standing: four lines, the ones that need you first, and the rest behind the last line", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: false))
+            Case(caption: "The priorities are no card of the day: one line at the head of the list of projects opens their page") {
+                PageLines(lines: [h.prioritiesLine(4)])
             }
-            Case(caption: "The rest, opened in place", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: false)).environment(opened(PrioritiesView.moreID))
+            Case(caption: "Moss suggests a change of flag: its mark leads the line") {
+                PageLines(lines: [h.prioritiesLine(4, suggests: true)])
             }
-            Case(caption: "Suggested: what Moss would change is said on the line, in its hue, and is not folded away", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: true))
-            }
-            Case(caption: "Empty", carded: false) {
-                PrioritiesView(priorities: PrioritiesPresentation(lines: [], empty: "No project is flagged. Flag the ones that matter."))
+            Case(caption: "No project is flagged") {
+                PageLines(lines: [h.prioritiesLine(0)])
             }
         }
     }

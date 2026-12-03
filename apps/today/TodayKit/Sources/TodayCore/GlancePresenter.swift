@@ -69,9 +69,9 @@ public enum GlancePresenter {
                     if out.next == nil, !row.live { out.next = glance }
                     out.upcoming.append(self.item(row, meeting))
                 }
-            // The night's line, the priorities, what is happening, what the assistant asks, the lines that stand
-            // for more and what is still being read are the app's to say: none is a thing of the day's order.
-            case .night, .priorities, .happening, .unfinished, .line, .note:
+            // The night's line, what is happening, what the assistant asks, the lines that stand for more and
+            // what is still being read are the app's to say: none is a thing of the day's order.
+            case .night, .happening, .unfinished, .line, .note:
                 continue
             }
         }

@@ -55,54 +55,9 @@ extension DayEngine {
         return Tally(shown: "\(standing.done)/\(standing.total)", said: "\(standing.done) of \(standing.total) done")
     }
 
-    // MARK: The bar and the priorities
+    // MARK: The bar
 
     var bar: BarPresentation { BarPresentation(date: Words.longDate(now, calendar), dateShort: Words.shortDate(now, calendar)) }
-
-    /// How many priorities the day draws where a fold holds the rest.
-    static let prioritiesShown = 4
-
-    /// The owner's priorities in the day: one line a flagged project, each
-    /// by its own name alone and ending with how many tasks are open on it
-    /// ("9 open"; nothing where none is). No line says "needs you": Next,
-    /// which stands over them, says what does. The ones a thing of Next is
-    /// on, and the ones the assistant suggests a flag for, stand first,
-    /// then the rest, each in flag order; at most four are drawn and the
-    /// rest are behind "3 more projects". Nil in a repository with no
-    /// project to flag.
-    /// - Parameter next: the things in Next: a project one of them is on
-    ///   stands before the ones none is on.
-    func priorities(needing next: [NextEntry]) -> PrioritiesPresentation? {
-        guard !day.lists.isEmpty else { return nil }
-        let counts = openCounts
-        let needed = Set(next.compactMap(\.task.list))
-        func standing(_ list: ListItem) -> String? { (counts[list.id] ?? 0) > 0 ? "\(counts[list.id] ?? 0) open" : nil }
-        var lines = priorities.map { list -> PriorityLine in
-            // The flag the assistant suggests, said as the flag alone: a view draws its mark before it.
-            let change = flagSuggestion(list.path)?.flag.flatMap { $0 == list.flag ? nil : $0 }
-            return PriorityLine(
-                id: list.id, tile: tile(list), name: list.name, standing: standing(list), suggestion: change?.word, stripe: Stripe(list.flag),
-                opens: .project(list.id))
-        }
-        // A project the assistant suggests adding is a line of its own: a hollow stripe and an outlined tile.
-        for list in day.lists where list.active && list.flag == nil {
-            guard let flag = flagSuggestion(list.path)?.flag else { continue }
-            lines.append(
-                PriorityLine(
-                    id: list.id, tile: tile(list, suggested: true), name: list.name, standing: standing(list), suggestion: flag.word,
-                    stripe: Stripe(flag, suggested: true), opens: .priorities))
-        }
-        // What asks something of the owner is not folded away behind what does not: a project a thing of Next is
-        // on, and one the assistant suggests a flag for, stand first. Within each, the order above.
-        func asks(_ line: PriorityLine) -> Bool { needed.contains(line.id) || line.suggestion != nil }
-        let ordered = lines.filter(asks) + lines.filter { !asks($0) }
-        // A fold that held one line would take the room of the line it hides: five are drawn whole.
-        let shown = ordered.count > DayEngine.prioritiesShown + 1 ? DayEngine.prioritiesShown : ordered.count
-        let rest = Array(ordered.dropFirst(shown))
-        return PrioritiesPresentation(
-            lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more \(rest.count == 1 ? "project" : "projects")",
-            empty: lines.isEmpty ? "No project is flagged. Flag the ones that matter." : nil)
-    }
 
     // MARK: The clock
 
@@ -210,7 +165,7 @@ extension DayEngine {
         // which stands above that meeting; Next's rows; and what is behind the line under them.
         let parts = nextParts(above: lines.above)
         let things = parts.rows
-        // The tasks to work on now, wherever each is drawn: what a project's "needs you" and the clock read.
+        // The tasks to work on now, wherever each is drawn: what the clock reads.
         let next = DayEngine.tasks(of: parts.things)
         var above: [PaneItem] = []
 
@@ -248,10 +203,10 @@ extension DayEngine {
             // every open task, and the suggested tasks.
             lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 }, more: more)
 
-        // 7 and 8. Below Next, what is looked up and not worked from: the priorities, one line a flagged project;
-        // what yesterday left; and the plan's row once the plan is saved, the way back into it.
+        // 7 and 8. Below Next, what is looked up and not worked from: what yesterday left, and the plan's row once
+        // the plan is saved, the way back into it. The priorities are no thing of the day: the list of projects
+        // has the way to them.
         var below: [PaneItem] = []
-        if let priorities = priorities(needing: next) { below.append(.priorities(priorities)) }
         let yesterday = yesterdayRow(yesterdayLeft, state: .next)
         if let yesterday { below.append(.row(yesterday)) }
         if plan == nil, let saved = savedPlanRow { below.append(.row(saved)) }

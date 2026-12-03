@@ -1,8 +1,7 @@
 # Substrate Today
 
-One pane for the day, on iPhone, iPad and Mac: what to work on next first,
-the projects you flagged and the clock under it, with the assistant on every
-item. It is built on the kit (`apps/kit`) and drawn from records: every
+One pane for the day, on iPhone, iPad and Mac: what to work on next first
+and the clock under it, with the assistant on every item. It is built on the kit (`apps/kit`) and drawn from records: every
 screen is a presentation TodayKit makes, and the SwiftUI views draw it and
 send commands, nothing else
 ([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).
@@ -66,27 +65,21 @@ top to bottom, on one column:
    for and then says how many, in digits. The last counts the suggested
    tasks to answer: what the assistant would drop is not counted, and where
    nothing else waits the line says so, "Moss would drop 3 suggestions".
-10. **Priorities**, one line a flagged project: its own name, alone, and how
-    many tasks are open on it, "9 open" (nothing where none is). No line says
-    "needs you": Next, over them, says what does. A flag the assistant
-    suggests is the flag after its mark, "✨ Low", "✨ High", on the project's
-    own line and on a project it would add alike. The ones that ask something
-    of the owner stand first (a thing of Next is on the project, or the
-    assistant suggests a flag for it), then the rest in flag order. Four are
-    drawn at most where there are more than five, and the card's last line,
-    "3 more projects", opens in place to the rest. The edit button over them
-    opens the page where they are set.
-11. **What yesterday left**, and "Today's plan" once the plan is saved: the
+10. **What yesterday left**, and "Today's plan" once the plan is saved: the
     same row that stood above Next as "Plan the day", which is the way back
     into the plan from then on.
-12. **The clock**: the rest of today's meetings, each its own line, the routines
+11. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line. While
     the day's meetings have not been read yet it says so first, in one quiet
     line, "Reading the calendar…".
-13. "Add or ask", fixed at the bottom.
+12. "Add or ask", fixed at the bottom.
+
+The priorities are no part of the day: they are looked up and not worked
+from, and the list of projects has the way to them as its first line
+([The pages](#the-pages)).
 
 Those are four parts (what stands above Next, 2 to 7; Next with its lines, 8
-and 9; what stands below it, 10 and 11; and the clock), and a view draws
+and 9; what stands below it, 10; and the clock), and a view draws
 them by name: one column draws them in this order, and a window with the room
 gives the clock a column of its own with nothing made again: its first
 column is then the same order without the clock's part
@@ -613,6 +606,15 @@ then the mark of what the line is, its words, and what ends it.
   | A project       | Open, Done, All, where one of its tasks is done                                   | none                            |
   | Suggested tasks | All projects, or one, for one visit of the page                                   | none                            |
 
+- **The priorities are one line of the list of projects.** The day draws
+  no card of them. The list of projects, which the bar's "Projects" opens
+  and which stands in the page column of a wide window while no page is
+  open, has one line over its field: "Priorities, 4", what they are and
+  then how many projects are flagged ("Priorities" alone where none is). It
+  opens the page where they are set. Where the assistant suggests a change
+  of flag (another flag for a flagged project, or a flag for one that has
+  none) the line is led by the assistant's mark, and nothing changes until
+  the owner chooses on that page.
 - **Every open task is one tap away.** "All open tasks, 80"
   (`substrate-today://tasks`) lists every open task grouped by project: the
   flagged projects first, then the others by name, then what is on no
@@ -688,8 +690,7 @@ then the mark of what the line is, its words, and what ends it.
   its own name the row's width and says where it is under it, in small type
   ("In Home"); "Remove" is used rarely and is not on every row there: it is
   behind the row's long press, and under the flag's options while they are
-  open. In the day itself, among the priorities and on a row, it is its own
-  name alone. A parent that is
+  open. On a row of the day it is its own name alone. A parent that is
   gone reads as none, and a cycle is broken at its lowest id, so nothing is
   drawn twice or lost.
 - **A project's row says what is open on it.** In the list of projects every
@@ -773,8 +774,8 @@ Where the day leads with Next:
   three it heads the clock's column and the first column does not draw it.
   "Reading the calendar…" is the clock's first line in every arrangement.
 - **The first of three columns is the day's order without the clock**: what
-  stands above Next, Next and its lines, then the priorities, what yesterday
-  left and the saved plan under them.
+  stands above Next, Next and its lines, then what yesterday left and the
+  saved plan under them.
 - **The conversation is no column.** It opens as a card over the last column
   when it is asked for, and Done gives the column back. "Add or ask" stands
   under the first column, and steps aside while the card is open: the

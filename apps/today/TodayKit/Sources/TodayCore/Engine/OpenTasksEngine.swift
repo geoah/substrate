@@ -1,8 +1,7 @@
 import Foundation
 import SubstrateCore
 
-// Every open task: the page, the line in the day that opens it, and how
-// many are open on a project, which a priority's line says.
+// Every open task: the page, and the line in the day that opens it.
 
 extension DayEngine {
     /// Said in place of the groups when a filter lists none.
@@ -25,17 +24,6 @@ extension DayEngine {
     /// through as tasks. What the assistant would drop is not among them:
     /// it is on the suggested tasks' page, in its last group.
     var listedTasks: [TaskItem] { openTasks + toAnswer }
-
-    /// How many tasks are open on each project's own list, by the list's
-    /// id: what a priority's line says. A suggested task is not open yet,
-    /// and is not counted here.
-    var openCounts: [String: Int] {
-        var out: [String: Int] = [:]
-        for task in openTasks {
-            if let list = task.list { out[list, default: 0] += 1 }
-        }
-        return out
-    }
 
     /// A filter's choices as its list offers them: one that holds nothing
     /// is not listed ("Closed projects, 0"), since choosing it would show

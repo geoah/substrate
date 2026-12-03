@@ -921,18 +921,11 @@ struct DayScreen<Notices: View>: View {
     }
 
     /// A page beside the day: the same page, without a field of its own.
-    /// With no page open it is the list of projects, with no bar: the
-    /// priorities beside it already hold the way to their page.
-    @ViewBuilder private func side(for page: PagePresentation, back: (() -> Void)?) -> some View {
-        if back == nil, case let .projects(projects) = page {
-            PageScaffold(back: nil) {
-                ProjectsPageView(page: projects)
-            } bottom: {
-                EmptyView()
-            }
-        } else {
-            PageView(page: page, back: back) { EmptyView() }
-        }
+    /// With no page open it is the list of projects, which has nowhere to
+    /// go back to and so no bar: its own first line is the way to the
+    /// priorities.
+    private func side(for page: PagePresentation, back: (() -> Void)?) -> some View {
+        PageView(page: page, back: back) { EmptyView() }
     }
 }
 

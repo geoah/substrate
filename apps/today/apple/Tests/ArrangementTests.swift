@@ -938,7 +938,7 @@ import TodayCore
     /// column, and beside a page. Where the clock has a column, it heads
     /// that column, and the first column draws the day without it: the
     /// same order without the clock's part, so what stands below Next
-    /// (the priorities, the saved plan) stays under Next. The two columns
+    /// (the saved plan) stays under Next. The two columns
     /// hold every place of the day once. "Reading the calendar…" is the
     /// clock's first line wherever the clock stands.
     @Test func whatIsDoneHeadsTheClocksColumnWhereTheClockHasOne() throws {
@@ -952,8 +952,8 @@ import TodayCore
         let clock = ids(pane, [.clock], .heads)
         #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
         // The first column ends with what stands below Next, and the clock's holds nothing of it.
-        #expect(first.contains("priorities") && !clock.contains("priorities") && first.last == pane.below.last?.id)
-        #expect(try #require(first.firstIndex(of: "priorities")) > (try #require(first.lastIndex { $0.hasPrefix("line:") })))
+        #expect(first.contains("row:plan") && !clock.contains("row:plan") && first.last == pane.below.last?.id)
+        #expect(try #require(first.firstIndex(of: "row:plan")) > (try #require(first.lastIndex { $0.hasPrefix("line:") })))
         #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
         // The rest of each column is in the day's own order.
         #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })

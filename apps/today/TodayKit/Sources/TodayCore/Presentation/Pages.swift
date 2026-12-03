@@ -112,12 +112,18 @@ public struct PriorityEntry: Codable, Equatable, Hashable, Sendable, Identifiabl
 /// work); what it lists is a tree, a project inside another under it as
 /// one compact row. A project stands once, in its place. One whose project
 /// above it is not listed stands at the top, named with its path. Personal
-/// or work, with no areas.
+/// or work, with no areas. Its first line is the way to the priorities:
+/// the day draws none of them, and they are set on a page of their own.
 public struct ProjectsPage: Codable, Equatable, Sendable {
     /// "Projects".
     public var title: String
-    /// The edit icon button at the right of the bar: the priorities page.
-    public var edit: ButtonPresentation
+    /// "Priorities, 4": the page's first line, over its field, which
+    /// opens the page where the priorities are set. It names them and
+    /// then says how many projects are flagged, and "Priorities" alone
+    /// where none is. Where the assistant suggests a change of flag it is
+    /// led by the assistant's mark (`Glyph.moss`), and its `hint` says so
+    /// to a screen reader. Nil in a repository with no project to flag.
+    public var priorities: DayLine?
     /// "Show": Needs you, With open tasks, Flagged, All, Closed with open
     /// work, each with how many it lists. It opens in place.
     public var filter: Door
@@ -136,13 +142,12 @@ public struct ProjectsPage: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        title: String = "Projects",
-        edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
-        filter: Door, search: SearchField = SearchField(placeholder: "Search projects", none: "No project is called that."),
-        lines: [ProjectLine], everything: [ProjectLine] = [], empty: String? = nil
+        title: String = "Projects", priorities: DayLine? = nil, filter: Door,
+        search: SearchField = SearchField(placeholder: "Search projects", none: "No project is called that."), lines: [ProjectLine],
+        everything: [ProjectLine] = [], empty: String? = nil
     ) {
         self.title = title
-        self.edit = edit
+        self.priorities = priorities
         self.filter = filter
         self.search = search
         self.lines = lines

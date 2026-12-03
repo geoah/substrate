@@ -526,9 +526,8 @@ extension DayEngine {
     /// and is no row of Next. It may hold fewer, and may be empty.
     var nextThings: [NextThing] { nextParts(above: meetingLines.above).things }
 
-    /// The tasks among them, in the same order: what a project's "needs
-    /// you" and the assistant's question about something flagged High
-    /// read.
+    /// The tasks among them, in the same order: what the assistant's
+    /// question about something flagged High reads.
     var nextEntries: [NextEntry] { DayEngine.tasks(of: nextThings) }
 
     static func tasks(of things: [NextThing]) -> [NextEntry] {

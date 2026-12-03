@@ -42,9 +42,9 @@ private func rows(_ items: [PaneItem]) -> [Row] {
     items.compactMap { if case let .row(row) = $0 { row } else { nil } }
 }
 
-/// The priorities' lines.
-private func priorities(_ pane: PanePresentation) -> [PriorityLine] {
-    pane.below.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
+/// The priorities, as their page lists them: the ones the owner flagged.
+private func priorities(_ app: TodayPresentation) -> [PriorityEntry] {
+    if case let .priorities(page) = app.page(.priorities) { page.entries } else { [] }
 }
 
 /// The day's line for the suggested tasks, where any waits: "Suggested tasks, 13".
@@ -102,13 +102,13 @@ struct OrderTests {
     }
 
     // The suggested tasks are one line under Next, and no row of the day: the morning is the night's line and
-    // the plan's row above Next, since planning comes before working, and the priorities below it.
-    @Test func theMorningIsTheNightsLineAndThePlansRowAboveNextAndThePrioritiesBelowIt() throws {
+    // the plan's row above Next, since planning comes before working, and nothing below it.
+    @Test func theMorningIsTheNightsLineAndThePlansRowAboveNextAndNothingBelowIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
         // What is done today is the first line under the night's, closed; the plan's row is all that stands
         // between it and Next while the plan is not saved.
-        #expect(pane.above.map(\.id) == ["night", "earlier", "row:plan"] && pane.below.map(\.id) == ["priorities"])
+        #expect(pane.above.map(\.id) == ["night", "earlier", "row:plan"] && pane.below.isEmpty)
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(pane.next.lines.last, "the suggested tasks are the last of the lines under Next")
@@ -118,9 +118,9 @@ struct OrderTests {
         let waking = try #require(row(TodayCoreTests.pane("07:05"), "yesterday"))
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication" && waking.glyph == .routine)
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
-        // What yesterday left is asked after below Next, under the priorities: it is no thing to work from.
+        // What yesterday left is asked after below Next: it is no thing to work from.
         #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night", "row:plan"])
-        #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["priorities", "row:yesterday"])
+        #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["row:yesterday"])
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")
         #expect(saved.lead == "row:plan")
@@ -138,9 +138,9 @@ struct OrderTests {
         #expect(plan.title == "Today's plan" && plan.line == "Saved at 08:44, thirteen tasks" && plan.trailing == .page(.plan))
         guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
-        // Saved, it stands below Next, after the priorities: above Next are what is done and what is happening
-        // alone, and what leads is the first of Next.
-        #expect(pane.above.map(\.id) == ["earlier", "happening"] && pane.below.map(\.id) == ["priorities", "row:plan"])
+        // Saved, it stands below Next: above Next are what is done and what is happening alone, and what leads
+        // is the first of Next.
+        #expect(pane.above.map(\.id) == ["earlier", "happening"] && pane.below.map(\.id) == ["row:plan"])
         #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
         // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
@@ -1145,10 +1145,10 @@ struct SaveCardTests {
         let added = TodayFixtures.task(
             "m-caddies", "Test the drive caddies", list: "hiring", created: TodayFixtures.at("08:35"), extra: ["notBefore": TodayFixtures.ts("08:35")])
         func lay(_ state: inout TodayApp.State) { state.linked.records[RecordFold.key(added.kind, added.id)] = added }
-        // Before the plan is saved: its project's line counts it open, the page of open tasks says when it was
-        // added (it was made today, so nothing moved it here), and the plan has it ticked.
-        let before = pane("08:40", edit: lay)
-        #expect(priorities(before).first { $0.id == "hiring" }?.standing == "3 open")
+        // Before the plan is saved: its project's line in the list of projects counts it open, the page of open
+        // tasks says when it was added (it was made today, so nothing moved it here), and the plan has it ticked.
+        guard case let .projects(projects) = page("08:40", .projects, edit: lay) else { return #expect(Bool(false)) }
+        #expect(projects.everything.first { $0.id == "hiring" }?.line?.hasPrefix("3 open") == true)
         guard case let .openTasks(open) = page("08:40", .openTasks, edit: lay) else { return #expect(Bool(false)) }
         #expect(open.groups.first { $0.id == "hiring" }?.rows.first { $0.id == "m-caddies" }?.line == "You added it at 08:35")
         guard case let .plan(plan) = page("08:40", .plan, edit: lay) else { return #expect(Bool(false)) }
@@ -1697,11 +1697,16 @@ struct WriteTests {
     @Test func choosingTheSuggestedFlagAcceptsTheRequestAndAnotherRejectsIt() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:30"), performsEffects: false)
         await load(harness, "08:30")
-        // Moss suggests Low for GitHub orgs, and adding Security hardening as High.
-        let lines = priorities(await harness.presentation.pane)
-        #expect(lines.first { $0.id == "ghorgs" }?.suggestion == "Low")
-        let add = try #require(lines.first { $0.id == "security" })
-        #expect(add.suggestion == "High" && add.stripe == Stripe(.high, suggested: true) && add.tile.suggested && add.opens == .priorities)
+        // Moss suggests Low for GitHub orgs, and adding Security hardening as High: said on the priorities' page,
+        // on the project's own entry and on one it would add, and by the assistant's mark on the line of the list
+        // of projects that opens that page.
+        guard case let .priorities(page) = await harness.presentation.page(.priorities) else { return #expect(Bool(false)) }
+        let orgs = try #require(page.entries.first { $0.id == "ghorgs" })
+        #expect(orgs.flag.open && orgs.flag.options.rows.first { $0.suggested }?.id == Flag.low.rawValue)
+        let add = try #require(page.suggested.first { $0.id == "security" })
+        #expect(add.flag.stripe == Stripe(.high, suggested: true) && add.tile.suggested && add.opens == .project("security"))
+        guard case let .projects(projects) = await harness.presentation.page(.projects) else { return #expect(Bool(false)) }
+        #expect(projects.priorities?.glyph == .moss && projects.priorities?.opens == .page(.priorities))
         await harness.send(.setPriority(project: "ghorgs", .low))
         await harness.send(.setPriority(project: "security", .medium))
         let entries = writes(harness).flatMap(\.entries)
@@ -2315,7 +2320,7 @@ struct ReadTests {
     @Test func noTwoProjectsShareInitials() {
         #expect(Words.initials("EU AI Act", last: false) == "EU" && Words.initials("External API reliability", last: false) == "EA")
         #expect(Words.initials("GitHub orgs", last: false) == "GO" && Words.initials("Tomas Varga", last: true) == "TV")
-        let lines = priorities(pane("11:30"))
+        let lines = priorities(TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30"))
         #expect(lines.first { $0.name == "EU AI Act" }?.tile.initials == "EU")
         #expect(lines.first { $0.name == "External API reliability" }?.tile.initials == "EA")
         #expect(Set(lines.map(\.tile.initials)).count == lines.count)

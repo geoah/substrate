@@ -104,8 +104,8 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
   with its steps under it. A task of its list that is a step of another task stands under that task. A step says only
   what dates it or flags it.
 - Where a project stands alone (the priorities page, the suggested tasks' filter, the plan's groups, the groups
-  of every open task, choosing a task's project) it is named with its path. Among the day's priorities and
-  on a row of the day it is its own name alone: the path is on its own page and in the list of projects.
+  of every open task, choosing a task's project) it is named with its path. On a row of the day it is its
+  own name alone: the path is on its own page and in the list of projects.
 - A step is in the day as itself, when it is due, picked or moved to today and its task is not in Next, and
   says its task after its project ("Security hardening, in <its task>"). Where its task is in Next too they are
   one row, the task's. It is planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row

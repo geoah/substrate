@@ -21,11 +21,11 @@ import TodayCore
         let all = Self.places(pane).map(\.id)
         // The day leads with Next: above it only what is done, closed, and what is happening. Then Next under its
         // name with its lines, which are one group, the suggested tasks' the last of them. Then what is below it,
-        // the priorities and the saved plan's row. Then the clock.
+        // the saved plan's row. Then the clock. The priorities are no place of the day.
         #expect(all.prefix(3) == ["earlier", "happening", "next:head"])
         #expect(
             Array(all.dropFirst(3).prefix(10)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone", "line:opentasks", "line:suggested"])
-        #expect(Array(all.dropFirst(13).prefix(3)) == ["priorities", "row:plan", "meeting:tomas"])
+        #expect(Array(all.dropFirst(13).prefix(2)) == ["row:plan", "meeting:tomas"] && !all.contains("priorities"))
         #expect(all.last == "row:r-evening" && all.filter { $0 == "line:suggested" }.count == 1 && all.filter { $0 == "earlier" }.count == 1)
         #expect(all.count == pane.items.count + 1 && Set(all).count == all.count, "each thing has one place, and the name is one more")
         // Each part is drawn by itself as well, so a wider window can give Next and the clock a column each: the
@@ -39,13 +39,12 @@ import TodayCore
 
     @Test func thePlansRowIsOnePlaceAboveNextUntilThePlanIsSavedAndBelowItAfter() throws {
         // "Plan the day" stands above Next, since planning comes before working; saved, the same place, by its
-        // id, is below Next's lines and under the priorities: one list of places down the column sees it move.
+        // id, is below Next's lines: one list of places down the column sees it move.
         let before = Self.places(Self.h.gate).map(\.id)
         let after = Self.places(Self.h.focus()).map(\.id)
         #expect(try #require(before.firstIndex(of: "row:plan")) < (try #require(before.firstIndex(of: "next:head"))))
-        #expect(before.last { $0 == "priorities" || $0.hasPrefix("line:") } == "priorities", "the priorities are under Next's lines")
         let plan = try #require(after.firstIndex(of: "row:plan"))
-        #expect(after[plan - 1] == "priorities" && after[plan - 2] == "line:suggested")
+        #expect(after[plan - 1] == "line:suggested")
         #expect(before.filter { $0 == "row:plan" }.count == 1 && after.filter { $0 == "row:plan" }.count == 1)
     }
 
@@ -55,10 +54,10 @@ import TodayCore
         #expect(places.prefix(5).map(\.id) == ["earlier", "row:t-budget", "meeting:tomas", "happening", "next:head"])
         // A task's row and a meeting's line are lines of two kinds: neither joins the other's surface.
         #expect(!places[1].joined && !places[2].joined)
-        // The priorities are below Next, and the clock under them.
+        // The clock follows Next's lines.
         let ids = places.map(\.id)
-        let priorities = try #require(ids.firstIndex(of: "priorities"))
-        #expect(ids[priorities - 1] == "line:opentasks" && ids[priorities + 1] == "unfinished:u1")
+        let line = try #require(ids.firstIndex(of: "line:opentasks"))
+        #expect(ids[line + 1] == "unfinished:u1")
         // Beside the page column it is among the rows a tap selects, before Next's own.
         #expect(PageColumn.entries(of: Self.h.premeet).map(\.id) == ["row:t-budget", "row:t-vigil"])
         #expect(PageColumn.entries(of: Self.h.premeet.next).map(\.id) == ["row:t-vigil"])
@@ -89,10 +88,10 @@ import TodayCore
         let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.suggestedLine)]
         #expect(PaneSlot.slots(of: lines, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
         #expect(PaneSlot.slots(of: lines, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
-        // Below Next the priorities are a card of their own and the saved plan's row a line of its own: neither
-        // joins the other, nor the lines over them, which are another part.
-        #expect(PaneSlot.slots(of: pane.below, open: []).map(\.joins) == [Joins(), Joins()])
-        #expect(Self.places(pane).first { $0.id == "priorities" }?.joined == false)
+        // Below Next the saved plan's row is a line of its own: it does not join the lines over it, which are
+        // another part.
+        #expect(PaneSlot.slots(of: pane.below, open: []).map(\.joins) == [Joins()])
+        #expect(Self.places(pane).first { $0.id == "row:plan" }?.joined == false)
         // A row of Next that is opened stands alone, as every row does.
         let opened = PaneSlot.slots(of: pane.next.items, open: ["row:n-lena"])
         #expect(opened[1].joins == Joins() && opened[0].joins == Joins() && opened[2].joins == Joins(below: true))

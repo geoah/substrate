@@ -126,7 +126,7 @@ extension HandScenes {
         .working,
         above: [.earlier(earlier), .happening(happening())],
         next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
-        below: [.priorities(priorities(suggesting: false)), .row(planRow)],
+        below: [.row(planRow)],
         clock: [
             .meeting(
                 meeting(
@@ -145,7 +145,6 @@ extension HandScenes {
         .working,
         above: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))], empty: "Nothing needs you now",
         lines: [DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 3", opens: .page(.openTasks))],
-        below: [.priorities(prioritiesAtRest)],
         clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))])
 
     // MARK: Every open task

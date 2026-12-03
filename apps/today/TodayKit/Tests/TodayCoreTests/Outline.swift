@@ -11,13 +11,6 @@ func outline(_ pane: PanePresentation) -> String {
         case let .night(night):
             return
                 "night\(night.leads ? "*" : ""): \(night.line) [\(night.groups.map { "\($0.label): \($0.items.map(\.name).joined(separator: ","))" }.joined(separator: "; "))]"
-        case let .priorities(priorities):
-            func line(_ line: PriorityLine) -> String {
-                "\(line.name)[\(line.stripe.flag?.rawValue ?? "-")\(line.stripe.suggested ? "?" : "")] \(line.suggestion ?? line.standing ?? "")"
-            }
-            // The lines drawn, then the ones behind the fold after its words.
-            let folded = priorities.more.map { " || \($0): " + priorities.rest.map(line).joined(separator: " | ") } ?? ""
-            return "priorities: " + (priorities.empty ?? priorities.lines.map(line).joined(separator: " | ") + folded)
         case let .earlier(earlier):
             return "earlier: \(earlier.count) - "
                 + earlier.entries.map { entry in

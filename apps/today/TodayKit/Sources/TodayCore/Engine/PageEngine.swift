@@ -203,6 +203,32 @@ extension DayEngine: PageMaking {
         }
     }
 
+    /// What a screen reader is told of the line that opens the priorities
+    /// while the assistant suggests a change there: the eye has the
+    /// assistant's mark for it.
+    static let prioritiesSuggestedHint = "Moss suggests a change. It opens the page where they are set, and nothing changes until you choose."
+
+    /// "Priorities, 4": the first line of the list of projects, which
+    /// opens the page where the priorities are set. The day draws none of
+    /// them: they are looked up, not worked from. It names them and then
+    /// says how many projects are flagged, as every line that stands for
+    /// items does, and "Priorities" alone where none is. Where the
+    /// assistant suggests a change of flag (another flag for a flagged
+    /// project, or a flag for one that has none) the line is led by the
+    /// assistant's mark, and nothing changes until the owner chooses on
+    /// that page. Nil in a repository with no project to flag.
+    var prioritiesLine: DayLine? {
+        guard !day.lists.isEmpty else { return nil }
+        let flagged = priorities.count
+        let suggests = day.lists.contains { list in
+            guard list.active, let flag = flagSuggestion(list.path)?.flag else { return false }
+            return flag != list.flag
+        }
+        return DayLine(
+            id: "priorities", glyph: suggests ? .moss : .edit, title: flagged > 0 ? Words.counted("Priorities", flagged) : "Priorities",
+            hint: suggests ? DayEngine.prioritiesSuggestedHint : nil, opens: .page(.priorities))
+    }
+
     /// The projects under a filter and a search field: what the filter
     /// lists as a tree, and every project on its own for the search.
     var projectsPage: ProjectsPage {
@@ -225,7 +251,8 @@ extension DayEngine: PageMaking {
                     .all: "No project is open.", .closed: "No closed project holds open work.",
                 ][chosen] : nil
         return ProjectsPage(
-            filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)), lines: projectTree(shown, facts: facts),
+            priorities: prioritiesLine, filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)),
+            lines: projectTree(shown, facts: facts),
             everything: reach.map { projectLine($0, path: true, facts: facts) }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) },
             empty: empty)
     }

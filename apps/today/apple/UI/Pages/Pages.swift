@@ -29,7 +29,7 @@ struct PageView<Bottom: View>: View {
                 if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
             }
         case let .projects(projects):
-            PageScaffold(trailing: projects.edit, back: back) {
+            PageScaffold(back: back) {
                 ProjectsPageView(page: projects)
             } bottom: {
                 field()

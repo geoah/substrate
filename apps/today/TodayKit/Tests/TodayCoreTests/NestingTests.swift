@@ -26,9 +26,9 @@ private func rows(_ pane: PanePresentation) -> [Row] {
     pane.items.compactMap { if case let .row(row) = $0 { row } else { nil } }
 }
 
-/// The priorities' lines.
-private func priorityLines(_ pane: PanePresentation) -> [PriorityLine] {
-    pane.below.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
+/// The priorities, as their page lists them.
+private func priorityEntries(_ app: TodayPresentation) -> [PriorityEntry] {
+    if case let .priorities(page) = app.page(.priorities) { page.entries } else { [] }
 }
 
 /// A task or a list laid into the day, or changed in it.
@@ -179,9 +179,9 @@ struct ProjectTreeTests {
             return #expect(Bool(false))
         }
         #expect(closed.filter.options.rows.last?.name == "Closed with open work" && closed.filter.options.rows.last?.count == "1")
-        // Among the priorities it is its own name alone, as every project is there.
-        let lines = priorityLines(present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane)
-        #expect(lines.first { $0.id == "kitchen" }?.name == "Kitchen renovation" && lines.first { $0.id == "kitchen" }?.context == nil)
+        // Among the priorities it is named by its own name, as every project is there, with where it is under it.
+        let entries = priorityEntries(present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) })
+        #expect(entries.first { $0.id == "kitchen" }?.name == "Kitchen renovation" && entries.first { $0.id == "kitchen" }?.path == "In Home")
     }
 
     @Test func aProjectsPageHoldsTheProjectsInsideItWithTheirOpenTasks() throws {
@@ -205,10 +205,10 @@ struct ProjectTreeTests {
             put(&state, TodayKinds.task, "m-typed", ["name": "Call the plumber", "status": "open", "priority": "none"])
             state.notes?.added.append("m-typed")
         }
-        // Its line among the priorities is its own name alone: the path is not said after it there.
-        let kitchen = try #require(priorityLines(app.pane).first { $0.id == "kitchen" })
-        #expect(kitchen.name == "Kitchen renovation" && kitchen.context == nil)
-        #expect(priorityLines(app.pane).first { $0.id == "security" }?.context == nil)
+        // Among the priorities its name is its own alone: the path is not said after it there, but under it.
+        let kitchen = try #require(priorityEntries(app).first { $0.id == "kitchen" })
+        #expect(kitchen.name == "Kitchen renovation" && kitchen.path == "In Home")
+        #expect(priorityEntries(app).first { $0.id == "security" }?.path == nil)
         // The suggested tasks' filter names it with its path, and so does its own page, above its name.
         guard case let .suggested(suggested) = app.page(.suggested) else { return #expect(Bool(false)) }
         #expect(suggested.filter?.options.rows.first { $0.id == "kitchen" }?.name == "Home › Kitchen renovation")

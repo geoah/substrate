@@ -48,47 +48,14 @@ enum HandScenes {
 
     static let bar = BarPresentation(date: "Thursday 19 November", dateShort: "Thu 19 Nov")
 
-    static func priority(_ id: String, _ initials: String, _ name: String, _ flag: Flag, _ standing: String? = nil) -> PriorityLine {
-        PriorityLine(id: id, tile: tile(initials), name: name, standing: standing, stripe: Stripe(flag), opens: .project(id))
-    }
-
-    /// The priorities as the engine makes them of these lines, each by
-    /// its own name with how many tasks are open on it: the ones that ask
-    /// something of the owner first (`first`, the ones a thing of Next is
-    /// on, and the ones the assistant suggests a flag for), four drawn
-    /// where there are more than five, and the rest behind the card's last
-    /// line.
-    static func priorities(_ lines: [PriorityLine], first: Set<String> = []) -> PrioritiesPresentation {
-        func asks(_ line: PriorityLine) -> Bool { first.contains(line.id) || line.suggestion != nil }
-        let ordered = lines.filter(asks) + lines.filter { !asks($0) }
-        let shown = ordered.count > 5 ? 4 : ordered.count
-        let rest = Array(ordered.dropFirst(shown))
-        return PrioritiesPresentation(lines: Array(ordered.prefix(shown)), rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more projects")
-    }
-
-    static let prioritiesAtRest = priorities([
-        priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
-        priority("lantern", "LA", "Lantern", .high, "5 open"), priority("security", "SH", "Security hardening", .high, "7 open"),
-        priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
-    ])
-
-    static func priorities(suggesting: Bool) -> PrioritiesPresentation {
-        let standing = [
-            priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
-            priority("lantern", "LA", "Lantern", .high, "5 open"), priority("security", "SH", "Security hardening", .high, "7 open"),
-            priority("hiring", "HI", "Hiring", .medium, "9 open"), priority("github", "GH", "GitHub orgs", .low),
-        ]
-        let suggested = [
-            priority("api", "EA", "External API reliability", .high, "6 open"), priority("eu", "EU", "EU AI Act", .high, "4 open"),
-            priority("lantern", "LA", "Lantern", .high, "5 open"), priority("hiring", "HI", "Hiring", .medium, "9 open"),
-            // The flag Moss suggests, as the flag alone after its mark: on the project's own line, and on one it would add.
-            PriorityLine(id: "github", tile: tile("GH"), name: "GitHub orgs", suggestion: "Low", stripe: Stripe(.medium), opens: .project("github")),
-            PriorityLine(
-                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", standing: "7 open", suggestion: "High",
-                stripe: Stripe(.high, suggested: true), opens: .priorities),
-        ]
-        // A thing of Next is on three of them: they stand first, and no line says so in words.
-        return suggesting ? priorities(suggested, first: ["lantern"]) : priorities(standing, first: ["api", "lantern", "security"])
+    /// The line at the head of the list of projects that opens the
+    /// priorities, as the core makes it: how many projects are flagged
+    /// after its name, and the assistant's mark where it suggests a change.
+    static func prioritiesLine(_ flagged: Int, suggests: Bool = false) -> DayLine {
+        DayLine(
+            id: "priorities", glyph: suggests ? .moss : .edit, title: flagged > 0 ? "Priorities, \(flagged)" : "Priorities",
+            hint: suggests ? "Moss suggests a change. It opens the page where they are set, and nothing changes until you choose." : nil,
+            opens: .page(.priorities))
     }
 
     // MARK: Parts of the day
@@ -438,7 +405,7 @@ enum HandScenes {
                     step: .open(links[0])),
             ],
             lines: [looksDoneLine, openTasksLine, suggestedLine],
-            below: [.priorities(priorities(suggesting: false)), .row(planRow)],
+            below: [.row(planRow)],
             clock: [
                 .row(
                     Row(
@@ -500,7 +467,6 @@ enum HandScenes {
         ],
         lines: [openTasksLine, suggestedLine],
         below: [
-            .priorities(priorities(suggesting: true)),
             .row(
                 Row(
                     id: "y-b12", glyph: .routine, title: "Not logged yesterday", line: "Vitamin B12", state: .next,
@@ -515,7 +481,7 @@ enum HandScenes {
                                             option("took", "Took it yesterday", "Logged for yesterday."),
                                             option("skipped", "Skipped", "Logged as skipped."),
                                         ]))
-                            ])))),
+                            ]))))
         ],
         clock: [
             .row(morningRoutine),
@@ -768,8 +734,7 @@ enum HandScenes {
                     "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
-        lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))],
-        below: [.priorities(priorities(suggesting: true))])
+        lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -813,7 +778,7 @@ enum HandScenes {
                     .planned,
                     taskRow("t-it", "File the IT ticket for the stopped VMs", "On today's plan", flag: .high, state: .next, chips: Chips(project: security))),
             ],
-            lines: [openTasksLine], below: [.priorities(priorities(suggesting: false))])
+            lines: [openTasksLine])
     }
 
     /// 14:12: a meeting is about to start, and stands above Next with Join, with what is owed at it directly
@@ -842,7 +807,6 @@ enum HandScenes {
                         chips: Chips(project: security)))
             ],
             lines: [openTasksLine],
-            below: [.priorities(priorities(suggesting: false))],
             clock: [
                 .unfinished(
                     UnfinishedCard(
@@ -890,7 +854,6 @@ enum HandScenes {
         above: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))],
         empty: "Nothing needs you now",
         lines: [openTasksLine, suggestedLine],
-        below: [.priorities(prioritiesAtRest)],
         clock: [
             .row(
                 Row(
@@ -930,6 +893,7 @@ enum HandScenes {
             ]))
 
     static let projects = ProjectsPage(
+        priorities: prioritiesLine(4, suggests: true),
         filter: Door(
             id: "show", label: "Show", value: "Needs you",
             options: OptionList(
