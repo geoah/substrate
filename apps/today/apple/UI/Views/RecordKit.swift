@@ -2,156 +2,46 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-// Reusable record UI components: typed badges, uniform action button bar,
-// compact related records list, and inline background agent run status cards.
-
-/// A subtle, uniform capsule badge identifying a record's semantic kind
-/// (GitHub PR, Slack, Email, Episode, Summary, Linear, Notion, etc.).
-struct RecordKindBadge: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(\.colorScheme) private var scheme
-    var kind: RecordKind
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: kind.symbol).font(sizes.font(.caption2, weight: .semibold))
-            Text(kind.label).font(sizes.font(.caption2, weight: .semibold)).lineLimit(1)
-        }
-        .foregroundStyle(foreground)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(fill, in: Capsule())
-    }
-
-    private var foreground: Color {
-        switch kind {
-        case .githubPR, .githubIssue, .linearIssue: .cautionWords
-        case .suggestedTask, .agentRun: .ink
-        default: .inkSecond
-        }
-    }
-
-    private var fill: Color {
-        switch kind {
-        case .githubPR, .githubIssue, .linearIssue: .cautionFill
-        case .suggestedTask, .agentRun: TodayLook.ink.color.opacity(scheme == .dark ? 0.18 : 0.10)
-        default: TodayLook.ink.color.opacity(scheme == .dark ? 0.11 : 0.06)
-        }
-    }
-}
-
-/// A subtle capsule badge for a calendar event's detected subtype (1:1,
-/// Interview, External, Standup, Focus).
-struct MeetingSubtypeBadge: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(\.colorScheme) private var scheme
-    var subtype: MeetingSubtype
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: subtype.symbol).font(sizes.font(.caption2, weight: .semibold))
-            Text(subtype.label).font(sizes.font(.caption2, weight: .semibold)).lineLimit(1)
-        }
-        .foregroundStyle(subtype == .interview || subtype == .external ? Color.cautionWords : Color.inkSecond)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(
-            (subtype == .interview || subtype == .external
-                ? Color.cautionFill
-                : TodayLook.ink.color.opacity(scheme == .dark ? 0.11 : 0.06)),
-            in: Capsule())
-    }
-}
-
-/// A uniform wrapping bar of capsule action buttons for any expanded record:
-/// contextual agent triggers, external source links, optional page opener,
-/// and "Ask Moss". Every action is a real capsule button; never a bare text row.
+/// Actions can wrap independently of source links on narrow windows.
 struct RecordActionBar: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     var actions: [RecordAction]
     var links: [SourceLink] = []
-    var openPage: TodayRoute? = nil
+    var openPage: TodayRoute?
 
     var body: some View {
         if !actions.isEmpty || !links.isEmpty || openPage != nil {
-            WrapLayout(spacing: 8) {
+            WrapLayout(spacing: sizes.betweenChips) {
                 ForEach(actions) { action in
-                    actionButton(action)
+                    switch action.kind {
+                    case let .command(command):
+                        Button {
+                            pane.send(command)
+                        } label: {
+                            Label(action.title, systemImage: action.symbol)
+                        }
+                        .buttonStyle(.today(.small))
+                    case let .askMoss(door):
+                        Button {
+                            pane.chat?(door, nil)
+                        } label: {
+                            Label(action.title, systemImage: action.symbol)
+                        }
+                        .buttonStyle(.today(.small))
+                        .disabled(pane.chat == nil)
+                    }
                 }
                 if let openPage {
                     Button {
                         pane.open(openPage)
                     } label: {
-                        HStack(spacing: 5) {
-                            Text("Open page").lineLimit(1)
-                            Image(systemName: "chevron.right").font(sizes.font(.caption2, weight: .bold))
-                        }
-                        .font(sizes.text.footnote.weight(.semibold))
-                        .foregroundStyle(.ink)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .contentShape(Capsule())
+                        ButtonWord(text: "Open page", opensPage: true)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                    .fixedSize()
+                    .buttonStyle(.today(.small))
                 }
-                ForEach(links) { link in
-                    Button {
-                        pane.openURL(link.url)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(link.title).lineLimit(1)
-                            Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption2, weight: .bold))
-                        }
-                        .font(sizes.text.footnote.weight(.semibold))
-                        .foregroundStyle(.inkSecond)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: Capsule())
-                    .fixedSize()
-                    .accessibilityLabel(link.label)
-                }
+                ForEach(links) { SourceLinkButton(link: $0) }
             }
-        }
-    }
-
-    private func actionButton(_ action: RecordAction) -> some View {
-        Button {
-            perform(action)
-        } label: {
-            Label(action.title, systemImage: action.symbol)
-                .font(sizes.text.footnote.weight(.semibold))
-                .foregroundStyle(action.primary ? AnyShapeStyle(.onAction) : AnyShapeStyle(.ink))
-                .lineLimit(1)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .background {
-            if action.primary { Capsule().fill(.action) }
-        }
-        .glassEffect(action.primary ? .identity : .regular.interactive(), in: Capsule())
-        .fixedSize()
-    }
-
-    private func perform(_ action: RecordAction) {
-        switch action.kind {
-        case let .backgroundRun(agent, agentName, title, subject, prompt, context):
-            pane.send(
-                .runAgent(
-                    agent: agent, agentName: agentName, title: title, actionTitle: action.title, subject: subject, prompt: prompt, context: context))
-        case let .askMoss(door):
-            pane.chat?(door, nil)
-        case let .command(command):
-            pane.send(command)
-        case let .link(url):
-            pane.openURL(url)
         }
     }
 }
@@ -227,96 +117,5 @@ struct RelatedRecordsView: View {
         }
         .buttonStyle(.plain)
         .disabled(!canTap)
-    }
-}
-
-/// Inline status & result card for background agent runs attached to a specific
-/// record (meeting, task, or update). Mirrors OpenClaw/Muse execution cards.
-struct InlineAgentRunsView: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(\.pane) private var pane
-    @Environment(\.colorScheme) private var scheme
-    var runs: [AgentRunPresentation]
-
-    var body: some View {
-        if !runs.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(runs) { run in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(run.title).font(sizes.text.footnote.weight(.semibold))
-                        runHeader(run)
-                        if !run.text.isEmpty {
-                            RecordMarkdownText(run.text)
-                                .font(sizes.text.footnote)
-                                .foregroundStyle(run.state == .failed ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.ink))
-                                .lineLimit(run.isRunning ? 10 : 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        WrapLayout(spacing: 8) {
-                            if let chat = run.chat, pane.chat != nil {
-                                Button {
-                                    pane.chat?(chat, nil)
-                                } label: {
-                                    Label("Open thread", systemImage: "bubble.left.and.sparkles")
-                                        .font(sizes.font(.caption, weight: .semibold))
-                                        .foregroundStyle(.ink)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .glassEffect(.regular.interactive(), in: Capsule())
-                            }
-                            if let stop = run.stop {
-                                IslandAction(button: stop)
-                            }
-                            if let close = run.close {
-                                IslandAction(button: close)
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(
-                        TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.05),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(TodayLook.ink.color.opacity(run.isRunning ? 0.25 : 0.10), lineWidth: 0.75))
-                }
-            }
-        }
-    }
-
-    private func runHeader(_ run: AgentRunPresentation) -> some View {
-        HStack(spacing: 6) {
-            if run.isRunning {
-                ProgressView().controlSize(.mini)
-            } else {
-                Image(systemName: run.state == .failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(sizes.font(.caption, weight: .semibold))
-                    .foregroundStyle(run.state == .failed ? Color.urgentWords : Color.ink)
-            }
-            Text(run.agentName)
-                .font(sizes.font(.caption, weight: .bold))
-                .foregroundStyle(.ink)
-            Text("· \(run.actionTitle)")
-                .font(sizes.font(.caption))
-                .foregroundStyle(.inkSecond)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(run.stoppedByOwner == true ? "Stopped" : statusWord(run.state))
-                .font(sizes.font(.caption2, weight: .semibold))
-                .foregroundStyle(run.state == .failed ? Color.urgentWords : Color.inkSecond)
-        }
-    }
-
-    private func statusWord(_ state: AnswerCard.State) -> String {
-        switch state {
-        case .waiting: "Starting…"
-        case .writing: "Running…"
-        case .done: "Ready"
-        case .failed: "Failed"
-        }
     }
 }

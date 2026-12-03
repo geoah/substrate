@@ -669,7 +669,11 @@ struct TaskCardView: View {
                 SourceLinksView(links: card.links)
             }
             if let said = card.said { SavedLine(said) }
-            if let moss = card.moss { MossBoxView(box: moss) }
+            if !card.actions.isEmpty {
+                RecordActionBar(actions: card.actions)
+            } else if let moss = card.moss {
+                MossBoxView(box: moss)
+            }
         }
         // The flag is changed here, in the opened row. The order of the
         // day follows it once its list is closed, or the card is.

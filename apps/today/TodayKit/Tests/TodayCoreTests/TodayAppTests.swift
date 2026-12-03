@@ -2759,7 +2759,8 @@ struct SourceTests {
     }
 
     @Test func pagesAreReadABatchAtATimeAndKept() async {
-        let harness = ControllerHarness(TodayFixtures.app)
+        // This test delivers the cache and each batch completion explicitly.
+        let harness = ControllerHarness(TodayFixtures.app, performsEffects: false)
         var state = TodayFixtures.state(at: "08:30")
         let known = state.sources
         state.sources = [:]

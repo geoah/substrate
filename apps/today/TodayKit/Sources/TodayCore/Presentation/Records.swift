@@ -175,17 +175,10 @@ public enum MeetingSubtype: String, Codable, Hashable, Sendable {
 
 /// What a contextual action button on a record card does.
 public enum RecordActionKind: Codable, Hashable, Sendable {
-    /// Launches an agent in the background and tracks its run in the
-    /// Island Activity Tray and inline on the record card.
-    case backgroundRun(
-        agent: String, agentName: String, title: String, subject: MossSubject, prompt: String, context: [String] = []
-    )
+    case command(TodayCommand)
     /// Opens the interactive Moss chat drawer scoped to this record.
     case askMoss(ChatDoor)
-    /// Runs a direct Today command (e.g. create task, mark done).
-    case command(TodayCommand)
-    /// Opens an external source URL.
-    case link(String)
+
 }
 
 /// One uniform capsule button on a record card's action bar.
@@ -193,18 +186,14 @@ public struct RecordAction: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
     public var symbol: String
-    public var subtitle: String?
-    public var primary: Bool
     public var kind: RecordActionKind
 
     public init(
-        id: String, title: String, symbol: String, subtitle: String? = nil, primary: Bool = false, kind: RecordActionKind
+        id: String, title: String, symbol: String, kind: RecordActionKind
     ) {
         self.id = id
         self.title = title
         self.symbol = symbol
-        self.subtitle = subtitle
-        self.primary = primary
         self.kind = kind
     }
 }
@@ -216,19 +205,17 @@ public struct RelatedRecord: Codable, Hashable, Sendable, Identifiable {
     public var kind: RecordKind
     public var title: String
     public var subtitle: String?
-    public var quote: String?
     public var opens: TodayRoute?
     public var url: String?
 
     public init(
-        id: String, kind: RecordKind, title: String, subtitle: String? = nil, quote: String? = nil, opens: TodayRoute? = nil,
+        id: String, kind: RecordKind, title: String, subtitle: String? = nil, opens: TodayRoute? = nil,
         url: String? = nil
     ) {
         self.id = id
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
-        self.quote = quote
         self.opens = opens
         self.url = url
     }
@@ -254,6 +241,16 @@ public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
     public var chat: ChatDoor?
 
     public var isRunning: Bool { state == .waiting || state == .writing }
+
+    public var statusLabel: String {
+        if stoppedByOwner == true { return "Stopped" }
+        return switch state {
+        case .waiting: "Starting…"
+        case .writing: "Running…"
+        case .done: "Ready"
+        case .failed: "Failed"
+        }
+    }
 
     public init(
         id: String, agent: String, agentName: String, title: String, actionTitle: String, scope: String, subject: MossSubject,

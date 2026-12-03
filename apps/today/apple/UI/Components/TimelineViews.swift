@@ -31,7 +31,7 @@ struct TimelineLineView: View {
             } else {
                 content
             }
-            if !line.links.isEmpty { UnderTime(time: line.time) { SourceLinksView(links: line.links, quiet: true) } }
+            if !line.links.isEmpty { UnderTime(time: line.time) { SourceLinksView(links: line.links) } }
         }
     }
 
@@ -385,7 +385,7 @@ struct UpdateItemView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            if !item.links.isEmpty { SourceLinksView(links: item.links, quiet: true) }
+            if !item.links.isEmpty { SourceLinksView(links: item.links) }
             if let marked = item.marked { MarkedBlockView(block: marked) }
         }
     }

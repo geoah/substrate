@@ -114,7 +114,9 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
                 .padding(.leading, sizes.side - 10)
-            } else if let back { IconButton(Symbol.back, label: words.back, action: back) }
+            } else if let back {
+                IconButton(Symbol.back, label: words.back, action: back)
+            }
             Spacer()
             if let trailing { PaneButton(trailing) }
             if let control { control(top) }

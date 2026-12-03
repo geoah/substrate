@@ -285,7 +285,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case ask(MossSubject, String)
     /// Dispatch a contextual background agent run (Moss or a specialized
     /// subagent like Architect, Librarian, Secretary) on a record.
-    case runAgent(agent: String, agentName: String, title: String, actionTitle: String, subject: MossSubject, prompt: String, context: [String])
+    indirect case runAgent(agent: String, agentName: String, title: String, actionTitle: String, subject: MossSubject, prompt: String, context: [String])
     /// The chat's screen says the thread a conversation is in (`ChatDoor`):
     /// kept under its scope, so whatever is asked there next, from that
     /// screen or from a box, continues it.

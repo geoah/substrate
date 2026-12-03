@@ -87,7 +87,7 @@ extension DayEngine {
 
     /// The filter of the page, as the device holds it: every open task
     /// until another is chosen.
-    var openFilter: OpenTasksFilter { day.drafts.filters.openTasks ?? .flagged }
+    var openFilter: OpenTasksFilter { day.drafts.filters.openTasks ?? .all }
 
     /// Open tasks in their groups: the flagged projects first in flag
     /// order, then the others by the name they are drawn under, then what

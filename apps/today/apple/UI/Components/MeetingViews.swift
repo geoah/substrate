@@ -393,8 +393,7 @@ struct MeetingCardView: View {
     var card: MeetingCard
     /// What keeps this card's ticked points and open lines apart from another's.
     var scope: String
-    /// When false, the parent (`RecordActionBar`) draws links and Moss actions.
-    var showFooter = true
+    var runs: [AgentRunPresentation] = []
 
     @Environment(PaneViewState.self) private var state
 
@@ -441,16 +440,18 @@ struct MeetingCardView: View {
                 }
             }
             if !card.invite.isEmpty {
-                section(card.labels.invite) { LinkButtons(links: card.invite) }
+                section(card.labels.invite) { SourceLinksView(links: card.invite) }
             }
             if !card.between.isEmpty {
                 section(card.betweenTitle) { TaskLines(lines: card.between) }
             }
             if let held = card.held { heldLine(held) }
             if let join = card.join { PaneButton(join) }
-            if showFooter, !card.links.isEmpty { SourceLinksView(links: card.links) }
+            RelatedRecordsView(heading: "Linked to this meeting", records: card.liveRelated)
+            InlineAgentRunsView(runs: runs)
+            RecordActionBar(actions: card.actions, links: card.links)
             if let checked = card.checked { NoteText(checked) }
-            if showFooter, let moss = card.moss { MossBoxView(box: moss) }
+            if card.actions.isEmpty, let moss = card.moss { MossBoxView(box: moss) }
         }
     }
 
@@ -651,32 +652,5 @@ struct Hairline: View {
 
     var body: some View {
         Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-    }
-}
-
-/// Links that leave the app, one button each, wrapping where the width
-/// runs out: what an invitation links, by the name it gives each. A name
-/// longer than the row breaks inside its button and is never cut.
-struct LinkButtons: View {
-    @Environment(\.sizes) private var sizes
-    var links: [SourceLink]
-
-    @Environment(\.pane) private var pane
-
-    var body: some View {
-        WrapLayout(spacing: sizes.betweenChips) {
-            ForEach(links) { link in
-                Button {
-                    pane.openURL(link.url)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(link.title).multilineTextAlignment(.leading)
-                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
-                    }
-                }
-                .buttonStyle(.today(.small))
-                .accessibilityLabel(link.label)
-            }
-        }
     }
 }
