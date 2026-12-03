@@ -1337,3 +1337,91 @@ struct SaidOnceMoreTests {
         }
     }
 }
+
+@Suite("No raw marks in a quotation", .timeLimit(.minutes(10)))
+struct QuotationMarksTests {
+    private let contact = "substrate://substrate.reamde.dev/core/contact/01m6shxq73ezetm4hptjqq1268"
+
+    @Test func aQuotationHasNoBoldMarksNoRecordLinkAndNoChatID() {
+        // The marks of bold go and the words stay.
+        #expect(Words.unmarked("**George Antoniadis:** Give me 24 more hours") == "George Antoniadis: Give me 24 more hours")
+        // Two underscores are part of names as often as they are marks, and are left as they were written.
+        #expect(Words.unmarked("call `__init__` first, then my__own__name") == "call `__init__` first, then my__own__name")
+        // A record link is the name it was written under, with its scheme or as a record's path.
+        #expect(
+            Words.unmarked("You said to [Clarin Cerf](\(contact)) on Tuesday 1 December: \u{201C}I can get you the list\u{201D}")
+                == "You said to Clarin Cerf on Tuesday 1 December: \u{201C}I can get you the list\u{201D}")
+        #expect(Words.unmarked("See [the ticket](substrate.reamde.dev/tasks/task/t1).") == "See the ticket.")
+        // A page on the web keeps its address: that is what the link says.
+        #expect(Words.unmarked("see [the doc](https://example.com/x)") == "see [the doc](https://example.com/x)")
+        // A chat's id is the name written with it, and else nobody's: never the id.
+        #expect(
+            Words.unmarked("<@U012AB3CD> can you roll Wiz out? cc <@U9ZZ|shruti> in <#C01AB|launch> and <#C02CD> <!here>")
+                == "@someone can you roll Wiz out? cc @shruti in #launch and a channel @here")
+        // Words with no marks are as they were, and so is what only looks like one.
+        for plain in [
+            "Which build should we give the pilot group on Monday?", "a < b and c > d", "[sic]", "2 ** 3 is 8".replacingOccurrences(of: " ** ", with: " x "),
+        ] {
+            #expect(Words.unmarked(plain) == plain)
+        }
+        // Two passages are told to be the same whatever marks one of them carries.
+        #expect(DayEngine.holds("You said to [Clarin Cerf](\(contact)): **I can** get you the list", "you said to Clarin Cerf: I can get you the list"))
+        #expect(DayEngine.sameWords("<@U012AB3CD> **ship it**", "@someone ship it"))
+    }
+
+    /// The pilot's ask as its check quoted it, with the marks a chat and a suggester leave in words.
+    private func marked(_ state: inout TodayApp.State) {
+        TodayFixtures.starts(&state)
+        let quote = "<@U012AB3CD> **Which build** should we give the [pilot group](\(contact)) on Monday?"
+        state.linked.records[RecordFold.key(TodayKinds.advice, "s-pilot")]?.properties["quote"] = .string(quote)
+    }
+
+    @Test func theBriefQuotesWithoutMarksWhereItIsDrawnAndWhereItIsHandedOver() throws {
+        let day = engine(edit: marked)
+        let pilot = try #require(day.day.task("s-pilot"))
+        let brief = try #require(day.sessionBrief(pilot))
+        let line = "> @someone Which build should we give the pilot group on Monday?"
+        #expect(brief.brief.contains(line) && brief.prompt.contains(line), "\(brief.brief)")
+        for text in [brief.brief, brief.prompt, brief.start?.url?.removingPercentEncoding ?? ""] {
+            #expect(!text.contains("**") && !text.contains("substrate://") && !text.contains("<@U") && !text.contains("]("), "\(text)")
+        }
+        // A task quoted by its own words, as it was written down: a suggester's Markdown.
+        let written = engine { state in
+            TodayFixtures.starts(&state)
+            state.linked.records[RecordFold.key(TodayKinds.advice, "s-pilot")]?.properties["quote"] = nil
+            state.linked.records[RecordFold.key(TodayKinds.task, "s-pilot")]?.properties["description"] = .string(
+                "**Lena Fischer:** Give me 24 more hours to try this.\nAsk [Clarin Cerf](\(contact)) for the list, see [the plan](https://example.com/plan).")
+        }
+        let task = try #require(written.day.task("s-pilot"))
+        let own = try #require(written.sessionBrief(task))
+        #expect(
+            own.brief.contains("> Lena Fischer: Give me 24 more hours to try this.\n> Ask Clarin Cerf for the list, see [the plan](https://example.com/plan)."),
+            "\(own.brief)")
+        #expect(!own.prompt.contains("**") && !own.prompt.contains("substrate://"))
+        // The words of the brief that are not a quotation are as they were: its opening, its links, the task's name.
+        #expect(
+            own.brief.hasPrefix(DayEngine.briefOpening(.task)) || own.brief.hasPrefix(DayEngine.briefOpening(.asked))
+                || own.brief.hasPrefix(DayEngine.briefOpening(.mine)))
+        #expect(own.brief.contains("Task: \(task.name)"))
+    }
+
+    @Test func aQuotationOnACardAndAThreadsLinesHaveNoMarks() throws {
+        let scene = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
+        let day = engine { state in
+            scene.edit(&state)
+            marked(&state)
+            // The thread, read live, with an id of the chat's in a message.
+            state.starts.replies["s-pilot"]?.shown = [
+                ThreadMessage(ts: "1795110000.000300", at: TodayFixtures.at("09:02"), name: "Lena Fischer", text: "<@U012AB3CD> any news? cc <@U9ZZ|tomas>")
+            ]
+        }
+        let pilot = try #require(day.day.task("s-pilot"))
+        let reply = try #require(day.reply(pilot))
+        #expect(reply.ask.quote == "@someone Which build should we give the pilot group on Monday?")
+        #expect(reply.since?.lines.map(\.text) == ["@someone any news? cc @tomas"])
+        #expect(reply.facts.allSatisfy { !$0.quote.contains("**") && !$0.quote.contains("<@") })
+        // Nothing a view is handed for the day or a page holds a record's address inside a link, or an id of a chat.
+        let all = try everyWord(day)
+        #expect(!all.contains("](substrate:") && !all.contains("<@U") && all.firstMatch(of: /\]\(substrate\.reamde\.dev/) == nil)
+    }
+}

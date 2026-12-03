@@ -864,7 +864,12 @@ The brief is made by the app from records, and no model writes it. In order, eac
    tell me what you find." for anything else (a task typed in, a mail nobody is named as having asked in, a
    tracker item). The second is fixed: "Read only: do not change, send, post, merge or apply anything.";
 2. what the task was made from, as a quotation, each line after "> ", under one line that says whose words
-   they are, and when and where in the words the row says them:
+   they are, and when and where in the words the row says them. A quotation is the words alone
+   (`Words.unmarked`): the marks of bold (`**`) are taken out, a link to a record
+   (`[name](substrate://…)`, or a record's path as its target) is its name, and a chat's id
+   (`<@U…>`, `<#C…>`) is the name written with it, else "@someone" or "a channel". A link to a page on
+   the web stays as written. The same holds wherever the app draws a quotation as plain words: a reply's
+   ask, what the assistant found, a thread's lines, what shows a task is done, a dossier's link:
    - someone's ask: "Priya asked Wed 18 Nov 15:20, in Linear:" over the advice's `quote`, word for word;
    - the owner's own words: "What I said, Wed 18 Nov 17:10, in Slack, #launch:". The words are the owner's
      where the task's own `description` is the sentence it was made with for a promise ("You said on

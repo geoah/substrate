@@ -157,11 +157,8 @@ extension DayEngine {
     /// own words do not hold it already: said twice, it would only repeat.
     func proof(_ advice: Advice?, of task: TaskItem) -> String? {
         guard let quote = advice?.quote else { return nil }
-        func flat(_ text: String) -> String {
-            text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
-        }
-        if let details = task.details, flat(details).contains(flat(quote)) { return nil }
-        return quote
+        if let details = task.details, Words.flat(details).contains(Words.flat(quote)) { return nil }
+        return Words.unmarked(quote)
     }
 
     /// The answer that starts selected for a suggestion: the assistant's,
@@ -253,8 +250,9 @@ extension DayEngine {
         }
         let todo = selected != nil
         var item = SuggestedItem(
+            // Its description is drawn as Markdown, whose marks a view draws: a chat's id in it is said as a name.
             id: task.id, title: task.name, origin: origin(task), quote: details(task),
-            brief: whole ? nil : task.details.flatMap { Words.letters($0) > Words.excerptWholeLimit ? Brief(text: Words.excerpt($0)) : nil },
+            brief: whole ? nil : task.details.flatMap { Words.letters($0) > Words.excerptWholeLimit ? Brief(text: Words.named(Words.excerpt($0))) : nil },
             fade: fade(task), chips: Chips(project: named ?? own ? chip(task.list) : nil, people: people(task)), stripe: stripe(task),
             options: options,
             other: selected == .other

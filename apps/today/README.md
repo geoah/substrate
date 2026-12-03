@@ -335,7 +335,12 @@ owner's own, and "Look into the task below" for anything else; each goes on
 change nothing. Then what the task was made from as a quotation, under whose
 words they are, when and where (the line a check quoted; else the task's own
 words, said to be the task's); the links to its source and its record; the
-task's name; then what the owner adds to every brief.
+task's name; then what the owner adds to every brief. A quotation holds the
+words that were said and none of the marks of where they were written, in
+the brief as it is drawn, copied and handed over, and on every card: no
+bold marks, a record link as the name it was written under ("Clarin Cerf"),
+and a chat's id for a person as the name written with it, else
+"@someone".
 The opened row shows exactly that text before anything is started, with
 "Start a session", which opens a draft at the owner's agent host with the
 text in it, and "Copy the brief". Nothing runs until the owner sends it
