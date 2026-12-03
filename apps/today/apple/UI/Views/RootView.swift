@@ -63,7 +63,8 @@ struct DayRoot: View {
         let shell = shell
         Group {
             if island {
-                IslandScreen(app: app)
+                // The island's tabs are the day's own screen, one thing at a time beside nothing but the chat.
+                classic.environment(\.arrangement, .day)
             } else {
                 classic
             }
@@ -82,8 +83,8 @@ struct DayRoot: View {
         #endif
     }
 
-    /// The island prototype (Views/IslandScreen.swift) in place of the day; the toolbar's toggle brings the day back.
-    @AppStorage("today.island") private var island = true
+    /// The island prototype (Views/IslandScreen.swift) in place of the day's field; the toolbar's toggle takes it away.
+    @AppStorage(Island.key) private var island = true
 
     @ViewBuilder private var classic: some View {
         let shell = shell

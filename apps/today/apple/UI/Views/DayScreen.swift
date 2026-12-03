@@ -38,6 +38,8 @@ struct DayScreen<Notices: View>: View {
     /// What a wide window draws beside the day.
     @Environment(\.arrangement) private var arrangement
     @Environment(\.sizes) private var sizes
+    /// The island prototype stands in place of the day's field (IslandScreen.swift).
+    @AppStorage(Island.key) private var island = true
     /// The conversation that was asked for: over the day as a sheet where
     /// the day has the window to itself; in the conversation's column where
     /// there is one, in place of the day's own until it is closed; and as a
@@ -205,6 +207,11 @@ struct DayScreen<Notices: View>: View {
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
             // The ground spans the window's whole height: what is fixed over the day draws it as it lies there.
             .environment(\.windowHeight, height)
+            .overlay(alignment: .bottom) {
+                if island {
+                    IslandBar(tab: IslandTab.of(state.path), pick: pickTab, chat: app.pane.composer.chat.flatMap { door in chat.map { open in { open(door, nil) } } })
+                }
+            }
             // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
             // to nobody, and the sheet has the send's line.
             .covered(sheetAsking.wrappedValue != nil)
@@ -332,6 +339,12 @@ struct DayScreen<Notices: View>: View {
             state.flush()
             asking = Asking(door: door, message: message)
         }
+    }
+
+    /// A tab of the island: its page in place of whatever was open, or the day.
+    private func pickTab(_ tab: IslandTab) {
+        if chatOverPage { asking = nil }
+        withAnimation(state.motion) { state.path = tab.route.map { [$0] } ?? [] }
     }
 
     private func back() {
@@ -842,7 +855,9 @@ struct DayScreen<Notices: View>: View {
             if !beside, let route = state.path.last, let page {
                 Group {
                     // A page with nothing fixed at its bottom is told so by its type: an empty one would still be given a fade.
-                    if shown {
+                    if island {
+                        PageView(page: page, back: back) { Color.clear.frame(height: Island.room) }
+                    } else if shown {
                         PageView(page: page, back: back) { field }
                     } else {
                         PageView(page: page, back: back) { EmptyView() }
@@ -883,7 +898,7 @@ struct DayScreen<Notices: View>: View {
     ) -> AnyView {
         // The columns beside the day stand under the bar's room, in both arrangements.
         return AnyView(
-            erasing: PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
+            erasing: PaneView(pane: app.pane, sections: island ? sections.filter { $0 == .above || $0 == .today } : sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
                 // Before the field: it keeps the column's own width.
                 .shadowRoom(shadowRoom)
                 // Over the day's own field, and so placed before it: the nearer to the day, the higher.
@@ -891,7 +906,9 @@ struct DayScreen<Notices: View>: View {
                     if !covered { sendLines(one: one, pageCovered: pageCovered) }
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if shown {
+                    if island {
+                        Color.clear.frame(height: Island.room)
+                    } else if shown {
                         if covered {
                             // The page over the day has the one field. The day's own is not kept under it: it was
                             // found by a screen reader there, a second "Add or ask" with its microphone and its
