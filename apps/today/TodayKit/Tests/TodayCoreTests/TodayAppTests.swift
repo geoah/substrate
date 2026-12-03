@@ -2926,9 +2926,13 @@ struct DigestSourceTests {
     @Test func whatCameInBeforeTheFirstLookLinksToWhatItWasWrittenFrom() throws {
         guard case let .updates(page) = page("07:05", .updates) else { return #expect(Bool(false)) }
         let api = try #require(page.rows.first { $0.id == "extapi" })
-        // The newest first, the first being the one the closed row shows.
-        #expect(api.items.map(\.time) == ["04:05", "03:47", "03:12", "02:50"] && api.when == "04:05" && api.end == .count("4 new"))
-        #expect(api.items.map { $0.links.map(\.title) } == [["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"]])
+        // The newest first, the first being the one the closed row shows: three are listed, and one is earlier.
+        #expect(api.items.map(\.time) == ["04:05", "03:47", "03:12"] && api.earlier.map(\.time) == ["02:50"] && api.earlierLine == "1 earlier")
+        #expect(api.when == "04:05" && api.end == .count("4 new"))
+        #expect(
+            (api.items + api.earlier).map { $0.links.map(\.title) } == [
+                ["Slack", "Record"], ["Slack", "Record"], ["Slack", "Record"], ["GitHub", "Record"],
+            ])
         let unfiled = try #require(page.rows.first { $0.name == "On no project" })
         #expect(unfiled.items.first?.links.map(\.title) == ["Slack", "Record"])
     }
