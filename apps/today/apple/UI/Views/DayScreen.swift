@@ -161,7 +161,7 @@ struct DayScreen<Notices: View>: View {
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil, sizes: sizes)
+            let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil && !island, sizes: sizes)
             let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
             let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
             // A conversation that was asked for has a card where the arrangement leads with Next and the window
@@ -201,6 +201,9 @@ struct DayScreen<Notices: View>: View {
                 case .next:
                     parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
                 }
+                if island, let over = IslandNav.shared.page {
+                    islandPage(over).transition(.opacity).zIndex(2)
+                }
             }
             // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
             // whatever the system's mode, the conversation's card with the rest.
@@ -209,7 +212,9 @@ struct DayScreen<Notices: View>: View {
             .environment(\.windowHeight, height)
             .overlay(alignment: .bottom) {
                 if island {
-                    IslandBar(tab: IslandTab.of(state.path), pick: pickTab, chat: app.pane.composer.chat.flatMap { door in chat.map { open in { open(door, nil) } } })
+                    IslandBar(
+                        tab: IslandNav.shared.page == nil ? IslandTab.of(state.path) : nil, chatting: IslandNav.shared.page == .chat, pick: pickTab,
+                        chat: chatScreen == nil ? nil : { withAnimation(state.motion) { IslandNav.shared.toggle(.chat) } })
                 }
             }
             // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
@@ -352,10 +357,41 @@ struct DayScreen<Notices: View>: View {
         reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }
 
+    /// Chat or Settings, as a page of the island's in place of the tabs' content: on the day's ground, its column
+    /// no wider than a page's, ending above the island.
+    @ViewBuilder private func islandPage(_ over: IslandPage) -> some View {
+        ZStack {
+            GroundView(ground: app.pane.ground)
+            Group {
+                switch over {
+                case .chat:
+                    if chatScreen != nil, let door = app.pane.composer.chat {
+                        NavigationStack {
+                            conversation(door, request: nil, closes: false, writes: true)
+                                #if os(iOS)
+                            .containerBackground(.clear, for: .navigation)
+                                #endif
+                        }
+                    }
+                case .settings:
+                    VStack(alignment: .leading, spacing: 0) {
+                        IslandHeader(title: "Settings", line: nil).padding(.horizontal, sizes.side).padding(.top, sizes.columnTop)
+                        SettingsView().scrollContentBackground(.hidden)
+                    }
+                }
+            }
+            .frame(maxWidth: 760)
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: Island.room) }
+        }
+    }
+
     /// A tab of the island: its page in place of whatever was open, or the day.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
-        withAnimation(state.motion) { state.path = tab.route.map { [$0] } ?? [] }
+        withAnimation(state.motion) {
+            IslandNav.shared.page = nil
+            state.path = tab.route.map { [$0] } ?? []
+        }
     }
 
     private func back() {
@@ -867,7 +903,7 @@ struct DayScreen<Notices: View>: View {
                 Group {
                     // A page with nothing fixed at its bottom is told so by its type: an empty one would still be given a fade.
                     if island {
-                        PageView(page: page, back: tabBack) { Color.clear.frame(height: Island.room) }
+                        PageView(page: page, back: tabBack) { EmptyView() }
                     } else if shown {
                         PageView(page: page, back: back) { field }
                     } else {
@@ -918,7 +954,7 @@ struct DayScreen<Notices: View>: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if island {
-                        Color.clear.frame(height: Island.room)
+                        // The day scrolls on under the island (`contentMargins` in PaneView).
                     } else if shown {
                         if covered {
                             // The page over the day has the one field. The day's own is not kept under it: it was

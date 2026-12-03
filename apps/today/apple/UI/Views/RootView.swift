@@ -161,7 +161,8 @@ extension DayRoot {
     private var showSettings: () -> Void {
         #if os(macOS)
         let open = openSettingsWindow
-        return { open() }
+        let island = island
+        return { if island { IslandNav.shared.show(.settings) } else { open() } }
         #else
         return { settings = true }
         #endif

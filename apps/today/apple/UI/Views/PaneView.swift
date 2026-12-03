@@ -54,6 +54,7 @@ struct PaneView<Header: View>: View {
                                 // The island's Timeline: the head every tab has.
                                 IslandHeader(title: "Timeline", line: pane.bar.date) {
                                     PaneButton(pane.bar.projects, small: true).fixedSize()
+                                    IconButton(Symbol.settings, label: "Settings", small: true) { IslandNav.shared.show(.settings) }
                                 }
                             } else {
                                 BarView(bar: pane.bar, openSettings: openSettings)
@@ -79,6 +80,7 @@ struct PaneView<Header: View>: View {
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, island ? Island.room : 0, for: .scrollContent)
             // A reply written in an opened row stays in view over the keyboard (`ScrollPlace`).
             .scrollPlace(proxy)
             .onChange(of: pane.composer.added) { _, added in

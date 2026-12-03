@@ -34,6 +34,7 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// What stands over whatever the page fixes at its bottom, where the
     /// page is what the window's first column shows: the replies on their
     /// way.
+    @AppStorage(Island.key) private var island = true
     @Environment(\.overField) private var overField
     /// The room the day's bar takes above the day's first card, where the
     /// page stands in a column of a window that has more than one. Nil
@@ -67,6 +68,8 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 .id(Self.top)
             }
             .scrollDismissesKeyboard(.interactively)
+            // Under the island the page scrolls on: room at its end, and no fade.
+            .contentMargins(.bottom, island ? Island.room : 0, for: .scrollContent)
             // What a first step is taken in comes into view when asked for, and a reply stays in view over the
             // keyboard while it is written (`ScrollPlace`).
             .scrollPlace(proxy)

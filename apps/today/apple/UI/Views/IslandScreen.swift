@@ -12,7 +12,7 @@ import AppKit
 /// Whether the island stands in place of the day's field.
 enum Island {
     static let key = "today.island"
-    static let room: CGFloat = 84
+    static let room: CGFloat = 96
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
@@ -84,48 +84,72 @@ extension PanePresentation {
     }
 }
 
-/// The island: the three tabs in one capsule, the chat's button beside it,
-/// on the same glass as the day's field.
+/// A page of the island's that is no tab: the conversation, Settings.
+enum IslandPage: Equatable { case chat, settings }
+
+/// Which of the island's own pages stands over the tabs; nil for the tab.
+@MainActor @Observable final class IslandNav {
+    static let shared = IslandNav()
+    var page: IslandPage?
+    func show(_ page: IslandPage) { self.page = page }
+    func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
+}
+
+/// The island: the three tabs in one capsule of glass, the chat's button
+/// beside it in another; the chosen tab is a lens of tinted glass that
+/// moves from tab to tab.
 struct IslandBar: View {
-    let tab: IslandTab
+    @Environment(\.sizes) private var sizes
+    @Namespace private var lens
+    /// The tab chosen; nil while one of the island's own pages stands.
+    let tab: IslandTab?
+    var chatting = false
     let pick: (IslandTab) -> Void
     let chat: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(IslandTab.allCases) { t in
-                    Button {
-                        pick(t)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Image(systemName: t.symbol).font(.system(size: 17, weight: .medium))
-                            Text(t.title).font(.caption2.weight(.semibold))
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ForEach(IslandTab.allCases) { t in
+                        Button {
+                            pick(t)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: t.symbol).font(.system(size: 17 * sizes.scale, weight: .medium))
+                                Text(t.title).font(.system(size: 10.5 * sizes.scale, weight: .semibold))
+                            }
+                            .foregroundStyle(tab == t ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
+                            .frame(width: 76 * sizes.scale, height: 48 * sizes.scale)
+                            .background {
+                                if tab == t {
+                                    Capsule().fill(TodayLook.ink.color.opacity(0.13)).matchedGeometryEffect(id: "lens", in: lens)
+                                }
+                            }
+                            .contentShape(Capsule())
                         }
-                        .frame(width: 78, height: 46)
-                        .background(tab == t ? AnyShapeStyle(TodayLook.ink.color.opacity(0.14)) : AnyShapeStyle(.clear), in: Capsule())
-                        .foregroundStyle(tab == t ? AnyShapeStyle(TodayLook.ink.color) : AnyShapeStyle(.secondary))
-                        .contentShape(Capsule())
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == t ? .isSelected : [])
+                    }
+                }
+                .padding(5)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .animation(.spring(response: 0.35, dampingFraction: 0.8), value: tab)
+
+                if let chat {
+                    Button(action: chat) {
+                        Image(systemName: chatting ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right")
+                            .font(.system(size: 18 * sizes.scale, weight: .medium))
+                            .foregroundStyle(.ink)
+                            .frame(width: 58 * sizes.scale, height: 58 * sizes.scale)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == t ? .isSelected : [])
+                    .glassEffect(chatting ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Circle())
+                    .help("Chat with Moss")
+                    .accessibilityLabel("Chat with Moss")
+                    .accessibilityAddTraits(chatting ? .isSelected : [])
                 }
-            }
-            .padding(4)
-            .glass(in: Capsule(), dense: true)
-
-            if let chat {
-                Button(action: chat) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(TodayLook.ink.color)
-                        .frame(width: 54, height: 54)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glass(in: Circle(), dense: true)
-                .help("Chat with Moss")
-                .accessibilityLabel("Chat with Moss")
             }
         }
         .padding(.bottom, 14)
@@ -223,11 +247,11 @@ struct IslandChip: View {
                 if let count { Text(count).font(sizes.text.footnote).foregroundStyle(.inkSecond) }
             }
             .foregroundStyle(.ink)
-            .padding(.horizontal, 11).padding(.vertical, 6)
-            .background(selected ? AnyShapeStyle(TodayLook.ink.color.opacity(0.16)) : AnyShapeStyle(.inkSecond.opacity(0.12)), in: Capsule())
+            .padding(.horizontal, 12).padding(.vertical, 7)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .glassEffect(selected ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -238,9 +262,10 @@ struct IslandChips<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) { content() }.padding(.horizontal, sizes.row.leading)
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) { content() }.padding(.horizontal, sizes.row.leading).padding(.vertical, 2)
+            }
         }
-        .padding(.horizontal, -sizes.row.leading + sizes.row.leading)
     }
 }
 
