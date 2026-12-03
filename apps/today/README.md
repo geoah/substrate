@@ -151,13 +151,20 @@ Next does not turn over as its tasks are ticked. What is owed at a meeting
 that is on or about to start stands above that meeting: it is no row of Next
 and none of what is behind the line.
 
-Its first line is its name, cut at two lines of its own where it is long, and
-what ends it. A task's row always ends with its tick, in the column every
-tick is in, so it can be marked done from where it stands, and a suggested
-task's is a task's row; a session's ends with the arrow of what opens in
-place, since it has no tick. Under the name the row says the project it is
-on (its tile and its own name, never the path it is inside) and then the
-reason it is there. A moment is said one way on every row, card and page:
+A task has one row, and it is this one wherever a task is a line of a list:
+in Next, on the page of every open task, among the suggested tasks, under
+"Tasks that look done", on the page of what is not with the owner, and on a
+project's page and a person's. Its first line is its name, cut at two lines
+of its own where it is long, and what ends it. A task's row always ends with
+its tick, in the column every tick is in, so it can be marked done from
+where it stands, and a suggested task's is a task's row; a session's ends
+with the arrow of what opens in place, since it has no tick. Under the name
+the row says where it is: the project it is on (its tile and its own name,
+never the path it is inside), and for a session what runs it and where
+("Claude Code on studio"). Then the reason it is there, in two lines at most
+and in all of its words at an accessibility text size. A list under a
+project's own head (the page of every open task, a project's page) leaves the
+project's line out. A moment is said one way on every row, card and page:
 its real date and its clock time, "Wed 18 Nov 18:55", "Wed 18 Nov" where it
 has no time, and "today 08:05" for one of today; never a weekday alone with a
 time, a day named from today, or today's date beside a time. What a check
@@ -177,12 +184,25 @@ written. A sentence that stands by itself in an opened card keeps its stop:
 "Sent at 11:43.", "Read at 11:29.", "Done at 09:20.".
 
 Its first step is a button with a word, there beside the tick and never in
-its place: it ends the first line under the name, so the name keeps its
-width. On a wide screen project, reason and button are that one line. On a
-phone the project has it, with the button at its end, and the reason stands
-under it with the row's whole width; nothing is cut for the button. A tap on
-the row's words opens it in place; beside the page column of a wide window
-the tap selects it instead ([A wide window](#a-wide-window)).
+its place: it ends the line that says where the row is, so the name keeps
+its width. On a phone, and in a column of a phone's width, the project and
+the reason are always two lines: the project, with the button at its end,
+and the reason under it with the row's whole width. So every row of a list
+is one shape, and none is two, three or four lines by what happens to fit. A
+project's name too long for its line is cut at its end where a button ends
+that line, and never wrapped beside the button; where nothing ends the line
+it runs on to a second. A row on no project keeps the shape: its button has
+that line and its reason stands under it, whole. On a row wide enough (an
+iPad's wider columns, a Mac) project, reason and button are one line where
+they fit uncut, and the same two lines where they do not. A tap on the row's
+words opens it in place; beside the page column of a wide window the tap
+selects it instead ([A wide window](#a-wide-window)).
+
+**An opened row keeps what finishes it.** Its tick ends its title's first
+line, as it did closed, and the button that closes the row stands beside it,
+at the card's top right. A long press on its title still offers its menu.
+The card holds no "Done" of its own: the tick is Done, on the opened row and
+at the title of the task's page.
 
 **A suggested task is a task's row.** The assistant's mark stands where a
 task's glyph stands and its stripe is hollow, and nothing else says it is
@@ -218,13 +238,20 @@ the owner's correction, so the assistant suggests better; nothing is sent to
 the assistant. "Not mine" dismisses it and says it was never the owner's to do.
 Every one that closes the row waits as a tick does: for three seconds the
 tick's place is the countdown and the way back, for two more the row is
-drawn crossed out where it stands, and then it is written. Nothing asks to
-be confirmed. The same menu is on a task's line of a
-project's page and of a person's, and on the page of every open task
+drawn crossed out where it stands, and then it is written. While it waits
+the row's own line says which choice it was ("Won't do", "Bad suggestion",
+"Not mine"), so a row closed from its menu is not read as one ticked done.
+Nothing asks to be confirmed. The same menu is on a task's row on every list
+that draws one: a project's page and a person's, the page of every open
+task, the suggested tasks' page, what looks done and what is not with the
+owner
 ([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
 On an iPhone and an iPad the menu is offered while the whole row is in view:
 a row that the field at the bottom cuts is scrolled into view first, since
 the system lifts a row where it stands and drew a cut one under the field.
+
+A screen reader goes through a row as the row, then its first step, then
+its tick: the three are one group, in that order, on every list.
 
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |
@@ -308,7 +335,11 @@ and Join leave the app as they do everywhere.
 **The reply** is drawn in the opened row and on the task's page, in the order
 the owner acts: the ask as a quotation, with who said it and when and the way
 to where it was said; what was said in that thread since, read from its
-provider as the row opens; the one question, and up to three passages the
+provider as the row opens (a person by their whole name once and by their
+first name after; and where the ask has no thread of its own, so that what
+was read is the whole conversation since, what was said up to the owner's
+own first reply, with the rest behind one line that opens in place, "26 more
+in this conversation"); the one question, and up to three passages the
 assistant found, word for word, each with its source; one field, with the
 app's own dictation; where the words go, said once ("To Lena, direct
 message"); and Send, which is never ready over an empty field. What goes is
@@ -404,10 +435,14 @@ the brief as it is drawn, copied and handed over, and on every card: no
 bold marks, a record link as the name it was written under ("Ilse Brandt"),
 and a chat's id for a person as the name written with it, else
 "@someone".
-The opened row shows exactly that text before anything is started, with
-"Start a session", which opens a draft at the owner's agent host with the
-text in it, and "Copy the brief". Nothing runs until the owner sends it
-there. It is the first step where the check judged so, and stands behind one
+The opened row shows the brief before anything is started, as the card's own
+content and in no box of its own: its opening sentences as words, what the
+task was made from as the app's quotation under the line that says whose
+words they are, its links as the buttons every link is, and what the owner
+adds to every brief under its label. The task's name, which the card's title
+says, is not said again there. What is handed over is the text, unchanged:
+"Start a session" opens a draft at the owner's agent host with it, and "Copy
+the brief" copies it. Nothing runs until the owner sends it there. It is the first step where the check judged so, and stands behind one
 line, "Brief for a session", on every other task that has a place.
 
 **Coming back.** "Open" opens the place and keeps a return point for the
@@ -417,7 +452,9 @@ and its tick. Beside the page column it is selected, and its page says so.
 **Not with you now** is one line under Next, and the page behind it with two
 groups. A task is *waiting on someone* by the owner's own word and never by a
 reading: its opened row and its page offer "Waiting on…", one list of the
-people of its thread and who asked, never the owner. Where the check read the
+people of its thread and who asked, never the owner. The line says who it
+stands at, as every line that opens a list of choices does, also where that
+is nobody yet ("Nobody"). Where the check read the
 thread as waiting on someone, that person is first, with the Suggested mark
 and the line the reading rests on; nobody is chosen for the owner. A tap
 writes his word at once and the task leaves Next; its row then says "Waiting
@@ -430,14 +467,20 @@ owner put away at its host is shown nowhere. A session that runs says what
 its record holds and no more: "Running, last active Wed 2 Dec 22:01", and
 "Quiet since Wed 2 Dec 22:01" once that is more than thirty minutes old,
 under its own name, with what runs it and where said once ("Claude Code on
-studio"). The page of every open task
-says who has a task on its row.
+studio"). On the page each is a row on Next's grid: a task the owner waits
+on someone for is a task's row, with its project and "Give it to me" at that
+line's end, who has it, who waits on the owner for it, and its tick; a
+session's has what runs it where a task's project stands, with Open at that
+line's end. The page of every open task says who has a task on its row.
 
 **Looks done.** Under Next, "Tasks that look done, 3" opens in place to the open tasks
-whose check found them finished: each with why, the line the check quotes,
-what it rests on, and its two answers. The empty tick finishes it, after the
-countdown every tick has; "Still open" says it is not done, and it is then
-not offered as done again until a later check finds it so. Nothing is ticked
+whose check found them finished, each a task's row: its name, its project
+with "Still open" at that line's end, why it looks done, and its tick. A tap
+on a row's words opens it in place to all of its name and of why, the line
+the check quotes, and what the check rests on, with the way to that record's
+page at its source as well as to the record. The empty tick finishes it,
+after the countdown every tick has; "Still open" says it is not done, and it
+is then not offered as done again until a later check finds it so. Nothing is ticked
 for the owner. A task that is not with the owner now is not offered here as
 well: it is said once, where it is held, and is offered as done when it is
 back. "All open tasks, 80" opens their page ([below](#the-pages)).
@@ -572,9 +615,10 @@ then the mark of what the line is, its words, and what ends it.
 - **Every open task is one tap away.** "All open tasks, 80"
   (`substrate-today://tasks`) lists every open task grouped by project: the
   flagged projects first, then the others by name, then what is on no
-  project, then a closed project that still holds one. A row is the task's
-  name, its tick, and one line of why or when: Next's reason where a rule
-  names it, else the day it is due or comes back. A project's head opens the
+  project, then a closed project that still holds one. A row is a task's
+  row as Next has it: the task's mark, its name in a row's own type, its
+  tick, and why or when (Next's reason where a rule names it, else the day
+  it is due or comes back). Its project is its group's head, which opens the
   project.
 - **The suggested tasks that wait are on that page too.** Each stands after
   its project's open tasks, as a task's row with the assistant's mark, its
@@ -582,12 +626,15 @@ then the mark of what the line is, its words, and what ends it.
   The page's count and the day's line count them ("All open tasks, 86"), and
   "Suggested" narrows the page to them. What the assistant would drop is
   not there: it stays on the suggested tasks' page.
-- **The suggested tasks are one row each.** A row is the suggestion's name,
-  who asked and when ("Lena, Tue 17 Nov 18:55", from its advice where that
-  says, else when it was heard or suggested), and what the assistant would
-  do, in words: "Moss: keep as a task", "Moss: done", "Moss: won't do",
-  "Moss is not sure", and nothing where it was not checked. A row opens in
-  place to what was said, what the advice rests on, the links, the five
+- **The suggested tasks are one row each.** A row is a suggested task's row
+  as Next has it: the assistant's mark, the suggestion's name, its project
+  while the page lists every project, who asked and when ("Lena, Tue 17 Nov
+  18:55", from its advice where that says, else when it was heard or
+  suggested), its tick, which answers it "Done" after the wait every tick
+  has, and its menu behind a long press. Under them it says what the
+  assistant would do, in words: "Moss: keep as a task", "Moss: done",
+  "Moss: won't do", "Moss is not sure", and nothing where it was not
+  checked. A row opens in place, with its tick kept, to what was said, what the advice rests on, the links, the five
   answers and the field under "Bad suggestion", and says who asked once. An
   answer has a line under its name only where the line says more than the
   name: "Keep as a task" says the day it is for and its flag where it has
@@ -599,10 +646,14 @@ then the mark of what the line is, its words, and what ends it.
   holds nothing. Nothing is selected until the owner chooses, and choosing
   the same answer again takes it back. A group's "Take Moss's answer for all
   8" ("for both" of two) selects that answer on every row of the group that
-  has none, and writes nothing. One Save is fixed at the bottom of the page:
-  it says what it will do and how many answers it writes, both in digits
-  ("2 become tasks and 1 is dismissed." over "Save 3 answers"), and writes
-  exactly the chosen ones the page lists. A project's page opens the same page
+  has none, and writes nothing. The page says how it is answered once, under
+  its name: "Choose an answer on any row. Nothing is written until you
+  save." One Save is fixed at the bottom of the page: once an answer is
+  chosen it says what it will do and how many answers it writes, both in
+  digits ("2 are kept as tasks and 1 is closed as not done." over "Save 3
+  answers"), and writes exactly the chosen ones the page lists; with none
+  chosen it is its button alone, and a page with nothing to answer has no
+  bar. A project's page opens the same page
   narrowed to that project, for that visit: opened again, the page lists
   every project, as the day counts them.
 - **What the assistant would drop is the last group, closed.** A suggestion
@@ -619,6 +670,8 @@ then the mark of what the line is, its words, and what ends it.
   the task; that suggestion is then with the assistant and is not asked
   again. With nothing typed the answer is what the row's menu writes under
   the same name: the suggestion is dismissed, and the fixed words are kept.
+  While the field has the keyboard, what is typed, the line under it and the
+  Save that keeps it stay in view above it, as a reply's field does.
 - **Not mine.** A suggestion that was never the owner's to do is dismissed
   with that said: the same record, with the reason and no words to type.
 - **Heard means said.** A suggestion says "Heard" only with the time its
@@ -628,15 +681,21 @@ then the mark of what the line is, its words, and what ends it.
 - **A project stands once, in its place.** A project inside another is under
   it in the list of projects, which is a tree, as one compact row, and on
   its page behind one line, "2 projects inside"; where it stands alone on a
-  page (the priorities' page, the suggested tasks' filter, every open task,
-  choosing a task's project, over its own page's name) it is named with its
-  path, written one way everywhere, "Home › Kitchen renovation". In the day
-  itself, among the priorities and on a row, it is its own name alone. A parent that is
+  page (the suggested tasks' filter, every open task, choosing a task's
+  project, over its own page's name) it is named with its path, written one
+  way everywhere, "Home › Kitchen renovation". The priorities' page gives
+  its own name the row's width and says where it is under it, in small type
+  ("In Home"); "Remove" is used rarely and is not on every row there: it is
+  behind the row's long press, and under the flag's options while they are
+  open. In the day itself, among the priorities and on a row, it is its own
+  name alone. A parent that is
   gone reads as none, and a cycle is broken at its lowest id, so nothing is
   drawn twice or lost.
 - **A project's row says what is open on it.** In the list of projects every
   row says how many tasks are open and how many people wait ("9 open, 1
   waiting") and, on one line, its most pressing open thing where it has one.
+  A project inside another says it at the trailing edge of its name's first
+  line, however long the name: the counts are read down one edge.
   "Needs you" lists the ones where someone waits, or a task is urgent,
   overdue or due today; "Closed with open work" is where a closed project
   that still holds open tasks or suggestions is reached. A project counts as
@@ -692,8 +751,8 @@ Where the day leads with Next:
   it, with nothing opened in place. A row behind "More that needs you" is
   selected the same way once its line is open. The
   page holds everything the opened row holds on a phone: the reply with its
-  field and Send, the brief, "Waiting on…", "You opened this at 11:42" and
-  Done. A reply does from there all it does from the row: it is typed and
+  field and Send, the brief, "Waiting on…", "You opened this at 11:42", and
+  the task's tick, at the end of its title. A reply does from there all it does from the row: it is typed and
   sent, its ten seconds count and are stopped, a send that was taken back
   says why, and "Open the thread" and "Copy and open" open their place.
 - **The row's own controls act where they are.** Its tick ticks and its long

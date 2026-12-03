@@ -163,7 +163,8 @@ struct SendTests {
         #expect(card.ask.quote == "Which build should we give the pilot group on Monday?" && card.ask.line == "Lena, Wed 18 Nov 18:55")
         #expect(card.ask.links.map(\.title) == ["Slack", "Record"] && card.question == "Which build goes to the pilot: 4.2, or the nightly?")
         #expect(card.since?.lines.map(\.text) == ["No rush tonight. Tomorrow morning is fine.", "The pilot group asked again. Do you know yet?"])
-        #expect(card.since?.lines.map(\.time) == ["Wed 18 Nov 19:20", "today 09:02"] && card.since?.lines.map(\.who) == ["Lena Fischer", "Lena Fischer"])
+        // A person's whole name once, then their first name.
+        #expect(card.since?.lines.map(\.time) == ["Wed 18 Nov 19:20", "today 09:02"] && card.since?.lines.map(\.who) == ["Lena Fischer", "Lena"])
         #expect(card.since?.note == "Read at 11:30." && card.since?.label == "Since then")
         #expect(
             card.facts.map(\.quote) == ["4.2 passed the soak test on Tuesday. The nightly has not been through it."] && card.facts[0].source == "Slack, #launch"

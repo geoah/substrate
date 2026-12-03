@@ -783,9 +783,10 @@ struct FirstStepTests {
         #expect(!pilot.first && pilot.title == "Brief for a session" && pilot.start?.role == .secondary)
         #expect(pilot.brief.contains("Lena asked Wed 18 Nov 18:55, in Slack, direct message:\n> Which build should we give the pilot group on Monday?"))
         #expect(pilot.brief.hasSuffix("Task: Tell Lena which build goes to the pilot"))
-        // The reply is the card's filled button, and the tick is tinted: one filled button on a card.
+        // The reply is the card's filled button, and the brief's is tinted: one filled button on a card. The card
+        // has no button that finishes the task: its row's tick does.
         let card = try #require(engine.taskCard(task(engine, "s-pilot")))
-        #expect(card.reply?.send?.role == .primary && card.brief?.start?.role == .secondary && card.done?.role == .secondary)
+        #expect(card.reply?.send?.role == .primary && card.brief?.start?.role == .secondary)
         // A check quoted nothing: the task's own words are quoted, and said to be the task's. Its description,
         // as it was written and less the paths of records; where it has none, its name, which is then not said twice.
         let upload = try #require(engine.sessionBrief(task(engine, "s-upload")))
@@ -1106,7 +1107,8 @@ struct HolderTests {
             state.starts.replies["s-pilot"] = draft
         }
         let pilot = try #require(thread.holding(task(thread, "s-pilot"))?.door)
-        #expect(pilot.value.isEmpty && pilot.pills.isEmpty && pilot.options.rows.map(\.name) == ["Lena Fischer", "Tomas Varga"])
+        // Nobody is chosen and nobody suggested: the line says that it stands at nobody, and marks nothing.
+        #expect(pilot.value == "Nobody" && pilot.pills.isEmpty && pilot.options.rows.map(\.name) == ["Lena Fischer", "Tomas Varga"])
         #expect(pilot.options.rows.allSatisfy { !$0.suggested && !$0.selected })
         // A task nobody asked for and nobody wrote about offers nobody.
         #expect(engine.holding(task(engine, "t-pharmacy")) == nil)
@@ -1160,7 +1162,8 @@ struct HolderTests {
         #expect(holding.line == "Waiting on Dana since Thu 19 Nov")
         #expect(holding.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-latency"))))
         #expect(holding.door?.options.selected?.name == "Dana Whitfield" && holding.door?.options.rows.contains { $0.suggested } == false)
-        #expect(holding.door?.value == "" && holding.door?.pills == [])
+        // The line that opens the list says who it stands at, as every such line does, with no Suggested pill.
+        #expect(holding.door?.value == "Dana" && holding.door?.pills == [])
         // "Give it to me": the owner has it back, at once.
         harness.clearTrace()
         await harness.send(.start(.giveToMe(task: "s-latency")))
@@ -1413,7 +1416,11 @@ struct HolderTests {
         let row = page.waiting[0]
         #expect(row.title == "Get the capacity numbers to Lena" && row.line == "Waiting on Andrei since Wed 18 Nov" && row.page == .task("s-capacity"))
         #expect(row.waiting == "Lena asked Wed 18 Nov 09:48")
-        #expect(row.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-capacity"))))
+        // On a list where every row has the button, a screen reader is told whose it is; the word drawn is the same.
+        #expect(
+            row.give
+                == ButtonPresentation(
+                    "Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-capacity")), said: "Give it to me: Get the capacity numbers to Lena"))
         // In a session: the ones that run. One that asked or ended is in Next. A task named as its session is not said twice.
         #expect(page.sessions.map(\.id) == ["studio-a1"])
         let session = page.sessions[0]

@@ -215,19 +215,25 @@ public struct DayLine: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// An open task that looks done: a record shows it finished after it was
-/// said. It is offered and never ticked for the owner: its tick is empty,
-/// and runs the countdown every tick does. Its other answer is "Still
-/// open", a button.
+/// said. It is a task's row, as Next's are: its title, its project with
+/// "Still open" at that line's end, why it looks done as its reason, and
+/// its tick, which is empty and runs the countdown every tick does. It is
+/// offered and never ticked for the owner. It opens in place to the line
+/// the check quotes and what the check rests on, with the ways there.
 public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
     public var title: String
     public var stripe: Stripe
+    /// The project it is on, said before why it looks done, as a row of
+    /// Next says its project. Nil on no project.
+    public var project: ProjectChip?
     /// Why it looks done, in the checker's sentence.
     public var reason: String?
-    /// The line the check quotes, word for word.
+    /// The line the check quotes, word for word: the opened row's.
     public var quote: String?
-    /// What the check rests on: a task, or links to the record.
+    /// What the check rests on: a task, or links to the record and to its
+    /// page at the source. The opened row's.
     public var evidence: SuggestedItem.Evidence?
     /// Empty: it finishes the task, after the countdown.
     public var tick: ButtonPresentation
@@ -235,21 +241,26 @@ public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     /// offered as done no more. Nil where the repository cannot keep the
     /// word.
     public var still: ButtonPresentation?
+    /// What a long press on it offers, as every task's row does
+    /// (`Row.menu`): Done and Won't do.
+    public var menu: [ButtonPresentation]
     /// The task's page.
     public var opens: TodayRoute
 
     public init(
-        id: String, title: String, stripe: Stripe = .none, reason: String? = nil, quote: String? = nil, evidence: SuggestedItem.Evidence? = nil,
-        tick: ButtonPresentation, still: ButtonPresentation? = nil
+        id: String, title: String, stripe: Stripe = .none, project: ProjectChip? = nil, reason: String? = nil, quote: String? = nil,
+        evidence: SuggestedItem.Evidence? = nil, tick: ButtonPresentation, still: ButtonPresentation? = nil, menu: [ButtonPresentation] = []
     ) {
         self.id = id
         self.title = title
         self.stripe = stripe
+        self.project = project
         self.reason = reason
         self.quote = quote
         self.evidence = evidence
         self.tick = tick
         self.still = still
+        self.menu = menu
         opens = .task(id)
     }
 }

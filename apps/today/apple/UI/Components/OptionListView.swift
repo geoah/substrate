@@ -183,6 +183,15 @@ struct DoorView: View {
 /// holds now, and the arrow of what opens in place, down while closed and
 /// up while open. A door's, and that of any other line of a card that
 /// opens to more than a list of options.
+///
+/// Its label stands over its value, and both start at the row's leading
+/// edge: so the values of the lines of one card start on one edge whatever
+/// each label says, and whether or not a swatch or a tile leads a value.
+/// No column is kept for the label: its words are as long as they are. A
+/// line that holds nothing yet says so as its value ("Nobody", "No day
+/// yet"), and a line that is no choice (it opens to a text) is its words
+/// alone, in the value's own type, so it reads as a thing to press and
+/// not as a label over nothing.
 struct DoorHead: View {
     @Environment(\.sizes) private var sizes
     var label: String
@@ -193,23 +202,29 @@ struct DoorHead: View {
     var open: Bool
 
     var body: some View {
-        HStack(spacing: 9) {
-            Text(label)
-                .font(sizes.text.sectionLabel)
-                .foregroundStyle(.inkSecond)
-                .frame(minWidth: 54, alignment: .leading)
-            if let stripe { FlagSwatch(stripe: stripe) }
-            if let icon { IconView(icon: icon, size: .chip) }
-            if !value.isEmpty {
-                Text(value)
-                    .font(sizes.text.bodyStrong)
-                    .foregroundStyle(.ink)
-                    .multilineTextAlignment(.leading)
+        HStack(alignment: .center, spacing: sizes.row.controlGap) {
+            VStack(alignment: .leading, spacing: 2) {
+                if value.isEmpty, pills.isEmpty {
+                    Text(label).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(label).font(sizes.text.sectionLabel).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .center, spacing: sizes(8)) {
+                        if let stripe { FlagSwatch(stripe: stripe) }
+                        if let icon { IconView(icon: icon, size: .chip) }
+                        if !value.isEmpty {
+                            Text(value).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(pills, id: \.self) { PillView($0) }
+                    }
+                }
             }
-            ForEach(pills, id: \.self) { PillView($0) }
-            Spacer(minLength: 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
             RowChevron(turn: open ? .open : .closed)
         }
+        .padding(.vertical, sizes(6))
         .frame(minHeight: sizes.target)
         .contentShape(Rectangle())
     }

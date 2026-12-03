@@ -2,37 +2,48 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Anything that does something: a filled, tinted or outlined capsule with
-/// a target of at least 44 points. There are no bare words that act, and a
-/// choice is never a button.
+/// Anything that does something: a capsule with a word, and a target of at
+/// least 44 points. There are no bare words that act, and a choice is
+/// never a button.
+///
+/// A button is one of three, and a card never shows a fourth look:
+///
+/// - **primary**: filled in ink. What the card is for (Send, Start a
+///   session, Join, Save), and one on a card at most;
+/// - **secondary**: tinted. Everything else that acts;
+/// - **link**: tinted and low, its word followed by the arrow of a link
+///   that opens elsewhere: a way out to a source, in one size wherever one
+///   is drawn.
+///
+/// Its face is one of two heights: a whole target (44 points) where it
+/// stands by itself, and low (28) where it ends a line of words or stands
+/// among them, with the same whole target around it. The cases below are
+/// those three in the places they stand: none adds a look.
 struct TodayButtonStyle: ButtonStyle {
     enum Kind {
-        /// Filled in ink: Done, Taken, Join, Save. One on a card.
+        /// Primary: Send, Start a session, Open the session.
         case primary
-        /// The primary button across the card: the one action of a save
-        /// card or the plan's row.
+        /// Primary, across the card: the one action of a save card or the
+        /// plan's row.
         case wide
-        /// Tinted: Got it, Send, Open them again.
+        /// Secondary: Got it, Copy the brief, Open the thread, Not now.
         case secondary
-        /// Tinted on a tinted box, where the quiet fill would not show:
+        /// Secondary on a tinted box, where the quiet fill would not show:
         /// what the assistant can do, inside its box.
         case onTint
-        /// Outlined: Not now.
-        case outlined
-        /// Outlined at the wide button's height, beside it: Skip.
+        /// Secondary beside the primary across a card: Skip.
         case beside
-        /// Tinted and lower, with the same target: All projects, Open.
+        /// Secondary and low: All projects, Show all, Take Moss's answer.
         case small
-        /// Tinted and as low as a line of words lets it be, with the same
-        /// target: the first step that ends a row of Next. What stands
-        /// under the row's title runs under it untouched.
+        /// Secondary and low, at the end of a line of words: the first
+        /// step that ends a row of Next, "Still open", "Give it to me".
+        /// What stands under the row's title runs under it untouched.
         case step
-        /// The same, filled in ink: Join, where it ends a meeting's line.
+        /// Primary and low: Join, where it ends a meeting's line.
         case stepPrimary
-        /// Tinted, lower still and in the second ink, with the same target:
-        /// a link out under a line of a timeline, where every line has some.
+        /// A link out to a source: Slack, Gmail, Record.
         case link
-        /// Outlined in the urgent red: Remove.
+        /// Secondary, its word in the urgent red: Remove.
         case destructive
     }
 
@@ -52,12 +63,12 @@ struct TodayButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(kind == .wide || kind == .beside ? sizes.text.wideButton : kind == .link ? sizes.text.sectionLabel : sizes.text.button)
+            .font(sizes.text.button)
             .multilineTextAlignment(.center)
             .foregroundStyle(left == nil ? words : .ink)
-            .padding(.horizontal, kind == .link ? 10 : low ? 12 : kind == .small ? 13 : kind == .beside ? 20 : 16)
-            .padding(.vertical, kind == .link ? 3 : low ? 4 : 6)
-            .frame(maxWidth: kind == .wide ? .infinity : nil, minHeight: height)
+            .padding(.horizontal, sizes(low ? 12 : 16))
+            .padding(.vertical, sizes(low ? 4 : 6))
+            .frame(maxWidth: kind == .wide ? .infinity : nil, minHeight: low ? sizes(28) : sizes.target)
             .background {
                 if let left { drain(left) } else { fill }
             }
@@ -76,38 +87,27 @@ struct TodayButtonStyle: ButtonStyle {
             }
     }
 
-    /// The first step that ends a row: lower than every other button with a word.
-    private var low: Bool { kind == .step || kind == .stepPrimary }
-
-    private var height: CGFloat {
+    /// A low face: where the button ends a line of words or stands among them.
+    private var low: Bool {
         switch kind {
-        case .wide, .beside: 52
-        case .small: 34
-        case .step, .stepPrimary: 28
-        case .link: 26
-        default: sizes.target
+        case .small, .step, .stepPrimary, .link: true
+        default: false
         }
     }
 
-    private var words: Color {
-        switch kind {
-        case .primary, .wide, .stepPrimary: .onAction
-        case .secondary, .onTint, .outlined, .beside, .small, .step: .ink
-        case .link: .inkSecond
-        case .destructive: .urgentWords
-        }
-    }
+    /// Filled in ink: the card's one primary button.
+    private var filled: Bool { kind == .primary || kind == .wide || kind == .stepPrimary }
+
+    private var words: Color { filled ? .onAction : kind == .destructive ? .urgentWords : .ink }
 
     @ViewBuilder private var fill: some View {
         let shape = Capsule()
-        switch kind {
-        case .primary, .wide, .stepPrimary: shape.fill(.action)
-        case .secondary, .small, .step: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
-        case .link: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.055))
-        case .onTint:
+        if filled {
+            shape.fill(.action)
+        } else if kind == .onTint {
             shape.fill(.card).shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
-        case .outlined, .beside: CapsuleOutline().strokeBorder(TodayLook.ink.color.opacity(0.28), lineWidth: 1.5)
-        case .destructive: CapsuleOutline().strokeBorder(TodayLook.urgent.color.opacity(0.55), lineWidth: 1.5)
+        } else {
+            shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
         }
     }
 }
@@ -126,32 +126,6 @@ struct HangingTarget: Shape {
         let wide = rect.insetBy(dx: min(0, (rect.width - least) / 2), dy: 0)
         return Path(CGRect(x: wide.minX, y: rect.minY - Self.over, width: wide.width, height: max(rect.height + Self.over, least)))
     }
-}
-
-/// A capsule drawn as a path of its own: an outlined button's shape. The
-/// system's capsule, stroked, is drawn with stray marks at its ends where a
-/// view is cached offscreen (a gallery's picture), and a path is not.
-struct CapsuleOutline: InsettableShape {
-    var inset: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let rect = rect.insetBy(dx: inset, dy: inset)
-        let radius = min(rect.height, rect.width) / 2
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-        path.addArc(
-            center: CGPoint(x: rect.maxX - radius, y: rect.midY), radius: radius, startAngle: .degrees(-90), endAngle: .degrees(90),
-            clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addArc(
-            center: CGPoint(x: rect.minX + radius, y: rect.midY), radius: radius, startAngle: .degrees(90), endAngle: .degrees(270),
-            clockwise: false)
-        path.closeSubpath()
-        return path
-    }
-
-    func inset(by amount: CGFloat) -> CapsuleOutline { CapsuleOutline(inset: inset + amount) }
 }
 
 extension ButtonStyle where Self == TodayButtonStyle {

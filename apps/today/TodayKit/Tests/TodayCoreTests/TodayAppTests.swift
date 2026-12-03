@@ -2136,7 +2136,9 @@ struct ReadTests {
 
     @Test func thePagesAnswerTheirRoutes() throws {
         guard case let .priorities(priorities) = page("08:30", .priorities) else { return #expect(Bool(false)) }
-        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Home › Kitchen renovation"])
+        // Each by its own name; one inside another says where it is under its name.
+        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Kitchen renovation"])
+        #expect(priorities.entries.map(\.path) == [nil, nil, nil, nil, nil, "In Home"])
         #expect(priorities.suggested.map(\.name) == ["Security hardening"] && priorities.suggestedTitle == "Moss suggests adding")
         let orgs = try #require(priorities.entries.first { $0.id == "ghorgs" })
         #expect(orgs.flag.open && orgs.flag.options.selected?.id == "medium" && orgs.flag.options.rows.first { $0.suggested }?.id == "low")
@@ -2621,12 +2623,12 @@ struct SourceTests {
         #expect(bare.suggestion?.reply?.ask.links.map(\.title) == ["Record"] && bare.suggestion?.links.isEmpty == true)
         guard case let .task(typed) = page("11:30", .task("t-pharmacy")) else { return #expect(Bool(false)) }
         #expect(typed.card.links.isEmpty)
-        // Made a task, it keeps them: beside its Done.
+        // Made a task, it keeps them, and its title ends with the tick that finishes it.
         let opened = TodayFixtures.state(at: "11:30") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-ticket")]?.properties["status"] = "open"
         }
         guard case let .task(open) = TodayFixtures.present(opened, at: "11:30").page(.task("p-ticket")) else { return #expect(Bool(false)) }
-        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.card.done != nil)
+        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.tick?.command == .done("p-ticket"))
     }
 
     @Test func pagesAreReadABatchAtATimeAndKept() async {

@@ -65,7 +65,10 @@ enum ComponentSheets {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 6) {
+                // A caption keeps its lines: a sheet's stack offers each case an equal share of its room first,
+                // and one that took less was cut at one line.
                 Text(caption).font(.system(.caption, weight: .semibold)).foregroundStyle(.inkSecond)
+                    .fixedSize(horizontal: false, vertical: true)
                 if carded { content().card() } else { content() }
             }
         }
@@ -267,13 +270,14 @@ enum ComponentSheets {
                 ActionRow(action: ButtonPresentation("Done", role: .primary), links: h.links)
             }
             Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", role: .primary, wide: true)) }
-            Case(caption: "Secondary, and outlined") {
+            Case(caption: "Secondary: tinted. What the core calls quiet is drawn the same, a card has no fourth look") {
                 HStack {
                     PaneButton(ButtonPresentation("Got it"))
                     PaneButton(ButtonPresentation("Not now", role: .quiet))
                 }
             }
-            Case(caption: "Small, and one that opens a page") {
+            Case(caption: "A link: the arrow of what leaves the app, in one size wherever it is drawn") { SourceLinksView(links: h.links) }
+            Case(caption: "Low, where a button ends a line of words, and one that opens a page") {
                 HStack {
                     PaneButton(ButtonPresentation("Open", role: .quiet), small: true)
                     PaneButton(ButtonPresentation("All projects", role: .quiet, opens: .projects), small: true)
@@ -444,7 +448,7 @@ enum ComponentSheets {
     static func described() -> Row {
         var card = TaskCard(
             id: "t-ledger", chips: Chips(project: h.lantern), why: "The quarter closes on Friday.", details: ledger,
-            doors: [h.flagDoor(.medium), h.whenDoor], done: ButtonPresentation("Done", role: .primary, command: .done("t-ledger")),
+            doors: [h.flagDoor(.medium), h.whenDoor],
             moss: h.moss("this task", asks: ["Break it into steps"]))
         card.links = h.links
         return Row(
@@ -574,8 +578,10 @@ enum ComponentSheets {
             }
             Case(caption: "Person") { PageTitle(icon: .badge(h.badge("TV")), title: "Tomas Varga") }
             Case(caption: "Meeting") { PageTitle(eyebrow: "14:20 to 14:40, in 2 h 50", icon: .glyph(.meeting), title: "Tomas") }
-            Case(caption: "Task") {
-                PageTitle(icon: .glyph(.task), title: "Triage the Vigil findings and review the four lockdown PRs", stripe: Stripe(.high))
+            Case(caption: "Task: its title ends with its tick, at the middle of the title's first line") {
+                PageTitle(icon: .glyph(.task), title: h.taskPage.title, stripe: h.taskPage.stripe) {
+                    if let tick = h.taskPage.tick { EndRoom(font: PaneSizes().text.pageTitle) { PaneButton(tick, small: true) } }
+                }
             }
         }
     }

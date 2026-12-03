@@ -81,6 +81,8 @@ struct LineFace: View {
         .padding(.trailing, sizes.row.trailing)
         .padding(.vertical, sizes.gap)
         .frame(minHeight: sizes.target)
+        // Never lower than its words, whatever room it is offered.
+        .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
     }
 }
@@ -134,50 +136,51 @@ struct DayLineView: View {
     }
 }
 
-/// An open task that looks done, under the line that counts them: its
-/// head as a row of the day has it, why it looks done as its line, the
-/// line the check quotes, what the check rests on, and its two answers.
-/// The empty tick, where a row's is, finishes it, after the countdown
-/// every tick has; "Still open", a button under what the check rests on,
-/// says it is not done, and it is then offered as done no more. A tap on
-/// its words opens the task.
+/// An open task that looks done, under the line that counts them. It is a
+/// task's row, as Next's are (`TaskRowLine`): its title, its project with
+/// "Still open" at that line's end, why it looks done, and its empty tick
+/// in the tick's column, which finishes it after the countdown every tick
+/// has. "Still open" says it is not done, and it is then offered as done no
+/// more. A long press offers a task's menu.
+///
+/// A tap on its words opens it in place, to what the closed line leaves
+/// out: all of its title and of why it looks done, the line the check
+/// quotes, and what the check rests on with the ways there (the record's
+/// page at its source, and the record). Opened, it keeps its tick, and
+/// the button that closes it stands beside the tick.
 struct LooksDoneRowView: View {
     @Environment(\.sizes) private var sizes
     var row: LooksDone
 
     @Environment(PaneViewState.self) private var state
-    @Environment(\.pane) private var pane
+
+    static func openID(_ id: String) -> String { "looksdone:" + id }
+
+    private var openID: String { Self.openID(row.id) }
 
     /// Where its words start: past the glyph, and the stripe's room.
-    private var textStart: CGFloat { sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10) }
+    private var textStart: CGFloat { sizes.row.leading + sizes.leadBox + sizes.lead }
 
     var body: some View {
-        HStack(alignment: .top, spacing: sizes.row.controlGap) {
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    pane.open(row.opens)
-                } label: {
-                    RowHead(
-                        icon: .glyph(.task), title: row.title, line: row.reason, stripe: row.stripe,
-                        struck: state.phase("task:" + row.id) == .settled, titleLimit: 2
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens its page")
-                if let quote = row.quote { QuotationView(quote).padding(.leading, textStart) }
-                if let evidence = row.evidence { SuggestedEvidenceView(evidence: evidence).padding(.leading, textStart) }
-                if let still = row.still { PaneButton(still, small: true).padding(.leading, textStart) }
+        let open = state.isOpen(openID)
+        VStack(alignment: .leading, spacing: 0) {
+            TaskRowLine(
+                grid: .day, title: row.title, project: row.project, line: row.reason, stripe: row.stripe, tick: row.tick, menu: row.menu,
+                button: row.still, open: open, hint: open ? "Closes" : "Opens in place"
+            ) {
+                state.toggle(openID)
             }
-            Text(verbatim: "H")
-                .font(sizes.text.rowTitle)
-                .hidden()
-                .frame(width: sizes.target)
-                .overlay { PaneButton(row.tick, small: true) }
+            if open, row.quote != nil || row.evidence != nil {
+                // One view that arrives (a transition on several views at once lays them out as its own).
+                VStack(alignment: .leading, spacing: 6) {
+                    if let quote = row.quote { QuotationView(quote) }
+                    if let evidence = row.evidence { SuggestedEvidenceView(evidence: evidence) }
+                }
+                .padding(.leading, textStart)
+                .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2)
+                .padding(.bottom, sizes.gap)
+                .transition(.unfold)
+            }
         }
-        .padding(.leading, row.stripe.flag == nil ? sizes.row.leading : 10)
-        .padding(.trailing, sizes.row.trailing)
-        .padding(.vertical, sizes.gap)
     }
 }
