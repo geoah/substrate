@@ -100,8 +100,10 @@ struct RowHead: View {
                         .multilineTextAlignment(.leading)
                         .lineLimit(titleLimit)
                         .fixedSize(horizontal: false, vertical: true)
-                        // The same words at another size are the same words growing, not one title over another.
-                        .contentTransition(.interpolate)
+                        // A title that opens breaks its lines elsewhere (two lines become three), and words that are
+                        // moved one by one cross each other on the way: it changes at once, as the line under it does,
+                        // and the row is seen to grow around it.
+                        .contentTransition(.identity)
                         .accessibilityAddTraits(size == .line ? [] : .isHeader)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if let end { end.hidden().accessibilityHidden(true) }
