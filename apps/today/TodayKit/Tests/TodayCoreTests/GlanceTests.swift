@@ -225,12 +225,13 @@ struct GlanceTests {
             let count = try #require(left(day), "\(moment)")
             #expect(count >= day.tasks.items.count, "\(moment): \(day.tasks.items.count) rows over \(day.tasks.standing ?? "-")")
         }
-        // Five past seven, before the plan is saved: three tasks are today's, and Next holds five.
+        // Five past seven, before the plan is saved: three tasks are today's, and Next holds four (a step and its
+        // task are one row of Next).
         let wake = glance("07:05")
         let state = TodayFixtures.state(at: "07:05")
         let engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("07:05"), calendar: TodayFixtures.calendar))
-        #expect(engine.tasksAhead() == 3 && wake.tasks.items.count == 5)
-        #expect(wake.tasks.standing == "0 of 5 tasks done" && wake.left?.hasPrefix("5 tasks") == true)
+        #expect(engine.tasksAhead() == 3 && wake.tasks.items.count == 4)
+        #expect(wake.tasks.standing == "0 of 4 tasks done" && wake.left?.hasPrefix("4 tasks") == true)
         // Where today has more than Next shows, the count is today's, whatever Next shows.
         #expect(engine.tasksAhead(with: ["a", "b"]) == 3 && engine.tasksAhead(with: ["a", "b", "c", "d"]) == 4)
     }
@@ -310,10 +311,13 @@ struct GlanceTests {
         let harness = root(app(), at: "08:20")
         await load(harness, "08:20")
         let before = await stands(harness)
-        #expect(await harness.presentation.pane.next.rows.contains { $0.id == "heard:t-wei" }, "the suggestion is a row of Next")
+        // A suggestion that waits for an answer and is no row of Next this morning (the three that have waited
+        // longest are): its tick is the one its row has in "All open tasks".
+        let waits = await harness.state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?["status"]?.text
+        #expect(waits == "proposed", "the suggestion waits for an answer")
         #expect(before.left?.contains("tasks") == true && before.standing != nil && !before.done.contains("task:t-wei"))
 
-        // Its tick, which answers it "Already done": a row of what is done, and no task done.
+        // Its tick, which answers it "Done": a row of what is done, and no task done.
         await harness.send(.done("t-wei"))
         var after = await stands(harness)
         #expect(after.done.contains("task:t-wei"))

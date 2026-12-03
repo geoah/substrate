@@ -1049,7 +1049,7 @@ struct HolderTests {
         for id in ["s-capacity", "s-upload", "s-pilot"] { #expect(engine.looksDone(task(engine, id)), "\(id)") }
         #expect(engine.away(task(engine, "s-capacity")) && engine.away(task(engine, "s-upload")) && !engine.away(task(engine, "s-pilot")))
         // Only the owner's is offered as done, and the line counts that one.
-        #expect(engine.lookDone.map(\.id) == ["s-pilot"] && engine.looksDoneLine?.title == "1 looks done")
+        #expect(engine.lookDone.map(\.id) == ["s-pilot"] && engine.looksDoneLine?.title == "Tasks that look done, 1")
         guard case let .looksDone(rows)? = engine.looksDoneLine?.opens else { return #expect(Bool(false), "it opens in place") }
         #expect(rows.map(\.id) == ["s-pilot"])
         // The other two are said where they are held, as before, and none of the three is work in Next.
@@ -1062,7 +1062,7 @@ struct HolderTests {
 
         // "Give it to me": it is the owner's again, and is offered as done from then.
         let taken = day { Self.put(Self.word("w-back", "s-capacity", waitingOn: nil, at: TodayFixtures.at("11:00")), into: &$0) }
-        #expect(taken.lookDone.map(\.id) == ["s-pilot", "s-capacity"] && taken.looksDoneLine?.title == "2 look done")
+        #expect(taken.lookDone.map(\.id) == ["s-pilot", "s-capacity"] && taken.looksDoneLine?.title == "Tasks that look done, 2")
         #expect(!taken.notWithYou.waiting.contains { $0.id == "s-capacity" })
         // The session ended: it handed the task back.
         let ended = day { set(&$0, TodayKinds.session, "studio-a1", ["state": "finished"]) }

@@ -535,14 +535,14 @@ struct NextTests {
         #expect(FirstStep.open(session: "https://agents.example.com/s/b2").label == "Open the session")
         // The menu behind a long press: each entry with its task, in the menu's own words.
         let morning = TodayCoreTests.pane("08:20")
-        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" }).row
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:p-marcus" }).row
         #expect(wei.menu.map(\.said) == wei.menu.map { "\($0.title): \(wei.title)" })
         #expect(wei.menu.first { $0.title == "Won't do" }?.spoken == "Won't do: " + wei.title)
         let vendor = try #require(morning.next.rows.first { $0.id == "task:p-vendor" }).row
         #expect(vendor.menu.map(\.spoken) == ["Done: " + vendor.title, "Won't do: " + vendor.title])
-        // A suggested task's tick answers it "Already done": said with its task.
+        // A suggested task's tick answers it "Done": said with its task.
         guard case let .tick(tick) = wei.trailing else { return #expect(Bool(false), "a suggested task's row ends with its tick") }
-        #expect(tick.title == "Already done" && tick.said == "Already done: " + wei.title)
+        #expect(tick.title == "Done" && tick.said == "Done: " + wei.title)
         // A control whose word says it all is named by its word.
         #expect(ButtonPresentation("Save").said == nil && ButtonPresentation("Save").spoken == "Save")
         #expect(DayEngine.said("Done", of: "  ") == "Done")
