@@ -2,9 +2,10 @@
 # reads. An app that shows the order of a day (Substrate Today) reads tasks,
 # task lists, routines and calendar events from the packages that own them,
 # and keeps here only what is its own: the day's plan, how far each project's
-# news was read, where the owner left something, their rules, and what was
-# prepared for them (what belongs on a meeting, a verdict on a suggested
-# task, a digest of a project's news).
+# news was read, where the owner left something, their rules, what was
+# prepared for them (what belongs on a meeting, a verdict on a task and how
+# it starts, a digest of a project's news), their agent sessions as a reader
+# on their machine wrote them down, and what was sent in their name.
 #
 # IT REQUIRES NOTHING. A task and a task list are the `tasks` package's,
 # which Substrate Tasks publishes through the project's authority document,
@@ -25,8 +26,9 @@
 #
 #   prepare      works out what has not been prepared yet and asks for it,
 #                as `preparation` records: one per meeting of the owner's in
-#                the next 24 hours, a batch of suggested tasks to check, an
-#                urgent mark. It calls no model itself.
+#                the next 24 hours, a batch of suggested tasks to check, a
+#                batch of open tasks to check within limits a fire and a
+#                day, an urgent mark. It calls no model itself.
 #   gather       reads what one meeting rests on: candidates found by hard
 #                signals, each with its own words. Reads only.
 #   admit        checks the preparer's choice for a meeting in code (the
@@ -34,10 +36,16 @@
 #                writes the dossier. What fails is dropped.
 #   preparer     an agent, run by a trigger on a `preparation` for a
 #                meeting. Its only tools are gather and admit.
-#   evidence     reads what one suggested task rests on: the whole of what
-#                it was made from, with what was said after. Reads only.
-#   advise       checks the checker's verdict on a suggested task in code
-#                and writes the advice. What fails is refused.
+#   evidence     reads what one task rests on, suggested or open: the
+#                whole of what it was made from, with what was said after,
+#                and for a meeting who speaks in it and which of its
+#                speakers are rooms. Reads only.
+#   advise       checks the checker's verdict on a task in code and writes
+#                the advice. A verdict that fails is refused; what it
+#                carries beside itself (how the thing starts, who has it)
+#                is left out where it fails, and the verdict stands. One
+#                that rests on what a room said in a meeting is written as
+#                unsure.
 #   checker      an agent, run by a trigger on a `preparation` for a check.
 #                Its only tools are evidence and advise.
 #   urgentchecker  an agent, run by a trigger on a `preparation` for an
@@ -49,10 +57,12 @@
 #                from when what it came from was said (the task's
 #                `originAt`), from the newest message of its thread as its
 #                check read it, and from the day it is for, whichever is
-#                latest. It also deletes preparations older than two days.
+#                latest. It also deletes preparations older than three days.
 #   stampurgent  stamps a task with the urgent checker's verdict on its mark.
 #   stamporigin  stamps a task that names its origin with when that was said,
-#                where its maker left `originAt` out.
+#                where its maker left `originAt` out: for a meeting's
+#                transcript, when the meeting began, never when its notes
+#                were made, and a stamp that is the notes' time is corrected.
 #
 # The four function bodies and the three prompts are kept as files in
 # `src/` and embedded into the manifests by `src/embed.py`.
@@ -69,7 +79,9 @@
 # `model` input, so preparing a day never spends what the owner's chats are
 # bought with. A normal day is one run of the preparer per meeting that is
 # new or changed, one run of the checker per quarter hour while a suggested
-# task waits for a check, and one of the urgent checker per urgent mark an
+# task waits for a check, a few more for open tasks (thirty-six a day at
+# the very most: twelve for what moved, twenty for what no check read, four
+# for what is a week old), and one of the urgent checker per urgent mark an
 # automation sets (prepare.yaml). All read what other people wrote, so none
 # holds a write on a task, a list or a change request, and the two that
 # write what the owner's day shows (the preparer and the checker) hold no
@@ -142,10 +154,115 @@ data:
   # opening; a similar task settles only when done since the task was said;
   # no verdict to settle, merge or drop on a packet with a failed read; and
   # the calendars are read in one call.
-  version: 7
+  #
+  # 8 (2026-12-02): the day says what to work on and where each thing starts
+  # (proposal 111). Open tasks that name an origin are checked too, in
+  # batches of their own after the suggestions: four tasks a batch and one
+  # batch a fire, of one of three sorts with a limit a day each. What moved
+  # since its check (one read for all of them), twelve batches a day; what no
+  # check ever read, twenty; and what was checked seven days ago, four, two
+  # hours apart. In each the ones the day would show first, and a task that
+  # two of the day's checks named with nothing written waits a day. For an open
+  # task `advise` takes show, unsure, or settled on three grounds (the
+  # owner's own later message, the origin itself closed, the owner's own
+  # review of a pull request the origin is or names), refuses merge and drop,
+  # and writes no `answer`. `advice` gains `step` (answer, check, open,
+  # none), `question`, `facts`, `brief`, `asker`, `askedAt`, `holder`,
+  # `holderName`, `holderSince`, `holderQuote` and `holderFrom`: the checker
+  # proposes them, `advise` keeps each only where code can check it and drops
+  # the rest without failing the verdict, and writes who asked and when off
+  # the message itself. `evidence` reads an open task's conversation up to
+  # now, and adds the pull requests the origin is or names with the owner's
+  # own reviews, the task's own corrections, and whether an app sent a
+  # message in the owner's name. `prepare` reads every kind, since an origin
+  # is one of any. New kinds `session` (the owner's agent sessions, written
+  # by a reader on their machine) and `receipt` (what was sent from the day
+  # planner in their name, written by the app). `correction.reason` gains
+  # `withme`; `preference` gains `recipe` and `sessionStart`; `preparation`
+  # gains `checks` and `why`, and a check of open tasks an id that starts
+  # `o`. The checker's deadline is 300 seconds, from 240.
+  # Also 8, from the review before the merge and a replay of the checker over
+  # real open tasks: who has a task is told by the newest message of its
+  # thread alone, in code, in one of two shapes that `advice.holderWhy` names
+  # (the owner asked a named person, or someone said they are on it), only
+  # for an open task that is shown; `waiting` never names the person the
+  # owner waits on; a message's author is named as the mirror has the
+  # person, not by a chat handle; a task looks done only by a review that
+  # approves or asks for changes, on a pull request the task is about and
+  # the owner did not write, or by an origin whose state says closed now; a
+  # question, a brief, a fact and a reason are held to what they may not
+  # hold (a brief ends "Change nothing.", names no place the packet does not
+  # show, holds no command line and no instruction to change or send, and
+  # nothing shaped like a secret is written); a tracker item or a pull
+  # request is quoted by its title or its text; an open task that still
+  # carries a suggestion's advice is checked as one never read; and a reason
+  # that rests on a message an app sent in the owner's name says so.
+  # Also 8, from its second review: who has a task is the owner's own word
+  # (a correction of it, `waiting` or `withme`), and what a check writes of
+  # it is a suggestion; a mail's quoted history is not that mail's own
+  # words; suggestions have first claim on the checker; and an advice says
+  # as what it checked the task (`checkedAs`).
+  # Also 8, from its third review, a re-check that ran adversarial inputs
+  # through the bodies: no brief a model wrote is kept (sixteen of eighteen
+  # written to mislead passed the checks that held one), so the app composes
+  # what a session is started with, `advise` keeps no `brief` and the prompt
+  # asks for none, while `advice.brief` stays declared; for an open task an
+  # acknowledgement of the owner's own does not settle, a review settles
+  # only where the task is about that pull request, and nothing older than
+  # the owner's `stillopen` correction shows it done; a mail stored only as
+  # its one-line opening is cut where it quotes inside the line; a
+  # suggestion is not asked for again while a check nobody answered still
+  # waits to be read; and the person the owner waits on is told as loosely
+  # as names are written, with `ownerSays.unknown` where the name is
+  # nobody's who wrote there.
+  #
+  # 9 (2026-12-02): two faults of truth, found on the owner's own day the
+  # evening before the app that draws these lines was released. NO KIND
+  # GAINS OR LOSES A PROPERTY: what changes is what the functions read and
+  # keep, the checker's prompt, one trigger's guard, and one function's
+  # budget and timeout.
+  # A room is not a person. A meeting's transcript labels some speakers as
+  # rooms, and its notes give steps to "Someone in" a room; three
+  # suggestions were shown as the owner's, each with a guessed person
+  # waiting, from a room's words. `evidence` says who speaks and which
+  # labels are rooms (`source.speakers`, `source.rooms`, `source.day`,
+  # `task.quoted`). For a suggestion `advise` writes a show or a drop that
+  # rests on a room's words, or on a step given to someone in a room, as
+  # `unsure` with who the record gives it to, and answers `corrected`; a
+  # task the owner took on is theirs by their own word and is shown as
+  # before. For a suggestion that is not shown no step, question or fact
+  # is kept. A room is never who waits or who has a task.
+  # When in doubt a label is a person, since a person taken for a room is
+  # silenced: the owner's own name is the owner's, first and always; then
+  # anyone the meeting lists is a person; and only then is a label a room,
+  # by the notes' "someone in" it, by the whole name of a room the
+  # invitation books, or by brackets that read as a place after a name
+  # not shaped like a person's. A room labelled by a bare word that none
+  # of these places ("Room 4", a device such as "Meeting Owl") is not
+  # told, as in version 8.
+  # In a meeting nobody is written as waiting who did not speak there: for
+  # a task made from a meeting everyone a `waiting` line names speaks in it
+  # under their own name, and a name only the task's own words give is left
+  # out. On every other source the line stands as in version 8, since no
+  # other packet says who is in the conversation (a pull request carries
+  # no author, a forward holds the ask in what it quotes, a bot relays a
+  # person).
+  # A thing said in a meeting carries when the meeting began. A
+  # transcript's own `at` is when its notes were made. `stamporigin` writes
+  # the start of the meeting the transcript names, or nothing; its trigger
+  # passes every change to a task made from a transcript, so a stamp its
+  # maker wrote with the notes' own time is rewritten, or cleared where no
+  # meeting is known (none named, one that is gone, one that starts after
+  # the notes were made or more than twelve hours before them, as another
+  # occurrence of a series does); and called by hand with no delivery it
+  # does so for every live task made from a meeting (its read budget is
+  # 300 calls and 1200 rows, from 4 and 4, and its timeout sixty seconds,
+  # from ten).
+  # `evidence` and `gather` say the meeting's start the same way.
+  version: 9
 ---
 # ---- the bundle document: the install unit ------------------------------------
-# Eleven kinds, eight functions and three agents. The triggers (triggers.yaml)
+# Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)
 # and the assistant's instructions (instructions.yaml) are data. An upgrade
 # writes each trigger whole and replaces an instruction only where its owner
 # has not edited it.
@@ -156,9 +273,9 @@ data:
   authority: substrate.reamde.dev
   package: today
   description: >-
-    Planning your day: the day's plan, what was prepared for it, how far you
-    have read each project's news, and your rules for what reaches you. Substrate
-    Today keeps them.
+    Planning your day: its plan, what was prepared for it, how far you have
+    read each project's news, your rules, your agent sessions, and what was
+    sent in your name. Substrate Today keeps them.
   inputs:
     model:
       kind: substrate.reamde.dev/llm/provider
@@ -176,6 +293,8 @@ data:
     - substrate.reamde.dev/today/preparation
     - substrate.reamde.dev/today/urgentcheck
     - substrate.reamde.dev/today/correction
+    - substrate.reamde.dev/today/session
+    - substrate.reamde.dev/today/receipt
     - substrate.reamde.dev/today/fade
     - substrate.reamde.dev/today/prepare
     - substrate.reamde.dev/today/gather

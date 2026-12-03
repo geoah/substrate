@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +60,11 @@ type fakeSlack struct {
 	messages map[string]map[string]any
 	// limited makes reactions.get answer 429.
 	limited bool
+	// script answers one method in a case's own words, where the fixed
+	// shapes below do not reach: a page behind a cursor, a window, a refusal
+	// with fields, a status. It is handed the query and the form together,
+	// runs under the lock, and answers false to leave the call to them.
+	script map[string]func(w http.ResponseWriter, q url.Values) bool
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -68,6 +74,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 		replies:  map[string][]map[string]any{},
 		refuse:   map[string]string{},
 		messages: map[string]map[string]any{},
+		script:   map[string]func(http.ResponseWriter, url.Values) bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +96,12 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 		if word, ok := f.refuse[method+" "+arg]; ok {
 			writeJSON(w, map[string]any{"ok": false, "error": word})
 			return
+		}
+		if answer, ok := f.script[method]; ok {
+			_ = r.ParseForm()
+			if answer(w, r.Form) {
+				return
+			}
 		}
 		switch method {
 		case "auth.test":

@@ -327,6 +327,57 @@ func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *t
 		}
 	}
 
+	// WHAT VERSION 8 ADDS LANDS HERE TOO, WITHOUT TASKS (proposal 111). A
+	// session is its reader's to name and a receipt the app's, so a person
+	// writes each under an id of their own choosing. The engine holds what
+	// the declarations say: a session's last line to 280 characters, its
+	// time of last activity under the trait's own `at` (a binding moves a
+	// temporal point onto no other name, so `activeAt` is not a property),
+	// a receipt to no task at all, since it outlives one, and the address
+	// that starts a session to holding the place its brief goes.
+	for _, kind := range []string{"session", "receipt"} {
+		if _, err := ds.KindByRef(ctx, todayID+"/"+kind); err != nil {
+			t.Fatalf("the kind %s did not land: %v", kind, err)
+		}
+	}
+	put := func(kind, id string, properties map[string]any) error {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: todayID + "/" + kind, ID: id, Properties: properties})
+		return err
+	}
+	if err := put("session", "studio:s-1", map[string]any{
+		"name": "Vendor endpoint claims", "state": "waiting", "at": "2026-12-02T12:29:00Z", "lastLine": strings.Repeat("x", 280),
+		"question": "Shall I ask the vendor for a token?", "links": []any{"https://github.com/example/core/pull/4201"},
+	}); err != nil {
+		t.Errorf("a session under its writer's id: %v", err)
+	}
+	for why, properties := range map[string]map[string]any{
+		"a last line of 281 characters": {"name": "s", "lastLine": strings.Repeat("x", 281)},
+		"a question of 281 characters":  {"name": "s", "question": strings.Repeat("x", 281)},
+		"no name":                       {"state": "running"},
+		"activeAt":                      {"name": "s", "activeAt": "2026-12-02T12:29:00Z"},
+		"a state nobody declared":       {"name": "s", "state": "asking"},
+	} {
+		if err := put("session", "studio:s-2", properties); !errors.Is(err, substrate.ErrValidation) {
+			t.Errorf("a session with %s was not refused as a validation error: %v", why, err)
+		}
+	}
+	if err := put("receipt", "device-chosen-key-1", map[string]any{
+		"act": "reply", "state": "sending", "approved": "send", "to": "To Lena, direct message", "text": "Yes, Thursday works.",
+		"target": map[string]any{"provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA", "thread": nil},
+		"at":     "2026-12-02T11:43:00Z",
+	}); err != nil {
+		t.Errorf("a receipt that names no task, under its writer's id: %v", err)
+	}
+	if err := put("receipt", "device-chosen-key-1", map[string]any{"state": "failed"}); !errors.Is(err, substrate.ErrValidation) {
+		t.Errorf("a receipt in a state nobody declared was not refused: %v", err)
+	}
+	if err := put("preference", "default", map[string]any{"timezone": "Europe/London", "recipe": "Read before you run.", "sessionStart": "https://agents.example.com/new?prompt={prompt}"}); err != nil {
+		t.Errorf("a preference with a recipe and an address that starts a session: %v", err)
+	}
+	if err := put("preference", "default", map[string]any{"sessionStart": "https://agents.example.com/new"}); !errors.Is(err, substrate.ErrValidation) {
+		t.Errorf("an address with no place for the brief was not refused: %v", err)
+	}
+
 	// The owner rewords one and retires another; the package is added again.
 	const theirs = "Write to me plainly, and keep it short."
 	if _, err := ds.Patch(ctx, substrate.ActorPerson, instructionKind, "today-voice", substrate.PatchInput{
@@ -349,6 +400,108 @@ func TestTheTodayCatalogueInstallsWithoutTasksAndKeepsTheOwnersInstructions(t *t
 	glance, err := ds.Get(ctx, instructionKind, "today-glance")
 	if err != nil || glance.Properties["active"] != false {
 		t.Errorf("the re-install left today-glance active=%v (%v), want it retired", glance.Properties["active"], err)
+	}
+}
+
+// WHAT A SESSION AND A RECEIPT ARE REFUSED FOR, AND WHAT A RECEIPT OUTLIVES
+// (today 8, proposal 111). Neither kind is written by this package: a reader
+// on the owner's machine writes a session and the app a receipt, so what holds
+// them is what they declare, and the engine holds that at the write. A
+// session's last line and its question are cut by their writer: 280
+// characters are taken, lines and all, and one more is refused. The address
+// that starts a session holds the place its brief goes. A receipt names a
+// task only where it answers one, and only a record that has a lifecycle;
+// and it is the record of something sent in the owner's name, so it stays
+// when its task goes, where the advice on the same task goes with it.
+func TestASessionAndAReceiptAreHeldToWhatTheyDeclareAndAReceiptOutlivesItsTask(t *testing.T) {
+	ctx := context.Background()
+	c := loadCatalog(t)
+	ds := newDataset(t)
+	// A sample task binds core's lifecycle, as the tasks package's does.
+	importVocabulary(t, c, ds, append(append([]string{}, tasksRequires...), tasksBundleID, todayID)...)
+	const taskKind = "samples.substrate.reamde.dev/tasks/task"
+	put := func(kind, id string, properties map[string]any) error {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: todayID + "/" + kind, ID: id, Properties: properties})
+		return err
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, substrate.ErrValidation) {
+			t.Errorf("%s was not refused as a validation error: %v", what, err)
+		}
+	}
+
+	// 280 characters over three lines are a last line; 281 are not.
+	lines := "Two of the three endpoints answer.\nThe third wants a token.\n"
+	whole := lines + strings.Repeat("x", 280-len(lines))
+	if err := put("session", "studio:s-1", map[string]any{"name": "Vendor endpoint claims", "state": "waiting", "lastLine": whole, "question": whole}); err != nil {
+		t.Errorf("a session whose last line and question are 280 characters: %v", err)
+	}
+	refused("a last line of 281 characters", put("session", "studio:s-1", map[string]any{"name": "Vendor endpoint claims", "lastLine": whole + "x"}))
+	refused("a question of 281 characters", put("session", "studio:s-1", map[string]any{"name": "Vendor endpoint claims", "question": whole + "x"}))
+	kept, err := ds.Get(ctx, todayID+"/session", "studio:s-1")
+	if err != nil || kept.Properties["lastLine"] != whole {
+		t.Errorf("the refused writes changed the session: %v (%v)", kept, err)
+	}
+
+	// The address that starts a session, with the place for the brief and without.
+	for address, taken := range map[string]bool{
+		"https://agents.example.com/new?prompt={prompt}":   true,
+		"agents://new/{prompt}?project=substrate":          true,
+		"https://agents.example.com/new":                   false,
+		"https://agents.example.com/new?prompt={ prompt }": false,
+	} {
+		err := put("preference", "default", map[string]any{"sessionStart": address})
+		if taken && err != nil {
+			t.Errorf("sessionStart %q: %v", address, err)
+		}
+		if !taken {
+			refused("sessionStart "+address, err)
+		}
+	}
+
+	// A receipt answers a task or none; what it names has a lifecycle.
+	task, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: taskKind, Properties: map[string]any{"name": "Tell Karim the room is booked", "status": "open"}})
+	if err != nil {
+		t.Fatalf("put the task: %v", err)
+	}
+	path := taskKind + "/" + task.ID
+	sent := map[string]any{"act": "reply", "state": "sent", "approved": "send", "to": "To Karim, direct message", "text": "Booked: Room 2 on Friday at 10:00."}
+	if err := put("receipt", "device-key-none", sent); err != nil {
+		t.Errorf("a receipt that names no task: %v", err)
+	}
+	withTask := map[string]any{"task": path}
+	for k, v := range sent {
+		withTask[k] = v
+	}
+	if err := put("receipt", "device-key-task", withTask); err != nil {
+		t.Fatalf("a receipt that names its task: %v", err)
+	}
+	refused("a receipt whose task is a record with no lifecycle", put("receipt", "device-key-other", map[string]any{"task": todayID + "/session/studio:s-1", "state": "sent"}))
+	if err := put("advice", task.ID, map[string]any{"task": path, "verdict": "show", "reason": "Karim asked you."}); err != nil {
+		t.Fatalf("the advice on the task: %v", err)
+	}
+
+	// The task goes for good. The advice was the task's and goes with it; the
+	// receipt stays, live, still saying which task it answered.
+	if _, err := ds.Delete(ctx, substrate.ActorPerson, taskKind, task.ID, substrate.DeleteInput{Purge: true}); err != nil {
+		t.Fatalf("purge the task: %v", err)
+	}
+	if advice, err := ds.Get(ctx, todayID+"/advice", task.ID); err == nil && advice.DeletedAt == nil {
+		t.Errorf("the advice outlived its task: %v", advice.Properties)
+	}
+	receipt, err := ds.Get(ctx, todayID+"/receipt", "device-key-task")
+	if err != nil || receipt.DeletedAt != nil {
+		t.Fatalf("the receipt went with its task: %v (%v)", receipt, err)
+	}
+	if ref, _ := receipt.Properties["task"].(map[string]any); ref["ref"] != path || receipt.Properties["text"] != sent["text"] {
+		t.Errorf("the receipt no longer says what was sent or for which task: %v", receipt.Properties)
+	}
+	// And it is still written to: an answer that came late settles it.
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, todayID+"/receipt", "device-key-task", substrate.PatchInput{
+		Properties: map[string]any{"url": "https://chat.example.com/archives/D0KARIM/p1764672000000200"},
+	}); err != nil {
+		t.Errorf("a receipt whose task is gone refused a later write: %v", err)
 	}
 }
 
