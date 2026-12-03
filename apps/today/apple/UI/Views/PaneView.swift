@@ -3,9 +3,9 @@ import SwiftUI
 import TodayCore
 
 /// The pane: the day, from top to bottom. The bar, then the day's parts
-/// (`PaneSection`): what stands above the named parts, Next with its
-/// lines, and Today. On one column they follow each other in one list of
-/// places (`PaneSectionsView`), so a thing that moves from one part to
+/// (`PaneSection`): what stands above the named parts, Updates, Next with
+/// its lines, and Today. On one column they follow each other in one list
+/// of places (`PaneSectionsView`), so a thing that moves from one part to
 /// another is seen to move: what is owed at a meeting from Next to above
 /// that meeting as it comes near, a meeting from Today to above Next. The
 /// field is fixed at the bottom by whoever holds the pane.
@@ -90,16 +90,17 @@ extension PaneView where Header == EmptyView {
     }
 }
 
-/// A part of the day. One column draws all of them in this order: the day
-/// leads with Next, so little stands above it. A window with the room may
+/// A part of the day. One column draws all of them in this order: little
+/// stands above the three that have a name. A window with the room may
 /// give Next and Today a column each: it draws `PaneSectionsView` twice,
 /// with the parts each column holds, and nothing is made again for it.
 enum PaneSection: String, CaseIterable, Sendable {
-    /// What stands above the named parts, and has no name: the night, one
-    /// closed line; what cannot wait; a meeting that is on or about to
-    /// start, with what is owed at it directly above it; what is
-    /// happening.
+    /// What stands above the named parts, and has no name: what cannot
+    /// wait; and a meeting that is on or about to start, with what is owed
+    /// at it directly above it.
     case above
+    /// Updates, under its head: one row a project, three at most.
+    case updates
     /// Next, under its head: "Plan the day" while the plan is not saved,
     /// its rows, and the lines under them.
     case next
@@ -119,6 +120,7 @@ extension PanePresentation {
     func items(in section: PaneSection) -> [PaneItem] {
         switch section {
         case .above: above
+        case .updates: updates?.items ?? []
         case .next: next.items
         case .today: today.items
         }
@@ -129,7 +131,8 @@ extension PanePresentation {
 /// that follow each other share a surface and a hairline, as a list does.
 ///
 /// Under the head of a named part every closed line is of the part's one
-/// list (`list`), whatever it is a line of: in Next the rows, the line
+/// list (`list`), whatever it is a line of: in Updates a row a project;
+/// in Next the rows, the line
 /// that says it holds more and the line of what looks done; in Today what
 /// yesterday left, what is done, the routines, the meetings and the close
 /// of the day, so a routine's line that follows a meeting's shares its
@@ -170,6 +173,8 @@ enum PaneRun: Equatable {
         let run: PaneRun? =
             switch item {
             case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
+            // A project's updates, closed: opened in place the row is its own card.
+            case .update where !open.contains(item.id): .rows
             case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
             case .line: .stands
             case .earlier where !showsDone: .stands
@@ -232,9 +237,10 @@ struct PaneItemsView: View {
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
-        /// A part's head: its name, "Next", and its door, "All tasks, 80";
-        /// "Today", and "Plan" once the plan is saved. Drawn wherever the
-        /// part has a door or holds anything.
+        /// A part's head: its name and its door. "Updates" and "All
+        /// updates, 12"; "Next" and "All tasks, 80"; "Today", and "Plan"
+        /// once the plan is saved. Drawn wherever the part has a door or
+        /// holds anything.
         case head(PartHead)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
@@ -253,25 +259,36 @@ struct PanePlace: Identifiable {
 
     /// The places of the parts named, in their order. The lines of one run
     /// join within a part and never across two. Under the head of a named
-    /// part the closed lines are one list; above Next, where nothing is
-    /// named, a task's row and a meeting's line are lines of two kinds.
+    /// part the closed lines are one list; above the named parts, where
+    /// nothing is named, a task's row and a meeting's line are lines of
+    /// two kinds.
     static func places(of pane: PanePresentation, in sections: [PaneSection], open: Set<String>, showsDone: Bool) -> [PanePlace] {
         var out: [PanePlace] = []
+        /// A named part's own places under its head: its closed lines are one list.
+        func listed(_ items: [PaneItem]) {
+            for slot in PaneSlot.slots(of: items, open: open, showsDone: showsDone, named: true) {
+                out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+            }
+        }
         for section in sections {
             switch section {
+            case .above:
+                for slot in PaneSlot.slots(of: pane.above, open: open, showsDone: showsDone) {
+                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+                }
+            case .updates:
+                // Updates is headed while it is drawn at all, over its rows and over none: its door is the way to
+                // everything that came in, new or read.
+                guard let updates = pane.updates else { continue }
+                out.append(PanePlace(id: "updates:head", kind: .head(updates.head)))
+                listed(updates.items)
             case .next:
                 out += next(pane.next, open: open, showsDone: showsDone)
             case .today:
                 // A named part is headed wherever it has a door or holds anything: the way back into the plan
                 // stands over a Today that holds nothing too, and no name is drawn over nothing.
                 if pane.today.door != nil || !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
-                for slot in PaneSlot.slots(of: pane.today.items, open: open, showsDone: showsDone, named: true) {
-                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
-                }
-            case .above:
-                for slot in PaneSlot.slots(of: pane.above, open: open, showsDone: showsDone) {
-                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
-                }
+                listed(pane.today.items)
             }
         }
         return out
@@ -497,9 +514,8 @@ struct PaneSlotView: View {
 
     var body: some View {
         switch slot.item {
-        case let .night(night): NightView(night: night)
+        case let .update(row): UpdateRowView(row: row, joins: slot.joins)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
-        case let .happening(happening): HappeningView(happening: happening)
         // A row that stands open in place is a card, which is what is being read: only a closed line is drawn
         // as selected.
         case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow && !state.isOpen(slot.id), in: selection)

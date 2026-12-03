@@ -545,7 +545,10 @@ import TodayCore
     /// control of its own in its bar (a project's flag) or neither, and
     /// whether Next holds anything. On an iPad on its side and upright, and
     /// in a Mac's window. Measured in the picture itself, so a page that
-    /// changes what stands above its card is found here.
+    /// changes what stands above its card is found here. Where a named
+    /// part's head leads the first column (Updates, where what is done
+    /// heads the clock's column), the head's line stands at that height
+    /// and the column's first card one head lower.
     @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
@@ -575,10 +578,12 @@ import TodayCore
                     // The day's first card, under the bar's row; a page over the day, and each column beside it,
                     // from the window's top.
                     let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
-                    #expect(abs(first - line) <= 0.5, "\(said): the first column's first card at \(first)")
+                    // A part's head has no surface: it stands where the first card would, and its rows under it.
+                    let head = Self.headLeads(arrangement, in: window, scene.app.pane, covered: columns.dayCovered, sizes: sizes) ? sizes(28) + sizes.gap : 0
+                    #expect(abs(first - line - head) <= 0.5, "\(said): the first column's first card at \(first)")
                     for centre in columns.others {
                         let top = try #require(picture.edge(at: centre, from: 0))
-                        #expect(abs(top - first) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        #expect(abs(top - line) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
                         measured += 1
                     }
                 }
@@ -586,6 +591,16 @@ import TodayCore
         }
         // Every scene has a column beside its first, at every size.
         #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+    }
+
+    /// Whether the first column's first place is a named part's head, and
+    /// no surface: wherever nothing stands above the named parts, so
+    /// Updates, or Next where nothing came in, begins the day.
+    static func headLeads(_ arrangement: Arrangement, in window: CGSize, _ pane: PanePresentation, covered: Bool, sizes: PaneSizes) -> Bool {
+        guard !covered else { return false }
+        let three = arrangement == .next && NextColumns.fit(width: window.width, height: window.height, sizes: sizes) == .three
+        let places = PanePlace.places(of: pane, in: three ? PaneSection.besideToday : PaneSection.allCases, open: [], showsDone: false)
+        return places.first?.isHead == true
     }
 
     /// Where to measure each column of a window: a line down the first
@@ -967,10 +982,18 @@ import TodayCore
             let places = PanePlace.places(of: pane, in: [.today], open: [], showsDone: shown)
             #expect(places.first?.isHead == true && places.dropFirst().first?.id == "earlier" && places.dropFirst().first?.joined == false)
         }
-        // With the night's line: the night stays above Next, in the first column, and what is done is Today's.
+        // With something unread from before the first look: Updates stays in the first column, under its head,
+        // and what is done is Today's, in Today's column.
         let waking = GalleryTests.startDay("08:00").pane
-        #expect(ids(waking, PaneSection.allCases).first == "night" && ids(waking, PaneSection.besideToday).first == "night")
-        #expect(Array(ids(waking, [.today]).prefix(2)) == ["today:head", "earlier"])
+        let beside = ids(waking, PaneSection.besideToday)
+        // Under what stands above the named parts (a meeting that is on, at 08:00) and over Next.
+        let updates = try #require(beside.firstIndex(of: "updates:head"))
+        #expect(
+            beside.prefix(updates).allSatisfy { $0.hasPrefix("meeting:") || $0.hasPrefix("row:") } && ids(waking, PaneSection.allCases).contains("updates:head")
+        )
+        #expect(beside.filter { $0.hasPrefix("update:") }.count == waking.updates?.rows.count && !beside.contains("earlier"))
+        #expect(try #require(beside.firstIndex(of: "next:head")) == updates + 1 + (waking.updates?.rows.count ?? 0))
+        #expect(Array(ids(waking, [.today]).prefix(2)) == ["today:head", "earlier"] && !ids(waking, [.today]).contains { $0.hasPrefix("update") })
         // While the calendar is read Today says so under what is done, in its own column and in the day's.
         let reading = GalleryTests.startDay { state in
             TodayFixtures.starts(&state)

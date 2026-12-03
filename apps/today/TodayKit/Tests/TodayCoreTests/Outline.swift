@@ -16,9 +16,14 @@ func outline(_ pane: PanePresentation) -> String {
     var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
     func item(_ item: PaneItem) -> String {
         switch item {
-        case let .night(night):
-            return
-                "night\(night.leads ? "*" : ""): \(night.line) [\(night.groups.map { "\($0.label): \($0.items.map(\.name).joined(separator: ","))" }.joined(separator: "; "))]"
+        case let .update(row):
+            let end =
+                switch row.end {
+                case let .pill(pill)?: " [\(pill.word)]"
+                case let .count(count)?: " \(count)"
+                case nil: ""
+                }
+            return "update \(row.name)\(end): \(row.when) \(row.items.first?.text ?? "") {\(row.items.count)}"
         case let .earlier(earlier):
             return "earlier: \(earlier.count) - "
                 + earlier.entries.map { entry in
@@ -28,8 +33,6 @@ func outline(_ pane: PanePresentation) -> String {
                     case let .line(line): "\(line.time) \(line.text)"
                     }
                 }.joined(separator: " / ")
-        case let .happening(h):
-            return "happening: \(h.time ?? "") \(h.line) {\(h.groups.map { "\($0.name):\($0.items.count)" }.joined(separator: ","))}"
         case let .row(row):
             let ends =
                 switch row.trailing {
@@ -59,6 +62,8 @@ func outline(_ pane: PanePresentation) -> String {
     }
     out.append("above:")
     out += pane.above.map { "  " + item($0) }
+    out.append("updates: \(pane.updates?.door.title ?? "-")")
+    out += (pane.updates?.items ?? []).map { "  " + item($0) }
     out.append("next: \(pane.next.empty ?? "")\(pane.next.door.map { " [\($0.title)]" } ?? "")")
     if let plan = pane.next.plan { out.append("  (plan) " + item(.row(plan))) }
     for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }

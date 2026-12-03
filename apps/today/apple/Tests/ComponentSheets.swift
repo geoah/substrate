@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2600),
-        ("card", 2500), ("priorities", 560), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 560), ("updates", 2900), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -29,7 +29,7 @@ enum ComponentSheets {
             case "row": row
             case "card": card
             case "priorities": priorities
-            case "happening": happening
+            case "updates": updates
             case "urgent": urgent
             case "save": save
             case "bar": bar
@@ -385,9 +385,9 @@ enum ComponentSheets {
                 TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today", stripe: Stripe(.medium), opens: .task("t"))])
             }
             Case(caption: "Page, in the day: the plan, while it is not saved", carded: false) { PaneItemsView(items: [.row(h.planTheDay)]) }
-            Case(caption: "Closed, then open in place", carded: false) {
+            Case(caption: "Lines that open in place: a project's updates, and what is done today", carded: false) {
                 VStack(spacing: 8) {
-                    NightView(night: h.nightRead)
+                    UpdateRowView(row: h.apiUpdates)
                     EarlierView(earlier: h.earlier)
                 }
             }
@@ -485,24 +485,42 @@ enum ComponentSheets {
         }
     }
 
-    static var happening: some View {
+    /// Updates: the part's head over its rows, a row closed with each thing
+    /// that may end its name's line, and a row opened in place.
+    static var updates: some View {
         Group {
-            Case(caption: "Closed", carded: false) { HappeningView(happening: h.happening()) }
-            Case(caption: "Open, with something marked urgent and held back", carded: false) {
-                OpenHappening(happening: h.happening(marked: true))
+            Case(caption: "The part: its head, whose door counts what is new, over three rows at most", carded: false) { part(h.updates()) }
+            Case(caption: "A long name is cut at its end; what is on no project keeps the tile's room", carded: false) {
+                part(h.updates(long: true))
+            }
+            Case(caption: "Nothing new: its head alone", carded: false) { part(h.updatesRead) }
+            Case(caption: "Opened in place: the row's own card, its new items, the question under the first, then what is done with them", carded: false) {
+                UpdateRowView(row: h.securityUpdates()).environment(opened("update:security"))
+            }
+            Case(caption: "Answered: the choice stays, filled, and the row says how many are new", carded: false) {
+                UpdateRowView(row: h.securityUpdates(chosen: "no")).environment(opened("update:security"))
+            }
+            Case(caption: "Something marked urgent that waits: the first item of its project's row, closed and opened", carded: false) {
+                VStack(spacing: 8) {
+                    UpdateRowView(row: h.lanternUrgent)
+                    UpdateRowView(row: h.lanternUrgent).environment(opened("update:lantern"))
+                }
+            }
+            Case(caption: "Read, as the page lists it: quiet, and opened to its items, dimmed", carded: false) {
+                VStack(spacing: 8) {
+                    UpdateRowView(row: h.hiringRead)
+                    UpdateRowView(row: h.hiringRead).environment(opened("update:hiring"))
+                }
             }
         }
     }
 
-    struct OpenHappening: View {
-        var happening: HappeningPresentation
-        @State private var state: PaneViewState = {
-            let state = PaneViewState()
-            state.opened = ["happening"]
-            return state
-        }()
-
-        var body: some View { HappeningView(happening: happening).environment(state) }
+    /// The part as the day draws it: its head, then its rows on one surface.
+    static func part(_ updates: UpdatesPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PartHeadView(head: updates.head)
+            if !updates.rows.isEmpty { PaneItemsView(items: updates.items) }
+        }
     }
 
     static func urgentRow(_ card: UrgentCard) -> some View {

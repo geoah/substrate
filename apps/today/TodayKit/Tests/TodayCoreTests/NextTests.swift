@@ -1012,11 +1012,12 @@ struct NextTests {
         // It is a thing of Today, and of no other part: nothing of it stands above Next.
         for part in [working.above, working.next.items] { #expect(!part.contains { $0.id == "earlier" }) }
         #expect(working.items.filter { $0.id == "earlier" }.count == 1)
-        // While the night holds something unread, the night's line is above Next and this one is still Today's.
+        // While something that came in before the first look is unread, Updates is a part of its own, and what is
+        // done is still Today's: nothing of it stands above the named parts, nor in Updates.
         let waking = pane("07:55")
-        #expect(waking.above.first?.id == "night" && !waking.above.contains { $0.id == "earlier" } && waking.today.items.first?.id == "earlier")
-        #expect(waking.items.filter { $0.id == "earlier" }.count == 1)
-        // What cannot wait stands above Next alone: what is done is not over it.
+        #expect(waking.updates?.rows.isEmpty == false && !(waking.above + (waking.updates?.items ?? [])).contains { $0.id == "earlier" })
+        #expect(waking.today.items.first?.id == "earlier" && waking.items.filter { $0.id == "earlier" }.count == 1)
+        // What cannot wait stands above the named parts alone: what is done is not over it.
         let urgent = TodayFixtures.all.first { $0.name == "today-interrupt" }?.app.pane
         #expect(urgent?.above.first?.id.hasPrefix("row:urgent:") == true && urgent?.today.items.first?.id == "earlier")
         // What yesterday left, while it is unanswered, stands before it: it asks something of the owner.

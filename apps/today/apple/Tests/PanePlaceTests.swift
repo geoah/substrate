@@ -19,22 +19,22 @@ import TodayCore
     @Test func oneColumnDrawsThePartsInTheirOrder() {
         let pane = Self.h.full
         let all = Self.places(pane).map(\.id)
-        // The day leads with Next: above it only what is happening. Then Next under its head, with the line of
-        // what looks done under its rows. Then, with nothing between them, Today under its head: what is done,
-        // closed, and the timeline. The saved plan, the priorities, what is not with the owner and the suggested
-        // tasks are no places of the day.
-        #expect(all.prefix(2) == ["happening", "next:head"])
-        #expect(Array(all.dropFirst(2).prefix(8)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone"])
-        #expect(Array(all.dropFirst(10).prefix(3)) == ["today:head", "earlier", "meeting:tomas"])
+        // Nothing interrupts on this day, so nothing stands above the named parts. Updates under its head, one row
+        // a project. Then Next under its head, with the line of what looks done under its rows. Then, with
+        // nothing between them, Today under its head: what is done, closed, and the timeline. The saved plan,
+        // the priorities, what is not with the owner and the suggested tasks are no places of the day.
+        #expect(Array(all.prefix(5)) == ["updates:head", "update:security", "update:api", "update:unfiled", "next:head"])
+        #expect(Array(all.dropFirst(5).prefix(8)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone"])
+        #expect(Array(all.dropFirst(13).prefix(3)) == ["today:head", "earlier", "meeting:tomas"])
         #expect(!all.contains("priorities") && !all.contains("row:plan"))
         #expect(all.last == "row:r-evening" && all.filter { $0.hasPrefix("line:") } == ["line:looksdone"] && all.filter { $0 == "earlier" }.count == 1)
-        #expect(all.count == pane.items.count + 2 && Set(all).count == all.count, "each thing has one place, and each named part's head is one more")
+        #expect(all.count == pane.items.count + 3 && Set(all).count == all.count, "each thing has one place, and each named part's head is one more")
         // Each part is drawn by itself as well, so a wider window can give Next and Today a column each: the
         // first column is the same order without Today.
         let first = Self.places(pane, in: PaneSection.besideToday).map(\.id)
         let today = Self.places(pane, in: [.today]).map(\.id)
         #expect(first + today == all && Array(today.prefix(3)) == ["today:head", "earlier", "meeting:tomas"] && first.last == "line:looksdone")
-        #expect(PaneSection.allCases == [.above, .next, .today] && PaneSection.besideToday == [.above, .next])
+        #expect(PaneSection.allCases == [.above, .updates, .next, .today] && PaneSection.besideToday == [.above, .updates, .next])
         for section in PaneSection.allCases { #expect(Self.places(pane, in: [section]).count >= pane.items(in: section).count) }
     }
 
@@ -75,8 +75,8 @@ import TodayCore
 
     @Test func whatIsOwedAtAMeetingAboutToStartStandsDirectlyAboveItOnASurfaceOfItsOwn() throws {
         let places = Self.places(Self.h.premeet)
-        // What is owed at the meeting, the meeting with Join, what is happening, and Next.
-        #expect(places.prefix(4).map(\.id) == ["row:t-budget", "meeting:tomas", "happening", "next:head"])
+        // What is owed at the meeting, and the meeting with Join; then Updates, and Next.
+        #expect(places.prefix(5).map(\.id) == ["row:t-budget", "meeting:tomas", "updates:head", "update:eu", "next:head"])
         // A task's row and a meeting's line are lines of two kinds: neither joins the other's surface.
         #expect(!places[0].joined && !places[1].joined)
         // Today follows Next's rows, under its head: what is done, then the timeline.
@@ -102,10 +102,10 @@ import TodayCore
         // A repository with nothing in it draws no part at all.
         let bare = PanePresentation(bar: Self.h.bar, ground: .working, empty: "Nothing to draw a day from yet.")
         #expect(Self.places(bare).isEmpty)
-        // Rows, and each named part's head is there once: Next's with its door, then Today's.
+        // Rows, and each named part's head is there once: Updates', Next's with its door, then Today's.
         let heads = Self.places(Self.h.full).filter(\.isHead)
-        #expect(heads.map(\.id) == ["next:head", "today:head"])
-        guard case let .head(full)? = heads.first?.kind, case let .head(today)? = heads.last?.kind else { return #expect(Bool(false)) }
+        #expect(heads.map(\.id) == ["updates:head", "next:head", "today:head"])
+        guard case let .head(full)? = heads.dropFirst().first?.kind, case let .head(today)? = heads.last?.kind else { return #expect(Bool(false)) }
         #expect(full.title == "Next" && full.door?.title == "All tasks, 80" && full.door?.opens == .openTasks)
         #expect(today == PartHead("Today", door: Self.h.planDoor))
         // Today is headed wherever it has a door or holds anything, and with neither it draws no name.
@@ -114,6 +114,40 @@ import TodayCore
         #expect(Self.places(unheaded, in: [.today]).isEmpty && !Self.places(unheaded).contains { $0.id == "today:head" })
         unheaded.today.items = [.earlier(Self.h.earlier)]
         #expect(Self.places(unheaded, in: [.today]).map(\.id) == ["today:head", "earlier"])
+    }
+
+    @Test func updatesAreOnePartUnderItsHeadAndItsClosedRowsShareASurface() throws {
+        let pane = Self.h.full
+        let places = Self.places(pane, in: [.updates])
+        #expect(places.map(\.id) == ["updates:head", "update:security", "update:api", "update:unfiled"])
+        // The head every named part has: its name, and the one door to all it holds.
+        guard case let .head(head) = places[0].kind else { return #expect(Bool(false)) }
+        #expect(head == PartHead("Updates", door: ButtonPresentation("All updates, 8", role: .quiet, opens: .updates)))
+        #expect(pane.items(in: .updates) == pane.updates?.items && pane.items(in: .above).allSatisfy { !$0.id.hasPrefix("update") })
+        // Rows of one kind on one surface, under the head and apart from it: the part's one list, as Next's rows
+        // and Today's lines are.
+        #expect(places.map(\.joined) == [false, false, true, true])
+        let slots = PaneSlot.slots(of: pane.items(in: .updates), open: [], named: true)
+        #expect(slots.map(\.joins) == [Joins(below: true), Joins(above: true, below: true), Joins(above: true)] && slots.allSatisfy { $0.run == .list })
+        // A row opened in place is its own card: it stands out of the list, and the rows around it close ranks.
+        let opened = PaneSlot.slots(of: pane.items(in: .updates), open: ["update:api"], named: true)
+        #expect(opened.map(\.joins) == [Joins(), Joins(), Joins()] && opened[1].run == nil)
+        let last = PaneSlot.slots(of: pane.items(in: .updates), open: ["update:unfiled"], named: true)
+        #expect(last.map(\.joins) == [Joins(below: true), Joins(above: true), Joins()])
+        // With nothing new the part is its head alone, with no row and no line said in their place.
+        var read = pane
+        read.updates = Self.h.updatesRead
+        #expect(Self.places(read, in: [.updates]).map(\.id) == ["updates:head"] && Self.places(read).map(\.id).prefix(2) == ["updates:head", "next:head"])
+        // With nothing since the owner stopped it is not drawn at all.
+        read.updates = nil
+        #expect(Self.places(read, in: [.updates]).isEmpty && !Self.places(read).contains { $0.id.hasPrefix("update") })
+        // Where Today has a column of its own, the part stands in the first column, after what stands above.
+        let first = Self.places(pane, in: PaneSection.besideToday).map(\.id)
+        #expect(first.first == "updates:head" && !Self.places(pane, in: [.today]).contains { $0.id.hasPrefix("update") })
+        let near = Self.places(Self.h.premeet, in: PaneSection.besideToday).map(\.id)
+        #expect(Array(near.prefix(3)) == ["row:t-budget", "meeting:tomas", "updates:head"])
+        // An update's row has no page: beside the page column a tap selects nothing, and it opens in place.
+        #expect(!PageColumn.entries(of: pane).contains { $0.id.hasPrefix("update") })
     }
 
     @Test func theLineThatSaysNowIsOnePlaceOnTheGroundBetweenTwoSurfaces() throws {
@@ -234,7 +268,7 @@ import TodayCore
         // One column draws it in its place among the day's parts, and where Today has a column the first column
         // has it.
         let all = Self.places(pane).map(\.id)
-        #expect(all.filter { $0 == PanePlace.moreID }.count == 1 && all.count == pane.items.count + 3)
+        #expect(all.filter { $0 == PanePlace.moreID }.count == 1 && all.count == pane.items.count + 4)
         #expect(Self.places(pane, in: PaneSection.besideToday).map(\.id).contains(PanePlace.moreID))
         #expect(!Self.places(pane, in: [.today]).map(\.id).contains(PanePlace.moreID))
         // With nothing behind a line there is no such place.

@@ -99,8 +99,8 @@ extension DayEngine {
     /// meeting comes near, starts or ends, a routine comes within its hour,
     /// a task moved to a time reaches it, a task due at a time passes it,
     /// something marked urgent that nobody checked starts to interrupt, the
-    /// night stops being called the night at midday, the evening and the
-    /// closing of the day begin, and the day ends. In order, each once. What draws the day ahead of time, a widget's
+    /// evening and the closing of the day begin, and the day ends. In
+    /// order, each once. What draws the day ahead of time, a widget's
     /// timeline, is made at these and at no instant between them.
     var turns: [Date] {
         var out: Set<Date> = [day.startOfTomorrow]
@@ -115,7 +115,7 @@ extension DayEngine {
             if let due = task.dueAt { out.insert(due) }
             if case .unchecked(interrupts: false)? = urgentState(task) { out.insert(task.updatedAt.addingTimeInterval(day.preference.urgentWait)) }
         }
-        for hour in [DayEngine.middayHour, DayEngine.eveningHour, DayEngine.closingHour] {
+        for hour in [DayEngine.eveningHour, DayEngine.closingHour] {
             if let at = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now) { out.insert(at) }
         }
         return out.filter { $0 > now && $0 <= day.startOfTomorrow }.sorted()

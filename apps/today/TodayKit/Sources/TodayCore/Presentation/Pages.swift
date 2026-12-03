@@ -17,6 +17,8 @@ public enum PagePresentation: Codable, Equatable, Sendable {
     case missing(MissingPage)
     /// "Not with you now" (Presentation/StartCards.swift).
     case notWithYou(NotWithYouPage)
+    /// Everything that came in since the owner stopped, by project.
+    case updates(UpdatesPage)
 }
 
 public struct MissingPage: Codable, Equatable, Hashable, Sendable {
@@ -27,6 +29,63 @@ public struct MissingPage: Codable, Equatable, Hashable, Sendable {
         self.title = title
         self.line = line
     }
+}
+
+// MARK: Updates
+
+/// Updates, as a page: everything that came in since the owner stopped the
+/// day before, one row a project, in three groups, behind the door of the
+/// day's part ("All updates, 12"). A row is the day's own row of updates
+/// (`UpdateRow`) and opens in place the same way; one with nothing new is
+/// drawn quiet, and opens to its items, read.
+public struct UpdatesPage: Codable, Equatable, Sendable {
+    public struct Group: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        /// "Yours to decide", "On your priorities", "The rest".
+        public var label: String
+        /// What holds something new first, as the day orders its rows;
+        /// then what is read.
+        public var rows: [UpdateRow]
+
+        public init(id: String, label: String, rows: [UpdateRow]) {
+            self.id = id
+            self.label = label
+            self.rows = rows
+        }
+    }
+
+    /// "Updates".
+    public var title: String
+    /// Since when, in one sentence: "Since Tue 1 Dec 18:40."
+    public var coverage: String?
+    /// A source that has not synced.
+    public var stale: StaleNote?
+    public var groups: [Group]
+    /// "Three had nothing: Hiring, Tally and Home."
+    public var quiet: String?
+    /// "Got it, all read", while something is new.
+    public var gotIt: ButtonPresentation?
+    /// "Read at 08:27.", once all of it was read today and nothing is new.
+    public var read: String?
+    /// Nothing came in: said in place of the groups.
+    public var empty: String?
+
+    public init(
+        title: String = "Updates", coverage: String? = nil, stale: StaleNote? = nil, groups: [Group] = [], quiet: String? = nil,
+        gotIt: ButtonPresentation? = nil, read: String? = nil, empty: String? = nil
+    ) {
+        self.title = title
+        self.coverage = coverage
+        self.stale = stale
+        self.groups = groups
+        self.quiet = quiet
+        self.gotIt = gotIt
+        self.read = read
+        self.empty = empty
+    }
+
+    /// Every row of the page, in the order drawn.
+    public var rows: [UpdateRow] { groups.flatMap(\.rows) }
 }
 
 // MARK: Priorities

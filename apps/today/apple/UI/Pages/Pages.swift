@@ -28,6 +28,13 @@ struct PageView<Bottom: View>: View {
                 // page, so a bar there would hold one button that cannot be pressed.
                 if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
             }
+        case let .updates(updates):
+            // A title card, then one row a project on the ground, as the day's own rows of updates are.
+            PageScaffold(back: back, carded: false) {
+                UpdatesPageView(page: updates)
+            } bottom: {
+                field()
+            }
         case let .projects(projects):
             PageScaffold(back: back) {
                 ProjectsPageView(page: projects)
@@ -53,7 +60,7 @@ struct PageView<Bottom: View>: View {
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .project, .suggested: EmptyView()
+                case .plan, .projects, .project, .suggested, .updates: EmptyView()
                 }
             } bottom: {
                 field()

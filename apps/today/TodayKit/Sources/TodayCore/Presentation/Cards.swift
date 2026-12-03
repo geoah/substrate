@@ -1,7 +1,7 @@
 import Foundation
 
-// What an open row, a meeting and the night hold: one type per card the
-// design guide draws.
+// What an open row, a meeting and a row of updates hold: one type per card
+// the design guide draws.
 
 // MARK: A routine
 
@@ -104,126 +104,177 @@ public struct YesterdayCard: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-// MARK: The night
+// MARK: Updates
 
-/// The night: what happened since the day before ended, by project. Folded
-/// it is `line`; it opens in place. When `leads` it is the current item and
-/// is drawn open, with `headline` as its reason.
-public struct NightPresentation: Codable, Equatable, Sendable {
-    public struct Group: Codable, Equatable, Sendable, Identifiable {
-        public var id: String
-        /// "Yours to decide", "On your priorities", "The rest".
-        public var label: String
-        public var items: [NightItem]
-
-        public init(id: String, label: String, items: [NightItem]) {
-            self.id = id
-            self.label = label
-            self.items = items
-        }
-    }
-
-    /// One line for waking: whether anything needs the owner. Once read:
-    /// "The night, read at 08:27."
-    public var line: String
-    public var unread: Bool
-    /// The night is the current item.
-    public var leads: Bool
-    /// "Read the night" when it leads, "The night" otherwise.
+/// Updates: everything that came in since the owner stopped the day before,
+/// by project, with what is new marked. In the day it is one named part:
+/// its head (its name, and the door to the page of all of it) over at most
+/// three rows, each one project's updates, which open in place. The page
+/// behind the door holds every project's (`UpdatesPage`). Nil in the day
+/// where nothing came in since the owner stopped and nothing marked urgent
+/// waits.
+public struct UpdatesPresentation: Codable, Equatable, Sendable {
+    /// "Updates".
     public var title: String
-    public var headline: String?
-    /// What was checked, in one sentence, and a source that has not synced.
-    public var coverage: String?
-    public var stale: StaleNote?
-    public var groups: [Group]
-    /// "Three had nothing: Hiring, Tally and Home."
-    public var quiet: String?
-    /// "Got it, all read", until it is read.
-    public var gotIt: ButtonPresentation?
-    /// "Read at 08:27."
-    public var read: String?
-    /// Nothing happened: said in place of the groups.
-    public var empty: String?
+    /// The door at the end of the name's line, which opens the page of
+    /// every update. It counts the new items, "All updates, 12", and is
+    /// "All updates" where none is new.
+    public var door: ButtonPresentation
+    /// At most three, and only projects that hold something new, or
+    /// something marked urgent that waits: such a project first, then the
+    /// ones that may be the owner's and are not answered, then flagged
+    /// projects in flag order, then the rest, the newest first. Empty
+    /// where nothing is new: the part is then its head alone.
+    public var rows: [UpdateRow]
 
-    public init(
-        line: String, unread: Bool, leads: Bool = false, title: String = "The night", headline: String? = nil, coverage: String? = nil,
-        stale: StaleNote? = nil, groups: [Group] = [], quiet: String? = nil, gotIt: ButtonPresentation? = nil, read: String? = nil,
-        empty: String? = nil
-    ) {
-        self.line = line
-        self.unread = unread
-        self.leads = leads
+    public init(title: String = "Updates", door: ButtonPresentation, rows: [UpdateRow] = []) {
         self.title = title
-        self.headline = headline
-        self.coverage = coverage
-        self.stale = stale
-        self.groups = groups
-        self.quiet = quiet
-        self.gotIt = gotIt
-        self.read = read
-        self.empty = empty
+        self.door = door
+        self.rows = rows
     }
+
+    /// The part's head: its name, with its door.
+    public var head: PartHead { PartHead(title, door: door) }
+
+    /// The rows as things of the day, in the order drawn.
+    public var items: [PaneItem] { rows.map(PaneItem.update) }
 }
 
-/// One project's night: its tile and name, how much is new, its latest
-/// line, and the lines under it once opened.
-public struct NightItem: Codable, Equatable, Sendable, Identifiable {
+/// One project's updates, as one row. Closed it is the project's tile and
+/// its own name, the one small thing that ends the name's line (`end`),
+/// and under the name the first of `items` with when it happened before
+/// its words (`when`), two lines at most: the closed row shows the thing
+/// the opened row starts with. Opened in place it is the row's own card:
+/// `items`, each in full; `decision` directly under the first of them;
+/// then `gotIt` and `open`.
+public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
+    /// The one small thing a closed row ends its name's line with.
+    public enum End: Codable, Equatable, Hashable, Sendable {
+        /// The urgent pill, where something marked urgent waits in the
+        /// row; else "Yours?", where the project's updates may be the
+        /// owner's to take and that is not answered.
+        case pill(Pill)
+        /// How many of its items are new, where more than one is: "4 new".
+        case count(String)
+    }
+
+    /// The project's id (its list's), or `TodayKinds.unfiled`.
     public var id: String
+    /// Nil for what is on no project.
     public var tile: Tile?
+    /// The project's own name, never its path; "On no project".
     public var name: String
     public var stripe: Stripe
-    /// "4 new", or "read 08:27" once seen.
-    public var count: String
-    /// "Yours?" while its one decision is open.
-    public var pill: Pill?
-    public var text: String
-    public var lines: [TimelineLine]
-    /// The one thing it leaves to decide.
-    public var decision: NightDecision?
-    /// "Open the project".
-    public var open: ButtonPresentation?
-    /// "Got it", until this project is seen.
+    /// Nil where one thing is new and nothing else is to say.
+    public var end: End?
+    /// When the first of `items` happened, as the closed row says it
+    /// before the item's words: its clock time, "12:40", after its date
+    /// where it is of an earlier day, "Wed 18 Nov 22:40".
+    public var when: String
+    /// Nothing in it is new and nothing marked urgent waits in it: a view
+    /// draws the closed row quiet. Only the page lists such a row.
+    public var read: Bool
+    /// What the row opens to, the newest first: its new items and nothing
+    /// else, and all of its items since the owner stopped where none is
+    /// new (each then `read`). Something marked urgent that the assistant
+    /// holds back is first among them, with its pill and its options.
+    /// Never empty.
+    public var items: [UpdateItem]
+    /// Where the project's updates may be the owner's: the question and
+    /// its two options, drawn directly under the first of `items`.
+    public var decision: UpdateDecision?
+    /// "Got it": this project's are read. Nil where nothing in it is new.
     public var gotIt: ButtonPresentation?
-    public var seen: Bool
+    /// "Open the project". Nil for what is on no project.
+    public var open: ButtonPresentation?
 
     public init(
-        id: String, tile: Tile?, name: String, stripe: Stripe = .none, count: String, pill: Pill? = nil, text: String,
-        lines: [TimelineLine] = [], decision: NightDecision? = nil, open: ButtonPresentation? = nil, gotIt: ButtonPresentation? = nil,
-        seen: Bool = false
+        id: String, tile: Tile?, name: String, stripe: Stripe = .none, end: End? = nil, when: String, read: Bool = false, items: [UpdateItem],
+        decision: UpdateDecision? = nil, gotIt: ButtonPresentation? = nil, open: ButtonPresentation? = nil
     ) {
         self.id = id
         self.tile = tile
         self.name = name
         self.stripe = stripe
-        self.count = count
-        self.pill = pill
-        self.text = text
-        self.lines = lines
+        self.end = end
+        self.when = when
+        self.read = read
+        self.items = items
         self.decision = decision
-        self.open = open
         self.gotIt = gotIt
-        self.seen = seen
+        self.open = open
     }
 }
 
-public struct NightDecision: Codable, Equatable, Hashable, Sendable {
-    /// "Nobody has these in the sources checked. Are they yours?"
-    public var question: String
-    public var options: OptionList
-    public var chosen: String?
-    public var ready: ReadyMessage?
+/// One thing that came in, in an opened row of updates: its time, all of
+/// its words, where it came from, and under them the links to what it was
+/// written from. Something marked urgent that the assistant holds back is
+/// such an item too, with the urgent pill and its options.
+public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    /// A clock time, "08:23": the day is said over the first item of each
+    /// earlier day (`day`).
+    public var time: String
+    /// The day, as a date, on the first item of each day before today in a
+    /// row's list: "Wed 18 Nov". Nil on an item of today, and on the items
+    /// after the first of their day.
+    public var day: String?
+    public var text: String
+    /// Where it came from, and what it answers: "Slack, #api-reliability.",
+    /// "Slack. It answers what you asked at 09:20."
+    public var source: String?
+    /// Already read: a view draws it dimmed. False on a new item, and on
+    /// something marked urgent that waits.
+    public var read: Bool
+    /// The urgent pill, on something marked urgent that waits here.
+    public var pill: Pill?
+    /// Something marked urgent and held back: who marked it and its options.
+    public var marked: MarkedBlock?
+    /// What it was written from, as buttons that leave the app: its page at
+    /// the source once that is read, and the record itself.
+    public var links: [SourceLink]
 
-    public init(question: String, options: OptionList, chosen: String? = nil, ready: ReadyMessage? = nil) {
+    public init(
+        id: String, time: String, day: String? = nil, text: String, source: String? = nil, read: Bool = false, pill: Pill? = nil,
+        marked: MarkedBlock? = nil, links: [SourceLink] = []
+    ) {
+        self.id = id
+        self.time = time
+        self.day = day
+        self.text = text
+        self.source = source
+        self.read = read
+        self.pill = pill
+        self.marked = marked
+        self.links = links
+    }
+}
+
+/// Whether a project's updates are the owner's to take: one list of two
+/// options, "Take it" and "Not mine", which a tap answers at once.
+public struct UpdateDecision: Codable, Equatable, Hashable, Sendable {
+    /// The item it stands directly under (`UpdateItem.id`): the first of
+    /// the row's that came in, which "Take it" makes a task of.
+    public var under: String
+    /// "Nobody has these in the sources checked. Are they yours?" Nil
+    /// where the question is the sentence of the item it stands under: it
+    /// is not said twice.
+    public var question: String?
+    public var options: OptionList
+    /// "Chosen.", once it is answered.
+    public var chosen: String?
+
+    public init(under: String, question: String?, options: OptionList, chosen: String? = nil) {
+        self.under = under
         self.question = question
         self.options = options
         self.chosen = chosen
-        self.ready = ready
     }
 }
 
-/// One line of a timeline: a time, who (in bold), what happened, what was
-/// said, and where it came from. `time` is a clock time, "08:23", and never
-/// a day: the day is said once, over the lines of it.
+/// One line of a project's timeline: a time, who (in bold), what happened,
+/// what was said, and where it came from. `time` is a clock time, "08:23",
+/// and never a day: the day is said once, over the lines of it.
 public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var time: String
@@ -266,8 +317,8 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
 /// (`Row.State.done`): a routine done or skipped, a task done, each with a
 /// filled tick that takes it back. A meeting that ended is its own dimmed
 /// row. What the owner did that is no task (the plan saved, the suggested
-/// tasks saved) is a small line with its time; that the night was read is
-/// not one. All of it is in one order, by when it happened.
+/// tasks saved) is a small line with its time; that the updates were read
+/// is not one. All of it is in one order, by when it happened.
 public struct EarlierPresentation: Codable, Equatable, Sendable {
     public enum Entry: Codable, Equatable, Sendable, Identifiable {
         case row(Row)
@@ -323,101 +374,7 @@ public struct EarlierPresentation: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: What is happening
-
-/// What came in since the last look, directly above the current item.
-/// Closed it is one line; open, every project that has something, each
-/// with its lines under it: the flagged ones in flag order, then the others
-/// by name, then what is on no project.
-public struct HappeningPresentation: Codable, Equatable, Sendable {
-    /// The closed line: the latest thing, and how many more.
-    public var line: String
-    /// The latest thing's time, in bold before the line.
-    public var time: String?
-    /// The latest thing's project.
-    public var tile: Tile?
-    /// The urgent pill, when something marked urgent waits here.
-    public var pill: Pill?
-    /// Nothing is new: the line is drawn quiet.
-    public var quiet: Bool
-    /// The urgent thing that led earlier and is settled, said once on top.
-    public var settled: HappeningItem?
-    /// "Cannot wait", "Earlier, now settled": the label over `settled`.
-    public var settledLabel: String?
-    public var groups: [HappeningGroup]
-    /// "Got it": marks what is shown as read.
-    public var gotIt: ButtonPresentation?
-    /// "Nothing new since 11:05.", in place of the button.
-    public var nothingNew: String?
-
-    public init(
-        line: String, time: String? = nil, tile: Tile? = nil, pill: Pill? = nil, quiet: Bool = false, settled: HappeningItem? = nil,
-        settledLabel: String? = nil, groups: [HappeningGroup] = [], gotIt: ButtonPresentation? = nil, nothingNew: String? = nil
-    ) {
-        self.line = line
-        self.time = time
-        self.tile = tile
-        self.pill = pill
-        self.quiet = quiet
-        self.settled = settled
-        self.settledLabel = settledLabel
-        self.groups = groups
-        self.gotIt = gotIt
-        self.nothingNew = nothingNew
-    }
-}
-
-/// A project's group. Its header is a row that opens the project's page:
-/// stripe, tile and name.
-public struct HappeningGroup: Codable, Equatable, Sendable, Identifiable {
-    public var id: String
-    public var tile: Tile?
-    public var name: String
-    public var stripe: Stripe
-    public var opens: TodayRoute?
-    public var items: [HappeningItem]
-
-    public init(id: String, tile: Tile?, name: String, stripe: Stripe = .none, opens: TodayRoute?, items: [HappeningItem]) {
-        self.id = id
-        self.tile = tile
-        self.name = name
-        self.stripe = stripe
-        self.opens = opens
-        self.items = items
-    }
-}
-
-public struct HappeningItem: Codable, Equatable, Sendable, Identifiable {
-    public var id: String
-    public var time: String
-    public var text: String
-    /// Where it came from, and what it answers: "Slack, #api-reliability.",
-    /// "Slack. It answers what you asked at 09:20."
-    public var source: String?
-    /// New since the last look.
-    public var isNew: Bool
-    /// The urgent pill, on something marked urgent that waits here.
-    public var pill: Pill?
-    /// Something marked urgent and held back: who marked it and its options.
-    public var marked: MarkedBlock?
-    /// What it was written from, as buttons that leave the app: its page at
-    /// the source once that is read, and the record itself.
-    public var links: [SourceLink]
-
-    public init(
-        id: String, time: String, text: String, source: String? = nil, isNew: Bool = false, pill: Pill? = nil, marked: MarkedBlock? = nil,
-        links: [SourceLink] = []
-    ) {
-        self.id = id
-        self.time = time
-        self.text = text
-        self.source = source
-        self.isNew = isNew
-        self.pill = pill
-        self.marked = marked
-        self.links = links
-    }
-}
+// MARK: Something marked urgent that waits
 
 /// Something marked urgent that waits: who marked it, and its options. A
 /// tap takes effect at once, so the assistant's option has the pill and is

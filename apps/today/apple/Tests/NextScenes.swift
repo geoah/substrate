@@ -126,7 +126,7 @@ extension HandScenes {
     /// Today with what is done and a chain still to choose.
     static let full = pane(
         .working,
-        above: [.happening(happening())],
+        updates: updates(),
         next: nextRows, lines: [looksDoneLine],
         today: [
             .earlier(earlier),

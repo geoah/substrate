@@ -28,16 +28,15 @@ never fails because one is missing.
 
 ## The pane
 
-The day leads with Next (proposal 111): above it stands only what is one
-closed line and what interrupts. From top to bottom, on one column:
+The day leads with Next (proposal 111): above it stands only what
+interrupts, and Updates, the one part for everything that came in. From top
+to bottom, on one column:
 
 1. **The bar**: the date, "Projects", and Settings where the system gives the
    app no menu for it (an iPhone, an iPad).
-2. **The night**, one closed line, only while it holds something unread. It is
-   "Overnight" until midday and "While you were away" after.
-3. **What cannot wait**: an urgent task that was checked, drawn in full above
+2. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else that is to do.
-4. **A meeting that is on now or starts within ten minutes**, which ends with
+3. **A meeting that is on now or starts within ten minutes**, which ends with
    Join where it has a link, and directly above it **what is owed at that
    meeting**: the things with a reason to be in Next that the meeting's
    dossier ties to it, each as the row Next would hold, with its project, its
@@ -46,8 +45,11 @@ closed line and what interrupts. From top to bottom, on one column:
    stands there, nor behind Next's line, and it is back in Next when the
    meeting is over. Meetings that share time are lines tied to each other, so
    what is owed at any of them stands above the first of their lines.
-5. **What is happening** since the last look, directly above Next.
-6. **Next**, under its head: its name, and at the end of the name's line
+4. **Updates**, directly above Next: everything that came in since the owner
+   stopped the day before, by project. Its name, with the door to all of it
+   at the end of the name's line ("All updates, 12"), and under it at most
+   three rows, one a project ([Updates](#updates)).
+5. **Next**, under its head: its name, and at the end of the name's line
    the door to every open task, "All tasks, 80", which says how many there
    are. Its first row is "Plan the day" while today's plan is not saved:
    planning is the next thing to do. Then at most seven things to work on,
@@ -55,13 +57,13 @@ closed line and what interrupts. From top to bottom, on one column:
    reason to be in Next than it has rows, one line under the seventh says
    so, "More that needs you, 3", and opens in place to them
    ([Next](#next)).
-7. Under Next's rows, only what opens in place: the line that says Next
+6. Under Next's rows, only what opens in place: the line that says Next
    holds more, and "Tasks that look done, 3" where a check found some
    finished. Each names what it stands for and then says how many, in
    digits. What is not with the owner now and the suggested tasks are lists
    of their own and no lines of the day: the page of every open task has
    the way to each ([The pages](#the-pages)).
-8. **Today**, under its head, the day's last part: nothing stands between
+7. **Today**, under its head, the day's last part: nothing stands between
    Next and it. Once today's plan is saved the head has a door, "Plan",
    which is the way back into the plan from then on. Under the head, in
    this order:
@@ -79,33 +81,33 @@ closed line and what interrupts. From top to bottom, on one column:
      something comes after now, one thin line that says now, with the time
      on it ("13:04");
    - the wrap, "Close the day", as its last line.
-9. "Add or ask", fixed at the bottom.
+8. "Add or ask", fixed at the bottom.
 
 The priorities are no part of the day: they are looked up and not worked
 from, and the list of projects has the way to them as its first line
 ([The pages](#the-pages)).
 
 **A named part is one list under its head.** Its closed lines stand on one
-surface, parted by hairlines, whatever each is a line of. In Next that is
-"Plan the day", the rows, the line that says Next holds more and the line
-of what looks done. In Today it is what yesterday left, "Earlier today",
-the routines, the meetings and the close of the day: a routine's line that
-follows a meeting's shares its surface. A list is broken only by what is a
-card of its own: a row or a meeting opened in place, what is done while it
-is shown, what the assistant asks about something a meeting cuts short, and
+surface, parted by hairlines, whatever each is a line of. In Updates that
+is its rows, one a project. In Next it is "Plan the day", the rows, the
+line that says Next holds more and the line of what looks done. In Today it
+is what yesterday left, "Earlier today", the routines, the meetings and the
+close of the day: a routine's line that follows a meeting's shares its
+surface. A list is broken only by what is a card of its own: a row, a
+project's updates or a meeting opened in place, what is done while it is
+shown, what the assistant asks about something a meeting cuts short, and
 the line that says now, which stands on the ground between what is before
-it and what is after. Above Next, where nothing is named, a task's row and
-a meeting's line are each a surface.
+it and what is after. Above the named parts, where nothing is named, a
+task's row and a meeting's line are each a surface.
 
-Those are three parts (what stands above Next, 2 to 5; Next with its lines, 6
-and 7; and Today, 8), and a view draws
-them by name: one column draws them in this order, and a window with the room
-gives Today a column of its own with nothing made again: its first
-column is then the same order without Today
-([A wide window](#a-wide-window)). The two that have a name, Next and Today,
-are each under a head that says it and has the part's one door, wherever
-the part has a door or holds anything; what is done today is Today's own
-line, so it stands wherever Today does. What
+Those are four parts (what stands above the named parts, 2 and 3; Updates,
+4; Next with its lines, 5 and 6; and Today, 7), and a view draws them by
+name: one column draws them in this order, and a window with the room gives
+Today a column of its own with nothing made again: its first column is then
+the same order without Today ([A wide window](#a-wide-window)). The three
+that have a name are each under a head that says it and has the part's one
+door, wherever the part has a door or holds anything; what is done today is
+Today's own line, so it stands wherever Today does. What
 leads the day, which a widget says first, follows the same
 order: what cannot wait, else a meeting that is on or about to start, else
 a routine that is due, else the first thing to act on as it is drawn (the
@@ -137,6 +139,66 @@ waiting") and the door on a part's head ("All tasks, 80", "Plan"). A line of a l
 project, a meeting) opens that thing's page and draws no arrow for it: its
 end is its own control's, a tick, its fold's arrow or its count. No button
 with a word carries a tick before it is pressed.
+
+### Updates
+
+One part for everything that came in since the owner stopped the day before,
+under one name. It was two things with two names (a line for what came in
+before the first look, which opened in place to a card of every project, and
+a line for what came in since, which opened a second card under itself);
+"Updates" is what both are called now, on every screen and to a screen
+reader.
+
+**A row is one project's updates.** Its first line is the project's tile, in
+the box a row's glyph has, and the project's own name, on one line and cut
+at its end. That line ends with one small thing and the arrow of what opens
+in place: the pill "Yours?" where the updates may be the owner's to take and
+that is not answered, else how many are new where more than one is ("4
+new"), else nothing. Under the name stands the newest new thing itself, with
+its time before its words ("12:40 Ilse Brandt asked who signs the vendor's
+data terms."), in two lines at most, and in all of its words at an
+accessibility text size, where the one small thing has a line of its own. It
+is the thing, and no summary of the project: the closed row shows what the
+opened row starts with. What is on no project is one row, "On no project",
+with no tile.
+
+**A tap opens the row in place, to that project's new items and nothing
+else.** The newest first, the first being the one the closed row showed;
+each with its time, all of its words, where it came from ("Slack,
+#api-reliability.") and the links to what it was written from. A time is a
+clock time, and the first item of an earlier day says the day over it ("Wed
+18 Nov"). Where the updates may be the owner's, the question and its two
+options, "Take it" and "Not mine", are one list directly under the first
+item; a question that is the item's own sentence is not said a second time.
+"Take it" makes a task of that item, on the project. Then "Got it" (this
+project's are read: the row leaves the day) and "Open the project". The
+opened row is the row's own card, as a task's row opens: no second panel
+stands under the line, and nothing is nested in it.
+
+**Something marked urgent that the assistant holds back** is the first item
+of its project's row, with the urgent pill, who marked it, why it can wait
+and its options. That row stands first in the part, ends its name's line
+with the urgent pill, and is drawn while the thing waits, whether or not
+anything on the project is new.
+
+**The day draws three rows at most**, and only projects that hold something
+new, or something urgent that waits. In this order: a project with something
+urgent that waits; the ones that may be the owner's and are not answered;
+then the flagged projects in flag order; then the rest, the newest first.
+
+**The door at the end of the name's line opens the page of every update**
+([below](#the-pages)), and counts the new items: "All updates, 12". With
+nothing new it says "All updates" and the part is its name and its door
+alone, with no row and no line said in their place. With nothing at all
+since the owner stopped, and nothing urgent that waits, the part is not
+drawn.
+
+**One rule says what is new.** An item is new while it is later than its
+project's mark, which "Got it" moves; and what came in before the day's
+first look, or at that very moment, only while "Got it, all read" was not
+pressed today either, which marks every project as well. Opening a row marks
+nothing. While something from before the first look is unread, the ground is
+the planning one ([records](docs/records.md)).
 
 ### Next
 
@@ -606,7 +668,8 @@ The rules are the engine's, and a test pins each:
 - **A flag is High, Medium or Low.** Urgent is above them and is never
   written by the app: it is taken off by "Not urgent" or by choosing a flag.
   An urgent mark the assistant checked interrupts; one it holds back waits in
-  what is happening; one nobody checked waits two minutes, then interrupts.
+  Updates, in its project's row; one nobody checked waits two minutes, then
+  interrupts.
 - **Routines are one row a group a day.** The occurrences of one local day
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
@@ -624,9 +687,9 @@ The rules are the engine's, and a test pins each:
   the tick stands at the trailing edge, at the middle of the first line of
   its task's words, and a step's tick stands in the column of its task's:
   under an opened row of the day, in the column of the rows around it.
-- **A line says where it came from and opens it.** A line of what is
-  happening, of the night or of a project's timeline is written from a
-  record (a message, a mail, an issue, an invitation). Under its words are
+- **A line says where it came from and opens it.** An item of a project's
+  updates and a line of a project's timeline are written from a record (a
+  message, a mail, an issue, an invitation). Under its words are
   the links out: its page at the source ("Slack", "Gmail") once that is
   read, and the record itself. A link is named for where it goes wherever
   one is drawn ("Slack", "Gmail", "Linear", "GitHub", "Record"), also under
@@ -637,7 +700,8 @@ The rules are the engine's, and a test pins each:
 ### The pages
 
 The priorities, the list of projects, a project, a person, a meeting, a
-task, the plan, the suggested tasks and every open task are pages. A page is
+task, the plan, the suggested tasks, every open task and every update are
+pages. A page is
 one card under a bar with the way back, and a list on it stands on that card
 with no panel of its own, on one grid: a flag's stripe at the card's edge,
 then the mark of what the line is, its words, and what ends it.
@@ -668,6 +732,17 @@ then the mark of what the line is, its words, and what ends it.
   of flag (another flag for a flagged project, or a flag for one that has
   none) the line is led by the assistant's mark, and nothing changes until
   the owner chooses on that page.
+- **Every update is one tap away.** "All updates, 12", the door on the head
+  of Updates in the day, opens everything that came in since
+  the owner stopped: "Since Tue 1 Dec 18:40.", and a source that has not
+  synced, at the top; then one row a project, the day's own rows, in three
+  groups, "Yours to decide", "On your priorities" and "The rest", each with
+  what holds something new first. A row opens in place as it does in the
+  day. One with nothing new is drawn quiet, and opens to all that came in
+  on it, dimmed, the newest first. Under the groups the flagged projects
+  that had nothing are said once ("Three had nothing: Hiring, Tally and
+  Home."), and "Got it, all read" reads all of it; once it is read the page
+  says when ("Read at 08:27.").
 - **Every open task is one tap away.** The door on Next's head, "All tasks,
   80", opens their page (`substrate-today://tasks`), "All open tasks", which
   lists every open task grouped by project: the
@@ -808,7 +883,7 @@ place there.
 
 | Arrangement                                                        | Two columns                   | Three columns                                                                                     |
 | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it; the page column; Today                                            |
+| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | What stands above, Updates and Next; the page column; Today                                       |
 | **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
 Where the day leads with Next:
@@ -827,6 +902,9 @@ Where the day leads with Next:
   session select the row and bring the reply's field or the brief into view
   on its page. None selects by accident, and no two targets meet.
 - **A session's row has no page**, so it opens in place, in columns too.
+- **A row of updates opens in place in every column.** It has no page of its
+  own, so a tap selects nothing. The page of every update, behind the
+  part's door, stands where every page does.
 - **With nothing selected** the page column holds the page of the first row
   of Next that has one, and the list of projects where none has. While
   today's plan is not saved that row is "Plan the day", so the plan stands
@@ -844,7 +922,7 @@ Where the day leads with Next:
   under that bar. In one column and in two the day is whole, and Today is
   its last part.
 - **The first of three columns is the day's order without Today**: what
-  stands above Next, then Next and its lines.
+  stands above the named parts, Updates, then Next and its lines.
 - **The conversation is no column.** It opens as a card over the last column
   when it is asked for, and Done gives the column back. "Add or ask" stands
   under the first column, and steps aside while the card is open: the

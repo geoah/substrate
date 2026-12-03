@@ -183,7 +183,7 @@ extension DayEngine {
                 line: "It becomes what cannot wait, and stands above everything else of the day.",
                 command: .urgent(task: task.id, .takeNow)),
             OptionRow(
-                id: "leave", name: "Leave it here", line: "It stays in what is happening with the urgent pill.",
+                id: "leave", name: "Leave it here", line: "It stays in Updates with the urgent pill.",
                 selected: chosen != nil, suggested: !unchecked && day.reachable, reason: unchecked || reasonSaid ? nil : task.heldReason,
                 command: .urgent(task: task.id, .leave)),
         ]
@@ -377,7 +377,7 @@ extension DayEngine {
         if let taken = day.notes.urgentTaken[task.id] { voices.append(.init(who: "You", says: "took it at \(clock(taken)).")) }
         let rows = [
             OptionRow(
-                id: "leave", name: "Not now", line: "It waits in what is happening with the urgent pill.",
+                id: "leave", name: "Not now", line: "It waits in Updates with the urgent pill.",
                 command: .urgent(task: task.id, .leave)),
             OptionRow(
                 id: "notUrgent", name: "Not urgent",

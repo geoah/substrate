@@ -2,26 +2,29 @@ import Foundation
 
 /// The pane: the day, from top to bottom. The bar, then its parts, each
 /// in the order it is drawn: what stands above the named parts, which has
-/// no name; Next; and Today. Nothing stands between the two. A named part
-/// is drawn under its head (`PartHead`), and the two are drawn the same
-/// way. The
-/// day leads with Next: only what cannot wait stands above it, and
-/// everything that has its time in the day is Today's. On one column the
-/// parts follow
-/// each other (`items`); a window with the room may draw Next and Today
-/// side by side, and reads the parts for it. Then the field, and over it
-/// what is said wherever the owner is: the assistant's answer, and the
-/// replies on their way (`sends`).
+/// no name; Updates; Next; and Today. Nothing stands between them. A
+/// named part is drawn under its head (`PartHead`), and the three are
+/// drawn the same way. Only what cannot wait stands above the named
+/// parts, what came in is Updates', and everything that has its time in
+/// the day is Today's. On one column the parts follow each other
+/// (`items`); a window with the room may draw Next and Today side by
+/// side, and reads the parts for it. Then the field, and over it what is
+/// said wherever the owner is: the assistant's answer, and the replies on
+/// their way (`sends`).
 public struct PanePresentation: Codable, Equatable, Sendable {
     /// The bar: the date and "Projects". A view puts Settings at its end
     /// where the system gives the app no menu for it.
     public var bar: BarPresentation
-    /// What stands above Next, and nothing else does: the night while it
-    /// holds something unread, one closed line; what cannot wait; a
-    /// meeting that is on or starts within ten minutes, with what is owed
-    /// at it directly above it, as the rows Next would have held; and
-    /// what is happening, directly above the next thing to act on.
+    /// What stands above the named parts, and nothing else does: what
+    /// cannot wait; and a meeting that is on or starts within ten minutes,
+    /// with what is owed at it directly above it, as the rows Next would
+    /// have held.
     public var above: [PaneItem]
+    /// Updates: everything that came in since the owner stopped the day
+    /// before, by project, as a named part of its own between what stands
+    /// above and Next: its head and at most three rows. Nil where nothing
+    /// came in and nothing marked urgent waits.
+    public var updates: UpdatesPresentation?
     /// Next: "Plan the day" first, while today's plan is not saved; at
     /// most seven things to work on, each with why; where more have a
     /// reason to be there, one line that opens in place to them; and the
@@ -54,10 +57,11 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public init(
         bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), today: TodayPart = TodayPart(),
         ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
-        empty: String? = nil, sends: [SendLine] = []
+        empty: String? = nil, sends: [SendLine] = [], updates: UpdatesPresentation? = nil
     ) {
         self.bar = bar
         self.above = above
+        self.updates = updates
         self.next = next
         self.today = today
         self.ground = ground
@@ -69,9 +73,9 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     }
 
     /// Every thing of the day in the one order it is drawn in on one
-    /// column: what is above Next, Next's rows and its lines, Today's
-    /// lines.
-    public var items: [PaneItem] { above + next.items + today.items }
+    /// column: what stands above the named parts, the rows of Updates,
+    /// Next's rows and its lines, Today's lines.
+    public var items: [PaneItem] { above + (updates?.items ?? []) + next.items + today.items }
 
     /// The rows of the things to work on, in the order drawn, wherever
     /// each stands: what is owed at a meeting that is on or about to
@@ -97,13 +101,11 @@ public struct PanePresentation: Codable, Equatable, Sendable {
 
 /// One thing of the day.
 public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
-    /// One line with the moon glyph, which opens in place: there while
-    /// the night holds something unread.
-    case night(NightPresentation)
+    /// One project's updates, a row of the part named Updates: it opens in
+    /// place to that project's new items.
+    case update(UpdateRow)
     /// What is done, folded into one line with a count.
     case earlier(EarlierPresentation)
-    /// What came in since the last look, directly above Next.
-    case happening(HappeningPresentation)
     /// A row: a thing of Next, a routine, what was not logged yesterday,
     /// the plan, something urgent, the wrap. A line that opens in place,
     /// or opens a page where `trailing` says so. What cannot wait
@@ -125,9 +127,8 @@ public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String {
         switch self {
-        case .night: "night"
+        case let .update(row): "update:" + row.id
         case .earlier: "earlier"
-        case .happening: "happening"
         case let .row(row): "row:" + row.id
         case let .meeting(meeting): "meeting:" + meeting.id
         case let .unfinished(card): "unfinished:" + card.id

@@ -2,10 +2,10 @@ import Foundation
 import SubstrateCore
 
 // The pane: the bar, then the day in its parts, each in the order it is
-// drawn. What stands above the named parts; Next with its lines; Today,
-// the day's timeline. On one column they follow each other; a wider
-// window may put Next and Today side by side, and needs nothing made
-// again for it.
+// drawn. What stands above the named parts; Updates, what came in; Next
+// with its lines; Today, the day's timeline. On one column they follow
+// each other; a wider window may put Next and Today side by side, and
+// needs nothing made again for it.
 
 extension DayEngine {
     // MARK: How today stands on a project
@@ -199,11 +199,9 @@ extension DayEngine {
         let next = DayEngine.tasks(of: parts.things)
         var above: [PaneItem] = []
 
-        // 2. The night: one closed line, only while it holds something unread.
-        if nightWaits { above.append(.night(night(leads: false))) }
-        // 3. What cannot wait, above everything else of the day. Then a meeting that is on now or starts within ten
+        // 2. What cannot wait, above everything else of the day. Then a meeting that is on now or starts within ten
         // minutes, with Join, and directly above it what is owed at it: what must happen before a meeting stands
-        // above that meeting.
+        // above that meeting. Nothing else stands above the named parts.
         above += urgent.map { .row(urgentRow($0)) }
         // Listed once: what stands above its meeting is no row of Next, and none of what is behind its line.
         let moved = Set(parts.owed.values.joined().map(\.task.id))
@@ -211,10 +209,10 @@ extension DayEngine {
             above += (parts.owed[line.id] ?? []).map { .row(nextRow($0).row) }
             above.append(.meeting(line))
         }
-        // 4. What is happening, directly above the next thing to act on.
-        if let happening { above.append(.happening(happening)) }
+        // 3. Updates, a part of its own directly above Next: what came in since the owner stopped, by project.
+        let updates = updates
 
-        // 5 and 6. Next, under its head with the door to every open task. "Plan the day" is its first row while
+        // 4 and 5. Next, under its head with the door to every open task. "Plan the day" is its first row while
         // today's plan is not saved: planning is the next thing to do. It is none of the seven. Under its rows,
         // what opens in place.
         let plan = planRow(state: .next)
@@ -234,7 +232,7 @@ extension DayEngine {
             // every open task.
             lines: [looksDoneLine].compactMap { $0 }, more: more)
 
-        // 7. Today, the day's last part: nothing stands between Next and it. On its head, the way back into the
+        // 6. Today, the day's last part: nothing stands between Next and it. On its head, the way back into the
         // plan once it is saved. First what yesterday left, while it is unanswered; then what is done today and
         // the meetings that ended, one closed line; then the timeline, which ends with the wrap. The priorities
         // are no thing of the day: the list of projects has the way to them.
@@ -284,7 +282,7 @@ extension DayEngine {
                 added: day.notes.added.last.map { "task:" + $0 }.flatMap { id in drawn.contains(id) ? id : nil }, chat: dayChat),
             answer: asked.map(answerCard), lead: lead,
             empty: nothing ? "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository." : nil,
-            sends: sendLines)
+            sends: sendLines, updates: nothing ? nil : updates)
     }
 
     /// What is owed at a meeting that stands above Next, of the tasks

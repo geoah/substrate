@@ -185,14 +185,15 @@ public extension TodayApp {
     ///   its own, and what the assistant's advice on a suggestion rests on;
     /// - what the timeline of the project's page opened last was written
     ///   from, since that page is on the screen;
-    /// - what the day draws of every digest, the newest first: each item
-    ///   newer than its project's review mark, and each since the night began;
+    /// - what Updates draws of every digest, the newest first: each item
+    ///   newer than its project's review mark, and each since the owner
+    ///   stopped the day before;
     /// - the timelines of the project pages opened before.
     ///
     /// A digest's item is read for the first record it names, its thread's
     /// opener. The items of a project nobody opened that are older than
-    /// both its mark and the night are not read: a repository holds dozens
-    /// of digests of up to thirty items.
+    /// both its mark and the owner's last look of the day before are not
+    /// read: a repository holds dozens of digests of up to thirty items.
     static func missingSources(_ state: State) -> [String] {
         var wanted: [String] = []
         var named: Set<String> = []
@@ -261,11 +262,11 @@ public extension TodayApp {
         want(cited.sorted())
         if let shown = state.projectsOpened.last { want(newestFirst(unknown[shown] ?? [])) }
         if wanted.count < sourceBatch {
-            // Where the night began, as the device's notes hold it: what is happening and the night draw every item since.
-            let night = state.notes.flatMap { $0.nightFrom ?? $0.wokeAt?.addingTimeInterval(-8 * 3600) }
+            // When the owner stopped the day before, as the device's notes hold it: Updates draws every item since.
+            let stopped = state.notes.flatMap { $0.nightFrom ?? $0.wokeAt?.addingTimeInterval(-8 * 3600) }
             var drawn: [(at: Date, path: String)] = []
             for (project, items) in unknown {
-                guard let from = [marks[project], night].compactMap({ $0 }).min() else { continue }
+                guard let from = [marks[project], stopped].compactMap({ $0 }).min() else { continue }
                 drawn += items.filter { $0.at > from }
             }
             want(newestFirst(drawn))

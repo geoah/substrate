@@ -271,7 +271,7 @@ extension DayEngine {
     /// answer that the assistant would keep.
     func nextCandidate(_ task: TaskItem) -> Bool {
         if task.isProposed { return correction(of: task) == nil && !drops(task) }
-        // What cannot wait interrupts above Next, or waits in what is happening: it is listed once, there. What
+        // What cannot wait interrupts above Next, or waits in Updates: it is listed once, there. What
         // looks done is offered as done under Next, not as something to work on.
         guard task.isOpen, !task.urgent, !looksDone(task), !heldElsewhere(task) else { return false }
         // Hidden until its time, later today or on another day, it is not for now.

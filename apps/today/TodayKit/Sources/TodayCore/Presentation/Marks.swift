@@ -29,7 +29,7 @@ public enum Flag: String, Codable, Hashable, Sendable, CaseIterable {
 }
 
 /// The stripe on the leading edge of whatever carries a flag: a row, a
-/// line of the priorities, a group of what is happening, an item of the plan.
+/// line of the priorities, a project's row of updates, an item of the plan.
 /// No flag is no stripe. `suggested` draws it hollow: a flag the assistant
 /// suggests and the owner has not chosen.
 public struct Stripe: Codable, Hashable, Sendable {
@@ -125,7 +125,8 @@ public struct Pill: Codable, Hashable, Sendable {
 public enum Ground: String, Codable, Hashable, Sendable, CaseIterable {
     /// The routine and your health, and nothing from work.
     case waking
-    /// The night's one thing, the suggested tasks, the plan, an overlap.
+    /// Something that came in before the first look is unread, or the
+    /// plan is not saved.
     case planning
     /// Work in hand.
     case working
