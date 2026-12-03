@@ -34,6 +34,11 @@ extension Ground {
     /// The scheme everything on this ground is drawn in: cards are dark on
     /// the closing ground whatever the system's mode.
     func scheme(in system: ColorScheme) -> ColorScheme { self == .closing ? .dark : system }
+
+    /// The scheme a sheet over this ground asks for, so it is light or
+    /// dark as the day under it is: dark on the closing ground, and the
+    /// system's own (nil) on every other.
+    var sheetScheme: ColorScheme? { self == .closing ? .dark : nil }
 }
 
 extension Color {

@@ -149,17 +149,35 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 
     /// What was said in the thread since the ask, read from its provider.
+    ///
+    /// Where the ask has no thread of its own the read is of the whole
+    /// conversation since, most of it about other things. The card then
+    /// draws what was said up to and including the owner's own first
+    /// reply (`lines`), and the rest (`rest`) stands behind one line that
+    /// opens in place (`more`, "26 more in this conversation").
     public struct Since: Codable, Equatable, Hashable, Sendable {
         public var label: String
+        /// What is drawn at once, the oldest first. A person is written by
+        /// their whole name the first time and by their first name after.
         public var lines: [Line]
+        /// What stands behind `more`, in the same order. Empty where
+        /// everything is drawn at once.
+        public var rest: [Line]
+        /// "26 more in this conversation": the line that opens in place
+        /// to `rest`. Nil where there is none.
+        public var more: String?
         /// "Reading the thread…", "Nothing was said since.", "Could not
         /// read the thread just now.", or when it was read.
         public var note: String?
         public var reading: Bool
 
-        public init(label: String = "Since then", lines: [Line] = [], note: String? = nil, reading: Bool = false) {
+        public init(
+            label: String = "Since then", lines: [Line] = [], rest: [Line] = [], more: String? = nil, note: String? = nil, reading: Bool = false
+        ) {
             self.label = label
             self.lines = lines
+            self.rest = rest
+            self.more = more
             self.note = note
             self.reading = reading
         }
@@ -475,6 +493,14 @@ public struct SendLine: Codable, Equatable, Hashable, Sendable, Identifiable {
 /// source and its record; the task's name; then what the owner adds to
 /// every brief. A view shows all of it before anything is started. Nothing
 /// runs until the owner sends it at the host.
+///
+/// It is one text (`brief`, and `prompt` with the recipe), which is what
+/// is copied and handed over, and the same in parts for a view to draw on
+/// the card it stands on: `opening`, the lines `over` the quotation, the
+/// words quoted (`quote`) and the `links`. A view draws the parts and
+/// never the text: the marks a plain text needs ("> " before a quoted
+/// line, an address written out) are not drawn as words, and the task's
+/// name, which the card's title says, is not said again.
 public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The owner's own words added to every brief.
     public struct Recipe: Codable, Equatable, Hashable, Sendable {
@@ -499,6 +525,22 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
     public var label: String
     /// The composed text, without the recipe.
     public var brief: String
+    /// Its opening sentences, as the text has them: what is below, what to
+    /// do with it, and that nothing is to be changed.
+    public var opening: String
+    /// The lines over the quotation, as the text has them: whose words
+    /// they are, when and where ("Priya asked Wed 18 Nov 15:20, in
+    /// Linear:"). Empty where nothing is drawn as a quotation and no
+    /// record says where the task is from.
+    public var over: [String]
+    /// What the task was made from, the words alone: a view draws them as
+    /// a quotation. Nil where the text quotes only the task's own name,
+    /// which the card's title has said.
+    public var quote: String?
+    /// The links the text writes out, each a button that leaves the app:
+    /// the task's page at its source, its record, and the place its
+    /// description names where it has no page.
+    public var links: [SourceLink]
     public var recipe: Recipe?
     /// The brief and the recipe as one text: what "Copy the brief" copies,
     /// and what the session starts with.
@@ -513,7 +555,8 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
     public var note: String
 
     public init(
-        id: String, title: String = "Brief for a session", first: Bool = false, label: String = "Brief", brief: String, recipe: Recipe? = nil,
+        id: String, title: String = "Brief for a session", first: Bool = false, label: String = "Brief", brief: String, opening: String = "",
+        over: [String] = [], quote: String? = nil, links: [SourceLink] = [], recipe: Recipe? = nil,
         prompt: String, start: ButtonPresentation? = nil, copy: ButtonPresentation = ButtonPresentation("Copy the brief", role: .quiet),
         copied: String = "Copied.", note: String
     ) {
@@ -522,6 +565,10 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
         self.first = first
         self.label = label
         self.brief = brief
+        self.opening = opening
+        self.over = over
+        self.quote = quote
+        self.links = links
         self.recipe = recipe
         self.prompt = prompt
         self.start = start
@@ -633,31 +680,49 @@ public struct Holding: Codable, Equatable, Hashable, Sendable {
 }
 
 /// A task the owner is waiting on someone for, as a row of the page of
-/// what is not with them.
+/// what is not with them. It is a task's row, as Next's are: its title,
+/// its project with "Give it to me" at that line's end, who has it as its
+/// reason, and its tick: a task that is with someone else can still be
+/// marked done.
 public struct WaitingRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
     public var title: String
     public var page: TodayRoute
     public var stripe: Stripe
+    /// The project it is on, said before who has it, as a row of Next
+    /// says its project. Nil on no project.
+    public var project: ProjectChip?
     /// Who the owner waits on, and since when the owner said so: "Waiting
     /// on Dana since Thu 3 Dec", as the task's own row and card say it.
     public var line: String
     /// Who waits on the owner for it, in the words a row of Next says it
     /// in: "Lena asked Wed 18 Nov 09:48", "Lena is waiting since Wed 18
-    /// Nov". Nil where nobody is said to, or only the person waited on.
+    /// Nov". A second line of its reason. Nil where nobody is said to, or
+    /// only the person waited on.
     public var waiting: String?
     /// "Give it to me". Nil where the repository cannot keep the answer.
     public var give: ButtonPresentation?
+    /// Empty: it finishes the task, after the countdown every tick has.
+    public var tick: ButtonPresentation?
+    /// What a long press on it offers, as every task's row does
+    /// (`Row.menu`): Done and Won't do.
+    public var menu: [ButtonPresentation]
 
-    public init(id: String, title: String, stripe: Stripe = .none, line: String, waiting: String? = nil, give: ButtonPresentation? = nil) {
+    public init(
+        id: String, title: String, stripe: Stripe = .none, project: ProjectChip? = nil, line: String, waiting: String? = nil,
+        give: ButtonPresentation? = nil, tick: ButtonPresentation? = nil, menu: [ButtonPresentation] = []
+    ) {
         self.id = id
         self.title = title
         page = .task(id)
         self.stripe = stripe
+        self.project = project
         self.line = line
         self.waiting = waiting
         self.give = give
+        self.tick = tick
+        self.menu = menu
     }
 }
 

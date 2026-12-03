@@ -56,6 +56,32 @@ import TodayCore
         #expect(!words.title.isEmpty && !words.footer.isEmpty && words.next != words.day)
     }
 
+    /// "Columns" is drawn only where the window can have two columns, held
+    /// as it is or turned on its side: on an iPad, and on an iPhone Duo
+    /// while it is open. An iPhone never has two, on its side either, and
+    /// has nothing to choose.
+    @Test func columnsAreChosenOnlyWhereTheWindowCanHaveTwo() {
+        /// A window `width` by `height` whose safe edges take `top` and
+        /// `bottom` from its height: the room the day has in it as it is
+        /// held, and once it is turned.
+        func applies(_ width: CGFloat, _ height: CGFloat, top: CGFloat = 24, bottom: CGFloat = 20) -> Bool {
+            Arrangement.applies(held: CGSize(width: width, height: height), turned: CGSize(width: height - top - bottom, height: width))
+        }
+        // iPhones, upright: turned, the largest is 860 points between its safe edges and 440 high, short of two.
+        #expect(!applies(393, 852, top: 59, bottom: 34) && !applies(402, 874, top: 62, bottom: 34) && !applies(440, 956, top: 62, bottom: 34))
+        // And on their side, as they are held then.
+        #expect(!Arrangement.applies(held: CGSize(width: 832, height: 440), turned: CGSize(width: 419, height: 956)))
+        // An iPhone Duo: closed it has one column whichever way; opened it has two, flat and upright.
+        #expect(!applies(466, 678, top: 59, bottom: 34))
+        #expect(applies(951, 669) && applies(669, 951))
+        // iPads, upright and on their side.
+        #expect(applies(744, 1133) && applies(834, 1210) && applies(1032, 1376) && applies(1210, 834) && applies(1376, 1032))
+        // An iPad's window drawn narrow beside another app has one column, and two once it is turned.
+        #expect(applies(507, 1032))
+        // A drawing, and a Mac, say nothing and have the setting.
+        #expect(EnvironmentValues().columnsApply)
+    }
+
     // MARK: The columns
 
     /// The windows the app is used in, in points, with the columns the
@@ -417,6 +443,9 @@ import TodayCore
     @Test func whatIsSelectedSurvivesTheWindowAndTheArrangementChanging() async throws {
         let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: app.pane.next)
+        // Every row a tap selects beside the page column: Next's own, and what the line under them opens to.
+        let selectable = PageColumn.entries(of: app.pane).map(\.id)
+        #expect(selectable.count > rows.count && Array(selectable.prefix(rows.count)) == rows.map(\.id))
         let third = try #require(rows.dropFirst(2).first)
         let suite = "ArrangementTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -426,7 +455,7 @@ import TodayCore
         // Three columns, in the arrangement a device that never chose draws.
         let (window, hosting) = window(app, seen: seen, defaults: defaults, size: CGSize(width: 1180, height: 820))
         defer { window.contentView = nil }
-        try await settle(hosting) { seen.state?.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.state?.selects == selectable }
         let state = try #require(seen.state)
         // Nothing was selected: the first row's page stands in the page column, the row is drawn as selected, and
         // the core is told which page is on the screen. No conversation is drawn until one is asked for.
@@ -449,7 +478,7 @@ import TodayCore
         // Two columns (an iPad turned upright): the same row is selected.
         hosting.setFrameSize(CGSize(width: 820, height: 1180))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
         #expect(state.selected == third.id)
 
         // One column: nothing is drawn as selected, and a row opens in place.
@@ -463,7 +492,7 @@ import TodayCore
         // Three columns again: the row that was selected is.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
 
         // The other arrangement is chosen in Settings: a row opens in place there, nothing is drawn as selected,
         // and the day's conversation has its column.
@@ -475,7 +504,7 @@ import TodayCore
 
         // And back: what was selected is selected.
         defaults.set(Arrangement.next.rawValue, forKey: Arrangement.key)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
         #expect(state.selected == third.id && state.opened.isEmpty)
     }
 
@@ -509,11 +538,13 @@ import TodayCore
         #expect(plain == selected)
     }
 
-    /// Every column's first card stands at one height: the day's first card
-    /// under its bar, the page's card, the clock's first line and a
-    /// conversation's card, whether the page has a way back or not and
-    /// whether Next holds anything. Measured in the picture itself, so a
-    /// page that changes what stands above its card is found here.
+    /// Every column's first card stands at one height, in both arrangements:
+    /// the day's first card under its bar, a page's card, the clock's first
+    /// line and a conversation's card, whether the page has a way back, a
+    /// control of its own in its bar (a project's flag) or neither, and
+    /// whether Next holds anything. On an iPad on its side and upright, and
+    /// in a Mac's window. Measured in the picture itself, so a page that
+    /// changes what stands above its card is found here.
     @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
@@ -523,28 +554,112 @@ import TodayCore
         let line = sizes.columnTop + sizes.target + sizes.gap
         let stand = ChatScreen { _, _, _, _, _ in AnyView(Color.white) }
         let scenes: [(name: String, app: TodayPresentation, path: [TodayRoute], asking: ChatDoor?)] = [
-            ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil), ("a conversation", full, [], door),
+            ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil),
+            ("a page with a control in its bar", full, [.project("extapi")], nil), ("a conversation", full, [], door),
             ("the projects", quiet, [], nil),
         ]
-        for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180)] {
+        var measured = 0
+        for arrangement in Arrangement.allCases {
+            for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180), OffscreenDrawing.mac] {
+                for scene in scenes {
+                    // Where each column stands, and whether the first of them is the day or a page over it.
+                    let columns = Self.columns(arrangement, in: window, paged: !scene.path.isEmpty, sizes: sizes)
+                    let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking)
+                        .environment(\.drawsGlass, false)
+                        .environment(\.chatScreen, stand)
+                        .environment(\.chatColumn, true)
+                        .environment(\.arrangement, arrangement)
+                    let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
+                    let said = "\(arrangement), \(Int(window.width)) by \(Int(window.height)), \(scene.name)"
+                    // The day's first card, under the bar's row; a page over the day, and each column beside it,
+                    // from the window's top.
+                    let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
+                    #expect(abs(first - line) <= 0.5, "\(said): the first column's first card at \(first)")
+                    for centre in columns.others {
+                        let top = try #require(picture.edge(at: centre, from: 0))
+                        #expect(abs(top - first) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        measured += 1
+                    }
+                }
+            }
+        }
+        // Every scene has a column beside its first, at every size.
+        #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+    }
+
+    /// Where to measure each column of a window: a line down the first
+    /// column that crosses its first card and nothing of its bar, and one
+    /// down the middle of each column beside it.
+    /// - Parameter paged: a page is open, which in the other arrangement
+    ///   covers the day where the day has only the conversation beside it.
+    static func columns(_ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat]) {
+        switch arrangement {
+        case .next:
             let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
             let widths = columns.widths(in: window.width, sizes: sizes)
-            for scene in scenes {
-                let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking)
-                    .environment(\.drawsGlass, false)
-                    .environment(\.chatScreen, stand)
-                    .environment(\.chatColumn, true)
-                    .environment(\.arrangement, .next)
-                let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
-                // The day's first card, under the bar's row; then each column beside it, from the window's top.
-                let first = try #require(picture.edge(at: widths.first * 0.3, from: sizes.columnTop + sizes.target + 1))
-                #expect(abs(first - line) <= 0.5, "\(scene.name), \(columns): the day's first card at \(first)")
-                var centres = [widths.first + widths.page / 2]
-                if columns == .three { centres.append(widths.first + widths.page + widths.clock / 2) }
-                for centre in centres {
-                    let top = try #require(picture.edge(at: centre, from: 0))
-                    #expect(abs(top - first) <= 0.5, "\(scene.name), \(columns): a column's first card at \(top), the day's at \(first)")
-                }
+            var others = [widths.first + widths.page / 2]
+            if columns == .three { others.append(widths.first + widths.page + widths.clock / 2) }
+            return (widths.first * 0.3, false, others)
+        case .day:
+            let columns = DayColumns.fit(width: window.width, height: window.height, chat: true, sizes: sizes)
+            let chat = columns.chatWidth(in: window.width, sizes: sizes)
+            let side = columns.sideWidth(in: window.width - chat, sizes: sizes)
+            let day = window.width - chat - side
+            var others = [window.width - chat / 2]
+            if columns == .all { others.insert(day + side / 2, at: 0) }
+            // Beside the conversation alone a page covers the day, and its own card is the first column's.
+            let covered = paged && columns == .chat
+            return (covered ? day * 0.5 : day * 0.3, covered, others)
+        }
+    }
+
+    /// The row whose page stands beside the day is outlined as well as
+    /// filled: a line one point wide, 3:1 or more against the row's own
+    /// surface, in light and in dark, on every ground. The fill alone was two shades from
+    /// the rows around it. It is drawn on the row that is selected and on
+    /// no other, in both arrangements: in the other one, on the row whose
+    /// page was opened beside the day.
+    @Test func theSelectedRowIsOutlinedInBothAppearancesAndBothArrangements() async throws {
+        let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
+        let rows = PageColumn.entries(of: app.pane.next)
+        let (first, third) = (try #require(rows.first), try #require(rows.dropFirst(2).first))
+        let size = CGSize(width: 1180, height: 820)
+        let sizes = PaneSizes()
+        // Down the left side of the outline: the row's surface starts a side's width in, and the outline its inset further.
+        let x = sizes.side + SelectedLine.inset + 0.5
+        func outlined(
+            _ arrangement: Arrangement, _ app: TodayPresentation = app, path: [TodayRoute] = [], selected: String? = nil, scheme: ColorScheme
+        ) async throws -> ClosedRange<CGFloat>? {
+            let day = DayScreen(app: app, path: path, showsDone: false, selected: selected)
+                .environment(\.drawsGlass, false)
+                .environment(\.chatScreen, ChatScreen { _, _, _, _, _ in AnyView(Color.white) })
+                .environment(\.chatColumn, true)
+                .environment(\.arrangement, arrangement)
+            let picture = try Picture(try await OffscreenDrawing.png(day, size: size, scheme: scheme), width: size.width)
+            // Against the row's own surface just outside it: the room between the surface's edge and the outline,
+            // which holds neither a flag's stripe nor a hairline.
+            return picture.run(at: x, against: x - 3, contrast: 3)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            // With nothing selected the first row's page stands in the page column, and that row is outlined.
+            let none = try #require(try await outlined(.next, scheme: scheme), "no row is outlined, \(scheme)")
+            let picked = try #require(try await outlined(.next, selected: third.id, scheme: scheme), "the selected row is not outlined, \(scheme)")
+            // The straight part of the outline's side is most of a row's height, and one row is outlined at a time.
+            #expect(none.upperBound - none.lowerBound >= 20 && picked.upperBound - picked.lowerBound >= 20, "\(scheme)")
+            #expect(picked.lowerBound > none.upperBound + sizes.row.minimumHeight, "a row stands between the first and the third, \(scheme)")
+            // In the other arrangement a row opens in place and none is selected, until a row's own page is opened
+            // beside the day: that row is outlined then.
+            #expect(try await outlined(.day, scheme: scheme) == nil, "\(scheme)")
+            let beside = try #require(try await outlined(.day, path: [first.route], scheme: scheme), "\(scheme)")
+            #expect(beside.upperBound - beside.lowerBound >= 20, "\(scheme)")
+        }
+        // On every ground the day has, the outline stands out as far from the row's surface.
+        for ground in Ground.allCases where ground != app.pane.ground {
+            var grounded = app
+            grounded.pane.ground = ground
+            for scheme in [ColorScheme.light, .dark] {
+                let line = try #require(try await outlined(.next, grounded, scheme: scheme), "no row is outlined on \(ground), \(scheme)")
+                #expect(line.upperBound - line.lowerBound >= 20, "\(ground), \(scheme)")
             }
         }
     }
@@ -567,6 +682,41 @@ import TodayCore
         private func shade(_ x: Int, _ y: Int) -> [CGFloat] {
             guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return [0, 0, 0] }
             return [colour.redComponent, colour.greenComponent, colour.blueComponent]
+        }
+
+        /// How bright a point is, as contrast is reckoned (WCAG): from its
+        /// sRGB values, which the reckoning is written for. The device's own
+        /// space has another curve, and a mid grey reads lighter in it.
+        private func luminance(_ x: Int, _ y: Int) -> CGFloat {
+            guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+            let linear = [colour.redComponent, colour.greenComponent, colour.blueComponent].map {
+                $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+
+        /// The longest run of points down the line at `x` that stand out
+        /// from the points beside them at `other` by `contrast` to one or
+        /// more: a line drawn down the picture there. Nil where there is
+        /// none.
+        func run(at x: CGFloat, against other: CGFloat, contrast: CGFloat) -> ClosedRange<CGFloat>? {
+            let (column, beside) = (Int(x * scale), Int(other * scale))
+            var best: ClosedRange<Int>?
+            var start: Int?
+            for row in 0 ... rep.pixelsHigh {
+                let stands: Bool = {
+                    guard row < rep.pixelsHigh else { return false }
+                    let (a, b) = (luminance(column, row), luminance(beside, row))
+                    return (max(a, b) + 0.05) / (min(a, b) + 0.05) >= contrast
+                }()
+                if stands {
+                    start = start ?? row
+                } else if let from = start {
+                    if best.map({ $0.count < row - from }) ?? true { best = from ... (row - 1) }
+                    start = nil
+                }
+            }
+            return best.map { CGFloat($0.lowerBound) / scale ... CGFloat($0.upperBound) / scale }
         }
 
         /// The first point down the line at `x`, from `from`, where one row
@@ -592,6 +742,7 @@ import TodayCore
     @Test func aConversationOpensOverTheLastColumnAndGivesItBack() async throws {
         let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: app.pane.next)
+        let selectable = PageColumn.entries(of: app.pane).map(\.id)
         let door = try #require(app.pane.composer.chat)
         let suite = "ArrangementTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -600,7 +751,7 @@ import TodayCore
         let seen = Seen()
         let (window, hosting) = window(app, seen: seen, defaults: defaults, size: CGSize(width: 820, height: 1180))
         defer { window.contentView = nil }
-        try await settle(hosting) { seen.state?.selects == rows.map(\.id) && seen.pane?.chat != nil }
+        try await settle(hosting) { seen.state?.selects == selectable && seen.pane?.chat != nil }
         let state = try #require(seen.state)
         #expect(seen.conversations == 0)
 
@@ -623,7 +774,7 @@ import TodayCore
         // Three columns: the conversation that is open stays as it is, now over the clock.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { state.selects == rows.map(\.id) }
+        try await settle(hosting) { state.selects == selectable }
         // A row is selected and a page opened beside it: neither closes it, so asking for nothing new, no
         // fourth conversation is put on the screen.
         state.toggle(rows[2].id)

@@ -24,7 +24,9 @@ struct PageView<Bottom: View>: View {
             PageScaffold(back: back, carded: false) {
                 SuggestedPageView(page: suggested)
             } bottom: {
-                SaveBarView(bar: suggested.save)
+                // A page with nothing to answer and nothing chosen has no Save: how it is answered is said in the
+                // page, so a bar there would hold one button that cannot be pressed.
+                if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
             }
         case let .projects(projects):
             PageScaffold(trailing: projects.edit, back: back) {
@@ -93,8 +95,12 @@ struct PrioritiesPageView: View {
     }
 }
 
-/// One priority on its page: stripe, tile, name, how today stands, the
-/// flag icon button and Remove.
+/// One priority on its page: its stripe, its tile at the middle of the
+/// first line of its name, the name with the row's width, where the
+/// project is under it in small type, how today stands, and the flag icon
+/// button, which opens the flag's three options under the row. "Remove" is
+/// used rarely and is not on every row: it is behind the row's long press,
+/// and under the flag's options while they are open.
 struct PriorityEntryView: View {
     @Environment(\.sizes) private var sizes
     var entry: PriorityEntry
@@ -102,60 +108,69 @@ struct PriorityEntryView: View {
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var flagID: String { "priority:" + entry.id }
     private var flagOpen: Bool { state.isOpen(flagID) || entry.flag.open }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    name
-                    HStack(spacing: 6) { controls }
+            HStack(alignment: .top, spacing: sizes.row.controlGap) {
+                name
+                // At the middle of the name's first line, as the tile is.
+                EndRoom(font: sizes.text.rowTitle) {
+                    IconButton(
+                        Symbol.flag, label: "Flag: \(entry.flag.word). Show the three options", small: true, look: flagOpen ? .pressed : .quiet
+                    ) {
+                        state.toggle(flagID)
+                    }
                 }
-            } else {
-                HStack(alignment: .center, spacing: 6) {
-                    name
-                    controls
-                }
+                .padding(.top, sizes.gap)
             }
-            if flagOpen { FlagOptionsView(control: entry.flag).transition(.unfold) }
+            if flagOpen {
+                // One view that arrives (a transition on several views at once lays them out as its own).
+                VStack(alignment: .leading, spacing: 8) {
+                    FlagOptionsView(control: entry.flag)
+                    if let remove = entry.remove { PaneButton(remove) }
+                }
+                .padding(.bottom, 6)
+                .transition(.unfold)
+            }
         }
-        .padding(.vertical, 6)
         .rowLine(!first)
+        // A long press on a priority: the system's menu, with Remove.
+        .rowMenu([entry.remove].compactMap { $0 })
     }
 
     private var name: some View {
         Button {
             if let route = entry.opens { pane.open(route) }
         } label: {
-            HStack(alignment: .center, spacing: sizes.lead) {
-                TileView(tile: entry.tile, size: .row)
+            HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
+                FirstLineMark(width: sizes.leadBox, font: sizes.text.rowTitle) { TileView(tile: entry.tile, size: .row) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let path = entry.path {
+                        Text(path).font(sizes.text.footnote).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let line = entry.line {
                         Text(line).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .stripe(entry.flag.stripe, inset: 2)
-            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
+            .padding(.vertical, sizes.gap)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(entry.opens == nil)
         .accessibilityValue(entry.flag.stripe.spoken)
-    }
-
-    @ViewBuilder private var controls: some View {
-        IconButton(
-            Symbol.flag, label: "Flag: \(entry.flag.word). Show the three options", small: true, look: flagOpen ? .pressed : .quiet
-        ) {
-            state.toggle(flagID)
-        }
-        if let remove = entry.remove { PaneButton(remove).fixedSize() }
+        .accessibilityHint(entry.opens == nil ? "" : "Opens its page")
+        .rowActions([entry.remove].compactMap { $0 })
     }
 }
 
@@ -237,8 +252,10 @@ struct TaskPageView: View {
         // The task it is a step of, above its title, and the way to it.
         if let within = page.within { WithinLink(button: within) }
         PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
-            // A finished task's filled tick, which opens it again.
-            if let tick = page.tick { PaneButton(tick, small: true) }
+            // Its tick ends its title, at the middle of the title's first line, as it ends its row: empty on an
+            // open task, which it finishes after the countdown every tick has; filled on a finished one, which it
+            // opens again.
+            if let tick = page.tick { EndRoom(font: sizes.text.pageTitle) { PaneButton(tick, small: true) } }
         }
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
@@ -298,12 +315,15 @@ struct NotWithYouPageView: View {
     }
 }
 
-/// A button with a word that ends a line of a list on a card, as the
-/// first step ends a row of Next: low, at the trailing edge of the line
-/// under the title, its edge where a tick's box ends.
+/// A button with a word that ends a line of a list, as the first step
+/// ends a row of Next: low, at the trailing edge of the line under the
+/// title, its edge where a tick's box ends.
 struct LineEndButton: View {
     @Environment(\.sizes) private var sizes
     var button: ButtonPresentation
+    /// It stands under a tick: its target hangs below it and leaves the
+    /// room over it to the tick.
+    var below = false
 
     @Environment(\.pane) private var pane
 
@@ -314,142 +334,56 @@ struct LineEndButton: View {
             } label: {
                 ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil).lineLimit(1)
             }
-            .buttonStyle(.today(.step))
-        }
-    }
-}
-
-/// What stands under the title of a line that ends with a button: its
-/// words, and the room of the button at the end of their first line where
-/// both fit on it. Where they do not, the words have their lines whole and
-/// the button a line of its own under them, at the trailing edge. Nothing
-/// is cut for the button.
-struct LineWithButton<Control: View>: View {
-    @Environment(\.sizes) private var sizes
-    /// Who, and since when; how it stands.
-    var line: String
-    /// One more line under it, quieter.
-    var note: String?
-    @ViewBuilder var control: () -> Control
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            VStack(alignment: .leading, spacing: sizes.row.textGap) {
-                HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
-                    words(limit: 1)
-                    Spacer(minLength: 0)
-                    control()
-                }
-                more
-            }
-            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
-                VStack(alignment: .leading, spacing: sizes.row.textGap) {
-                    words(limit: nil)
-                    more
-                }
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    control()
-                }
-            }
-        }
-    }
-
-    private func words(limit: Int?) -> some View {
-        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond)
-            .multilineTextAlignment(.leading)
-            .lineLimit(limit)
-            .fixedSize(horizontal: false, vertical: limit == nil)
-    }
-
-    @ViewBuilder private var more: some View {
-        if let note {
-            Text(note).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+            .buttonStyle(TodayButtonStyle(kind: .step, hangs: below))
+            // The word drawn is the button's; a screen reader is told whose it is.
+            .said(button.said)
         }
     }
 }
 
 /// A task the owner is waiting on someone for, on the page of what is not
-/// with them: its name; who, and since when they said so, with "Give it to
-/// me" at that line's end; and who is waiting on the owner for it. A tap
-/// on its words opens the task's page, and it draws no arrow for that, as
-/// no line of a list of things does: its end is its own control's.
+/// with them. It is a task's row, as Next's are (`TaskRowLine`): its
+/// title, its project with "Give it to me" at that line's end, who has it
+/// and since when, who waits on the owner for it, and its tick. A tap on
+/// its words opens the task's page, and it draws no arrow for that, as no
+/// line of a list of things does: its end is its own control's.
 struct WaitingRowView: View {
-    @Environment(\.sizes) private var sizes
     var row: WaitingRow
     var first = true
 
     @Environment(\.pane) private var pane
 
     var body: some View {
-        Button {
+        TaskRowLine(
+            title: row.title, project: row.project, line: row.line, more: [row.waiting].compactMap { $0 }, stripe: row.stripe, tick: row.tick,
+            menu: row.menu, button: row.give
+        ) {
             pane.open(row.page)
-        } label: {
-            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
-                HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
-                    FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .task) }
-                    Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                LineWithButton(line: row.line, note: row.waiting) {
-                    // Its room alone: the button is laid over it, outside this line's own button.
-                    if let give = row.give { LineEndButton(button: give).keepsRoom() }
-                }
-                .padding(.leading, sizes.leadBox + sizes.list.gap)
-            }
-            .padding(.vertical, sizes.gap)
-            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(row.stripe.spoken)
-        .accessibilityHint("Opens its page")
-        .overRoom {
-            if let give = row.give { LineEndButton(button: give) }
-        }
-        // The flag's stripe runs the height of the line, at the card's own edge; a line with no flag keeps its room.
-        .stripe(row.stripe, inset: 8, room: sizes.list.stripeRoom)
-        .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
         .rowLine(!first)
     }
 }
 
-/// An agent session, on the page of what is not with the owner: its name;
-/// how it stands, with the button that opens it at its host at that line's
-/// end; where it runs; and the tasks it works on. It has no page here: its
-/// place is its host's.
+/// An agent session, on the page of what is not with the owner. It stands
+/// on the grid a task's row does (`TaskRowLine`): its name; what runs it
+/// and where, where a task's project stands, with the button that opens it
+/// at its host at that line's end; how it stands; and under them the tasks
+/// it works on. It is no task and has no tick, and it has no page here:
+/// its place is its host's.
 struct SessionLineView: View {
     @Environment(\.sizes) private var sizes
     var row: SessionRow
     var first = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sizes.row.stepGap) {
-            HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
-                FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .session) }
-                Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            TaskRowLine(icon: .glyph(.session), title: row.title, place: row.place, line: row.line, step: row.step)
+            if !row.tasks.isEmpty {
+                HeldTasksView(label: row.tasksLabel, tasks: row.tasks)
+                    .padding(.leading, sizes.list.words)
+                    .padding(.bottom, sizes.gap)
             }
-            .accessibilityElement(children: .combine)
-            VStack(alignment: .leading, spacing: 4) {
-                LineWithButton(line: row.line, note: row.place) {
-                    if let step = row.step { FirstLineControl(font: sizes.text.second) { StepButton(step: step) {} } }
-                }
-                if !row.tasks.isEmpty { HeldTasksView(label: row.tasksLabel, tasks: row.tasks) }
-            }
-            .padding(.leading, sizes.leadBox + sizes.list.gap)
         }
-        .padding(.vertical, sizes.gap)
-        .padding(.leading, sizes.list.stripeRoom)
-        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
         .rowLine(!first)
     }
 }

@@ -4,10 +4,14 @@ import TodayCore
 
 /// The assistant, about one thing: one line that opens the thing's
 /// conversation in the chat's own screen, with nothing sent ("Ask Moss
-/// about this task"). It is a button in the assistant's hue, and nothing
-/// else on the card is. What is asked and answered is the conversation's:
-/// it is drawn there, once, and not in a box here as well. Where the app
-/// has no such screen (a drawing, a fixture) it opens nothing.
+/// about this task"). It is a line of its card, as the lines that open a
+/// page are (`PageDoor`): its words in ink, and at its trailing edge the
+/// arrow right, the whole line its button and a whole target tall. It is
+/// no pill and has no hue of its own: a card has one filled button at
+/// most, and this is not it. What is asked and answered is the
+/// conversation's: it is drawn there, once, and not in a box here as well.
+/// Where the app has no such screen (a drawing, a fixture) it opens
+/// nothing.
 struct MossBoxView: View {
     @Environment(\.sizes) private var sizes
     var box: MossBox
@@ -18,20 +22,17 @@ struct MossBoxView: View {
         Button {
             if let chat = pane.chat, let door = box.chat { chat(door, nil) }
         } label: {
-            Text(box.title)
-                .font(sizes.text.button)
-                .foregroundStyle(.mossWords)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .frame(minHeight: sizes.target)
-                .background {
-                    // A button's shape: its ends are round however many lines its words take. Its edge is the
-                    // outline a path draws, as an outlined button's is.
-                    Capsule().fill(.mossFill).overlay(CapsuleOutline().strokeBorder(TodayLook.moss.color.opacity(0.35), lineWidth: 1))
-                }
-                .contentShape(Rectangle())
+            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
+                Text(box.title)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: sizes.text.bodyStrong) { RowChevron(turn: .page) }
+            }
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens the conversation")

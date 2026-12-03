@@ -89,7 +89,7 @@ struct PaneButton: View {
     var onTint = false
     /// Lower, with the same target: the bar's Projects, a line's Open.
     var small = false
-    /// An outlined button that stands beside a wide one, at its height: Skip.
+    /// A button that stands beside a wide one, at its height: Skip.
     var beside = false
 
     /// What a tap does in place of the button's own command, where the
@@ -140,11 +140,12 @@ struct PaneButton: View {
         }
     }
 
+    /// One of three looks (`TodayButtonStyle`): the core's `quiet` is a
+    /// secondary button as its `secondary` is, since a card has no fourth.
     private var kind: TodayButtonStyle.Kind {
         switch button.role {
         case .primary: button.wide ? .wide : .primary
-        case .secondary: small ? .small : (onTint ? .onTint : .secondary)
-        case .quiet: small ? .small : (beside ? .beside : .outlined)
+        case .secondary, .quiet: small ? .small : (onTint ? .onTint : (beside ? .beside : .secondary))
         case .destructive: .destructive
         }
     }
@@ -161,21 +162,60 @@ struct PaneButton: View {
 /// Mac, with each entry the core gives, in its order. An entry does what
 /// its button says; one that closes the row is a finish, so it waits in
 /// the row's tick's place where the same control takes it back, and
-/// nothing asks to confirm. A row with no entries has no menu.
+/// nothing asks to confirm. A row with no entries has no menu: a menu with
+/// nothing in it is not shown. The view is one shape whatever the entries
+/// are, so a row whose entries come and go (it is opened, its records are
+/// read) stays the same view, and is seen to change and not to be put in
+/// another's place.
+///
+/// A row with entries is offered them wherever it stands, also where the
+/// field at the bottom cuts it. The system then lifts it where it stands,
+/// over the field's place, its second line and the field's words over each
+/// other (found on a simulator on 3 December). Withholding the menu from a
+/// row that is cut was tried and taken out: with no menu the system does
+/// not take the long press, so the press fell through to the row's own
+/// button and opened its page on release, which is worse than a row lifted
+/// at the edge. A press that is taken where no menu is shown has to be
+/// built and proved on a device.
 private struct RowMenu: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
-        if entries.isEmpty {
-            content
-        } else {
-            content.contextMenu {
-                ForEach(entries, id: \.title) { entry in
-                    // The word drawn is the entry's; a screen reader is told whose it is.
-                    Button(entry.title) { pane.perform(entry) }.said(entry.said)
-                }
-            }
+        // One shape whatever the entries: none is a menu that produces nothing, and the system offers none for that.
+        content.contextMenu {
+            RowMenuEntries(entries: entries, pane: pane)
+        }
+    }
+}
+
+/// The same menu with what the system lifts over it drawn by the row:
+/// where the menu is the long press of a part that draws nothing of its
+/// own (the layer behind an opened row's head).
+private struct RowMenuLifting<Lifted: View>: ViewModifier {
+    var entries: [ButtonPresentation]
+    @ViewBuilder var lifted: () -> Lifted
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            RowMenuEntries(entries: entries, pane: pane)
+        } preview: {
+            lifted()
+        }
+    }
+}
+
+/// The entries of a row's menu, in the order given.
+private struct RowMenuEntries: View {
+    var entries: [ButtonPresentation]
+    var pane: PaneActions
+
+    var body: some View {
+        ForEach(entries, id: \.title) { entry in
+            // The word drawn is the entry's; a screen reader is told whose it is. What takes something away is
+            // drawn as the system draws such an entry.
+            Button(entry.title, role: entry.role == .destructive ? .destructive : nil) { pane.perform(entry) }.said(entry.said)
         }
     }
 }
@@ -183,19 +223,16 @@ private struct RowMenu: ViewModifier {
 /// The same entries as a screen reader's actions, on the element that
 /// names the row. An action is nothing drawn: it is named in full, with
 /// its task (`ButtonPresentation.spoken`), as it is read out of the row's
-/// own context in the list of actions.
+/// own context in the list of actions. One shape whatever the entries, as
+/// the menu is.
 private struct RowActions: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
-        if entries.isEmpty {
-            content
-        } else {
-            content.accessibilityActions {
-                ForEach(entries, id: \.title) { entry in
-                    Button(entry.spoken) { pane.perform(entry) }
-                }
+        content.accessibilityActions {
+            ForEach(entries, id: \.title) { entry in
+                Button(entry.spoken) { pane.perform(entry) }
             }
         }
     }
@@ -212,6 +249,10 @@ extension View {
 
     /// Gives a task's row its menu behind a long press (`RowMenu`).
     func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
+    /// The same, with what the system lifts over the menu drawn by the row (`RowMenuLifting`).
+    func rowMenu(_ entries: [ButtonPresentation], @ViewBuilder lifted: @escaping () -> some View) -> some View {
+        modifier(RowMenuLifting(entries: entries, lifted: lifted))
+    }
     /// Gives the row's own element the menu's entries as actions (`RowActions`).
     func rowActions(_ entries: [ButtonPresentation]) -> some View { modifier(RowActions(entries: entries)) }
 }
@@ -227,11 +268,14 @@ extension ButtonPresentation {
 /// What something was made from, as buttons that leave the app: the place
 /// it came from by its name, and the record itself. Each ends with the
 /// arrow of a link that opens elsewhere, and says in full where it goes.
-/// Under a line of a timeline they are `quiet`: lower and in the second
-/// ink, since there is a pair under every line.
+/// A link is one size wherever it is drawn (`TodayButtonStyle.Kind.link`):
+/// under a card's words, under a passage the assistant quoted, and under a
+/// line of a timeline.
 struct SourceLinksView: View {
     @Environment(\.sizes) private var sizes
     var links: [SourceLink]
+    /// Under a line of a timeline, where there is a pair under every line.
+    /// It no longer changes how a link is drawn: a link has one size.
     var quiet = false
 
     @Environment(\.pane) private var pane
@@ -242,12 +286,12 @@ struct SourceLinksView: View {
                 Button {
                     pane.openURL(link.url)
                 } label: {
-                    HStack(spacing: quiet ? 4 : 5) {
+                    HStack(spacing: 5) {
                         Text(link.title).lineLimit(1)
-                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(quiet ? .caption2 : .caption, weight: .bold))
+                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
                     }
                 }
-                .buttonStyle(.today(quiet ? .link : .small))
+                .buttonStyle(.today(.link))
                 .accessibilityLabel(link.label)
                 .transition(.face)
             }

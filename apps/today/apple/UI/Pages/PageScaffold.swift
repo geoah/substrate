@@ -5,6 +5,13 @@ import TodayCore
 /// A page: a bar with only the back button and at most one icon button at
 /// the right, and under it one card that says, once, the icon of the thing
 /// and its title. Nothing opens a panel inside a panel.
+///
+/// Where the page has the window's one column, the bar is its own and is
+/// fixed at its top. In a window with more than one column the page's card
+/// stands where every column's first card does, under the room the day's
+/// bar takes (`columnLead`), and what the page has in its bar stands in
+/// that room, on the line the day's date is on: no bar of its own pushes
+/// its card down.
 struct PageScaffold<Content: View, Bottom: View>: View {
     @Environment(\.sizes) private var sizes
     /// The one icon button a page may have at the right of its bar.
@@ -28,10 +35,19 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// page is what the window's first column shows: the replies on their
     /// way.
     @Environment(\.overField) private var overField
+    /// The room the day's bar takes above the day's first card, where the
+    /// page stands in a column of a window that has more than one. Nil
+    /// where the page has the window's one column.
+    @Environment(\.columnLead) private var columnLead
+    @Environment(\.ground) private var ground
+    @Environment(\.windowHeight) private var window
 
     private static var top: String { "page:top" }
 
     private var barred: Bool { back != nil || trailing != nil || control != nil }
+
+    /// An icon button's circle, inside its target (`IconFace`).
+    private static var circle: CGFloat { 36 }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -44,7 +60,9 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                     }
                 }
                 .padding(.horizontal, sizes.side)
-                .padding(.top, barred ? 10 : sizes.columnTop)
+                // In a column the card stands where every column's first card does, whatever its bar holds: the
+                // room above it is the column's (`inColumn`), and the bar is laid in that room.
+                .padding(.top, columnLead == nil && barred ? 10 : sizes.columnTop)
                 .padding(.bottom, 16)
                 .id(Self.top)
             }
@@ -53,10 +71,8 @@ struct PageScaffold<Content: View, Bottom: View>: View {
             // keyboard while it is written (`ScrollPlace`).
             .scrollPlace(proxy)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if barred {
-                    bar {
-                        withAnimation(Motion.panel(still: still)) { proxy.scrollTo(Self.top, anchor: .top) }
-                    }
+                if barred, columnLead == nil {
+                    bar { toTop(proxy) }
                 }
             }
             // Over the page's own field or Save, and so placed before it: the nearer to the page, the higher.
@@ -69,7 +85,17 @@ struct PageScaffold<Content: View, Bottom: View>: View {
                 if Bottom.self != EmptyView.self { bottom().edgeFade(.bottom) }
             }
             .edgeFade(.top)
+            // Over the top's fade, as the bar's row has always stood in a column.
+            .overlay(alignment: .top) {
+                if let columnLead, barred {
+                    barRow(lead: columnLead) { toTop(proxy) }.transition(.opacity)
+                }
+            }
         }
+    }
+
+    private func toTop(_ proxy: ScrollViewProxy) {
+        withAnimation(Motion.panel(still: still)) { proxy.scrollTo(Self.top, anchor: .top) }
     }
 
     /// The bar stands on the ground itself (`GroundBar`), so nothing shows
@@ -86,6 +112,88 @@ struct PageScaffold<Content: View, Bottom: View>: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 4)
         .groundBar()
+    }
+
+    /// The same bar in a column: the way back and the page's one control
+    /// on the line the day's date is on, in the room every column leaves
+    /// above its first card. The way back's circle starts where the card
+    /// under it does, and the control's ends where the card ends. The row
+    /// is fixed while the page scrolls, and the page scrolls under the
+    /// ground itself there (`GroundCover`), so nothing shows through the
+    /// buttons and no band is seen where nothing is scrolled.
+    private func barRow(lead: CGFloat, top: @escaping () -> Void) -> some View {
+        // The foot of the bar's row: the card begins a gap under it.
+        let foot = sizes.columnTop + lead - sizes.gap
+        return ZStack(alignment: .top) {
+            // Whole down to the foot of the bar's row, and gone where the card begins. As wide as the column's
+            // shadows reach (`shadowRoom`), so none shows beside it.
+            GroundCover(ground: ground, window: window ?? 0, whole: foot, gone: foot + sizes.gap)
+                .ignoresSafeArea(.container, edges: .horizontal)
+            HStack(spacing: 0) {
+                if let back { IconButton(Symbol.back, label: words.back, action: back).accessibilitySortPriority(1) }
+                Spacer(minLength: 0)
+                if let trailing { PaneButton(trailing).accessibilitySortPriority(1) }
+                if let control { control(top).accessibilitySortPriority(1) }
+            }
+            .padding(.horizontal, sizes.side - max(0, (sizes.target - Self.circle) / 2))
+            .padding(.top, foot - sizes.target)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The room the day's bar takes above the day's first card (the bar as
+    /// it was laid out, and the gap under it), for a page that stands in a
+    /// column of a window with more than one: beside the day, or beside
+    /// the conversation's column. The page's card stands under as much
+    /// room, so every column's first card is at one height, and the
+    /// page's own bar is laid in that room (`PageScaffold`). Nil where a
+    /// page has the window's one column, as on a phone.
+    @Entry var columnLead: CGFloat?
+}
+
+extension View {
+    /// A page in a column of a window that has more than one: the room
+    /// above its card is the bar's row (`columnLead`), which is the page's
+    /// own and scrolls away with it, as the bar does with the day. What is
+    /// brought into view in it stops under that row. Nil leaves the page
+    /// as one column has it.
+    func inColumn(lead: CGFloat?) -> some View {
+        contentMargins(.top, lead ?? 0, for: .scrollContent).environment(\.columnLead, lead)
+    }
+}
+
+/// The ground as it lies under a strip at the top of a column, drawn over
+/// what scrolls there: the window's own gradient at the very place, so the
+/// strip is not seen while nothing is under it. A fill of the ground's top
+/// colour is right from one edge of a window to the other, where a page's
+/// bar is on a phone; in a column it shows as a band with sides.
+struct GroundCover: View {
+    var ground: Ground
+    /// The window's whole height, which the ground spans from its top.
+    var window: CGFloat
+    /// How far down the strip is whole, and where it is gone, from its top.
+    var whole: CGFloat
+    var gone: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            LinearGradient(stops: ground.stops(scheme), startPoint: .top, endPoint: .bottom)
+                .frame(height: max(window, gone))
+                // The ground starts at the window's top, wherever this strip stands.
+                .offset(y: -proxy.frame(in: .global).minY)
+                .frame(height: gone, alignment: .top)
+                .mask {
+                    LinearGradient(
+                        stops: [.init(color: .black, location: 0), .init(color: .black, location: whole / gone), .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom)
+                }
+        }
+        .frame(height: gone)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

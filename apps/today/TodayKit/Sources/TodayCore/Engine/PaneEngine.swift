@@ -205,9 +205,13 @@ extension DayEngine {
 
     public var pane: PanePresentation {
         let urgent = interrupting
-        let things = nextThings
-        let next = DayEngine.tasks(of: things)
         let lines = meetingLines
+        // Everything Next's rules hold, in its three places: what is owed at a meeting that stands above Next,
+        // which stands above that meeting; Next's rows; and what is behind the line under them.
+        let parts = nextParts(above: lines.above)
+        let things = parts.rows
+        // The tasks to work on now, wherever each is drawn: what a project's "needs you" and the clock read.
+        let next = DayEngine.tasks(of: parts.things)
         var above: [PaneItem] = []
 
         // 2. The night: one closed line, only while it holds something unread.
@@ -219,11 +223,10 @@ extension DayEngine {
         // minutes, with Join, and directly above it what is owed at it: what must happen before a meeting stands
         // above that meeting.
         above += urgent.map { .row(urgentRow($0)) }
-        let owed = owed(of: next, at: lines.above)
-        // Listed once: what stands above its meeting is no row of Next as well.
-        let moved = Set(owed.values.joined().map(\.task.id))
+        // Listed once: what stands above its meeting is no row of Next, and none of what is behind its line.
+        let moved = Set(parts.owed.values.joined().map(\.task.id))
         for line in lines.above {
-            above += (owed[line.id] ?? []).map { .row(nextRow($0).row) }
+            above += (parts.owed[line.id] ?? []).map { .row(nextRow($0).row) }
             above.append(.meeting(line))
         }
         // 4. "Plan the day", only while today's plan is not saved: planning comes before working.
@@ -233,16 +236,17 @@ extension DayEngine {
         if let happening { above.append(.happening(happening)) }
 
         // 6. Next, and one line for each thing that stands for more.
-        let rows = things.filter { thing in
-            if case let .task(entry) = thing { !moved.contains(entry.task.id) } else { true }
-        }.map(nextRow)
+        let rows = things.map(nextRow)
         // Nothing needs the owner only where nothing stands above a meeting for it either.
         let quiet = rows.isEmpty && moved.isEmpty
+        // What else has a reason to be in Next, behind one line under its rows, which counts what it lists. What
+        // stands above its meeting was taken out before the rows were counted, so it is none of these either.
+        let more = parts.more.isEmpty ? nil : NextMore(title: Words.counted(DayEngine.moreTitle, parts.more.count), rows: parts.more.map(nextRow))
         let nextPart = NextPresentation(
             rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
             // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
             // every open task, and the suggested tasks.
-            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 })
+            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 }, more: more)
 
         // 7 and 8. Below Next, what is looked up and not worked from: the priorities, one line a flagged project;
         // what yesterday left; and the plan's row once the plan is saved, the way back into it.
@@ -297,9 +301,10 @@ extension DayEngine {
             sends: sendLines)
     }
 
-    /// What is owed at a meeting that stands above Next, of the things in
-    /// Next: by the id of the meeting's line each stands directly above,
-    /// in Next's order. A thing is owed at the earliest meeting still
+    /// What is owed at a meeting that stands above Next, of the tasks
+    /// given (everything Next's rules hold, `nextParts`): by the id of the
+    /// meeting's line each stands directly above, in the order given,
+    /// which is Next's. A thing is owed at the earliest meeting still
     /// ahead whose dossier ties it to that meeting (`NextFacts.owed`),
     /// whatever rule it stands in Next under: someone waiting on it is as
     /// much a reason to do it before the meeting. Meetings that share

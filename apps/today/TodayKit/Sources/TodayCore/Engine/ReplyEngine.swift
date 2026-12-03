@@ -319,7 +319,8 @@ public extension DayEngine {
         let draft = day.starts.replies[task.id] ?? ReplyDraft()
         let target = sendTarget(task)
         var card = ReplyCard(id: task.id, ask: ask, question: advice?.question, facts: replyFacts(advice))
-        if target != nil || !draft.shown.isEmpty { card.since = replySince(draft) }
+        // Where the reply goes into the conversation itself the read is of all that was said there since.
+        if target != nil || !draft.shown.isEmpty { card.since = replySince(draft, conversation: (draft.target ?? target).map { $0.thread == nil } ?? false) }
         // A passage the thread already shows under "Since then" is not said again as something found.
         let shown = draft.shown.map(\.text) + [ask.quote].compactMap { $0 }
         card.facts.removeAll { fact in shown.contains { DayEngine.holds($0, fact.quote) } }
@@ -467,21 +468,47 @@ public extension DayEngine {
             mine: message.mine)
     }
 
-    internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
-        let lines = draft.shown.map(replyLine)
+    /// What was said since the ask, as the reply's card draws it.
+    ///
+    /// A person is written by their whole name once and by their first
+    /// name from then on: a conversation of thirty messages does not say
+    /// "Lena Fischer" thirty times.
+    ///
+    /// Where the ask has no thread of its own (`conversation`), what the
+    /// read shows is everything said in the conversation since, and most
+    /// of it is about something else. What bears on the ask is what was
+    /// said up to the owner's own first reply: that much is drawn, and the
+    /// rest stands behind one line that opens in place. Where the owner
+    /// has not written there since, nothing says where the ask's own
+    /// exchange ends, and all of it is drawn. A thread is the ask's own,
+    /// and is drawn whole.
+    internal func replySince(_ draft: ReplyDraft, conversation: Bool = false) -> ReplyCard.Since {
+        var named: Set<String> = []
+        var lines = draft.shown.map { message -> ReplyCard.Line in
+            var line = replyLine(message)
+            if !message.mine, !named.insert(message.name).inserted { line.who = DayEngine.short(message.name) }
+            return line
+        }
+        var rest: [ReplyCard.Line] = []
+        if conversation, let own = lines.firstIndex(where: \.mine), own + 1 < lines.count {
+            rest = Array(lines[(own + 1)...])
+            lines = Array(lines[...own])
+        }
+        let read = lines.count + rest.count
         let note: String? =
             if draft.reading {
                 "Reading the thread…"
             } else if let problem = draft.readProblem {
                 problem
             } else if let at = draft.readAt {
-                lines.isEmpty
+                read == 0
                     ? "Nothing was said since. Read at \(clock(at))."
                     : draft.more ? "Read at \(clock(at)). Only the latest are here: the thread holds more." : "Read at \(clock(at))."
             } else {
                 nil
             }
-        return ReplyCard.Since(lines: lines, note: note, reading: draft.reading)
+        return ReplyCard.Since(
+            lines: lines, rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more in this conversation", note: note, reading: draft.reading)
     }
 
     /// The other answers a task takes in place of a reply, in the order
@@ -811,13 +838,16 @@ public extension DayEngine {
         // said to be what someone asked, whoever asked something in the same thread.
         let mine = ownSaying(task, quoted: quoted)
         let ask: DayEngine.BriefAsk = mine != nil ? .mine : asked != nil ? .asked : .task
-        var parts = [DayEngine.briefOpening(ask)]
+        let opening = DayEngine.briefOpening(ask)
         let when = askedAt(task).map(dateTime)
         let source = day.source(of: task.origin)
+        // The lines over the quotation, and the words quoted under them.
+        let over: [String]
+        let words: String
         if let mine {
             // When is said only where nobody else is named as asking: the time kept is then when these words were said.
             let label = ["What I said", asked == nil ? when : nil, source.map { "in \($0)" }].compactMap { $0 }.joined(separator: ", ")
-            parts.append([label + ":", DayEngine.quotation(mine)].joined(separator: "\n"))
+            (over, words) = ([label + ":"], mine)
         } else {
             // Who asked, when and where. Where no record says who asked, who wrote the message the check quoted,
             // where its record names them: they said it, and nobody is said to have asked. Where no record says who,
@@ -833,27 +863,38 @@ public extension DayEngine {
                     when.map { "Said \($0)" } ?? ""
                 }
             if let quoted {
-                parts.append([(said.isEmpty ? "What was said" : said) + ":", DayEngine.quotation(quoted)].joined(separator: "\n"))
+                (over, words) = ([(said.isEmpty ? "What was said" : said) + ":"], quoted)
             } else {
-                let written = ["The task as it was written down:", DayEngine.quotation(own ?? task.name)]
-                parts.append(((said.isEmpty ? [] : [said + "."]) + written).joined(separator: "\n"))
+                (over, words) = ((said.isEmpty ? [] : [said + "."]) + [DayEngine.briefWritten], own ?? task.name)
             }
         }
-        var links = day.links(for: task.origin).map { "\($0.title): \($0.url)" }
-        if let place, !links.contains(where: { $0.hasSuffix(": " + place.url) }) { links.append("\(place.name): \(place.url)") }
-        if !links.isEmpty { parts.append(links.joined(separator: "\n")) }
+        var parts = [opening, (over + [DayEngine.quotation(words)]).joined(separator: "\n")]
+        var links = day.links(for: task.origin)
+        if let place, !links.contains(where: { $0.url == place.url }) {
+            links.append(SourceLink(id: "place", title: place.name, label: "Open in \(place.name)", url: place.url))
+        }
+        if !links.isEmpty { parts.append(links.map { "\($0.title): \($0.url)" }.joined(separator: "\n")) }
         // The name once: not again under a quotation that is the name.
         if quoted != nil || own != nil { parts.append("Task: \(task.name)") }
         let brief = parts.joined(separator: "\n\n")
+        // As a view draws it: the name is the card's title, so where the text quotes only the name nothing is
+        // drawn as a quotation, and the line that says the name is the task as it was written down goes with it.
+        let named = mine == nil && quoted == nil && own == nil
 
         let recipe = day.preference.recipe
         let prompt = recipe.isEmpty ? brief : brief + "\n\n" + recipe
         let address = DayEngine.sessionAddress(day.preference.sessionStart, prompt: prompt)
         return SessionBrief(
-            id: task.id, first: first, brief: brief, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe), prompt: prompt,
+            id: task.id, first: first, brief: brief, opening: opening, over: named ? over.filter { $0 != DayEngine.briefWritten } : over,
+            quote: named ? nil : Words.unmarked(words), links: links, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe),
+            prompt: prompt,
             start: address.map { ButtonPresentation("Start a session", glyph: .link, role: first ? .primary : .secondary, url: $0) },
             note: address == nil ? "Copy it into a new session at your agent host." : "Nothing runs until you send it there.")
     }
+
+    /// The line over a brief's quotation where the words quoted are the
+    /// task's own and nobody's: its description, else its name.
+    static let briefWritten = "The task as it was written down:"
 
     // MARK: Open, and coming back
 

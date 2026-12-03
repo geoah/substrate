@@ -176,25 +176,18 @@ struct ProjectLineView: View {
         .contentShape(Rectangle())
     }
 
-    /// One line where the name and the counts fit beside each other, and
-    /// the counts under the name where they do not: neither is cut.
+    /// Its name, and its counts at the trailing edge of the name's first
+    /// line, whatever the name's length: a name too long for the line runs
+    /// on under its own first word, beside nothing, and the counts stay
+    /// where every row's are, so they are read down one edge of the list.
+    /// Only where a word of the name is wider than the room the counts
+    /// leave it, as on the narrowest phone two levels in, the name has the
+    /// row and the counts stand under it at the same edge: no word is
+    /// broken to keep a count beside it.
     private var compact: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
-            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { TileView(tile: line.tile, size: .chip) }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
-                    name.lineLimit(1)
-                    if let pill = line.pill { PillView(pill) }
-                    Spacer(minLength: 4)
-                    counts
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    name
-                    if let pill = line.pill { PillView(pill) }
-                    counts
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        ViewThatFits(in: .horizontal) {
+            compactLine(countsBeside: true)
+            compactLine(countsBeside: false)
         }
         .stripe(line.stripe, inset: 4, room: sizes(8))
         .padding(.leading, kept(sizes(8)))
@@ -202,6 +195,38 @@ struct ProjectLineView: View {
         // One line, a whole target tall.
         .frame(minHeight: sizes.target)
         .contentShape(Rectangle())
+    }
+
+    private func compactLine(countsBeside: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
+            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { TileView(tile: line.tile, size: .chip) }
+            VStack(alignment: .leading, spacing: 1) {
+                if countsBeside {
+                    // Offered this arrangement, the name asks for the room of its widest word and takes what there is.
+                    VStack(alignment: .leading, spacing: 0) {
+                        name.frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        widestWord
+                    }
+                } else {
+                    name
+                }
+                if let pill = line.pill { PillView(pill) }
+                if !countsBeside { counts.frame(maxWidth: .infinity, alignment: .trailing) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if countsBeside { counts }
+        }
+    }
+
+    /// The room the name's widest word takes on one line, and nothing drawn.
+    private var widestWord: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(line.name.split(whereSeparator: \.isWhitespace).enumerated()), id: \.offset) { _, word in
+                Text(word).font(sizes.text.bodyStrong).lineLimit(1).fixedSize().frame(height: 0)
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
     }
 
     private var name: some View {

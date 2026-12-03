@@ -5,9 +5,10 @@ import SwiftUI
 import TodayCore
 
 /// Settings, as one form, in the order a person reaches for it: the
-/// connection first (the server, signing out, what the device keeps), then
-/// how the assistant behaves and prepares, then what is this device's own,
-/// and what the app is last.
+/// connection first (the server and signing out), then what is this
+/// device's own (how large a Mac draws the day, and what a wide window
+/// draws beside it) and what the device keeps, then how the assistant
+/// behaves and prepares, and what the app is last.
 public struct SettingsView: View {
     public init() {}
 
@@ -25,17 +26,19 @@ enum SettingsPart: CaseIterable {
     case status
     /// The server and the repository, with Sign Out, and what was approved.
     case repository
+    /// What is this device's alone, kept on it and no record: how large a
+    /// Mac draws the day, and what a wide window draws beside it. Near the
+    /// top: it is what changes the screen the owner is looking at, and it
+    /// stood under every instruction of the assistant's, screens down.
+    case device
     /// What the device keeps, and what waits to be sent.
     case storage
-    /// The assistant's standing instructions.
+    /// The assistant's standing instructions, behind one line.
     case moss
     /// The app's own rows: when the assistant prepares.
     case preparing
     /// How speech becomes text.
     case speech
-    /// What is this device's alone, kept on it and no record: how large a
-    /// Mac draws the day, and what a wide window draws beside it.
-    case device
     case about
 
     /// The kit's sections a part draws; none for a part that is the app's own view.
@@ -54,6 +57,8 @@ struct TodaySettingsScreen: View {
     @Environment(TodayShell.self) private var shell
     @Environment(\.checkForUpdates) private var checkForUpdates
     @Environment(\.openURL) private var openURL
+    /// Whether the window Settings stands over can have two columns.
+    @Environment(\.columnsApply) private var columnsApply
     @State private var editing: MossSettings.Row?
 
     var body: some View {
@@ -63,7 +68,7 @@ struct TodaySettingsScreen: View {
                 screen: screen, moss: shell.presentation.app?.moss, briefs: shell.presentation.app?.briefs,
                 words: shell.presentation.app?.words ?? ControlWords(),
                 perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
-                edit: { editing = $0 }
+                edit: { editing = $0 }, columns: columnsApply
             ) {
                 SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: Today.speech.substrate)
             }
@@ -89,8 +94,13 @@ struct TodaySettingsForm<Speech: View>: View {
     var perform: (SettingsCommand) -> Void
     var send: (TodayCommand) -> Void
     var edit: (MossSettings.Row) -> Void
-    /// The instructions drawn open, for a gallery.
-    var opened: Set<String> = []
+    /// The assistant's instructions drawn open, for a gallery.
+    var opened = false
+    /// Whether the window can have two columns, as it is held or turned:
+    /// only there is there anything to choose about what stands beside the
+    /// day (`Arrangement.applies`). A Mac's window can always be made wide
+    /// enough.
+    var columns = true
     /// Where this device's own choices are kept: its defaults, but for a
     /// drawing, which has a store of its own.
     var device: UserDefaults = .standard
@@ -126,9 +136,9 @@ struct TodaySettingsForm<Speech: View>: View {
             speech()
         case .device:
             #if os(macOS)
-            TextSizeSection(words: words)
+            TextSizeSection(words: words, store: device)
             #endif
-            ArrangementSection(store: device)
+            if columns { ArrangementSection(store: device) }
         }
     }
 
@@ -188,13 +198,73 @@ struct BriefFieldRow: View {
     }
 }
 
+/// A choice of one in a section of Settings' form: each option is a row of
+/// the section, every one always there, with the round mark of a choice of
+/// one, filled on the chosen row, and under each name what choosing it
+/// means where the option says so: on every row, so what the other does is
+/// read before it is chosen. The rows draw no bed and no fill of their own:
+/// a panel inside the section's would be one more box to read. A tap does
+/// what the row's command says, as in every option list.
+struct ChoiceRows: View {
+    var options: OptionList
+    var choose: (OptionRow) -> Void
+
+    var body: some View {
+        ForEach(options.rows) { row in
+            Button {
+                choose(row)
+            } label: {
+                ChoiceRow(row: row, mark: options.mark)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(row.selected ? .isSelected : [])
+        }
+        #if os(macOS)
+        // At the size a Mac form's own type is set in.
+        .environment(\.sizes, PaneSizes(scale: Self.formScale))
+        #endif
+    }
+
+    #if os(macOS)
+    /// A Mac form's body type over the pane's option type: 13 points over 15.
+    private static let formScale: CGFloat = 13.0 / 15.0
+    #endif
+}
+
+/// One option of such a choice (`ChoiceRows`).
+struct ChoiceRow: View {
+    @Environment(\.sizes) private var sizes
+    var row: OptionRow
+    var mark: OptionList.Mark
+
+    var body: some View {
+        HStack(alignment: .top, spacing: sizes.gap) {
+            OptionMark(mark: mark, selected: row.selected)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .font(row.selected ? sizes.text.optionChosen : sizes.text.option)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                if let line = row.line {
+                    Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 /// What a wide window draws beside the day (`Arrangement`): this device's
 /// choice, taken at once. It is a section of the form as the others are,
 /// under its heading, with one quiet line that says where it applies: each
 /// option is a row of the section, every one always there, with the round
-/// mark of a choice of one, filled on the chosen row, which also says what
-/// choosing it means. On an iPhone, an iPad and a Mac alike: each has a
-/// window wide enough for two columns at some size.
+/// mark of a choice of one, filled on the chosen row, and each says what
+/// choosing it means (`ChoiceRows`). Drawn only where the window can have
+/// two columns (`Arrangement.applies`): on a phone that never has them
+/// there is nothing to choose.
 struct ArrangementSection: View {
     var words: ArrangementWords
     @AppStorage private var kept: String
@@ -209,48 +279,85 @@ struct ArrangementSection: View {
     var body: some View {
         let options = Arrangement.options(chosen: Arrangement(rawValue: kept) ?? .standard, words: words)
         Section {
-            ForEach(options.rows) { row in
-                Button {
-                    // A tap does what the row's command says, as in every option list: this one is kept here, on the device.
-                    if let chosen = Arrangement.chosen(by: row.command) { kept = chosen.rawValue }
-                } label: {
-                    OptionRowView(row: row, mark: options.mark, formRow: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(row.selected ? .isSelected : [])
+            // A tap does what the row's command says, as in every option list: this one is kept here, on the device.
+            ChoiceRows(options: options) { row in
+                if let chosen = Arrangement.chosen(by: row.command) { kept = chosen.rawValue }
             }
-            #if os(macOS)
-            // At the size a Mac form's own type is set in.
-            .environment(\.sizes, PaneSizes(scale: Self.formScale))
-            #endif
         } header: {
             Text(words.title)
         } footer: {
             Text(words.footer)
         }
     }
+}
 
-    #if os(macOS)
-    /// A Mac form's body type over the pane's option type: 13 points over 15.
-    private static let formScale: CGFloat = 13.0 / 15.0
-    #endif
+extension EnvironmentValues {
+    /// Whether the window Settings stands over can have two columns, held
+    /// as it is or turned (`Arrangement.applies`): what whoever puts
+    /// Settings up says. True where nobody says: a Mac, a drawing.
+    @Entry var columnsApply = true
+}
+
+extension Arrangement {
+    /// Whether a window can have two columns, held as it is or turned on
+    /// its side: only there does the choice of what stands beside the day
+    /// change anything. An iPad's does, and an iPhone Duo's while it is
+    /// open; an iPhone's does not, on its side either.
+    /// - Parameters:
+    ///   - held: the room the window gives the day as it is held: its
+    ///     width between the safe edges, and its whole height, which is
+    ///     what the day's screen reads for its columns.
+    ///   - turned: the same once it is turned: as wide as it is tall
+    ///     between its safe edges now, and as high as it is wide.
+    static func applies(held: CGSize, turned: CGSize, sizes: PaneSizes = PaneSizes()) -> Bool {
+        NextColumns.fit(width: held.width, height: held.height, sizes: sizes) != .one
+            || NextColumns.fit(width: turned.width, height: turned.height, sizes: sizes) != .one
+    }
+}
+
+extension TextSize {
+    /// The setting as the one control for a choice: a row for each size,
+    /// every row always there, the chosen one filled.
+    static func options(chosen: TextSize, words: ControlWords) -> OptionList {
+        OptionList(.round, allCases.map { OptionRow(id: $0.rawValue, name: $0.label(words), selected: $0 == chosen, command: $0.command) })
+    }
+
+    /// What a tap on its row sends: a choice on one of the app's own rows
+    /// of Settings, which the section that draws the list keeps on the
+    /// device (`chosen(by:)`).
+    var command: TodayCommand { .settings(.choose(row: .app(Self.key), option: rawValue)) }
+
+    /// The size a command chooses; nil for every other command.
+    static func chosen(by command: TodayCommand) -> TextSize? {
+        guard case let .settings(.choose(row: .app(row), option: option)) = command, row == key else { return nil }
+        return TextSize(rawValue: option)
+    }
 }
 
 #if os(macOS)
 /// How large the Mac draws the day (`TextSize`): this device's choice,
-/// taken at once.
+/// taken at once. A section of the form under its heading, its three sizes
+/// as rows (`ChoiceRows`), every one always there and the chosen one
+/// filled, as "Columns" is: a strip of segments was a second kind of
+/// control for a choice.
 struct TextSizeSection: View {
     var words: ControlWords
-    @AppStorage(TextSize.key) private var textSize = TextSize.standard.rawValue
+    @AppStorage private var textSize: String
+
+    /// - Parameter store: where the choice is kept: the device's defaults,
+    ///   but for a drawing.
+    init(words: ControlWords, store: UserDefaults = .standard) {
+        self.words = words
+        _textSize = AppStorage(wrappedValue: TextSize.standard.rawValue, TextSize.key, store: store)
+    }
 
     var body: some View {
         Section {
-            Picker(words.textSize, selection: $textSize) {
-                ForEach(TextSize.allCases) { size in Text(size.label(words)).tag(size.rawValue) }
+            ChoiceRows(options: TextSize.options(chosen: TextSize(rawValue: textSize) ?? .standard, words: words)) { row in
+                if let chosen = TextSize.chosen(by: row.command) { textSize = chosen.rawValue }
             }
-            .pickerStyle(.segmented)
+        } header: {
+            Text(words.textSize)
         } footer: {
             Text(words.textSizeFooter)
         }
@@ -282,22 +389,28 @@ public struct TextSizeCommands: Commands {
 }
 #endif
 
-/// The assistant's standing instructions, one line each: the start of its
-/// words, quieter where it is off. A line opens in place to all of its
-/// words, with its switch, who wrote it and Edit under them, and ends with
-/// the arrow of what opens in place, down while closed and up while open,
-/// as every such line of the app does: the system's own disclosure points
-/// right, which here says a page. A switch and a saved edit take effect at
-/// once.
+/// The assistant's standing instructions, behind one line that says how
+/// many there are ("Moss's instructions, 14") and opens in place to them,
+/// with the arrow of what opens in place, down while closed and up while
+/// open, as every such line of the app has: the system's own disclosure
+/// points right, which here says a page. Fourteen instructions, even one
+/// line each, were a screen and more between the top of Settings and
+/// everything under them.
+///
+/// Opened, each instruction is all of its words, with its switch, who
+/// wrote it and Edit under them: an opened thing shows everything it
+/// holds, and there is no fold inside the fold. One that is off is drawn
+/// quieter, and its switch says so. A switch and a saved edit take effect
+/// at once.
 struct MossSettingsSection: View {
     var moss: MossSettings
     var send: (TodayCommand) -> Void
     var edit: (MossSettings.Row) -> Void
-    /// The lines opened: the view's own, as what is open is everywhere.
-    @State private var opened: Set<String> = []
+    /// Whether the instructions are shown: the view's own, as what is open is everywhere.
+    @State private var opened: Bool
 
-    /// - Parameter opened: the lines drawn open, for a gallery.
-    init(moss: MossSettings, opened: Set<String> = [], send: @escaping (TodayCommand) -> Void, edit: @escaping (MossSettings.Row) -> Void) {
+    /// - Parameter opened: drawn open, for a gallery.
+    init(moss: MossSettings, opened: Bool = false, send: @escaping (TodayCommand) -> Void, edit: @escaping (MossSettings.Row) -> Void) {
         self.moss = moss
         self.send = send
         self.edit = edit
@@ -307,37 +420,35 @@ struct MossSettingsSection: View {
     var body: some View {
         Section {
             if let empty = moss.empty { Text(empty).foregroundStyle(.secondary) }
-            ForEach(moss.rows) { row in
-                let isOpen = opened.contains(row.id)
-                VStack(alignment: .leading, spacing: 10) {
-                    Button {
-                        withAnimation { if isOpen { opened.remove(row.id) } else { opened.insert(row.id) } }
-                    } label: {
-                        // The line is the instruction's own words: one line of them closed, all of them open, so
-                        // nothing is said twice. One that is off says so on its line.
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let line = moss.line {
+                Button {
+                    withAnimation { opened.toggle() }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(line).foregroundStyle(Color.primary).frame(maxWidth: .infinity, alignment: .leading)
+                        RowChevron(turn: opened ? .open : .closed)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(opened ? "Hides them" : "Shows them in place")
+                if opened {
+                    ForEach(moss.rows) { row in
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(row.text)
-                                .lineLimit(isOpen ? nil : 1)
                                 .foregroundStyle(row.on ? Color.primary : Color.secondary)
                                 .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: isOpen)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            if !row.on, !isOpen { Text(moss.off).font(.footnote).foregroundStyle(.secondary) }
-                            RowChevron(turn: isOpen ? .open : .closed)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(isOpen ? "Closes" : "Opens in place")
-                    if isOpen {
-                        Toggle(moss.on, isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) }))
-                        HStack {
-                            Text(row.source).font(.footnote).foregroundStyle(.secondary)
-                            Spacer()
-                            Button(moss.edit) { edit(row) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .accessibilityLabel("\(moss.edit): \(row.text)")
+                            Toggle(moss.on, isOn: Binding(get: { row.on }, set: { send(.instruction(row.id, on: $0)) }))
+                            HStack {
+                                Text(row.source).font(.footnote).foregroundStyle(.secondary)
+                                Spacer()
+                                Button(moss.edit) { edit(row) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .accessibilityLabel("\(moss.edit): \(row.text)")
+                            }
                         }
                     }
                 }

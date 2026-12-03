@@ -53,13 +53,18 @@ struct ScreenPlaces: Equatable, Sendable {
     var day = true
     /// The pages drawn, by their routes.
     var pages: Set<TodayRoute> = []
+    /// The rows behind the line that says Next holds more, as the day
+    /// names them ("row:task:t-vendor"): they are drawn only while that
+    /// line is open (`PanePlace.moreID`), whatever is kept open of them.
+    var behind: Set<String> = []
 
     /// Whether a card's place is on the screen.
-    /// - Parameter open: the rows opened in place (`PaneViewState.inPlace`).
+    /// - Parameter open: what is opened in place (`PaneViewState.inPlace`):
+    ///   the rows, and the line that says Next holds more.
     func holds(_ place: CardPlace, open: Set<String>) -> Bool {
         switch place {
         case .day: day
-        case let .row(id): day && open.contains(id)
+        case let .row(id): day && open.contains(id) && (!behind.contains(id) || open.contains(PanePlace.moreID))
         case let .page(route): pages.contains(route)
         }
     }
@@ -71,13 +76,17 @@ struct ScreenPlaces: Equatable, Sendable {
     ///   - entries: the rows of Next that have a page
     ///     (`PageColumn.entries`), which the page column draws from where
     ///     the arrangement leads with Next.
-    static func of(_ arrangement: Arrangement, one: Bool, path: [TodayRoute], selected: String?, entries: [PageColumn.Entry]) -> ScreenPlaces {
+    ///   - behind: the rows behind the line that says Next holds more
+    ///     (`PanePresentation.behindTheLine`).
+    static func of(
+        _ arrangement: Arrangement, one: Bool, path: [TodayRoute], selected: String?, entries: [PageColumn.Entry], behind: Set<String> = []
+    ) -> ScreenPlaces {
         let opened = path.last
-        if one { return ScreenPlaces(day: opened == nil, pages: Set([opened].compactMap { $0 })) }
+        if one { return ScreenPlaces(day: opened == nil, pages: Set([opened].compactMap { $0 }), behind: behind) }
         // A column each. Where the day leads with Next, the page column holds the page that was opened, else the
         // selected row's, else the first row's; in the other arrangement, the page that was opened.
         let beside = arrangement == .next ? PageColumn.of(path: path, selected: selected, entries: entries).route : opened
-        return ScreenPlaces(day: true, pages: Set([beside].compactMap { $0 }))
+        return ScreenPlaces(day: true, pages: Set([beside].compactMap { $0 }), behind: behind)
     }
 }
 

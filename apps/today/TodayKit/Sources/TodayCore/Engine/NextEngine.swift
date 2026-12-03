@@ -13,6 +13,10 @@ extension DayEngine {
     /// The most things Next holds, and the most of them that are suggestions.
     static let nextLimit = 7
     static let nextSuggestions = 3
+    /// The most things the line under Next's rows opens to ("More that
+    /// needs you, 3"): what has a reason to be in Next and no row there.
+    static let moreLimit = 20
+    static let moreTitle = "More that needs you"
     /// From how many times a task was put off Next says so.
     static let putOffFrom = 2
 
@@ -362,31 +366,169 @@ extension DayEngine {
         (1, NextRule.session.rawValue, 1, 3, -(session.lastActive ?? .distantPast).timeIntervalSince1970, session.id)
     }
 
-    /// Next: at most seven, at most three of them suggestions, each thing
-    /// once, tasks and the sessions that need the owner in one order. It
-    /// may hold fewer, and may be empty.
-    var nextThings: [NextThing] {
-        let facts = nextFacts
+    /// Every thing a rule puts in Next, each once, tasks and the sessions
+    /// that need the owner in one order, before any limit: a step and its
+    /// task as one.
+    func nextOrdered(with facts: NextFacts) -> [NextThing] {
         var ordered: [(key: (Int, Int, Int, Int, Double, String), thing: NextThing)] = merged(nextCandidates(with: facts)).map {
             (nextOrder($0, with: facts), .task($0))
         }
         ordered += sessionsNeeding.map { (nextOrder($0), .session($0)) }
         ordered.sort { $0.key < $1.key }
-        var out: [NextThing] = []
+        return ordered.map(\.thing)
+    }
+
+    /// What a thing that was left out of Next's seven may take a row from
+    /// (`split`).
+    enum RowClaim {
+        /// It has no claim: it stands where Next's order puts it.
+        case none
+        /// A task the saved plan picked for today. A suggested task gives
+        /// its row to it; and where the plan picked seven tasks or fewer,
+        /// so does the last thing with no claim.
+        case planned
+        /// A session that asked the owner something. A suggested task
+        /// gives its row to it, and where none is left the last thing with
+        /// no claim of its own does.
+        case always
+    }
+
+    /// The claim a thing has on a row of Next, whatever else has a reason
+    /// to be there. The owner's real day, 2 December: two newer checks
+    /// landed, and a session's question and the one task of the saved
+    /// plan fell out of Next with nothing said.
+    ///
+    /// A session that asked something is in no other list of the day, and
+    /// there are never many: it always has a row. A task the saved plan
+    /// picked (it, or a step of it that its row speaks for) is what the
+    /// owner said today is for (`split` says how far its claim goes).
+    func rowClaim(_ thing: NextThing, with facts: NextFacts) -> RowClaim {
+        switch thing {
+        case let .session(session):
+            return session.state == .waiting ? .always : .none
+        case let .task(entry):
+            guard !entry.task.isProposed, !facts.picked.isEmpty else { return .none }
+            let picked = facts.picked.contains(entry.task.path) || reached(entry.task).contains { $0.isOpen && facts.picked.contains($0.path) }
+            return picked ? .planned : .none
+        }
+    }
+
+    /// Next's rows, and what else has a reason to be in Next and no row
+    /// there, each in Next's own order.
+    ///
+    /// The rows are the first seven, at most three of them suggestions.
+    /// Then what has a claim on a row (`rowClaim`) and was left out takes
+    /// the place of what gives way: a suggested task first, the last of
+    /// them, and then the last thing that has no claim.
+    ///
+    /// A session that asked has its row whatever the day holds. A task
+    /// of the plan takes a row with no claim too where the plan picked
+    /// seven tasks or fewer, which is no more than Next has rows. No
+    /// claim takes a row from another: a plan of three, or of seven by
+    /// itself, has every open task of its own in Next, and a plan of
+    /// seven beside a session that asked has six, the seventh behind the
+    /// line. A plan that picked more is no list Next can hold, and Next
+    /// is no second list of it (its page is): its tasks then take a
+    /// suggested task's row and no row of a task the owner took on, so a
+    /// plan of thirteen does not put every task someone waits for, and
+    /// every answer that is owed, behind the line on the day the owner
+    /// planned most. It is the plan as it was saved that is counted, so
+    /// what Next holds does not turn over as the plan's tasks are ticked.
+    /// What finds nothing to give way waits behind the line with the rest.
+    ///
+    /// The rest is listed behind one line, twenty at most
+    /// (`moreLimit`). A task past the twentieth is still on the page of
+    /// every open task; a session is in no other list, so where there are
+    /// more than twenty it is a task that is left out.
+    func split(_ ordered: [NextThing], with facts: NextFacts) -> (rows: [NextThing], more: [NextThing]) {
+        func suggested(_ index: Int) -> Bool {
+            if case let .task(entry) = ordered[index] { entry.task.isProposed } else { false }
+        }
+        var rows: [Int] = []
         var suggestions = 0
-        for (_, thing) in ordered {
-            if case let .task(entry) = thing, entry.task.isProposed {
+        for index in ordered.indices where rows.count < DayEngine.nextLimit {
+            if suggested(index) {
                 guard suggestions < DayEngine.nextSuggestions else { continue }
                 suggestions += 1
             }
-            out.append(thing)
-            if out.count == DayEngine.nextLimit { break }
+            rows.append(index)
         }
-        return out
+        let claims = ordered.map { rowClaim($0, with: facts) }
+        // The tasks of a plan no longer than Next may take a row with no claim, as a session that asked does.
+        let held = facts.picked.count <= DayEngine.nextLimit
+        for index in ordered.indices where claims[index] != .none && !rows.contains(index) {
+            let unclaimed = claims[index] == .always || held ? rows.last(where: { claims[$0] == .none }) : nil
+            guard let out = rows.last(where: suggested) ?? unclaimed else { continue }
+            rows.removeAll { $0 == out }
+            rows.append(index)
+        }
+        rows.sort()
+        let shown = Set(rows)
+        var rest = ordered.indices.filter { !shown.contains($0) }
+        if rest.count > DayEngine.moreLimit {
+            let sessions = rest.filter { if case .session = ordered[$0] { true } else { false } }.prefix(DayEngine.moreLimit)
+            let tasks = rest.filter { !sessions.contains($0) }.prefix(DayEngine.moreLimit - sessions.count)
+            rest = (sessions + tasks).sorted()
+        }
+        return (rows.map { ordered[$0] }, rest.map { ordered[$0] })
     }
 
-    /// The tasks of Next, in its order: what a project's "needs you" and
-    /// the assistant's question about something flagged High read.
+    /// Everything Next's rules hold, in the three places the day draws it.
+    struct NextParts {
+        /// What is owed at a meeting that stands above Next, by the id of
+        /// the meeting's line it stands directly above, each in Next's
+        /// order (`owed(of:at:)`). It is no row of Next and none of what
+        /// is behind the line.
+        var owed: [String: [NextEntry]] = [:]
+        /// Next's rows: seven at most.
+        var rows: [NextThing] = []
+        /// What else has a reason to be in Next, behind the line under its
+        /// rows: twenty at most.
+        var more: [NextThing] = []
+        /// The things to work on now, wherever the day draws each, in
+        /// Next's order: what stands above its meeting, and Next's rows.
+        var things: [NextThing] = []
+    }
+
+    /// Next beside the meetings that stand above it (`meetingLines.above`:
+    /// on now, or about to start).
+    ///
+    /// What is owed at one of those meetings stands above that meeting. It
+    /// is found among everything the rules hold, not among Next's seven,
+    /// and taken out before the rows are counted: a task owed at a meeting
+    /// in eight minutes stands above it though seven things outrank it,
+    /// no claim on a row (`rowClaim`) takes its place there, it costs Next
+    /// no row, and it is never behind the line. Next's rows and what is
+    /// behind the line are the split of the rest (`split`).
+    func nextParts(above meetings: [MeetingRow]) -> NextParts {
+        let facts = nextFacts
+        let ordered = nextOrdered(with: facts)
+        let owed = owed(of: DayEngine.tasks(of: ordered), at: meetings)
+        let moved = Set(owed.values.joined().map(\.task.id))
+        func stands(_ thing: NextThing) -> Bool {
+            if case let .task(entry) = thing { moved.contains(entry.task.id) } else { false }
+        }
+        let (rows, more) = split(moved.isEmpty ? ordered : ordered.filter { !stands($0) }, with: facts)
+        return NextParts(owed: owed, rows: rows, more: more, things: moved.isEmpty ? rows : ordered.filter { stands($0) || rows.contains($0) })
+    }
+
+    /// Next as it is drawn: its rows, and what the line under them opens
+    /// to (`nextParts`).
+    var nextSplit: (rows: [NextThing], more: [NextThing]) {
+        let parts = nextParts(above: meetingLines.above)
+        return (parts.rows, parts.more)
+    }
+
+    /// The things to work on now, in Next's order, each once, tasks and
+    /// the sessions that need the owner alike: Next's rows (at most seven,
+    /// at most three of them suggestions), and with them what is owed at a
+    /// meeting that stands above Next, which is drawn above that meeting
+    /// and is no row of Next. It may hold fewer, and may be empty.
+    var nextThings: [NextThing] { nextParts(above: meetingLines.above).things }
+
+    /// The tasks among them, in the same order: what a project's "needs
+    /// you" and the assistant's question about something flagged High
+    /// read.
     var nextEntries: [NextEntry] { DayEngine.tasks(of: nextThings) }
 
     static func tasks(of things: [NextThing]) -> [NextEntry] {
@@ -459,18 +601,20 @@ extension DayEngine {
         return NextRow(rule: entry.rule, row: row)
     }
 
-    /// A session that needs the owner, as a row of Next: its name, why it
-    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08"),
-    /// and the button that opens its own page at its host. It is no task
-    /// and has no tick: it opens in place to what it asked, the end of its
-    /// last answer and the tasks it has.
+    /// A session that needs the owner, as a row of Next, on the grid a
+    /// task's row stands on: its name; what runs it and where, once, where
+    /// a task's project stands ("Claude Code on studio"), with the button
+    /// that opens its own page at its host at that line's end; and why it
+    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
+    /// 23:08"). It is no task and has no tick: it opens in place to what
+    /// it asked, the end of its last answer and the tasks it has.
     func nextRow(_ session: AgentSession) -> NextRow {
         let card = sessionRow(session)
         return NextRow(
             rule: .session,
             row: Row(
                 id: "session:" + session.id, glyph: .session, title: session.name, line: card.line, state: .next, trailing: .opens,
-                body: .session(card), step: card.step))
+                body: .session(card), step: card.step, place: card.place))
     }
 
     func nextRow(_ thing: NextThing) -> NextRow {
@@ -510,18 +654,24 @@ extension DayEngine {
         day.tasks.filter { looksDone($0) && !heldElsewhere($0) }.sorted { (heard($1), $1.id) < (heard($0), $0.id) }
     }
 
-    /// One of them as its row: what it is, why it looks done, the line
-    /// the check quotes, what the check rests on, and an empty tick. It is
-    /// offered: nothing is ticked for the owner.
+    /// One of them as its row: what it is, the project it is on, why it
+    /// looks done, the line the check quotes, what the check rests on, an
+    /// empty tick and a task's menu. It is offered: nothing is ticked for
+    /// the owner.
     func looksDoneRow(_ task: TaskItem) -> LooksDone {
         let advice = advice(task)
         return LooksDone(
             // Why it looks done is the row's line under its name: a fragment, as every such line is.
-            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.fragment),
+            id: task.id, title: task.name, stripe: stripe(task), project: rowProject(task),
+            reason: advice?.reason.flatMap(Advice.kept).map(Words.fragment),
             quote: advice?.quote.map(Words.unmarked),
             evidence: advice.flatMap(evidence),
-            tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
-            still: keepsReasons ? ButtonPresentation(DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id))) : nil)
+            tick: ButtonPresentation(DayEngine.doneWords, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
+            still: keepsReasons
+                ? ButtonPresentation(
+                    DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id)),
+                    said: DayEngine.said(DayEngine.stillOpenWords, of: task.name)) : nil,
+            menu: rowMenu(task))
     }
 
     /// "Tasks that look done, 3": one line under Next, which opens in

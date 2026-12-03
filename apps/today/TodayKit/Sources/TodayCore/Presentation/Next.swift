@@ -2,8 +2,9 @@ import Foundation
 
 // Next: what to work on, and where each thing starts (proposal 111). At
 // most seven open things, each with the reason it is there and its first
-// step as a button, and under them one line for each thing that stands for
-// more: what looks done, and every open task.
+// step as a button; under them, where more things have a reason to be
+// there, one line that opens in place to them; and then one line for each
+// thing that stands for more: what looks done, and every open task.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -110,7 +111,8 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     public var title: String
     /// At most seven. What is owed at a meeting that is on or about to
     /// start is not among them while it stands above that meeting
-    /// (`PanePresentation.above`): a thing is listed once.
+    /// (`PanePresentation.above`): a thing is listed once, and the seven
+    /// are counted without it.
     public var rows: [NextRow]
     /// Said in place of the rows: "Nothing needs you now", or "Reading…"
     /// while the records are not read. Not said while something stands
@@ -119,16 +121,42 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// One line each, only where it has something: what looks done, what
     /// is not with the owner now, and every open task.
     public var lines: [DayLine]
+    /// What else has a reason to be in Next and no row among `rows`:
+    /// behind one line directly under the rows, which opens in place to
+    /// them. Nil where Next holds everything that has a reason to be in it.
+    public var more: NextMore?
 
-    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = []) {
+    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], more: NextMore? = nil) {
         self.title = title
         self.rows = rows
         self.empty = empty
         self.lines = lines
+        self.more = more
     }
 
     /// The rows and the lines as things of the day, in the order drawn.
+    /// What `more` opens to is not among them: it is drawn only while its
+    /// line is open, which is the view's to know.
     public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+}
+
+/// What else needs the owner: the things that have a reason to be in Next
+/// and did not get one of its seven rows, behind one line under them. The
+/// line says what they are and then how many, as every line that stands
+/// for items does ("More that needs you, 3"), and opens in place to them:
+/// each is the row Next would hold, in Next's own order, with its project,
+/// its reason, its first step and what ends it. Twenty at most, and the
+/// line counts the ones it lists. What is owed at a meeting that is on or
+/// about to start stands above that meeting and is not among them.
+public struct NextMore: Codable, Equatable, Sendable {
+    /// "More that needs you, 3".
+    public var title: String
+    public var rows: [NextRow]
+
+    public init(title: String, rows: [NextRow]) {
+        self.title = title
+        self.rows = rows
+    }
 }
 
 /// One thing in Next: an open task, a suggested one, or an agent session
@@ -188,19 +216,25 @@ public struct DayLine: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// An open task that looks done: a record shows it finished after it was
-/// said. It is offered and never ticked for the owner: its tick is empty,
-/// and runs the countdown every tick does. Its other answer is "Still
-/// open", a button.
+/// said. It is a task's row, as Next's are: its title, its project with
+/// "Still open" at that line's end, why it looks done as its reason, and
+/// its tick, which is empty and runs the countdown every tick does. It is
+/// offered and never ticked for the owner. It opens in place to the line
+/// the check quotes and what the check rests on, with the ways there.
 public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
     public var title: String
     public var stripe: Stripe
+    /// The project it is on, said before why it looks done, as a row of
+    /// Next says its project. Nil on no project.
+    public var project: ProjectChip?
     /// Why it looks done, in the checker's sentence.
     public var reason: String?
-    /// The line the check quotes, word for word.
+    /// The line the check quotes, word for word: the opened row's.
     public var quote: String?
-    /// What the check rests on: a task, or links to the record.
+    /// What the check rests on: a task, or links to the record and to its
+    /// page at the source. The opened row's.
     public var evidence: SuggestedItem.Evidence?
     /// Empty: it finishes the task, after the countdown.
     public var tick: ButtonPresentation
@@ -208,21 +242,26 @@ public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
     /// offered as done no more. Nil where the repository cannot keep the
     /// word.
     public var still: ButtonPresentation?
+    /// What a long press on it offers, as every task's row does
+    /// (`Row.menu`): Done and Won't do.
+    public var menu: [ButtonPresentation]
     /// The task's page.
     public var opens: TodayRoute
 
     public init(
-        id: String, title: String, stripe: Stripe = .none, reason: String? = nil, quote: String? = nil, evidence: SuggestedItem.Evidence? = nil,
-        tick: ButtonPresentation, still: ButtonPresentation? = nil
+        id: String, title: String, stripe: Stripe = .none, project: ProjectChip? = nil, reason: String? = nil, quote: String? = nil,
+        evidence: SuggestedItem.Evidence? = nil, tick: ButtonPresentation, still: ButtonPresentation? = nil, menu: [ButtonPresentation] = []
     ) {
         self.id = id
         self.title = title
         self.stripe = stripe
+        self.project = project
         self.reason = reason
         self.quote = quote
         self.evidence = evidence
         self.tick = tick
         self.still = still
+        self.menu = menu
         opens = .task(id)
     }
 }

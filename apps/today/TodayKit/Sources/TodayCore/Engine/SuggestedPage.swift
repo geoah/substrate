@@ -187,19 +187,26 @@ extension DayEngine {
 
     // MARK: A row
 
-    /// A suggestion as a row of the page: its line of who asked, what the
-    /// assistant would do, and under them what it opens to. One the owner
-    /// answered in words is drawn with what was said, while that exchange
-    /// is here. Nil for one that is with the assistant and has no more to
-    /// show.
-    func rowItem(_ task: TaskItem) -> SuggestedItem? {
+    /// A suggestion as a row of the page, which is a task's row as its row
+    /// of Next is: the assistant's mark, its project while the page lists
+    /// every project, its line of who asked, what the assistant would do,
+    /// its tick and its menu, and under them what it opens to. One the
+    /// owner answered in words is drawn with what was said, while that
+    /// exchange is here, and has neither tick nor menu: it is answered.
+    /// Nil for one that is with the assistant and has no more to show.
+    /// - Parameter named: the page lists every project, so the row says
+    ///   which it is on. Narrowed to one, the filter's line says it.
+    func rowItem(_ task: TaskItem, named: Bool = true) -> SuggestedItem? {
         var item: SuggestedItem
         if correction(of: task) != nil {
             guard let told = toldItem(task) else { return nil }
             item = told
         } else {
             item = suggestedItem(task, own: false, named: true)
+            item.tick = suggestedTick(task)
+            item.menu = rowMenu(task)
         }
+        if named { item.project = rowProject(task) }
         // What is with the assistant says so, in its hue, where an open one says what it would do.
         if item.told != nil { (item.advised, item.chosen) = ("With Moss", nil) }
         let asked = askedLine(task)
@@ -272,7 +279,7 @@ extension DayEngine {
             let tasks = listed.filter { suggestedGroup($0) == group }
             guard !tasks.isEmpty else { return nil }
             let open = tasks.filter { correction(of: $0) == nil }
-            var items = tasks.compactMap(rowItem)
+            var items = tasks.compactMap { rowItem($0, named: chosen == nil) }
             // Where the head of the group says what Moss would do, a row does not say it again.
             if group == .task || group == .unsure { for index in items.indices where items[index].told == nil { items[index].advised = nil } }
             // Moss's answer for every row that has one and no pick yet.
@@ -289,10 +296,11 @@ extension DayEngine {
         // The page's one Save: exactly the rows it lists that an answer was chosen for.
         let answered = listed.filter { correction(of: $0) == nil && pick($0) != nil }
         return SuggestedPage(
-            filter: all.isEmpty ? nil : door, groups: groups,
+            // How the page is answered, said once, in the page: the bar at its bottom says only what its Save will do.
+            filter: all.isEmpty ? nil : door, hint: groups.isEmpty ? nil : DayEngine.answeringHint, groups: groups,
             save: SaveBar(
                 line: savingLine(answered),
-                // With nothing chosen it is "Save" alone, and cannot be pressed: the line above says how to choose.
+                // With nothing chosen it is "Save" alone, and cannot be pressed: the page says how to choose.
                 save: ButtonPresentation(
                     answered.isEmpty ? "Save" : "Save \(answered.count) \(answered.count == 1 ? "answer" : "answers")", role: .primary, wide: true,
                     enabled: !answered.isEmpty, command: .saveSuggested(answered.map(\.id), words: [:]))),
@@ -308,11 +316,15 @@ extension DayEngine {
         return open == 2 ? "Take Moss's answer for both" : "Take Moss's answer for all \(open)"
     }
 
+    /// How the suggested tasks' page is answered: said once, in the page.
+    static let answeringHint = "Choose an answer on any row. Nothing is written until you save."
+
     /// What the Save will do, in one sentence, its numbers in digits as
     /// the button under it has them ("Save 15 answers"): "12 are kept as
-    /// tasks, 1 is closed as done and 2 are closed as not done." While
-    /// nothing is chosen, how to choose.
-    func savingLine(_ answered: [TaskItem]) -> String {
+    /// tasks, 1 is closed as done and 2 are closed as not done." Nil while
+    /// nothing is chosen: the bar is then its Save alone, and the page
+    /// says how to choose (`answeringHint`).
+    func savingLine(_ answered: [TaskItem]) -> String? {
         var counts = [0, 0, 0, 0]
         for task in answered { if let pick = pick(task) { counts[pick.counted] += 1 } }
         func part(_ count: Int, _ one: String, _ many: String) -> String? {
@@ -323,6 +335,6 @@ extension DayEngine {
             part(counts[2], "is closed as not done", "are closed as not done"),
             part(counts[3], "is marked a bad suggestion", "are marked bad suggestions"),
         ].compactMap { $0 }
-        return parts.isEmpty ? "Choose an answer on any row. Nothing is written until you save." : Words.list(parts) + "."
+        return parts.isEmpty ? nil : Words.list(parts) + "."
     }
 }

@@ -89,75 +89,26 @@ struct OpenTasksGroupView: View {
     }
 }
 
-/// One open task on the page: its name, cut at two lines, one line of why
-/// or when where there is either, and its tick at the middle of the name's
-/// first line. Its flag's stripe is at the card's edge, where its
-/// project's is, and its words start where its project's name does. A
-/// suggested task is the same line with the assistant's mark before its
-/// words, in the column its project's tile has. A long press on either
-/// opens its menu.
+/// One open task on the page. It is a task's row, as Next's are
+/// (`TaskRowLine`): the task's mark (the assistant's on a suggested one),
+/// its name, cut at two lines, in a row's own type; one line of why or
+/// when where there is either, two lines at most; and its tick at the
+/// middle of the name's first line. Its project is its group's head, so
+/// the row does not say it again. Its flag's stripe is at the card's edge,
+/// where its project's is, and its words start where its project's name
+/// does. A long press opens its menu.
 struct OpenTaskRowView: View {
-    @Environment(\.sizes) private var sizes
     var row: OpenTasksPage.Row
 
-    @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
 
-    /// Finished a moment ago and not yet written: crossed out, and a tap on its tick still takes it back.
-    private var struck: Bool { state.phase("task:" + row.id) == .settled }
-
     var body: some View {
-        HStack(alignment: .top, spacing: sizes.row.controlGap) {
-            Button {
-                pane.open(row.opens)
-            } label: {
-                VStack(alignment: .leading, spacing: sizes.row.textGap) {
-                    Text(row.title)
-                        .font(sizes.text.bodyStrong)
-                        .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                        .strikethrough(struck)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let context = row.context {
-                        Text(context).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1)
-                    }
-                    if let line = row.line {
-                        Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1)
-                    }
-                    if let pill = row.pill { PillView(pill).padding(.top, 3) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue([row.suggested ? Row.suggestedTask : "", row.stripe.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityHint("Opens its page")
-            .rowActions(row.menu)
-            Text(verbatim: "H")
-                .font(sizes.text.bodyStrong)
-                .hidden()
-                .frame(width: sizes.target)
-                // While a choice of the line's menu waits to be taken back, it waits here, in the tick's place.
-                .overlay { PaneButton(state.ticking(row.tick, menu: row.menu), small: true) }
+        TaskRowLine(
+            icon: .glyph(row.suggested ? .moss : .task), title: row.title, context: row.context, line: row.line, pill: row.pill,
+            stripe: row.stripe, tick: row.tick, menu: row.menu, value: row.suggested ? Row.suggestedTask : ""
+        ) {
+            pane.open(row.opens)
         }
-        .padding(.leading, sizes.leadBox + sizes.list.gap)
-        // The assistant's mark, at the middle of the name's first line, where a task's line keeps the room empty.
-        .overlay(alignment: .topLeading) {
-            if row.suggested {
-                Text(verbatim: "H")
-                    .font(sizes.text.bodyStrong)
-                    .hidden()
-                    .frame(width: sizes.leadBox)
-                    .overlay { GlyphView(glyph: .moss, size: .row) }
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.vertical, sizes.gap)
-        .stripe(row.stripe, inset: 6, room: sizes.list.stripeRoom)
-        .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
-        .frame(minHeight: sizes.target)
         .rowLine()
-        .rowMenu(row.menu)
     }
 }

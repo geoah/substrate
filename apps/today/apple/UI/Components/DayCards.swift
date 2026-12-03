@@ -171,7 +171,8 @@ struct SuggestedItemView: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 if headed {
-                    RowHead(icon: .glyph(.task), title: item.title, stripe: item.stripe)
+                    // The assistant's mark, as on its row everywhere: a suggested task is told from a task by it alone.
+                    RowHead(icon: .glyph(.moss), title: item.title, stripe: item.stripe)
                     Text(item.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -261,6 +262,8 @@ struct SuggestedEvidenceView: View {
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
     var item: SuggestedItem
+    /// The field under "Bad suggestion" has the keyboard.
+    @State private var typing = false
 
     var body: some View {
         if item.fade.level > 0 {
@@ -272,7 +275,16 @@ struct SuggestedAnswersView: View {
         if let evidence = item.evidence { SuggestedEvidenceView(evidence: evidence) }
         if let doubt = item.doubt { NoteText(doubt) }
         OptionListView(item.options)
-        if let other = item.other { SuggestedOtherField(id: item.id, other: other) }
+        // What is typed about a suggestion and the Save that keeps it are one part of the card: while the field
+        // has the keyboard all of it stays in view over the keyboard, as a reply's field does with its Send.
+        if let other = item.other {
+            VStack(alignment: .leading, spacing: 8) {
+                SuggestedOtherField(id: item.id, other: other, typing: $typing)
+                if item.objection == nil, let save = item.save { SaveRowView(row: save) }
+            }
+            .keptInView(as: "start:words:" + item.id, typing: typing)
+            .transition(.unfold)
+        }
         if let objection = item.objection {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -289,7 +301,8 @@ struct SuggestedAnswersView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.mossFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        if let save = item.save { SaveRowView(row: save) }
+        // Its Save, where it is not drawn with the field above.
+        if item.other == nil || item.objection != nil, let save = item.save { SaveRowView(row: save) }
     }
 }
 
@@ -301,6 +314,9 @@ struct SuggestedOtherField: View {
     @Environment(\.sizes) private var sizes
     var id: String
     var other: SuggestedItem.Other
+    /// Told when the field takes the keyboard and when it gives it up:
+    /// what stands around the field is then kept in view with it.
+    var typing: Binding<Bool> = .constant(false)
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.colorScheme) private var scheme
@@ -321,6 +337,8 @@ struct SuggestedOtherField: View {
                 .accessibilityLabel(other.placeholder)
             NoteText(other.note).padding(.horizontal, 6)
         }
+        .onChange(of: focused) { _, now in typing.wrappedValue = now }
+        .onDisappear { typing.wrappedValue = false }
     }
 }
 
@@ -567,8 +585,10 @@ struct MarkedBlockView: View {
     }
 }
 
-/// A task, open: its chips, what was said, where it was left, its Flag and
-/// When lines, one primary button, and the assistant's box.
+/// A task, open: its chips, what was said, where it was left, where it
+/// starts, its Flag and When lines, the ways to what it was made from, and
+/// the assistant's line. It has no button that finishes the task: the tick
+/// that ends its title, on its opened row and on its page, is what does.
 struct TaskCardView: View {
     @Environment(\.sizes) private var sizes
     var card: TaskCard
@@ -625,7 +645,7 @@ struct TaskCardView: View {
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
             }
-            ActionRow(action: card.done, links: card.links)
+            if !card.links.isEmpty { SourceLinksView(links: card.links) }
             if let said = card.said { SavedLine(said) }
             if let moss = card.moss { MossBoxView(box: moss) }
         }

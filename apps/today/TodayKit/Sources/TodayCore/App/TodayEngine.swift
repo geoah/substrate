@@ -255,7 +255,9 @@ public extension TodayApp {
         func newestFirst(_ items: [(at: Date, path: String)]) -> [String] { items.sorted { ($0.at, $1.path) > ($1.at, $0.path) }.map(\.path) }
         want(origins.sorted())
         for (task, path) in quoted where open.contains(task) || proposed.contains(task) { cited.insert(path) }
-        for (task, paths) in rests where proposed.contains(task) { cited.formUnion(paths) }
+        // What an advice rests on: a suggestion's, and an open task's, whose row says "What shows it is done" with
+        // the way to that record's page at its source as well as to the record.
+        for (task, paths) in rests where proposed.contains(task) || open.contains(task) { cited.formUnion(paths) }
         want(cited.sorted())
         if let shown = state.projectsOpened.last { want(newestFirst(unknown[shown] ?? [])) }
         if wanted.count < sourceBatch {

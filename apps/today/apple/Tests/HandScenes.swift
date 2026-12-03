@@ -244,7 +244,6 @@ enum HandScenes {
     static let vigilCard: TaskCard = {
         var card = TaskCard(
             id: "t-vigil", chips: Chips(project: security), doors: [flagDoor(.high), whenDoor],
-            done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
             moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
         card.links = links
         return card
@@ -259,7 +258,6 @@ enum HandScenes {
             body: .task(
                 TaskCard(
                     id: id, chips: chips, doors: [flagDoor(flag), whenDoor],
-                    done: ButtonPresentation("Done", role: .primary, command: .done(id)),
                     moss: moss("this task", asks: ["Who else could take this?"]))))
     }
 
@@ -384,11 +382,29 @@ enum HandScenes {
             answer: answer)
     }
 
-    /// A thing of Next: a task's row whose line is why it is there.
-    static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil) -> NextRow {
+    /// A thing of Next: a task's row whose line is why it is there, with
+    /// the project it is on and its first step.
+    static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil, project: ProjectChip? = nil) -> NextRow {
         var row = row
         if let step { row.step = step }
+        row.project = project
         return NextRow(rule: rule, row: row)
+    }
+
+    /// What a long press on a suggested task's row offers, as the core says it.
+    static func suggestedMenu(_ id: String, _ title: String) -> [ButtonPresentation] {
+        let entries: [(String, TodayCommand)] = [
+            ("Keep as a task", .row(task: id, .keep)), ("Done", .done(id)), ("Won't do", .row(task: id, .wontDo)),
+            ("Bad suggestion", .row(task: id, .bad)), ("Not mine", .row(task: id, .notMine)),
+        ]
+        return entries.map { ButtonPresentation($0.0, role: .quiet, command: $0.1, said: "\($0.0): \(title)") }
+    }
+
+    /// What a long press on an open task's row offers.
+    static func taskMenu(_ id: String, _ title: String) -> [ButtonPresentation] {
+        [("Done", TodayCommand.done(id)), ("Won't do", .row(task: id, .wontDo))].map {
+            ButtonPresentation($0.0, role: .quiet, command: $0.1, said: "\($0.0): \(title)")
+        }
     }
 
     static let planRow = Row(
@@ -627,6 +643,12 @@ enum HandScenes {
         item.asked = asked
         item.advised = advised
         item.chosen = pick.flatMap { names[$0] }.map { "Your answer: \($0)" }
+        // As the core makes a row of the page: a suggested task's row, with its project, its tick and its menu.
+        item.project = item.chips.project
+        if item.told == nil {
+            item.tick = ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(item.id), said: "Done: \(item.title)")
+            item.menu = suggestedMenu(item.id, item.title)
+        }
         return item
     }
 
@@ -678,6 +700,7 @@ enum HandScenes {
                     OptionRow(id: "tally", name: "Tally", icon: .tile(tile("TA")), count: "1", command: .filter(.suggested(project: "tally"))),
                     OptionRow(id: "none", name: "On no project", count: "2", command: .filter(.suggested(project: "none"))),
                 ])),
+        hint: "Choose an answer on any row. Nothing is written until you save.",
         groups: [
             SuggestedPage.Group(
                 id: "suggested:waiting", title: "Someone is waiting", count: "2",
@@ -717,7 +740,7 @@ enum HandScenes {
             dropped,
         ],
         save: SaveBar(
-            line: "2 are dismissed.",
+            line: "2 are closed as not done.",
             save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
     /// 08:30: the plan is not saved yet, and the suggested tasks wait behind the day's last line.
@@ -1002,12 +1025,13 @@ enum HandScenes {
     static let taskPage = TaskPage(
         id: "t-vigil", title: "Triage the Vigil findings and review the four lockdown PRs",
         line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask", stripe: Stripe(.high),
+        // An open task's title ends with its tick, as the core makes its page.
+        tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("t-vigil"), said: "Done: Triage the Vigil findings"),
         card: {
             var card = TaskCard(
                 id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 17 Nov 20:26",
                 left: TaskCard.Left(heading: "Where you left it, 13:55", text: "Findings sorted to OPS-2041. PR 3 of 4 is half read."),
                 deferred: "Put off three times.", doors: [flagDoor(.high), whenDoor],
-                done: ButtonPresentation("Done", role: .primary, command: .done("t-vigil")),
                 moss: moss("the Vigil triage", asks: ["Who else could take this?"]))
             card.links = links
             return card

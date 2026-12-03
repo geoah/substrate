@@ -40,14 +40,19 @@ extension DayEngine: PageMaking {
         return PrioritiesPage(
             note: "Yours to set, as many as you like, each with a flag. Moss suggests a change when it sees a reason, and nothing changes until you choose.",
             suggestedTitle: adds.isEmpty ? nil : "Moss suggests adding",
+            // The list is flat: a project inside another says where it is under its own name, which has the
+            // row's width, and not before it on one line that ran to five.
             suggested: adds.map {
-                PriorityEntry(id: $0.id, tile: tile($0, suggested: true), name: pathName($0), flag: priorityControl($0), opens: .project($0.id))
+                PriorityEntry(
+                    id: $0.id, tile: tile($0, suggested: true), name: $0.name, path: within($0), flag: priorityControl($0), opens: .project($0.id))
             },
-            // A project inside another is named with the projects it is inside: the list is flat.
             entries: priorities.map { list in
                 PriorityEntry(
-                    id: list.id, tile: tile(list), name: pathName(list), line: stand(list, in: standings), flag: priorityControl(list),
-                    remove: ButtonPresentation("Remove", role: .destructive, command: .removePriority(project: list.id)), opens: .project(list.id))
+                    id: list.id, tile: tile(list), name: list.name, path: within(list), line: stand(list, in: standings),
+                    flag: priorityControl(list),
+                    remove: ButtonPresentation(
+                        "Remove", role: .destructive, command: .removePriority(project: list.id), said: DayEngine.said("Remove", of: list.name)),
+                    opens: .project(list.id))
             },
             add: OptionList(
                 .square,
@@ -503,7 +508,9 @@ extension DayEngine: PageMaking {
             // A finished task's mark is its filled tick, which opens it again: the glyph that leads its title stays a
             // task's, and is no second tick.
             id: task.id, eyebrow: eyebrow, glyph: .task, title: task.name, line: line, stripe: stripe(task),
-            tick: task.status == .done ? tick(task) : nil,
+            // Its title ends with its tick, as its row does: empty while it is open, where it finishes the task
+            // (a suggested task's answers it "Done"); filled once it is done, where it opens it again.
+            tick: task.isProposed ? (told == nil ? suggestedTick(task) : nil) : tick(task),
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
             suggestion: suggestion)
     }

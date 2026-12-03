@@ -409,12 +409,14 @@ struct SaveCardTests {
         #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested) && row(pane, "suggested") == nil)
         // What a tap does is the line's arrow to the eye, and a sentence to a screen reader.
         #expect(suggested.hint == "They open as a page, one row each. Nothing changes until you save.")
-        // The only suggestions the day itself draws are the ones someone is waiting on, in Next (`NextTests`).
+        // The only suggestions the day itself draws are the ones someone is waiting on (`NextTests`): in Next,
+        // whoever has waited longest first and no more than three of them, and the fourth behind the line that
+        // says Next holds more.
         var listed: [SuggestedItem] = []
         collect(SuggestedItem.self, in: pane, into: &listed)
-        // Whoever has waited longest first, and no more than three of them.
-        #expect(listed.map(\.id) == ["p-marcus", "t-stefan", "p-tomas"])
+        #expect(listed.map(\.id) == ["p-marcus", "t-stefan", "p-tomas", "t-wei"])
         #expect(pane.next.rows.filter { $0.rule == .waiting }.map(\.id) == ["heard:p-marcus", "heard:t-stefan", "heard:p-tomas"])
+        #expect(pane.next.more?.rows.map(\.id).filter { $0.hasPrefix("heard:") } == ["heard:t-wei"])
 
         let page = try suggestedPage("08:30")
         // Groups by what the check found, in the order they are answered in: who waits first, and last what
@@ -2134,7 +2136,9 @@ struct ReadTests {
 
     @Test func thePagesAnswerTheirRoutes() throws {
         guard case let .priorities(priorities) = page("08:30", .priorities) else { return #expect(Bool(false)) }
-        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Home › Kitchen renovation"])
+        // Each by its own name; one inside another says where it is under its name.
+        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Kitchen renovation"])
+        #expect(priorities.entries.map(\.path) == [nil, nil, nil, nil, nil, "In Home"])
         #expect(priorities.suggested.map(\.name) == ["Security hardening"] && priorities.suggestedTitle == "Moss suggests adding")
         let orgs = try #require(priorities.entries.first { $0.id == "ghorgs" })
         #expect(orgs.flag.open && orgs.flag.options.selected?.id == "medium" && orgs.flag.options.rows.first { $0.suggested }?.id == "low")
@@ -2619,12 +2623,12 @@ struct SourceTests {
         #expect(bare.suggestion?.reply?.ask.links.map(\.title) == ["Record"] && bare.suggestion?.links.isEmpty == true)
         guard case let .task(typed) = page("11:30", .task("t-pharmacy")) else { return #expect(Bool(false)) }
         #expect(typed.card.links.isEmpty)
-        // Made a task, it keeps them: beside its Done.
+        // Made a task, it keeps them, and its title ends with the tick that finishes it.
         let opened = TodayFixtures.state(at: "11:30") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-ticket")]?.properties["status"] = "open"
         }
         guard case let .task(open) = TodayFixtures.present(opened, at: "11:30").page(.task("p-ticket")) else { return #expect(Bool(false)) }
-        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.card.done != nil)
+        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.tick?.command == .done("p-ticket"))
     }
 
     @Test func pagesAreReadABatchAtATimeAndKept() async {
