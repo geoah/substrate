@@ -296,10 +296,11 @@ extension DayEngine {
         // The page's one Save: exactly the rows it lists that an answer was chosen for.
         let answered = listed.filter { correction(of: $0) == nil && pick($0) != nil }
         return SuggestedPage(
-            filter: all.isEmpty ? nil : door, groups: groups,
+            // How the page is answered, said once, in the page: the bar at its bottom says only what its Save will do.
+            filter: all.isEmpty ? nil : door, hint: groups.isEmpty ? nil : DayEngine.answeringHint, groups: groups,
             save: SaveBar(
                 line: savingLine(answered),
-                // With nothing chosen it is "Save" alone, and cannot be pressed: the line above says how to choose.
+                // With nothing chosen it is "Save" alone, and cannot be pressed: the page says how to choose.
                 save: ButtonPresentation(
                     answered.isEmpty ? "Save" : "Save \(answered.count) \(answered.count == 1 ? "answer" : "answers")", role: .primary, wide: true,
                     enabled: !answered.isEmpty, command: .saveSuggested(answered.map(\.id), words: [:]))),
@@ -315,11 +316,15 @@ extension DayEngine {
         return open == 2 ? "Take Moss's answer for both" : "Take Moss's answer for all \(open)"
     }
 
+    /// How the suggested tasks' page is answered: said once, in the page.
+    static let answeringHint = "Choose an answer on any row. Nothing is written until you save."
+
     /// What the Save will do, in one sentence, its numbers in digits as
     /// the button under it has them ("Save 15 answers"): "12 are kept as
-    /// tasks, 1 is closed as done and 2 are closed as not done." While
-    /// nothing is chosen, how to choose.
-    func savingLine(_ answered: [TaskItem]) -> String {
+    /// tasks, 1 is closed as done and 2 are closed as not done." Nil while
+    /// nothing is chosen: the bar is then its Save alone, and the page
+    /// says how to choose (`answeringHint`).
+    func savingLine(_ answered: [TaskItem]) -> String? {
         var counts = [0, 0, 0, 0]
         for task in answered { if let pick = pick(task) { counts[pick.counted] += 1 } }
         func part(_ count: Int, _ one: String, _ many: String) -> String? {
@@ -330,6 +335,6 @@ extension DayEngine {
             part(counts[2], "is closed as not done", "are closed as not done"),
             part(counts[3], "is marked a bad suggestion", "are marked bad suggestions"),
         ].compactMap { $0 }
-        return parts.isEmpty ? "Choose an answer on any row. Nothing is written until you save." : Words.list(parts) + "."
+        return parts.isEmpty ? nil : Words.list(parts) + "."
     }
 }

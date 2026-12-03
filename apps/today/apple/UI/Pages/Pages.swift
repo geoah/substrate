@@ -24,7 +24,9 @@ struct PageView<Bottom: View>: View {
             PageScaffold(back: back, carded: false) {
                 SuggestedPageView(page: suggested)
             } bottom: {
-                SaveBarView(bar: suggested.save)
+                // A page with nothing to answer and nothing chosen has no Save: how it is answered is said in the
+                // page, so a bar there would hold one button that cannot be pressed.
+                if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
             }
         case let .projects(projects):
             PageScaffold(trailing: projects.edit, back: back) {
@@ -93,8 +95,12 @@ struct PrioritiesPageView: View {
     }
 }
 
-/// One priority on its page: stripe, tile, name, how today stands, the
-/// flag icon button and Remove.
+/// One priority on its page: its stripe, its tile at the middle of the
+/// first line of its name, the name with the row's width, where the
+/// project is under it in small type, how today stands, and the flag icon
+/// button, which opens the flag's three options under the row. "Remove" is
+/// used rarely and is not on every row: it is behind the row's long press,
+/// and under the flag's options while they are open.
 struct PriorityEntryView: View {
     @Environment(\.sizes) private var sizes
     var entry: PriorityEntry
@@ -102,60 +108,69 @@ struct PriorityEntryView: View {
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var flagID: String { "priority:" + entry.id }
     private var flagOpen: Bool { state.isOpen(flagID) || entry.flag.open }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    name
-                    HStack(spacing: 6) { controls }
+            HStack(alignment: .top, spacing: sizes.row.controlGap) {
+                name
+                // At the middle of the name's first line, as the tile is.
+                EndRoom(font: sizes.text.rowTitle) {
+                    IconButton(
+                        Symbol.flag, label: "Flag: \(entry.flag.word). Show the three options", small: true, look: flagOpen ? .pressed : .quiet
+                    ) {
+                        state.toggle(flagID)
+                    }
                 }
-            } else {
-                HStack(alignment: .center, spacing: 6) {
-                    name
-                    controls
-                }
+                .padding(.top, sizes.gap)
             }
-            if flagOpen { FlagOptionsView(control: entry.flag).transition(.unfold) }
+            if flagOpen {
+                // One view that arrives (a transition on several views at once lays them out as its own).
+                VStack(alignment: .leading, spacing: 8) {
+                    FlagOptionsView(control: entry.flag)
+                    if let remove = entry.remove { PaneButton(remove) }
+                }
+                .padding(.bottom, 6)
+                .transition(.unfold)
+            }
         }
-        .padding(.vertical, 6)
         .rowLine(!first)
+        // A long press on a priority: the system's menu, with Remove.
+        .rowMenu([entry.remove].compactMap { $0 })
     }
 
     private var name: some View {
         Button {
             if let route = entry.opens { pane.open(route) }
         } label: {
-            HStack(alignment: .center, spacing: sizes.lead) {
-                TileView(tile: entry.tile, size: .row)
+            HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
+                FirstLineMark(width: sizes.leadBox, font: sizes.text.rowTitle) { TileView(tile: entry.tile, size: .row) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let path = entry.path {
+                        Text(path).font(sizes.text.footnote).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let line = entry.line {
                         Text(line).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .stripe(entry.flag.stripe, inset: 2)
-            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .leading)
+            .padding(.vertical, sizes.gap)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(entry.opens == nil)
         .accessibilityValue(entry.flag.stripe.spoken)
-    }
-
-    @ViewBuilder private var controls: some View {
-        IconButton(
-            Symbol.flag, label: "Flag: \(entry.flag.word). Show the three options", small: true, look: flagOpen ? .pressed : .quiet
-        ) {
-            state.toggle(flagID)
-        }
-        if let remove = entry.remove { PaneButton(remove).fixedSize() }
+        .accessibilityHint(entry.opens == nil ? "" : "Opens its page")
+        .rowActions([entry.remove].compactMap { $0 })
     }
 }
 

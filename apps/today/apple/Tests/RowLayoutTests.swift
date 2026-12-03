@@ -177,7 +177,48 @@ import TodayCore
         #expect(all.height - two.height > 30, "every line of it")
     }
 
+    // MARK: A project's line
+
+    /// A project inside another, as the list of projects draws it.
+    private func project(_ name: String, counts: String?) -> some View {
+        ProjectLineView(line: ProjectLine(id: "onboarding", tile: Tile(initials: "CO", hue: 210), name: name, line: counts, compact: true))
+            .environment(PaneViewState(showsDone: false, folded: []))
+    }
+
+    /// A project's counts end its name's first line, whatever the name's
+    /// length, so they are read down one edge of the list. Only where a
+    /// word of the name has no room beside them do they stand under it:
+    /// the name is then wrapped as it is with no counts, between its
+    /// words, and no word is broken to keep a count beside it.
+    @Test func aProjectsCountsEndItsNamesFirstLineAndNeverBreakAWord() async throws {
+        let name = "Customer onboarding and partner integrations"
+        // A phone's row: the name runs on to a second line, and the counts stand at the end of its first.
+        let words = try await ink(project(name, counts: "1 open"), width: 300, across: 44 ..< 240)
+        let counts = try await ink(project(name, counts: "1 open"), width: 300, across: 262 ..< 300)
+        #expect(words.height > 30, "the name on more than one line, \(words.height) points of it")
+        #expect(abs(counts.top - words.top) < 6 && counts.height < 16, "counts from \(counts.top) to \(counts.bottom), the name from \(words.top)")
+        // Too narrow for its longest word beside the counts: the name as with no counts, and one line more for them.
+        let narrow = try await ink(project(name, counts: "1 open"), width: 150)
+        let alone = try await ink(project(name, counts: nil), width: 150)
+        #expect(narrow.height - alone.height > 8 && narrow.height - alone.height < 24, "\(narrow.height) against \(alone.height)")
+        let under = try await ink(project(name, counts: "1 open"), width: 150, across: 112 ..< 150)
+        #expect(abs(under.bottom - narrow.bottom) <= 1, "the counts end the row, at its trailing edge")
+    }
+
     // MARK: What the screen keeps of a row
+
+    /// Whether a field has the keyboard, as a test says it.
+    @Observable final class Typing {
+        var on = false
+    }
+
+    /// A part of a card that is kept in view while its field has the keyboard.
+    struct Part: View {
+        var typing: Typing
+        var body: some View {
+            Text("What is wrong").frame(height: 120).keptInView(as: "start:words:t-1", typing: typing.on)
+        }
+    }
 
     /// While a choice of a row's menu waits to be taken back, the row's
     /// line says the choice: a row closed as "Won't do" is drawn crossed
@@ -207,6 +248,34 @@ import TodayCore
         let other = ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("t-2"))
         #expect(state.choice(of: other, menu: menu) == nil && state.choice(of: nil, menu: menu) == nil)
         state.takeBack("task:t-1")
+    }
+
+    /// What is typed under "Bad suggestion" stays in view with its Save
+    /// over the keyboard: while its field has the keyboard, the part is
+    /// the one its scroll view keeps in view, as a reply's is, and no
+    /// longer once the field gives the keyboard up.
+    @Test func whatIsTypedAboutASuggestionIsKeptInViewWhileItsFieldHasTheKeyboard() async throws {
+        let place = ScrollPlace()
+        let typing = Typing()
+        let hosting = NSHostingView(rootView: Part(typing: typing).environment(\.scrollPlace, place).environment(PaneViewState(showsDone: false, folded: [])))
+        hosting.frame = CGRect(x: 0, y: 0, width: 320, height: 400)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        func settle(_ done: () -> Bool) async throws {
+            for _ in 0 ..< 100 where !done() {
+                hosting.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        #expect(place.kept == nil)
+        typing.on = true
+        try await settle { place.kept != nil }
+        // All of the part, with the room under it: the field, what is said under it, and the Save.
+        #expect(place.kept?.id == "start:words:t-1" && (place.kept?.height ?? 0) >= 120 && place.kept?.edge == .bottom)
+        typing.on = false
+        try await settle { place.kept == nil }
+        #expect(place.kept == nil)
     }
 }
 #endif

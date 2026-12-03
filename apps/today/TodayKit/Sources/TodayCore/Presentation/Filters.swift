@@ -142,8 +142,9 @@ public struct Filters: Codable, Equatable, Sendable {
 /// it, which says how many answers it writes. Nothing above it takes
 /// effect until it is pressed, and it writes exactly what was chosen.
 public struct SaveBar: Codable, Equatable, Hashable, Sendable {
-    /// "Twelve become tasks and one is dismissed."; while nothing is chosen,
-    /// how to choose.
+    /// "12 are kept as tasks and 1 is closed as done." Nil while nothing
+    /// is chosen: how to choose is said in the page, once, and the bar is
+    /// its button alone.
     public var line: String?
     /// "Save 13 answers". Not enabled while nothing is chosen.
     public var save: ButtonPresentation

@@ -167,5 +167,34 @@ extension GalleryTests {
             DayScreen(app: app, path: [.task("s-pilot")], opened: [ReplySinceView.moreID("s-pilot")])
         }
     }
+
+    /// "Bad suggestion", picked on a suggested task's opened row: its
+    /// field, what is said under it and its Save are one part of the card.
+    @Test func theFieldUnderBadSuggestionStandsWithItsSave() async throws {
+        let picked = TodayFixtures.present(TodayFixtures.state(at: "08:20") { $0.drafts.suggested["t-stefan"] = .other }, at: "08:20")
+        try await gallery.both("rows-bad-suggestion-row", size: CGSize(width: 393, height: 2500)) {
+            DayScreen(app: picked, opened: ["row:heard:t-stefan"], showsDone: false)
+        }
+        try await gallery.write("rows-bad-suggestion-page", DayScreen(app: picked, path: [.task("t-stefan")]), size: CGSize(width: 393, height: 1900))
+    }
+
+    /// The priorities' page with a project inside others: its own name with
+    /// the row's width, where it is under it, and no "Remove" on any row.
+    /// And the list of projects with a long name inside another: its count
+    /// stays at the end of the name's first line.
+    @Test func thePrioritiesAndTheProjectsKeepTheirNamesWidth() async throws {
+        let nested = TodayFixtures.state(at: "11:30") { state in
+            state.linked.records[RecordFold.key(TodayKinds.list, "appliances")]?.properties["priority"] = "high"
+            state.linked.records[RecordFold.key(TodayKinds.list, "appliances")]?.properties["name"] = .string(Self.longProject)
+            state.drafts.filters.projects = .all
+        }
+        let app = TodayFixtures.present(nested, at: "11:30")
+        try await gallery.both("rows-priorities-paths", size: CGSize(width: 393, height: 1700)) { DayScreen(app: app, path: [.priorities]) }
+        try await gallery.write(
+            "rows-priorities-flag-open", DayScreen(app: app, path: [.priorities], opened: ["priority:appliances"]), size: CGSize(width: 393, height: 2000))
+        try await gallery.write("rows-priorities-narrow", DayScreen(app: app, path: [.priorities]), size: CGSize(width: 320, height: 1900))
+        try await gallery.both("rows-projects-long-name", size: CGSize(width: 393, height: 1900)) { DayScreen(app: app, path: [.projects], folded: []) }
+        try await gallery.write("rows-projects-long-name-narrow", DayScreen(app: app, path: [.projects], folded: []), size: CGSize(width: 320, height: 2100))
+    }
 }
 #endif

@@ -83,6 +83,25 @@ struct RowsTests {
         #expect(quota.quote == "Quota is up to 2 TB as of this morning." && quota.evidence?.label == "What shows it is done")
     }
 
+    @Test func whatAnOpenTasksCheckRestsOnIsReadForItsPageAtTheSource() {
+        // "What shows it is done" links to the record's page at its source as well as to the record: the root
+        // reads that page for an open task as it does for a suggestion.
+        let path = TodayFixtures.said("m-quota-raised")
+        var settled = TodayFixtures.state(at: "11:30", edit: TodayFixtures.settled)
+        settled.sources[path] = nil
+        // Every other page is read and settled: this one is what is still wanted.
+        settled.sourcesChecked = Set(settled.sources.keys)
+        #expect(TodayApp.missingSources(settled).contains(path))
+        // Read once, it is asked for no more.
+        settled.sourcesNone.insert(path)
+        #expect(!TodayApp.missingSources(settled).contains(path))
+        // Once read, the opened row has both ways out.
+        let read = DayEngine(
+            TodayPresenter.day(TodayFixtures.state(at: "11:30", edit: TodayFixtures.settled), now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        let quota = read.lookDone.first { $0.id == "d-quota" }.map(read.looksDoneRow)
+        #expect(quota?.evidence?.links.map(\.title) == ["Slack", "Record"])
+    }
+
     @Test func aTaskTheOwnerWaitsOnSomeoneForIsATasksRowWithItsTick() throws {
         guard case let .notWithYou(page) = app().page(.notWithYou) else { return #expect(Bool(false)) }
         let row = try #require(page.waiting.first { $0.id == "s-capacity" })
@@ -137,6 +156,23 @@ struct RowsTests {
         guard case let .suggested(page) = fixture("today-suggested-told").page(.suggested) else { return #expect(Bool(false)) }
         let told = try #require(page.items.first { $0.told != nil })
         #expect(told.tick == nil && told.menu.isEmpty)
+    }
+
+    @Test func thePageSaysHowItIsAnsweredOnceAndItsBarSaysOnlyWhatSaveWillDo() throws {
+        guard case let .suggested(page) = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30").page(.suggested) else {
+            return #expect(Bool(false))
+        }
+        // With nothing chosen: the page says how to choose, and the bar is its Save alone, which cannot be pressed.
+        #expect(page.hint == "Choose an answer on any row. Nothing is written until you save.")
+        #expect(page.save.line == nil && page.save.save.title == "Save" && !page.save.save.enabled)
+        // With an answer chosen the bar says what the Save will do, and the page still says how it works, once.
+        let id = try #require(page.items.first { $0.told == nil }?.id)
+        let picked = TodayFixtures.present(TodayFixtures.state(at: "08:30") { $0.drafts.suggested[id] = .task }, at: "08:30")
+        guard case let .suggested(chosen) = picked.page(.suggested) else { return #expect(Bool(false)) }
+        #expect(chosen.hint == page.hint && chosen.save.line == "1 is kept as a task." && chosen.save.save.title == "Save 1 answer")
+        // A page that lists nothing says that, and no more.
+        guard case let .suggested(none) = fixture("today-next-empty").page(.suggested) else { return #expect(Bool(false)) }
+        #expect(none.groups.isEmpty && none.hint == nil && none.empty != nil)
     }
 
     // MARK: A task's page
@@ -273,6 +309,26 @@ struct RowsTests {
         let since = try #require(engine.reply(task)?.since)
         #expect(since.lines.count == 3 && since.rest.isEmpty && since.more == nil)
         #expect(since.lines.map(\.who) == ["Dana Whitfield", "You", "Dana"])
+    }
+
+    // MARK: The priorities' page
+
+    @Test func aPriorityIsNamedByItsOwnNameWithWhereItIsUnderIt() throws {
+        // A flagged project inside another: its own name has the row's width, and its path is its own line.
+        let nested = TodayFixtures.state(at: "11:30") { state in
+            let key = RecordFold.key(TodayKinds.list, "kitchen")
+            state.linked.records[key]?.properties["priority"] = "medium"
+        }
+        guard case let .priorities(page) = TodayFixtures.present(nested, at: "11:30").page(.priorities) else { return #expect(Bool(false)) }
+        let engine = DayEngine(TodayPresenter.day(nested, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        for entry in page.entries + page.suggested {
+            let list = try #require(engine.day.list(entry.id))
+            #expect(entry.name == list.name && entry.path == engine.within(list))
+        }
+        // "Remove" is the entry's own, told with its project, for a view to offer behind a long press.
+        let first = try #require(page.entries.first)
+        #expect(first.remove?.title == "Remove" && first.remove?.said == "Remove: \(first.name)")
+        #expect(first.remove?.command == .removePriority(project: first.id))
     }
 
     private func fixture(_ name: String) -> TodayPresentation {

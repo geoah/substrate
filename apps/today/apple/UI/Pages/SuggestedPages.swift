@@ -15,6 +15,8 @@ struct SuggestedPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PageTitle(icon: .glyph(.moss), title: page.title)
+            // How the page is answered, said once, here: the bar at its bottom says only what its Save will do.
+            if let hint = page.hint { PageText(hint, quiet: true) }
             if let filter = page.filter { FilterDoor(door: filter, id: Self.filterID) }
             if let empty = page.empty { PageText(empty, quiet: true) }
         }

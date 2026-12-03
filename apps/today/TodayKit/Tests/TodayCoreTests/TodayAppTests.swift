@@ -2134,7 +2134,9 @@ struct ReadTests {
 
     @Test func thePagesAnswerTheirRoutes() throws {
         guard case let .priorities(priorities) = page("08:30", .priorities) else { return #expect(Bool(false)) }
-        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Home › Kitchen renovation"])
+        // Each by its own name; one inside another says where it is under its name.
+        #expect(priorities.entries.map(\.name) == ["EU AI Act", "External API reliability", "Lantern", "GitHub orgs", "Hiring", "Kitchen renovation"])
+        #expect(priorities.entries.map(\.path) == [nil, nil, nil, nil, nil, "In Home"])
         #expect(priorities.suggested.map(\.name) == ["Security hardening"] && priorities.suggestedTitle == "Moss suggests adding")
         let orgs = try #require(priorities.entries.first { $0.id == "ghorgs" })
         #expect(orgs.flag.open && orgs.flag.options.selected?.id == "medium" && orgs.flag.options.rows.first { $0.suggested }?.id == "low")

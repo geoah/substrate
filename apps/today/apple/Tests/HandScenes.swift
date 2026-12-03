@@ -700,6 +700,7 @@ enum HandScenes {
                     OptionRow(id: "tally", name: "Tally", icon: .tile(tile("TA")), count: "1", command: .filter(.suggested(project: "tally"))),
                     OptionRow(id: "none", name: "On no project", count: "2", command: .filter(.suggested(project: "none"))),
                 ])),
+        hint: "Choose an answer on any row. Nothing is written until you save.",
         groups: [
             SuggestedPage.Group(
                 id: "suggested:waiting", title: "Someone is waiting", count: "2",
@@ -739,7 +740,7 @@ enum HandScenes {
             dropped,
         ],
         save: SaveBar(
-            line: "2 are dismissed.",
+            line: "2 are closed as not done.",
             save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
     /// 08:30: the plan is not saved yet, and the suggested tasks wait behind the day's last line.

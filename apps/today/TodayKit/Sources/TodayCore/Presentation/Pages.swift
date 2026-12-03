@@ -69,23 +69,34 @@ public struct PrioritiesPage: Codable, Equatable, Sendable {
     }
 }
 
-/// One priority on its page: tile, name, how today stands, its flag control
-/// and Remove. No project is on the page twice: a flag the assistant
-/// suggests for a project already listed is its own entry's open list.
+/// One priority on its page: tile, name, where it is, how today stands,
+/// and its flag control. No project is on the page twice: a flag the
+/// assistant suggests for a project already listed is its own entry's open
+/// list.
 public struct PriorityEntry: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
+    /// The project's own name, which has the row's width.
     public var name: String
+    /// The projects it is inside, said under its name in small type: "In
+    /// Home › Kitchen renovation". Nil for a project at the top.
+    public var path: String?
     public var line: String?
     public var flag: FlagControl
-    /// "Remove", drawn as a button.
+    /// "Remove". A control used rarely is not on every row: a view offers
+    /// it behind the row's long press, and with the flag's options while
+    /// they are open.
     public var remove: ButtonPresentation?
     public var opens: TodayRoute?
 
-    public init(id: String, tile: Tile, name: String, line: String? = nil, flag: FlagControl, remove: ButtonPresentation? = nil, opens: TodayRoute? = nil) {
+    public init(
+        id: String, tile: Tile, name: String, path: String? = nil, line: String? = nil, flag: FlagControl, remove: ButtonPresentation? = nil,
+        opens: TodayRoute? = nil
+    ) {
         self.id = id
         self.tile = tile
         self.name = name
+        self.path = path
         self.line = line
         self.flag = flag
         self.remove = remove
@@ -454,9 +465,13 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
     }
 
     public var title: String
-    /// "Project": all of them, or one, each with how many it has. It opens
-    /// in place. Nil where nothing is suggested.
+    /// "Show": all of the projects, or one, each with how many it has. It
+    /// opens in place. Nil where nothing is suggested.
     public var filter: Door?
+    /// How the page is answered, said once, in the page and not in its
+    /// bar: "Choose an answer on any row. Nothing is written until you
+    /// save." Nil where the page lists nothing.
+    public var hint: String?
     public var groups: [Group]
     /// The bar fixed at the bottom: "Save 13 answers", for the rows of the
     /// page an answer was chosen for, and no others.
@@ -464,9 +479,10 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
     /// "Nothing suggested is waiting for an answer."
     public var empty: String?
 
-    public init(title: String = "Suggested tasks", filter: Door? = nil, groups: [Group], save: SaveBar, empty: String? = nil) {
+    public init(title: String = "Suggested tasks", filter: Door? = nil, hint: String? = nil, groups: [Group], save: SaveBar, empty: String? = nil) {
         self.title = title
         self.filter = filter
+        self.hint = hint
         self.groups = groups
         self.save = save
         self.empty = empty

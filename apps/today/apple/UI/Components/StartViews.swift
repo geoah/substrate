@@ -44,7 +44,12 @@ extension EnvironmentValues {
 /// was standing already. And while its field has the keyboard it is the
 /// part its scroll view keeps in view (`ScrollPlace`).
 private struct StartPlace: ViewModifier {
-    var part: StartPart
+    /// What the part is drawn under, for the scroll view around it.
+    var anchor: String
+    /// The part a first step asks for, where it is one: the reply, the
+    /// brief. Nil for a part nothing asks for and that is only kept in
+    /// view while it is typed in.
+    var part: StartPart?
     /// Its field has the keyboard.
     var typing: Bool
     /// The edge shown where the scroll view is too low for all of it.
@@ -60,7 +65,7 @@ private struct StartPlace: ViewModifier {
     static let room: CGFloat = 12
 
     private func marked(_ height: CGFloat) -> ScrollPlace.Part {
-        ScrollPlace.Part(id: part.anchor, height: height + Self.room, edge: edge)
+        ScrollPlace.Part(id: anchor, height: height + Self.room, edge: edge)
     }
 
     func body(content: Content) -> some View {
@@ -75,7 +80,7 @@ private struct StartPlace: ViewModifier {
             // What the scroll view brings into view: the part with the room under it, as an unseen mark behind
             // it. The part's own layout is as it was, and what follows it stands where it stood.
             .background(alignment: .top) {
-                Color.clear.frame(height: height + Self.room).id(part.anchor).accessibilityHidden(true)
+                Color.clear.frame(height: height + Self.room).id(anchor).accessibilityHidden(true)
             }
             .onChange(of: typing) { _, now in
                 guard let place else { return }
@@ -84,14 +89,14 @@ private struct StartPlace: ViewModifier {
                     // With no keyboard to come up (a Mac, a keyboard of keys), this is what shows it.
                     place.bring(marked(height), animation: state?.scrolls)
                 } else {
-                    place.release(part.anchor)
+                    place.release(anchor)
                 }
             }
-            .onDisappear { place?.release(part.anchor) }
+            .onDisappear { place?.release(anchor) }
             .task(id: state?.sought) {
                 let arrived = !standing
                 standing = true
-                guard let state, state.sought == part, let place else { return }
+                guard let part, let state, state.sought == part, let place else { return }
                 place.bring(marked(height), animation: arrived ? nil : state.scrolls)
                 state.sought = nil
             }
@@ -102,7 +107,15 @@ extension View {
     /// Names a part of an opened task that a first step is taken in, and
     /// keeps it in view while its field has the keyboard (`StartPlace`).
     func startPlace(_ part: StartPart, typing: Bool = false, edge: UnitPoint = .bottom) -> some View {
-        modifier(StartPlace(part: part, typing: typing, edge: edge))
+        modifier(StartPlace(anchor: part.anchor, part: part, typing: typing, edge: edge))
+    }
+
+    /// Keeps a part of a card in view while its field has the keyboard, as
+    /// the reply's is kept (`StartPlace`): the field, what is said under
+    /// it and the button that saves what is typed. No first step asks for
+    /// it, so it is named by itself.
+    func keptInView(as anchor: String, typing: Bool) -> some View {
+        modifier(StartPlace(anchor: anchor, part: nil, typing: typing, edge: .bottom))
     }
 }
 

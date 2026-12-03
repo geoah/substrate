@@ -40,14 +40,19 @@ extension DayEngine: PageMaking {
         return PrioritiesPage(
             note: "Yours to set, as many as you like, each with a flag. Moss suggests a change when it sees a reason, and nothing changes until you choose.",
             suggestedTitle: adds.isEmpty ? nil : "Moss suggests adding",
+            // The list is flat: a project inside another says where it is under its own name, which has the
+            // row's width, and not before it on one line that ran to five.
             suggested: adds.map {
-                PriorityEntry(id: $0.id, tile: tile($0, suggested: true), name: pathName($0), flag: priorityControl($0), opens: .project($0.id))
+                PriorityEntry(
+                    id: $0.id, tile: tile($0, suggested: true), name: $0.name, path: within($0), flag: priorityControl($0), opens: .project($0.id))
             },
-            // A project inside another is named with the projects it is inside: the list is flat.
             entries: priorities.map { list in
                 PriorityEntry(
-                    id: list.id, tile: tile(list), name: pathName(list), line: stand(list, in: standings), flag: priorityControl(list),
-                    remove: ButtonPresentation("Remove", role: .destructive, command: .removePriority(project: list.id)), opens: .project(list.id))
+                    id: list.id, tile: tile(list), name: list.name, path: within(list), line: stand(list, in: standings),
+                    flag: priorityControl(list),
+                    remove: ButtonPresentation(
+                        "Remove", role: .destructive, command: .removePriority(project: list.id), said: DayEngine.said("Remove", of: list.name)),
+                    opens: .project(list.id))
             },
             add: OptionList(
                 .square,

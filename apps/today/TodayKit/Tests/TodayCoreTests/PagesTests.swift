@@ -671,13 +671,15 @@ struct ProjectPageTests {
                 ["name": "Pick the tiles", "status": "proposed", "list": .string("\(TodayKinds.list)/onboarding"), "priority": "none"])
         }
         let path = "Reflection › Applications › Onboarding flow"
-        // The search, the suggested tasks' filter, the priorities and a task's choice of project say the whole path.
+        // The search, the suggested tasks' filter and a task's choice of project say the whole path.
         guard case let .projects(list) = app.page(.projects) else { return #expect(Bool(false)) }
         #expect(list.everything.contains { $0.name == path })
         guard case let .suggested(suggested) = app.page(.suggested) else { return #expect(Bool(false)) }
         #expect(suggested.filter?.options.rows.contains { $0.name == path } == true)
+        // The priorities say it in the same form on two lines: the project's own name, which has the row's
+        // width, and under it the projects it is inside.
         guard case let .priorities(priorities) = app.page(.priorities) else { return #expect(Bool(false)) }
-        #expect(priorities.entries.contains { $0.name == path })
+        #expect(priorities.entries.contains { $0.name == "Onboarding flow" && $0.path == "In Reflection › Applications" })
         // Its own page says the same path in the same form: the projects it is inside over its name.
         guard case let .project(own) = app.page(.project("onboarding")) else { return #expect(Bool(false)) }
         #expect("\(own.within?.title ?? "") \(own.name)" == path)

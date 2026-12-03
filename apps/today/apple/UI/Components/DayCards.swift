@@ -262,6 +262,8 @@ struct SuggestedEvidenceView: View {
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
     var item: SuggestedItem
+    /// The field under "Bad suggestion" has the keyboard.
+    @State private var typing = false
 
     var body: some View {
         if item.fade.level > 0 {
@@ -273,7 +275,16 @@ struct SuggestedAnswersView: View {
         if let evidence = item.evidence { SuggestedEvidenceView(evidence: evidence) }
         if let doubt = item.doubt { NoteText(doubt) }
         OptionListView(item.options)
-        if let other = item.other { SuggestedOtherField(id: item.id, other: other) }
+        // What is typed about a suggestion and the Save that keeps it are one part of the card: while the field
+        // has the keyboard all of it stays in view over the keyboard, as a reply's field does with its Send.
+        if let other = item.other {
+            VStack(alignment: .leading, spacing: 8) {
+                SuggestedOtherField(id: item.id, other: other, typing: $typing)
+                if item.objection == nil, let save = item.save { SaveRowView(row: save) }
+            }
+            .keptInView(as: "start:words:" + item.id, typing: typing)
+            .transition(.unfold)
+        }
         if let objection = item.objection {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -290,7 +301,8 @@ struct SuggestedAnswersView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.mossFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        if let save = item.save { SaveRowView(row: save) }
+        // Its Save, where it is not drawn with the field above.
+        if item.other == nil || item.objection != nil, let save = item.save { SaveRowView(row: save) }
     }
 }
 
@@ -302,6 +314,9 @@ struct SuggestedOtherField: View {
     @Environment(\.sizes) private var sizes
     var id: String
     var other: SuggestedItem.Other
+    /// Told when the field takes the keyboard and when it gives it up:
+    /// what stands around the field is then kept in view with it.
+    var typing: Binding<Bool> = .constant(false)
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.colorScheme) private var scheme
@@ -322,6 +337,8 @@ struct SuggestedOtherField: View {
                 .accessibilityLabel(other.placeholder)
             NoteText(other.note).padding(.horizontal, 6)
         }
+        .onChange(of: focused) { _, now in typing.wrappedValue = now }
+        .onDisappear { typing.wrappedValue = false }
     }
 }
 
