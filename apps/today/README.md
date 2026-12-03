@@ -925,7 +925,7 @@ place there.
 
 | Arrangement                                                        | Two columns                   | Three columns                                                                                     |
 | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | What stands above, Updates and Next; the page column; Today                                       |
+| **Next, a page, Today**, which a device that never chose draws     | The day, and the page column  | What stands above, Updates and Next; the page column; Today                                       |
 | **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
 Where the day leads with Next:
@@ -978,7 +978,7 @@ stand on one line, and so do their first lines; a page's card begins on the
 heads' line. A page beside the day has no bar of its own there: its way
 back and its one control (a project's flag) stand in the bar's row, on the
 line the day's date is on
-([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
+([the seam](docs/seam.md#next-a-page-today)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own
 ([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)); the row

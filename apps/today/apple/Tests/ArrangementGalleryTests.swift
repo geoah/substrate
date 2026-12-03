@@ -153,11 +153,11 @@ extension GalleryTests {
             "arrangement-start-long-two", arranged(.next, day, selected: "row:task:s-pilot", showsDone: true), size: CGSize(width: 820, height: 3200))
     }
 
-    /// Next, a page, the clock: a full Next over a heavy day. With nothing
+    /// Next, a page, Today: a full Next over a heavy day. With nothing
     /// selected the page of Next's first row stands in the page column;
     /// with its second row selected, that row's; and with the day's
     /// conversation asked for, its card over the last column.
-    @Test func nextAPageAndTheClockDrawAtEverySize() async throws {
+    @Test func nextAPageAndTodayDrawAtEverySize() async throws {
         let app = try Self.fixture("today-next-full")
         let rows = PageColumn.entries(of: app.pane.next)
         let second = try #require(rows.dropFirst().first)
@@ -177,7 +177,7 @@ extension GalleryTests {
     /// columns drawn long, so what is below the fold of each is seen; the
     /// windows between the four sizes; and one column, where a row opens
     /// in place as on a phone.
-    @Test func nextAPageAndTheClockInTheirOtherStates() async throws {
+    @Test func nextAPageAndTodayInTheirOtherStates() async throws {
         let app = try Self.fixture("today-next-full")
         let rows = PageColumn.entries(of: app.pane.next)
         let second = try #require(rows.dropFirst().first)

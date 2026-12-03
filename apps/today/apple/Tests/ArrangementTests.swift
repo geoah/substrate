@@ -54,6 +54,9 @@ import TodayCore
         #expect(Arrangement.chosen(by: .settings(.choose(row: .app(Arrangement.key), option: "neither"))) == nil)
         #expect(Arrangement.chosen(by: .refresh) == nil)
         #expect(!words.title.isEmpty && !words.footer.isEmpty && words.next != words.day)
+        // It names the parts as the day's own heads do: Today, and no clock.
+        #expect(words.next == "Next, a page, Today" && words.nextLine.contains("Today has a column of its own"))
+        #expect(!(words.next + words.nextLine + words.day + words.dayLine).contains("clock"))
     }
 
     /// "Columns" is drawn only where the window can have two columns, held

@@ -213,7 +213,7 @@ session's row, which has no page, opens in place. In the other arrangement (`Day
 and the conversation, and three are
 the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
 no chat's screen) has the day and a page or the projects from 900 points
-([the seam](../docs/seam.md#next-a-page-the-clock)).
+([the seam](../docs/seam.md#next-a-page-today)).
 
 ## Driving a debug build
 

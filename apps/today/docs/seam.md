@@ -13,7 +13,7 @@ own against the kit.
   takes its place. The view says which page is on the screen (`opened(route)`), and nothing else of its
   path.
 - **Which row of Next is selected.** Where a window draws the page of a thing of Next beside the day
-  ([below](#next-a-page-the-clock)), a tap on a row of Next selects it and opens nothing in place:
+  ([below](#next-a-page-today)), a tap on a row of Next selects it and opens nothing in place:
   `PaneViewState.selected`, by the row's place in the day (`row:task:<id>`). It is kept while the window
   changes its columns and its arrangement, and where a row opens in place it is neither drawn nor forgotten.
   A first step taken from such a row's menu asks its page for the part the step is taken in
@@ -89,7 +89,7 @@ own against the kit.
   row and no claim on a row takes its place there (`PanePresentation.nextRows` is those
   rows and Next's, the plan's first while it leads, in the order drawn: what a window that selects rows
   selects among). A window that
-  gives Next and Today a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above`,
+  gives Next and Today a column each ([below](#next-a-page-today)) draws the pane twice, `above`,
   `updates` and `next` in its first column (`PaneSection.besideToday`) and `today` in its last, and
   nothing is made again for it: what is done today is Today's own line, and stands wherever Today does.
   A named part is headed by `PartHead` and nothing else (`PanePlace.Kind.head`, drawn by `PartHeadView`):
@@ -948,7 +948,7 @@ is the today screen, right is the chat. Ipad ideally changes based on size betwe
 Today, today + chat, today + projects + chat."
 
 This is the arrangement Settings names "The day, a page, the conversation" (`Arrangement.day`), and one of
-two since proposal 111: the device chooses, and the other is [below](#next-a-page-the-clock).
+two since proposal 111: the device chooses, and the other is [below](#next-a-page-today).
 
 - **The rule** is `DayColumns.fit(width:height:chat:)`, from the room the window has and nothing else: one
   column under 660 points; the day and the conversation from 660 (an iPhone Duo opened, flat at 951 points
@@ -998,7 +998,7 @@ two since proposal 111: the device chooses, and the other is [below](#next-a-pag
 - **Every column's first card stands at one height.** The day's first card stands under its bar, so the
   page beside the day (the list of projects, or the page that was opened), the conversation's card, and a
   page that covers the day beside the conversation's column all stand under as much room: the bar's height
-  as it was laid out and the gap under it, as in the other arrangement ([below](#next-a-page-the-clock)).
+  as it was laid out and the gap under it, as in the other arrangement ([below](#next-a-page-today)).
   Until 3 December the bar itself was taken for the day's first surface, and the page and the conversation
   began 54 points above the day's first card. The room the system's window controls take on an iPad is left
   above every column where the window has more than one.
@@ -1010,10 +1010,10 @@ two since proposal 111: the device chooses, and the other is [below](#next-a-pag
 Not done: a draft typed into a conversation that has no thread yet is not carried from a sheet to a column,
 or back, since each is a view of its own in the chat's list of windows.
 
-### Next, a page, the clock
+### Next, a page, Today
 
 Proposal 111, "Width": a wide window has two arrangements, and the device chooses between them.
-`Arrangement.next` is "Next, a page, the clock". `Arrangement.day` is "The day, a page, the conversation",
+`Arrangement.next` is "Next, a page, Today". `Arrangement.day` is "The day, a page, the conversation",
 the columns [above](#the-conversation-in-a-column-of-its-own), and nothing about them changes when it is
 chosen.
 

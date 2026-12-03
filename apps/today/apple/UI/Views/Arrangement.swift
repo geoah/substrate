@@ -7,10 +7,10 @@ import TodayCore
 /// kept in its defaults, in no record. A window too narrow for two columns
 /// draws the day alone whichever is chosen.
 public enum Arrangement: String, CaseIterable, Identifiable, Sendable {
-    /// Next, a page, Today (`NextColumns`; Settings calls it "Next, a
-    /// page, the clock"). With two columns the day stands whole and the
-    /// page column beside it; with three, Next with what stands above
-    /// it, the page column, and Today. A row of Next is selected, not
+    /// Next, a page, Today (`NextColumns`), as Settings calls it. With
+    /// two columns the day stands whole and the page column beside it;
+    /// with three, what stands above, Updates and Next; the page column;
+    /// and Today. A row of Next is selected, not
     /// opened in place, and its page stands in the page column. The
     /// conversation is no column: one that is asked for opens as a card
     /// over the last column.
