@@ -395,7 +395,7 @@ func (ds *dataset) ChangeTriggers(ctx context.Context, changes []substrate.Chang
 func (ds *dataset) cursorSnapshot(ctx context.Context) (map[string]int64, int64, error) {
 	var head int64
 	if err := ds.db.QueryRowContext(ctx,
-		`SELECT COALESCE(max(seq), 0) FROM changelog`).Scan(&head); err != nil {
+		`SELECT `+changelogHeadSQL).Scan(&head); err != nil {
 		return nil, 0, err
 	}
 	rows, err := ds.db.QueryContext(ctx, `SELECT trigger_id, seq FROM trigger_cursors`)

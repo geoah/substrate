@@ -451,7 +451,7 @@ func (p conversionPlan) byKind() []*kindConversion {
 // in full.
 func (p conversionPlan) wire(q sqlReader, ceiling int64, bind bool) (substrate.ConversionPlan, error) {
 	var plan substrate.ConversionPlan
-	if err := q.row(`SELECT coalesce(max(seq), 0) FROM changelog`).Scan(&plan.ChangelogSeq); err != nil {
+	if err := q.row(`SELECT ` + changelogHeadSQL).Scan(&plan.ChangelogSeq); err != nil {
 		return plan, err
 	}
 	if p.empty() {
