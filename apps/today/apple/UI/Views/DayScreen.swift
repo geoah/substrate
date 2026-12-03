@@ -216,9 +216,16 @@ struct DayScreen<Notices: View>: View {
             .environment(\.windowHeight, height)
             .overlay(alignment: .bottom) {
                 if island {
-                    IslandBar(
-                        tab: IslandNav.shared.page == nil ? IslandNav.shared.tab : nil, chatting: IslandNav.shared.page == .chat, pick: pickTab,
-                        chat: chatScreen == nil ? nil : { withAnimation(state.motion) { IslandNav.shared.toggle(.chat) } })
+                    let count = Island.columns(proxy.size.width)
+                    ZStack(alignment: .bottom) {
+                        IslandBar(
+                            tab: IslandNav.shared.page == nil ? Island.picked(count, tab: IslandNav.shared.tab) : nil, tabs: Island.offered(count),
+                            chatting: asking != nil, pick: pickTab, chat: chatScreen == nil ? nil : islandAsk)
+                        if let asking {
+                            islandChat(asking).transition(.move(edge: .bottom))
+                        }
+                    }
+                    .animation(Island.motion, value: asking?.id)
                 }
             }
             // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
@@ -311,7 +318,10 @@ struct DayScreen<Notices: View>: View {
         // A debug build asked to open on the day's conversation, so its
         // screen can be looked at with nothing pressed (`TodayDebug`).
         .task {
-            guard TodayDebug.value("SUBSTRATE_TODAY_CHAT") != nil, asking == nil, let door = app.pane.composer.chat else { return }
+            guard TodayDebug.value("SUBSTRATE_TODAY_CHAT") != nil else { return }
+            // The day is read after the screen appears: wait for its conversation, a few seconds at most.
+            for _ in 0 ..< 40 where app.pane.composer.chat == nil { try? await Task.sleep(for: .milliseconds(250)) }
+            guard asking == nil, let door = app.pane.composer.chat else { return }
             chat?(door, nil)
         }
         #endif
@@ -361,14 +371,28 @@ struct DayScreen<Notices: View>: View {
         reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }
 
-    /// The island's tabs, and a page opened from one over them (IslandTabs.swift).
+    /// The island's tabs as columns, as many as the window's width has (`Island.columns`), and a page opened
+    /// from one over the last column (IslandTabs.swift).
     private func islandContent(_ page: PagePresentation?) -> AnyView {
         AnyView(
+            erasing: GeometryReader { proxy in
+                let tabs = Island.shown(Island.columns(proxy.size.width), tab: IslandNav.shared.tab)
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
+                        islandColumn(tab, last: index == tabs.count - 1, page: page)
+                    }
+                }
+            })
+    }
+
+    private func islandColumn(_ tab: IslandTab, last: Bool, page: PagePresentation?) -> AnyView {
+        let covered = last && page != nil
+        return AnyView(
             erasing: ZStack {
-                IslandTabsView(app: app, tab: IslandNav.shared.tab)
-                    .opacity(page == nil ? 1 : 0)
-                    .allowsHitTesting(page == nil)
-                if let route = state.path.last, let page {
+                IslandTabsView(app: app, tab: tab)
+                    .opacity(covered ? 0 : 1)
+                    .allowsHitTesting(!covered)
+                if last, let route = state.path.last, let page {
                     PageView(page: page, back: back) { EmptyView() }
                         .frame(maxWidth: 760)
                         .frame(maxWidth: .infinity)
@@ -377,6 +401,20 @@ struct DayScreen<Notices: View>: View {
                         .zIndex(1)
                         .environment(\.cardPlace, .page(route))
                 }
+            }
+            .frame(maxWidth: .infinity))
+    }
+
+    /// The conversation asked for, as the island's panel from the bottom: the day's from the island's pill, a
+    /// thing's from its "Ask Moss" (`chat`), with what it is about at its top.
+    private func islandChat(_ asking: Asking) -> AnyView {
+        let about: String? = asking.door.scope.hasPrefix("day:") ? nil : asking.door.name
+        return AnyView(
+            erasing: IslandChatPanel(about: about, close: { withAnimation(Island.motion) { self.asking = nil } }) {
+                NavigationStack {
+                    conversation(asking.door, request: asking.id, closes: false, writes: true)
+                }
+                .id(asking.id)
             })
     }
 
@@ -405,6 +443,17 @@ struct DayScreen<Notices: View>: View {
             }
             .frame(maxWidth: 760)
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: Island.room) }
+        }
+    }
+
+    /// The island's pill: the day's conversation slides up, or the one open slides down.
+    private var islandAsk: () -> Void {
+        {
+            if asking != nil {
+                withAnimation(Island.motion) { asking = nil }
+            } else if let door = app.pane.composer.chat {
+                chat?(door, nil)
+            }
         }
     }
 
@@ -577,7 +626,8 @@ struct DayScreen<Notices: View>: View {
     /// place shows it.
     private var sheetAsking: Binding<Asking?> {
         Binding(
-            get: { chatBeside ? nil : asking },
+            // The island has its own panel for a conversation (`islandChat`).
+            get: { chatBeside || island ? nil : asking },
             set: { shown in
                 guard shown == nil, !chatBeside else { return }
                 asking = nil
