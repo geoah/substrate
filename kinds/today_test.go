@@ -737,7 +737,8 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"One that the source only names in its words does not count for an open task.",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
 		// Nobody waits without a record that shows who asked (today 9).
-		"Name there only a person the packet shows asking: whoever wrote a message of the thread, or speaks under their own name in the meeting.",
+		"Whoever asked for it waits, and so does whoever the owner said it to.",
+		"Name there only a person the packet shows in the conversation: someone who wrote a message of the thread, or who speaks under their own name in the meeting.",
 		"Advise leaves out a line that names anyone else: a room, a group, someone only mentioned, or a name only the task's own words give.",
 		// A room is not a person (today 9): the rule, its two wrong readings,
 		// and what the code does where the checker does not follow it.
@@ -750,7 +751,9 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"A task the owner took on is theirs by their own word, whatever it was made from.",
 		"Advise holds this in code: where you pass anything else it writes `unsure` itself, and answers `corrected`.",
 		"A room is never who asked, never who waits and never who has a task.",
-		"A person is named as asking or waiting only where the record names that person as the speaker of the turn or the sender of the message: never from the task's own words alone, which a reader wrote and may have guessed.",
+		"A person is named as asking or waiting where the record shows that person there: they speak a turn under their own name.",
+		"Where the task's own words say who the owner said it to and that person speaks in the meeting, they wait: say so in `waiting`.",
+		"Where nobody of that name speaks, the name is a reader's guess: name nobody.",
 		"Where it answers `corrected` it has written `unsure` itself and says why",
 	} {
 		if !strings.Contains(flat, want) {
@@ -6073,7 +6076,12 @@ def _():
     for name, person, one in (("Ben", "Benjamin Ortiz", True), ("Ben Ortiz", "Benjamin Ortiz", True), ("Ortiz", "Ben Ortiz", True), ("Ben Ortiz", "Ben Lund", False),
                               ("B", "Ben Ortiz", False), ("Ben O", "Ben Ortiz", False), ("", "Ben Ortiz", False)):
         assert advise._goes_by(name, person) is one, (name, person)
-    assert "Name there only a person the packet shows asking: whoever wrote a message of the thread, or speaks under their own name in the meeting." in PROMPT
+    # The prompt asks for the line where it is true, and says who it may name.
+    for words in ("Whoever asked for it waits, and so does whoever the owner said it to.",
+                  "Name there only a person the packet shows in the conversation: someone who wrote a message of the thread, or who speaks under their own name in the meeting.",
+                  "Where the task's own words say who the owner said it to and that person speaks in the meeting, they wait: say so in \x60waiting\x60.",
+                  "Where nobody of that name speaks, the name is a reader's guess: name nobody."):
+        assert words in PROMPT, words
 
 
 # ---- 2: a thing said in a meeting carries the meeting's time, not the time its notes were made ----
