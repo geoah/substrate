@@ -68,7 +68,7 @@ import TodayCore
     /// keeps.
     @Test func keepAsATaskTakesBackTheChoiceThatWaitedToCloseItsRow() throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
-        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" }).row
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" }).row
         let keep = try #require(row.menu.first { $0.title == "Keep as a task" })
         let began = Date(timeIntervalSince1970: 1_800_000_000)
         for closing in ["Won't do", "Bad suggestion", "Not mine", "Done"] {
@@ -80,32 +80,32 @@ import TodayCore
             let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
             state.frozen = began
             actions.perform(entry)
-            #expect(sent.commands.isEmpty && state.waiting("task:t-wei") == waits && state.phase("task:t-wei") == .counting, "\(closing) waits")
+            #expect(sent.commands.isEmpty && state.waiting("task:t-stefan") == waits && state.phase("task:t-stefan") == .counting, "\(closing) waits")
             // A second later, from the same menu.
             state.frozen = began.addingTimeInterval(1)
             actions.perform(keep)
-            #expect(sent.commands == [.row(task: "t-wei", .keep)], "Keep is sent at once, after \(closing)")
-            #expect(state.waiting("task:t-wei") == nil && state.phase("task:t-wei") == nil)
+            #expect(sent.commands == [.row(task: "t-stefan", .keep)], "Keep is sent at once, after \(closing)")
+            #expect(state.waiting("task:t-stefan") == nil && state.phase("task:t-stefan") == nil)
             // The wait's time comes, and the screen is left: nothing that waited is sent after it.
             state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
             state.tick()
             state.flush()
-            #expect(sent.commands == [.row(task: "t-wei", .keep)] && state.sent == 0, "\(closing) is never written")
+            #expect(sent.commands == [.row(task: "t-stefan", .keep)] && state.sent == 0, "\(closing) is never written")
         }
         // In the two seconds the row is drawn crossed out, it is taken back as well.
         let state = PaneViewState(showsDone: false)
         let sent = Sent()
         state.frozen = began
-        state.send(.row(task: "t-wei", .wontDo)) { sent.commands.append($0) }
+        state.send(.row(task: "t-stefan", .wontDo)) { sent.commands.append($0) }
         state.frozen = began.addingTimeInterval(4)
-        #expect(state.phase("task:t-wei") == .settled)
-        state.send(.row(task: "t-wei", .keep)) { sent.commands.append($0) }
+        #expect(state.phase("task:t-stefan") == .settled)
+        state.send(.row(task: "t-stefan", .keep)) { sent.commands.append($0) }
         state.flush()
-        #expect(sent.commands == [.row(task: "t-wei", .keep)])
+        #expect(sent.commands == [.row(task: "t-stefan", .keep)])
         // With nothing waiting it is sent as it is, and another task's finish waits on.
         state.send(.done("b")) { sent.commands.append($0) }
         state.send(.row(task: "c", .keep)) { sent.commands.append($0) }
-        #expect(sent.commands == [.row(task: "t-wei", .keep), .row(task: "c", .keep)] && state.waiting("task:b") == .done("b"))
+        #expect(sent.commands == [.row(task: "t-stefan", .keep), .row(task: "c", .keep)] && state.waiting("task:b") == .done("b"))
     }
 
     /// A choice of a row's menu that closes the row waits where the row's
@@ -118,7 +118,7 @@ import TodayCore
     /// (`FinishingControl`).
     @Test func aMenuChoiceWaitsInTheTicksPlaceAndItsWayBackWritesNothing() throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
-        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" }).row
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" }).row
         guard case let .tick(tick) = row.trailing else {
             Issue.record("the row ends with its tick")
             return
@@ -158,7 +158,7 @@ import TodayCore
         PaneActions(send: { command in state.send(command) { sent.commands.append($0) } }).perform(entry)
         state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
         state.tick()
-        #expect(sent.commands == [.row(task: "t-wei", .wontDo)] && state.sent == 1)
+        #expect(sent.commands == [.row(task: "t-stefan", .wontDo)] && state.sent == 1)
     }
 
     /// What was typed under "Other" goes with the Save it was typed above,
