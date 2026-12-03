@@ -666,7 +666,16 @@ long press and mark as bad suggestion/done/won't do or something".
   system's context menu, which a right click opens on a Mac (`rowMenu`), and as the row's accessibility
   actions (`rowActions`), and acts on an entry as on any button (`PaneActions.perform`). The menu is the
   closed line's: a row drawn open as a card has what it offers on the card, and one whose records are not
-  read yet offers nothing.
+  read yet offers nothing. On an iPhone and an iPad the system lifts the row where it stands, under what
+  is fixed over the scroll view: a row cut by the field was lifted into the field's place, its second line
+  and "Add or ask" over each other. So the menu is offered only while the whole row, and eight points
+  around it, is inside the part of its scroll view that nothing fixed stands over (`RowMenu`): the day's
+  scroll view and a page's tell what they hold that part (`tellsClearRoom`, a `ClearRoom` in the window's
+  coordinates: the scroll view's frame less what its safe area keeps at the top and the bottom, where the
+  bar, the field, the lines of the replies on their way and the keyboard are counted, and in a column
+  less the bar's row laid over its top). It is read where the row is drawn, so a row that is cut when the
+  screen is first drawn is known to be, with nothing scrolled. A row that is cut is scrolled into view
+  first, as it is to be read. The accessibility actions are the row's wherever it stands.
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |

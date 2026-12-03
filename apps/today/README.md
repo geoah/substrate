@@ -218,6 +218,9 @@ drawn crossed out where it stands, and then it is written. Nothing asks to
 be confirmed. The same menu is on a task's line of a
 project's page and of a person's, and on the page of every open task
 ([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
+On an iPhone and an iPad the menu is offered while the whole row is in view:
+a row that the field at the bottom cuts is scrolled into view first, since
+the system lifts a row where it stands and drew a cut one under the field.
 
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |

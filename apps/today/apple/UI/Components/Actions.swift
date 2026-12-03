@@ -162,21 +162,119 @@ struct PaneButton: View {
 /// its button says; one that closes the row is a finish, so it waits in
 /// the row's tick's place where the same control takes it back, and
 /// nothing asks to confirm. A row with no entries has no menu.
+///
+/// On an iPhone and an iPad the system lifts the whole row where it
+/// stands, under the glass of what is fixed over the scroll view. A row
+/// that was cut by the field at the bottom was lifted into the field's
+/// place, its second line and the field's words over each other (found on
+/// a simulator on 3 December, on the last row above the field). So the
+/// menu is offered only while the whole row, and a little room around it,
+/// is inside the part of its scroll view that nothing fixed stands over
+/// (`ClearRoom`, which the scroll view tells): a row that is cut is
+/// scrolled into view first, as it is to be read. A screen reader's
+/// actions (`RowActions`) are the row's wherever it stands.
 private struct RowMenu: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
+    #if os(iOS)
+    @Environment(\.clearRoom) private var room
+    #endif
+    /// The row, with the room around it, is wholly inside what nothing
+    /// fixed stands over. True where no scroll view says what that is.
+    @State private var whole = true
+
+    /// The room a lifted row needs clear of what cuts its scroll view: the
+    /// system draws it a little larger than it stands.
+    static let clear: CGFloat = 8
 
     func body(content: Content) -> some View {
         if entries.isEmpty {
             content
         } else {
-            content.contextMenu {
-                ForEach(entries, id: \.title) { entry in
-                    // The word drawn is the entry's; a screen reader is told whose it is.
-                    Button(entry.title) { pane.perform(entry) }.said(entry.said)
+            measured(content)
+                .contextMenu {
+                    // No entry is no menu: the system offers none for a closure that produces nothing.
+                    if whole {
+                        ForEach(entries, id: \.title) { entry in
+                            // The word drawn is the entry's; a screen reader is told whose it is.
+                            Button(entry.title) { pane.perform(entry) }.said(entry.said)
+                        }
+                    }
                 }
-            }
         }
+    }
+
+    /// The row, told whether it stands whole in its scroll view's clear
+    /// room. Read from where it is drawn, each time it moves: a row that
+    /// is cut when the screen is first drawn is known to be, with nothing
+    /// scrolled.
+    @ViewBuilder private func measured(_ content: Content) -> some View {
+        #if os(iOS)
+        let (room, clear) = (room, Self.clear)
+        content.onGeometryChange(for: Bool.self) { proxy in
+            guard let room else { return true }
+            let frame = proxy.frame(in: .global)
+            return frame.minY - clear >= room.top && frame.maxY + clear <= room.bottom
+        } action: { stands in
+            whole = stands
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The part of a scroll view that nothing fixed stands over, down the
+/// window: from under what is fixed at its top (the status bar, a page's
+/// bar) to over what is fixed at its bottom (the field, the lines of the
+/// replies on their way, a page's Save, the keyboard). What is scrolled
+/// outside it is drawn under those, through their glass.
+struct ClearRoom: Equatable, Sendable {
+    var top: CGFloat
+    var bottom: CGFloat
+}
+
+extension EnvironmentValues {
+    /// The clear room of the scroll view a view stands in (`ClearRoom`),
+    /// where that scroll view tells it (`tellsClearRoom`).
+    @Entry var clearRoom: ClearRoom?
+}
+
+/// Tells what a scroll view holds its clear room: its own frame less what
+/// its safe area keeps at the top and at the bottom, which is where every
+/// bar, field and keyboard over it is counted.
+private struct TellsClearRoom: ViewModifier {
+    var over: CGFloat
+    @State private var room: ClearRoom?
+
+    func body(content: Content) -> some View {
+        let over = over
+        content
+            .onGeometryChange(for: ClearRoom.self) { proxy in
+                let frame = proxy.frame(in: .global)
+                let insets = proxy.safeAreaInsets
+                return ClearRoom(top: (frame.minY + insets.top + over).rounded(), bottom: (frame.maxY - insets.bottom).rounded())
+            } action: { told in
+                room = told
+            }
+            .environment(\.clearRoom, room)
+    }
+}
+#endif
+
+extension View {
+    /// On a scroll view that holds rows with a menu: tells them the part
+    /// of it that nothing fixed stands over (`ClearRoom`), so a row is
+    /// lifted only where it stands clear (`RowMenu`).
+    /// - Parameter over: what stands fixed over the scroll view's top and
+    ///   is no part of its safe area: the bar's row over a page in a column.
+    @ViewBuilder func tellsClearRoom(over: CGFloat = 0) -> some View {
+        #if os(iOS)
+        modifier(TellsClearRoom(over: over))
+        #else
+        self
+        #endif
     }
 }
 
