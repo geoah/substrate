@@ -35,9 +35,11 @@ extension DayEngine {
         return item.at > wokeAt || nightReadAt == nil
     }
 
-    /// Whether something came in before today's first look and the night
-    /// is not read today: the ground is the planning one while it is so.
-    var nightWaits: Bool { nightReadAt == nil && day.digests.contains { digest in updateItems(digest).contains { $0.at <= wokeAt } } }
+    /// Whether something from before today's first look is unread, by the
+    /// one rule: the ground is the planning one while it is.
+    var nightWaits: Bool {
+        day.digests.contains { digest in updateItems(digest).contains { $0.at <= wokeAt && isNew($0, in: digest) } }
+    }
 
     /// What a digest's item was written from: the first record it names,
     /// which is its thread's opener. Its links and its source are that

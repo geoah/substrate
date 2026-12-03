@@ -183,9 +183,8 @@ drawn.
 project's mark, which "Got it" moves; and what came in before the day's
 first look, or at that very moment, only while "Got it, all read" was not
 pressed today either, which marks every project as well. Opening a row marks
-nothing. While something came in before the first look and "Got it, all
-read" was not pressed today, the ground is the planning one
-([records](docs/records.md)).
+nothing. While something from before the first look is unread, the ground is
+the planning one ([records](docs/records.md)).
 
 ### Next
 

@@ -169,6 +169,11 @@ struct UpdatesTests {
         #expect(engine("11:30", only([Self.lantern])).nightWaits)
         // The night read: nothing does.
         #expect(!engine("11:30", only([Self.lantern], read: at("08:00"))).nightWaits)
+        // Its project marked through the first look: nothing of before it is unread, by the one rule, though
+        // nobody pressed "Got it, all read".
+        #expect(!engine("11:30", only([Self.lantern], marks: ["lantern": at("07:05")])).nightWaits)
+        // Marked short of it: something still is.
+        #expect(engine("11:30", only([Self.lantern], marks: ["lantern": at("05:00")])).nightWaits)
         // What came in after the first look is new, and is not the night's.
         let since = digest("lantern", [(at("09:00"), "After the first look.")])
         #expect(!engine("11:30", only([since])).nightWaits && new(engine("11:30", only([since])), "lantern").count == 1)

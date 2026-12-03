@@ -376,7 +376,8 @@ find it in. They are one part now, under one name, and a row of it is one projec
   review mark, and, where it came in at or before the day's first look, while the night is not read today
   either (`today/preference.nightReadAt`). `gotIt(project:)` moves one project's mark; `readUpdates`
   writes `nightReadAt` and moves the mark of every project that holds something new; opening a row writes
-  nothing.
+  nothing. `DayEngine.nightWaits`, which makes the ground the planning one, is the same rule asked of what
+  came in before the first look.
 - **The page** (`UpdatesPage`, `UpdatesPageView`): a card with the page's name, `coverage` and `stale`; the
   `groups` on the ground, each a label over its rows, drawn by the row's own view under ids of their own
   (`updates:row:<project>`); and a last card with `quiet`, and `gotIt` or `read`. In a window with a page
