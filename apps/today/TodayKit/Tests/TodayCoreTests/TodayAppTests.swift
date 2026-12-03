@@ -409,12 +409,14 @@ struct SaveCardTests {
         #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested) && row(pane, "suggested") == nil)
         // What a tap does is the line's arrow to the eye, and a sentence to a screen reader.
         #expect(suggested.hint == "They open as a page, one row each. Nothing changes until you save.")
-        // The only suggestions the day itself draws are the ones someone is waiting on, in Next (`NextTests`).
+        // The only suggestions the day itself draws are the ones someone is waiting on (`NextTests`): in Next,
+        // whoever has waited longest first and no more than three of them, and the fourth behind the line that
+        // says Next holds more.
         var listed: [SuggestedItem] = []
         collect(SuggestedItem.self, in: pane, into: &listed)
-        // Whoever has waited longest first, and no more than three of them.
-        #expect(listed.map(\.id) == ["p-marcus", "t-stefan", "p-tomas"])
+        #expect(listed.map(\.id) == ["p-marcus", "t-stefan", "p-tomas", "t-wei"])
         #expect(pane.next.rows.filter { $0.rule == .waiting }.map(\.id) == ["heard:p-marcus", "heard:t-stefan", "heard:p-tomas"])
+        #expect(pane.next.more?.rows.map(\.id).filter { $0.hasPrefix("heard:") } == ["heard:t-wei"])
 
         let page = try suggestedPage("08:30")
         // Groups by what the check found, in the order they are answered in: who waits first, and last what

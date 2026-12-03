@@ -27,7 +27,8 @@ struct PageColumn: Equatable, Sendable {
 
     /// The rows of the things to work on that have a page, in the order
     /// the day draws them: what is owed at a meeting that is on or about
-    /// to start, which stands above that meeting, and then Next's own
+    /// to start, which stands above that meeting, then Next's own, and
+    /// then the ones the line under them opens to where Next holds more
     /// (`PanePresentation.nextRows`).
     static func entries(of pane: PanePresentation) -> [Entry] { entries(of: pane.nextRows) }
 

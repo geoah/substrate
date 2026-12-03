@@ -102,6 +102,13 @@ struct RowHead: View {
             .fixedSize(horizontal: false, vertical: true)
             // An open row is narrower: its line breaks elsewhere, at once, and no word is seen crossing another.
             .contentTransition(.identity)
+            // Other words are another line in this one's place (`face`), at its own size from the first. The same
+            // text growing by a line while the day moved was drawn about its middle for a moment on an iPhone,
+            // its first line over the title: "Plan the day" on a cold open, as "one left from yesterday" arrived.
+            // What comes in moves with its row (`geometryGroup`), and is not put where the row will be.
+            .id(line)
+            .transition(.face)
+            .geometryGroup()
     }
 
     /// Under the title of a closed row of Next: its project, the reason it

@@ -426,9 +426,9 @@ import TodayCore
     }
 
     /// Settings' own part: the assistant's standing instructions, one on,
-    /// one off and one the owner wrote, one line each (opened, with its
-    /// switch and Edit, in `settingsDrawInTheirOrder`), and the editor of
-    /// one.
+    /// one off and one the owner wrote, behind the one line that counts
+    /// them, and opened in place to each with all of its words, its switch
+    /// and Edit; none; and the editor of one.
     @Test func howMossBehavesDraws() async throws {
         let moss = MossSettings(
             rows: [
@@ -440,8 +440,11 @@ import TodayCore
                     source: "Came with a package"),
                 MossSettings.Row(id: "c", text: "Write to me in British English.", on: true, source: "Yours"),
             ], footer: "These are Moss's instructions wherever it works, not this app's alone.")
-        try await both("settings-moss", size: CGSize(width: 393, height: 760)) {
+        try await both("settings-moss", size: CGSize(width: 393, height: 300)) {
             Form { MossSettingsSection(moss: moss, send: { _ in }, edit: { _ in }) }.formStyle(.grouped)
+        }
+        try await both("settings-moss-open", size: CGSize(width: 393, height: 900)) {
+            Form { MossSettingsSection(moss: moss, opened: true, send: { _ in }, edit: { _ in }) }.formStyle(.grouped)
         }
         try await write(
             "settings-moss-empty",

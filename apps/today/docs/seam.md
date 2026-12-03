@@ -30,7 +30,10 @@ own against the kit.
   opened row and page, with its Flag, Project and When, so are "Waiting on…" (`door:<scope>:waiting`) and
   "Brief for a session" (`door:<scope>:brief`), where `scope` is the row's id or `page:<task>`. The row
   whose `state` is `.now`, which is what cannot wait and nothing else, is drawn open with no close button.
-- **What is typed.** The text of "Add or ask", until it is sent; what is typed in a page's search field,
+- **What is typed.** The text of "Add or ask", until it is sent, kept by the screen and not by a drawing
+  of the field (`PaneViewState.typed`): the field is one field, under the day and at the bottom of a page
+  that covers the day, and the page's holds the words that were typed under the day. What is typed in a
+  page's search field,
   which is never sent (the page answers with what it leaves: `ProjectsPage.shown(typed:)`,
   `OpenTasksPage.shown(typed:)`); and what is typed under "Bad suggestion" on a suggested task
   (`SuggestedItem.other`), until its Save. A view sends that Save as `saveSuggested(ids, words:)` with the
@@ -80,6 +83,14 @@ own against the kit.
   instead, and the first column draws `above` without it (`EarlierPlace`).
   No part draws a name over nothing: "Next" is said over its rows, and over none `NextPresentation.empty` is
   said in their place.
+  Where Next holds more than its rows (`NextPresentation.more`), one place stands directly under them, on
+  the rows' own surface (`PanePlace.Kind.more`, drawn by `MoreLineView`): the line's words where a row's
+  title starts, and the arrow of what opens in place where a row's tick ends. Whether it is open is view
+  state under `PanePlace.moreID`. Open, the rows it holds follow it as places of the same list, each a
+  `RowView` as Next's own are, and the lines that stand for more come after them, apart as before. They are
+  no `items` of the pane, so one column draws none of them while the line is closed and a widget lists
+  none; `PanePresentation.nextRows` has them after Next's own, so a window that selects rows selects among
+  them, and `unfinished` has them, so a tick behind the line counts down and is taken back as every tick is.
 
 - **A reply's field, its ten seconds and the clipboard.** What is typed into "Your reply" is the view's
   while it is typed (`PaneViewState.words`, under `replyKey(task)`; the field starts with what the core
@@ -193,7 +204,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `PaneItem`                                                   | One thing of the day: night, priorities, earlier, happening, row, meeting, unfinished, line, note. A `note` is one quiet line: the clock's "Reading the calendar…" while the day's meetings are not read |
 | `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
 | `PrioritiesPresentation`, `PriorityLine`                     | The priorities: one line a flagged project, and the edit icon button that opens their page. The ones that ask something of the owner are first (a thing of Next is on the project, or it has a `suggestion`), then the rest in flag order. `lines` are the ones drawn, four at most where there are more than five; `rest` are behind `more` ("3 more projects"), the card's last line, which a view opens in place (`priorities:more`). A line is the stripe, the tile, the project's own name alone (`context` and `needsYou` are not set by the day: no path after a name, and no "needs you", which Next says), and how many tasks are open on it (`standing`: "9 open", nil where none is). What the assistant suggests is `suggestion`, the flag alone ("Low", "High"), which a view draws after the assistant's mark on every line that has one |
-| `NextPresentation`, `NextRow`, `NextRule`                    | Next: at most seven `rows`, each a `Row` of the day (an open task's, a suggestion's, or an agent session's) with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); and its `lines`. A rule is a case of `NextRule`, in the order they run. A row's `line` is the rule's reason: for someone waiting, who asked and when where the task's advice says both ("Lena asked Tue 1 Dec 18:55"), which a suggestion's row says from the same reading (`SuggestedItem.asked`) |
+| `NextPresentation`, `NextRow`, `NextRule`                    | Next: at most seven `rows`, each a `Row` of the day (an open task's, a suggestion's, or an agent session's) with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); its `lines`; and `more` (`NextMore`), what else has a reason to be in Next and no row there: a `title` that counts them ("More that needs you, 3") and their `rows`, in Next's order, twenty at most, each the row Next would hold. A session that asked something always has a row; a task the saved plan picked has one wherever the plan picked no more tasks than Next has rows, and a suggested task's row where it picked more (`DayEngine.rowClaim`, `split`); what is owed at a meeting about to start is in neither list. A rule is a case of `NextRule`, in the order they run. A row's `line` is the rule's reason: for someone waiting, who asked and when where the task's advice says both ("Lena asked Tue 1 Dec 18:55"), which a suggestion's row says from the same reading (`SuggestedItem.asked`) |
 | `FirstStep`                                                  | The first step of a thing, as a button with a word on its closed row (`Row.step`), there beside what ends the row and never in its place: its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`: the step with its task, and Answer with who is answered, "Answer Lena: Tell Lena which build goes to the pilot", "Open in Slack: Review the rollout"), and the address `open` and `join` open. `leaves` says the button ends with the arrow of a link that opens elsewhere; `opensRow` that a tap opens the row it ends |
 | `DayLine`, `LooksDone`                                       | One line that stands for more: its mark, its words, which say what and then how many once, in digits ("Tasks that look done, 3", "Not with you now, 2", "All open tasks, 80", "Suggested tasks, 4"), and what a tap does (`opens`): a page, or in place the open tasks that look done. The suggested tasks' line counts the ones to answer, and says "Moss would drop 3 suggestions" where only such wait; its `hint` is what a tap does as a screen reader says it, where the eye has the arrow ("They open as a page, one row each. Nothing changes until you save."). A `LooksDone` is its title, why it looks done (`reason`), the line the check quotes, what the check rests on (`evidence`, as a suggestion's), an empty tick, and `still`, "Still open", a button that says it is not done (nil where the repository cannot keep the word) |
 | `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it". In the day only while it holds something unread |
@@ -231,7 +242,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `Chips`, `ProjectChip`, `PersonChip`, `StaleNote`, `Ground`  | Chips under a title, the stale pill with its sentence, the six grounds                                  |
 | `WrapLabels`, `MeetingLabels`, `PageLabels`, `ControlWords`  | The fixed words: the label over each part of a card or page, and each icon button's name                |
 | `BriefSettings`, `BriefSetting`                              | Settings, "Preparing the day": the two fields about a session's brief, each a label, the text the preference holds, a placeholder and one line of what it is for. A view keeps what is typed until the field is left and then sends `setBrief(_:_:)` |
-| `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction as one line, which opens in place to all of its words, its switch (`on`) and its text to edit, and ends with the arrow of what opens in place; one that is off says `off` on its closed line |
+| `MossSettings`                                               | Settings, "How Moss behaves": the standing instructions behind one `line` that counts them ("Moss's instructions, 14") and opens in place, with the arrow of what does, to each of them: all of its words, its switch (`on`), where it came from and its text to edit. Nothing folds inside what the line opened |
 | `TaskPlace`                                                  | A task's place outside the app, which its first step Open opens ([below](#where-each-thing-starts)) |
 | `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation (its `line` says who said it and when by the records alone, `DayEngine.speaker`: "Lena, Tue 1 Dec 18:55" for who the advice says asked or the person who wrote the message quoted, "You said Wed 18 Nov 21:37" for the owner's own words, the time alone where no record says who, and never the first person the task names; it is set where a quotation is drawn, and where none is and the task's description does not name who said it; a description that says only the quoted ask is not drawn beside it, `DayEngine.saysOnlyTheAsk`), `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes` (it names who it is to by the same records, `DayEngine.repliedTo`: who asked, else who wrote the message it goes under), and how its send stands (`state`) |
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
@@ -655,7 +666,16 @@ long press and mark as bad suggestion/done/won't do or something".
   system's context menu, which a right click opens on a Mac (`rowMenu`), and as the row's accessibility
   actions (`rowActions`), and acts on an entry as on any button (`PaneActions.perform`). The menu is the
   closed line's: a row drawn open as a card has what it offers on the card, and one whose records are not
-  read yet offers nothing.
+  read yet offers nothing. On an iPhone and an iPad the system lifts the row where it stands, under what
+  is fixed over the scroll view: a row cut by the field was lifted into the field's place, its second line
+  and "Add or ask" over each other. So the menu is offered only while the whole row, and eight points
+  around it, is inside the part of its scroll view that nothing fixed stands over (`RowMenu`): the day's
+  scroll view and a page's tell what they hold that part (`tellsClearRoom`, a `ClearRoom` in the window's
+  coordinates: the scroll view's frame less what its safe area keeps at the top and the bottom, where the
+  bar, the field, the lines of the replies on their way and the keyboard are counted, and in a column
+  less the bar's row laid over its top). It is read where the row is drawn, so a row that is cut when the
+  screen is first drawn is known to be, with nothing scrolled. A row that is cut is scrolled into view
+  first, as it is to be read. The accessibility actions are the row's wherever it stands.
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
@@ -758,7 +778,12 @@ kit's `SubstrateChatUI` (`ChatSessionView`; the kit's README, "A conversation in
   `addOrAsk` and answered in place, on a card over the field (`PanePresentation.answer`): the day stays
   where it is, and no screen opens because something was sent (proposal 111). The screen opens when it is
   asked for: from that card, which ends with "Open the conversation" (`ControlWords.conversation`), and from
-  the button before the field, each with nothing sent. What was asked from the field is in the day's
+  the button before the field, each with nothing sent. That button is the conversation's on every device,
+  and where a drawing has no conversation's screen to open it puts the cursor in the field: a plus there
+  said a second way to add, and there is one field. A page that covers the day draws the field at its own
+  bottom, and the day under it draws none in the meantime (it keeps the field's room, so it stands where it
+  was scrolled): the covered field was still found by a screen reader, a second "Add or ask" with its
+  microphone and its conversation. What was asked from the field is in the day's
   thread, so the screen shows it under everything said earlier in the day. What waits to be finished is
   written first (`Finishing.flush`), so the assistant reads the day as it stands.
 - **The thread is kept by the core.** The screen says the thread it opened or found with
@@ -830,10 +855,13 @@ two since proposal 111: the device chooses, and the other is [below](#next-a-pag
   (`containerBackground` gives the navigation stack the card's fill), `PaneSizes.side` from the window's
   edges and from the column beside it, and no line. It is light or dark as the ground says, with the day's
   cards, so it is dark on the closing ground whatever the system's mode; its tint stays the chat's own.
-- **Every column's first card stands at one height** (`PaneSizes.columnTop`): the day's bar, the projects
-  beside the day and the conversation. The day's first card had stood 10 points under a page's card, by the
-  gap an empty stack of notices took above it; the day's screen now puts notices there only when there is
-  one.
+- **Every column's first card stands at one height.** The day's first card stands under its bar, so the
+  page beside the day (the list of projects, or the page that was opened), the conversation's card, and a
+  page that covers the day beside the conversation's column all stand under as much room: the bar's height
+  as it was laid out and the gap under it, as in the other arrangement ([below](#next-a-page-the-clock)).
+  Until 3 December the bar itself was taken for the day's first surface, and the page and the conversation
+  began 54 points above the day's first card. The room the system's window controls take on an iPad is left
+  above every column where the window has more than one.
 - **A Mac has the same columns.** `DayColumns.chatHasColumn` is true on every platform, so a Mac's window
   has the conversation's column at the same widths, each scaled by its text size, and the sheet only where
   it is too narrow for two. `EnvironmentValues.chatColumn` starts at it, and a drawing sets it
@@ -851,11 +879,16 @@ chosen.
 
 - **The choice** is the device's own, kept in its defaults under `TodayArrangement` and in no record. A
   device that never chose draws `Arrangement.standard`, which is `next`. Settings draws it as one section
-  of its form, "Columns", in the part that is the device's own (`SettingsPart.device`, after a Mac's text
-  size): `ArrangementSection`, its words in `ArrangementWords`, on an iPhone, an iPad and a Mac. Its two
-  options are the section's own rows, each an option's mark and name with no bed and no fill of its own
-  (`OptionRowView(formRow:)`), so the choice is drawn as the form's other sections are and no panel stands
-  inside the section's. Its footer says it applies where the window is wide enough for two columns. A
+  of its form, "Columns", in the part that is the device's own (`SettingsPart.device`, the form's second
+  part, after a Mac's text size): `ArrangementSection`, its words in `ArrangementWords`. Its two options
+  are the section's own rows, each an option's mark, its name and what choosing it means, on both rows so
+  the other is read before it is chosen, with no bed and no fill of their own (`ChoiceRows`); a Mac's text
+  size is the same control, a row for each size (`TextSizeSection`). So a choice is drawn as the form's
+  other sections are and no panel stands inside a section's. The section is drawn only where the window
+  can have two columns, held as it is or turned on its side (`Arrangement.applies`, which the app's root
+  works out from the room the window gives the day and hands to the sheet as `columnsApply`): an iPad, an
+  iPhone Duo while it is open, and a Mac, whose window can always be made wide enough. Its footer says it
+  applies where the window is wide enough for two columns. A
   tap sends the row's command, as in every option list (`settings(.choose(row:option:))` on the row
   `TodayArrangement`), and the section keeps it on the device: it is not sent to the root. The app's root
   hands the choice to the day's screen in its environment (`followingArrangement`). A drawing that names
@@ -916,9 +949,13 @@ chosen.
   ([the grid](#the-grid-a-closed-line-stands-on)), so no two targets meet. The row the owner came back to
   after "Open" is selected too (`PaneViewState.cameBack`). The row whose page stands in the column is
   drawn as selected
-  (`SelectedLine`): a fill in ink alone inside its line, which moves to the row selected next, and the
+  (`SelectedLine`): a fill in ink alone inside its line and an outline round it, one point wide and 3:1 or
+  more against the line's own surface on every ground, which move to the row selected next, and the
   row's own button says selected to VoiceOver (`EnvironmentValues.selectedRow`, which `RowView` reads).
-  That is Next's first row while nothing was selected, and no row while the page is not a row's.
+  The fill alone was two shades from the rows around it and read as no selection. That is Next's first row
+  while nothing was selected, and no row while the page is not a row's. A row behind "More that needs you"
+  is one of `PageColumn.entries` too, and is selected the same way while its line is open. In the other
+  arrangement the row whose page was opened beside the day is drawn as selected by the same rule.
   Everything else opens in place where it stands: a meeting on the clock, what looks done, the night.
 - **What was open in place.** A row that stood open in one column is what was being read: when the window
   gains the page column its page stands there, and the row is a closed line of its list
@@ -928,15 +965,30 @@ chosen.
   three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card is one view
   for as long as the window has more than one column, so its navigation stack is never made while a
   keyboard is leaving, and a window that goes between two columns and three keeps the conversation as it
-  is. The field stays under the first column. Over the page column, a row that is selected and a page
-  that is opened close the conversation: what was asked for has the column. In one column it is the
-  sheet.
+  is. Kept there while it is closed, the stack's own bars stayed in the accessibility tree, an element
+  named "Toolbar" as large as the column over whatever stood under it: hiding the card from a screen
+  reader does not reach the system's views inside a stack, so the stack hides them itself for as long as
+  nothing is asked for (`StackHidden`, which sets `accessibilityElementsHidden` on the navigation
+  controller's own view and on each view it keeps beside its content). The day's field stands under the
+  first column and steps aside while the card is open, since the conversation's own field is then the one
+  field to the assistant; it is back, with what was typed in it, when the card is closed. Over the page
+  column, a row that is selected and a page that is opened close the conversation: what was asked for has
+  the column. In one column it is the sheet, which is light or dark as the ground under it is
+  (`Ground.sheetScheme`), as Settings' sheet is.
 - **Every column's first card stands at one height.** The day's first card stands under its bar, so the
   page's card, the clock's first line and a conversation's card stand under as much room: the bar's
   height as it was laid out (`PaneView.barRoom`), with whatever is said above it. The three share one top
   line, a page's card stays where it is when a way back appears over it, and the margins are the other
   arrangement's (`PaneSizes.side` from the window's edges and from the column beside). The room the
   system's window controls take on an iPad is left above every column, not above the first alone.
+- **A page's bar is the bar's row.** In a window with more than one column a page has no bar of its own
+  over its card: the way back and the page's one control (a project's flag, the edit button of the list of
+  projects) stand in the room above the card, on the line the day's date is on, the way back's circle
+  starting where the card does and the control's ending where the card ends (`PageScaffold`, told the room
+  by `columnLead`; `inColumn`). So a project's page begins where every other page does. It did not: its
+  flag's bar pushed its card 42 points further down, and the flag itself was hidden under the ground drawn
+  over the bar's row. The row is fixed while the page scrolls under the ground there (`GroundCover`). A
+  page that has the window's one column keeps its own bar, fixed at its top, as on a phone.
 - **Nothing parts the columns.** A column is a scroll view, which cuts what it holds at its bounds, so a
   card's shadow stopped half way across the gutter as a straight line down the window. Each column's
   scroll view reaches as far as the cards of the column beside it and keeps what it holds where it was
@@ -949,7 +1001,8 @@ chosen.
 functions, and the screen in a window that goes from three columns to two, to one and back, and from one
 arrangement to the other and back, with what was selected kept. It also holds, in the pictures themselves,
 that one column is the same picture in either arrangement, point for point, and that every column's first
-card starts at one height, with a way back and without. And it holds where each thing starts beside the
+card starts at one height in both arrangements: with a way back, with a control in the page's bar, with a
+conversation open and with nothing in Next, on an iPad both ways and in a Mac's window. And it holds where each thing starts beside the
 page column: that a task's page holds what its opened row holds, that a session's row has no page and
 opens in place, that a step taken in a row selects it and asks its page for the part, that Answer brings
 the reply's field into view in a window that is too low to show it, that the row the owner came back to is

@@ -56,8 +56,9 @@ second app draws them.
 The rules the guide gives hold in the views, not in each screen:
 
 - A choice is always an `OptionListView`; every row stays, and a tap only sends the row's command. Inside a
-  section of a form (Settings' "Columns") the options are the section's own rows, an `OptionRowView` with
-  `formRow`, which draws no bed and no fill of its own: a panel inside the section's is one more box to read.
+  section of a form (Settings' "Columns", a Mac's text size) the options are the section's own rows
+  (`ChoiceRows`), each with the round mark, its name and what choosing it means, which draw no bed and no
+  fill of their own: a panel inside the section's is one more box to read.
 - Anything that acts is a `Button` in a `TodayButtonStyle` or an `IconButton`, with a 44 point target. A
   priority's line is the one thing lower, 36 points, and wide as its surface, and so is the line that stands
   for the priorities not drawn ("3 more projects"): the card is five such lines at most while that line is closed.
@@ -153,9 +154,10 @@ from 660 points and three from 1,100, each scaled by a Mac's text size, and in a
 two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
 what is selected in Next, and three are Next (with what stands above it and below it), that page and the
 clock, which what is done today then heads (`EarlierPlace`); a conversation opens as a card over the last of
-them. A task's row of Next is selected by
+them, and the day's own field steps aside while it is open. A task's row of Next is selected by
 a tap, and by a step that is taken in it, which asks its page for the reply or the brief
-(`PaneViewState.take`); its tick, its menu and a step that leaves the app act where they are, and a
+(`PaneViewState.take`); it is drawn with a quiet fill and an outline (`SelectedLine`). Its tick, its menu
+and a step that leaves the app act where they are, and a
 session's row, which has no page, opens in place. In the other arrangement (`DayColumns`), two are the day
 and the conversation, and three are
 the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
@@ -259,8 +261,15 @@ a closed one, and one with a meeting today, closed and opened; and a task's page
 opened. The first screen
 at an iPhone's size, an iPad's and a Mac's in light and in dark, the whole page drawn long (`pages-long-…`,
 `pages-wide-long-…`), and the heaviest at 320 points wide and at a large text size.
-`Tests/SettingsGallery.swift` draws Settings' form in its order, with an instruction opened in place
-(`settings-form-…`).
+`Tests/SettingsGallery.swift` draws Settings' form in its order, with the assistant's instructions closed
+behind their line and opened in place, at a Mac's width, and as a window that never has two columns draws
+it, without "Columns" (`settings-form-…`). `Tests/FrameGalleryTests.swift` draws the frame in the states
+the others do not reach: the line that says Next holds more, closed and opened, on a phone, at the
+narrowest one and at a large text size, and beside the page column with a row behind it selected
+(`frame-more-…`); and the field to the assistant at each size, with the conversation's card open over the
+last column, where the day's own field has stepped aside (`frame-field-…`). `Tests/FrameTests.swift` holds,
+in a hosted window, that a page over the day leaves one field in the window with the words that were typed,
+and that the day's field steps aside while a conversation's card is open and is back when it is closed.
 
 A picture is drawn offscreen on the Mac, so glass is a translucent fill there, and a text size above the
 default changes only the layout that depends on it: a Mac has no text size to grow. What the system draws

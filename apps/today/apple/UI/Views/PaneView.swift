@@ -74,6 +74,8 @@ struct PaneView<Header: View>: View {
             .scrollDismissesKeyboard(.interactively)
             // A reply written in an opened row stays in view over the keyboard (`ScrollPlace`).
             .scrollPlace(proxy)
+            // A row's menu is offered only while the row stands clear of what is fixed over the day (`RowMenu`).
+            .tellsClearRoom()
             .onChange(of: pane.composer.added) { _, added in
                 // The task the field just made, where Next holds it: the day scrolls to its row.
                 guard let row = added.map({ "row:" + $0 }), pane.items.contains(where: { $0.id == row }) else { return }
@@ -217,7 +219,8 @@ struct PaneItemsView: View {
 }
 
 /// One place down a column of the day: a thing of the day, the name over
-/// Next's rows, or what Next says in their place.
+/// Next's rows, what Next says in their place, or the line under its rows
+/// that says it holds more.
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
@@ -225,12 +228,18 @@ struct PanePlace: Identifiable {
         case label(String)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
+        /// The line under Next's rows that says what else needs the owner
+        /// and opens in place to it: "More that needs you, 3".
+        case more(NextMore, Joins)
     }
 
     var id: String
     var kind: Kind
     /// It follows the line above it on one surface, so nothing parts them.
     var joined = false
+
+    /// What keeps the line of what else needs the owner open or closed.
+    static let moreID = "next:more"
 
     /// The places of the parts named, in their order. The lines of one run
     /// join within a part and never across two.
@@ -250,8 +259,12 @@ struct PanePlace: Identifiable {
                 // No empty part draws a name: over rows the name, over none what it says in their place.
                 if let empty = pane.next.empty {
                     out.append(PanePlace(id: "next:empty", kind: .quiet(empty)))
-                } else if !pane.next.rows.isEmpty {
+                } else if !pane.next.rows.isEmpty || pane.next.more != nil {
                     out.append(PanePlace(id: "next:label", kind: .label(pane.next.title)))
+                }
+                if let more = pane.next.more {
+                    out += next(pane.next, more: more, open: open, showsDone: showsDone)
+                    continue
                 }
             }
             // Only the day itself has what is done among what stands above Next.
@@ -260,6 +273,24 @@ struct PanePlace: Identifiable {
                 out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
             }
         }
+        return out
+    }
+
+    /// Next's places where more things have a reason to be in it than it
+    /// has rows: its rows, the line that says so, the rows that line opens
+    /// to while it is open, and then the lines that stand for more. The
+    /// line is one of Next's own list. It joins the row over it, and what
+    /// it opens to follows it on the same surface, in Next's order: Next
+    /// reads on. So the runs are worked out over all of them at once.
+    private static func next(_ next: NextPresentation, more: NextMore, open: Set<String>, showsDone: Bool) -> [PanePlace] {
+        let rows = next.rows.map { PaneItem.row($0.row) }
+        let opened = open.contains(moreID) ? more.rows.map { PaneItem.row($0.row) } : []
+        let after = opened + next.lines.map(PaneItem.line)
+        func run(_ item: PaneItem) -> PaneRun? { PaneRun.of(item, open: open, showsDone: showsDone) }
+        let joins = PaneRun.joins(rows.map(run) + [.rows] + after.map(run))
+        var out = zip(rows, joins).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
+        out.append(PanePlace(id: moreID, kind: .more(more, joins[rows.count]), joined: joins[rows.count].above))
+        out += zip(after, joins.dropFirst(rows.count + 1)).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
         return out
     }
 }
@@ -332,7 +363,54 @@ struct PanePlaceView: View {
                 .padding(.leading, sizes.row.leading)
                 .padding(.vertical, sizes.gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        case let .more(more, joins): MoreLineView(more: more, joins: joins)
         }
+    }
+}
+
+/// The line under Next's rows that says Next holds more: what else has a
+/// reason to be there, counted ("More that needs you, 3"). It is a line of
+/// Next's own list, on the rows' surface: its words start where a row's
+/// title does, and its arrow, of what opens in place, ends where a row's
+/// tick does. A tap opens it in place to those things, each the row Next
+/// would hold, which follow it on the same surface in Next's order, and
+/// closes it again (`PanePlace.moreID`).
+struct MoreLineView: View {
+    @Environment(\.sizes) private var sizes
+    var more: NextMore
+    var joins = Joins()
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        let open = state.isOpen(PanePlace.moreID)
+        let font = sizes.text.bodyStrong
+        Button {
+            state.toggle(PanePlace.moreID)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(more.title)
+                    .font(font)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // A count that changes is the same line counting, not one line over another.
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: font) { RowChevron(turn: open ? .open : .closed) }
+                    .padding(.leading, sizes.row.controlGap)
+                    .padding(.trailing, sizes.row.chevronInset)
+            }
+            .padding(.leading, sizes.row.leading + sizes.leadBox + sizes.lead)
+            .padding(.trailing, sizes.row.trailing)
+            .padding(.vertical, sizes.gap)
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(open ? "Hides them" : "Shows them in place")
+        .rowLine(joins.above)
+        .panel(.line(joins))
     }
 }
 
@@ -341,9 +419,11 @@ struct PaneSlotView: View {
     /// Where the fill of the selected row is one thing, down a column.
     var selection: Namespace.ID?
 
-    /// The row whose page stands in the page column beside the day, where
-    /// the window draws one (`PageColumn.row`).
+    /// The row whose page stands beside the day, where the window draws
+    /// one (`PageColumn.row`; in the other arrangement, the row of the
+    /// page that was opened beside the day).
     @Environment(\.selectedRow) private var selectedRow
+    @Environment(PaneViewState.self) private var state
 
     var body: some View {
         switch slot.item {
@@ -351,7 +431,9 @@ struct PaneSlotView: View {
         case let .priorities(priorities): PrioritiesView(priorities: priorities)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
         case let .happening(happening): HappeningView(happening: happening)
-        case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow, in: selection)
+        // A row that stands open in place is a card, which is what is being read: only a closed line is drawn
+        // as selected.
+        case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow && !state.isOpen(slot.id), in: selection)
         case let .meeting(meeting): MeetingRowView(meeting: meeting, joins: slot.joins)
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
@@ -360,22 +442,26 @@ struct PaneSlotView: View {
     }
 }
 
-/// A closed line that is selected: a quiet fill inside its surface, in ink
-/// alone and no second colour, with the room around it an option list's
-/// chosen row has. It is drawn behind the line's own surface, which is
-/// white over the ground at `TodayLook.softOpacity`, so that surface veils
-/// it and nothing lies over the line's words and controls: as much more of
-/// the ink as the surface covers. The row itself says that it is selected
-/// (`EnvironmentValues.selectedRow`).
+/// A closed line that is selected: a quiet fill inside its surface and an
+/// outline round it, in ink alone and no second colour, with the room
+/// around them an option list's chosen row has. The fill is drawn behind
+/// the line's own surface, which is white over the ground at
+/// `TodayLook.softOpacity`, so that surface veils it and nothing lies over
+/// the line's words and controls: as much more of the ink as the surface
+/// covers. The fill alone was two shades from the lines around it, and
+/// read as no selection; the outline is what says it, one point wide,
+/// over the surface and clear of everything the line holds. The row itself
+/// says that it is selected (`EnvironmentValues.selectedRow`).
 struct SelectedLine: ViewModifier {
     var selected: Bool
-    /// Where the fill is one thing that moves to the line selected next.
+    /// Where the fill and the outline are one thing that moves to the
+    /// line selected next.
     var space: Namespace.ID?
 
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
 
-    /// From the surface's edge to the fill.
+    /// From the surface's edge to the fill, and to the outline.
     static let inset: CGFloat = 4
 
     /// How much the fill darkens its line in light mode, and lightens it in
@@ -383,18 +469,34 @@ struct SelectedLine: ViewModifier {
     /// and no more.
     static func strength(dark: Bool) -> Double { dark ? 0.09 : 0.065 }
 
+    /// How much of the ink the outline is: 3:1 or more against the line's
+    /// own surface, with its fill and without, on every ground. Ink over a
+    /// dark surface stands out further than ink over a light one, so dark
+    /// mode takes less of it.
+    static func outline(dark: Bool) -> Double { dark ? 0.5 : 0.6 }
+
     func body(content: Content) -> some View {
-        content.background {
-            if selected {
-                let dark = scheme == .dark
-                let veiled = max(0.2, 1 - TodayLook.softOpacity(dark: dark))
-                let fill = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
-                    .fill(TodayLook.ink.color.opacity(min(1, Self.strength(dark: dark) / veiled)))
-                    .padding(Self.inset)
-                    .accessibilityHidden(true)
-                if let space { fill.matchedGeometryEffect(id: "selected", in: space) } else { fill }
+        let shape = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
+        content
+            .background {
+                if selected {
+                    let dark = scheme == .dark
+                    let veiled = max(0.2, 1 - TodayLook.softOpacity(dark: dark))
+                    let fill = shape.fill(TodayLook.ink.color.opacity(min(1, Self.strength(dark: dark) / veiled)))
+                        .padding(Self.inset)
+                        .accessibilityHidden(true)
+                    if let space { fill.matchedGeometryEffect(id: "selected", in: space) } else { fill }
+                }
             }
-        }
+            .overlay {
+                if selected {
+                    let line = shape.strokeBorder(TodayLook.ink.color.opacity(Self.outline(dark: scheme == .dark)), lineWidth: 1)
+                        .padding(Self.inset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    if let space { line.matchedGeometryEffect(id: "selected:outline", in: space) } else { line }
+                }
+            }
     }
 }
 

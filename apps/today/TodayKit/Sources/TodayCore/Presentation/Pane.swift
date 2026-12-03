@@ -21,10 +21,11 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     /// saved; and what is happening, directly above the next thing to act
     /// on.
     public var above: [PaneItem]
-    /// Next: at most seven things to work on, each with why, and one line
-    /// for each thing that stands for more. What is owed at a meeting
-    /// that is on or about to start is not among its rows: it stands above
-    /// that meeting (`above`), and is listed once.
+    /// Next: at most seven things to work on, each with why; where more
+    /// have a reason to be there, one line that opens in place to them;
+    /// and one line for each thing that stands for more. What is owed at a
+    /// meeting that is on or about to start is not among its rows: it
+    /// stands above that meeting (`above`), and is listed once.
     public var next: NextPresentation
     /// What stands below Next, between it and the clock: the priorities,
     /// what yesterday left, and "Today's plan" once it is saved.
@@ -75,11 +76,12 @@ public struct PanePresentation: Codable, Equatable, Sendable {
 
     /// The rows of the things to work on, in the order drawn, wherever
     /// each stands: what is owed at a meeting that is on or about to
-    /// start, which stands above that meeting, and then Next's own. A
-    /// window that shows a row's page beside the day selects among these.
-    /// Above Next no other row is a task's or a suggested one's that
-    /// opens where it stands: what cannot wait is drawn in full
-    /// (`Row.State.now`), and the plan's row opens its page.
+    /// start, which stands above that meeting; then Next's own; then what
+    /// the line under them opens to (`NextPresentation.more`). A window
+    /// that shows a row's page beside the day selects among these. Above
+    /// Next no other row is a task's or a suggested one's that opens where
+    /// it stands: what cannot wait is drawn in full (`Row.State.now`), and
+    /// the plan's row opens its page.
     public var nextRows: [Row] {
         let owed = above.compactMap { item -> Row? in
             guard case let .row(row) = item, row.state == .next else { return nil }
@@ -88,7 +90,7 @@ public struct PanePresentation: Codable, Equatable, Sendable {
             default: return nil
             }
         }
-        return owed + next.rows.map(\.row)
+        return owed + next.rows.map(\.row) + (next.more?.rows.map(\.row) ?? [])
     }
 }
 

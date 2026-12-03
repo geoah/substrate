@@ -2,8 +2,9 @@ import Foundation
 
 // Next: what to work on, and where each thing starts (proposal 111). At
 // most seven open things, each with the reason it is there and its first
-// step as a button, and under them one line for each thing that stands for
-// more: what looks done, and every open task.
+// step as a button; under them, where more things have a reason to be
+// there, one line that opens in place to them; and then one line for each
+// thing that stands for more: what looks done, and every open task.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -119,16 +120,42 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// One line each, only where it has something: what looks done, what
     /// is not with the owner now, and every open task.
     public var lines: [DayLine]
+    /// What else has a reason to be in Next and no row among `rows`:
+    /// behind one line directly under the rows, which opens in place to
+    /// them. Nil where Next holds everything that has a reason to be in it.
+    public var more: NextMore?
 
-    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = []) {
+    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], more: NextMore? = nil) {
         self.title = title
         self.rows = rows
         self.empty = empty
         self.lines = lines
+        self.more = more
     }
 
     /// The rows and the lines as things of the day, in the order drawn.
+    /// What `more` opens to is not among them: it is drawn only while its
+    /// line is open, which is the view's to know.
     public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+}
+
+/// What else needs the owner: the things that have a reason to be in Next
+/// and did not get one of its seven rows, behind one line under them. The
+/// line says what they are and then how many, as every line that stands
+/// for items does ("More that needs you, 3"), and opens in place to them:
+/// each is the row Next would hold, in Next's own order, with its project,
+/// its reason, its first step and what ends it. Twenty at most, and the
+/// line counts the ones it lists. What is owed at a meeting that is on or
+/// about to start stands above that meeting and is not among them.
+public struct NextMore: Codable, Equatable, Sendable {
+    /// "More that needs you, 3".
+    public var title: String
+    public var rows: [NextRow]
+
+    public init(title: String, rows: [NextRow]) {
+        self.title = title
+        self.rows = rows
+    }
 }
 
 /// One thing in Next: an open task, a suggested one, or an agent session

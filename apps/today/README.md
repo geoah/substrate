@@ -56,7 +56,9 @@ top to bottom, on one column:
    before working.
 7. **What is happening** since the last look, directly above Next.
 8. **Next**: at most seven things to work on, each with why it is there and
-   where it starts.
+   where it starts. Where more things have a reason to be in Next than it
+   has rows, one line under the seventh says so, "More that needs you, 3",
+   and opens in place to them ([Next](#next)).
 9. One line for each thing that stands for more, only when it has something,
    as one group in one order: "Tasks that look done, 3", "Not with you now,
    2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
@@ -96,15 +98,20 @@ a routine that is due, else the first thing to act on as it is drawn (the
 plan while it is not saved, the first of Next, and what yesterday left only
 where nothing stands before it).
 
-What is typed into "Add or ask" goes to the assistant, which adds a task
-where the words are one and answers where they ask, and it is answered in
-place, on a card over the field: the day stays where it is. The
-conversation's own screen (one thread a day, read from its start each time)
-opens when it is asked for, from that card or from the button before the
-field, and never because something was sent. While the assistant cannot be
-reached, the words can be kept as a task from the same card. What is said to
-the assistant is a conversation it remembers: the day has one a day, and each
-task, project, person and meeting has its own, for as long as it lives
+What is typed into "Add or ask" goes to the assistant, which adds a task where
+the words are one and answers where they ask, and it is answered in place, on
+a card over the field: the day stays where it is. The conversation's own
+screen (one thread a day, read from its start each time) opens when it is
+asked for, from that card or from the button before the field, and never
+because something was sent. That button is the conversation's on every device;
+nothing before the field says "add", since the field is where a thing is
+added. It is one field wherever the owner is: a page that covers the day has
+it at its bottom with the words that were typed under the day, and the day
+under the page draws none, so one "Add or ask" is on the screen and one is
+read by a screen reader. While the assistant cannot be reached, the words can
+be kept as a task from the same card. What is said to the assistant is a
+conversation it remembers: the day has one a day, and each task, project,
+person and meeting has its own, for as long as it lives
 ([Asking the assistant](docs/seam.md#asking-the-assistant)).
 
 Some things open as [pages](#the-pages); everything else opens in place. An
@@ -122,6 +129,27 @@ with a word carries a tick before it is pressed.
 A row of Next is an open task, a suggested one, or an agent session that
 waits on the owner. Nothing is in Next without a reason, so it may hold fewer
 than seven, and with none it says "Nothing needs you now".
+
+**Next says when it holds more.** Where more than seven things have a reason
+to be in it, the seven are its rows and one line stands directly under them on
+the rows' own surface: "More that needs you, 3". A tap opens it in place to
+the rest, in Next's own order, each the row Next would hold (its project, its
+reason, its first step, its tick and its long press), and a second tap closes
+it. It lists twenty at most and counts what it lists; a task past the
+twentieth is still on the page of every open task, and a session, which is in
+no other list, is never the one left out. Two things keep a row whatever else
+has a reason to be there. A session that asked the owner something always has
+one: a suggested task gives way to it, the last of them first, and where none
+is among the seven, the last thing with no such claim does. A task the saved
+plan picked for today has one wherever the plan is no longer than Next: a plan
+that picked seven tasks or fewer is held whole in it, a suggested task giving
+way first and then the last thing with no claim. A longer plan is a list of
+its own, which its page holds: its tasks take a suggested task's row and no
+row of a task the owner took on, so a plan of thirteen does not put every task
+someone waits for behind the line. The plan is counted as it was saved, so
+Next does not turn over as its tasks are ticked. What is owed at a meeting
+that is on or about to start stands above that meeting: it is no row of Next
+and none of what is behind the line.
 
 Its first line is its name, cut at two lines of its own where it is long, and
 what ends it. A task's row always ends with its tick, in the column every
@@ -194,6 +222,9 @@ drawn crossed out where it stands, and then it is written. Nothing asks to
 be confirmed. The same menu is on a task's line of a
 project's page and of a person's, and on the page of every open task
 ([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
+On an iPhone and an iPad the menu is offered while the whole row is in view:
+a row that the field at the bottom cuts is scrolled into view first, since
+the system lifts a row where it stands and drew a cut one under the field.
 
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |
@@ -657,7 +688,9 @@ place there.
 Where the day leads with Next:
 
 - **A tap on a task's row of Next selects it.** Its page stands in the page
-  column and the row is drawn as selected, with nothing opened in place. The
+  column and the row is drawn as selected, a quiet fill and an outline round
+  it, with nothing opened in place. A row behind "More that needs you" is
+  selected the same way once its line is open. The
   page holds everything the opened row holds on a phone: the reply with its
   field and Send, the brief, "Waiting on…", "You opened this at 11:42" and
   Done. A reply does from there all it does from the row: it is typed and
@@ -683,17 +716,24 @@ Where the day leads with Next:
   stands above Next, Next and its lines, then the priorities, what yesterday
   left and the saved plan under them.
 - **The conversation is no column.** It opens as a card over the last column
-  when it is asked for, and Done gives the column back. "Add or ask" stays
-  under the first column.
+  when it is asked for, and Done gives the column back. "Add or ask" stands
+  under the first column, and steps aside while the card is open: the
+  conversation's own field is then the one field to the assistant.
 - **Leaving the front takes back a send that is counting**, whichever column
   its field is in.
 
-Every column's first card stands at one height
+Every column's first card stands at one height, in both arrangements: under
+the room the day's bar takes. A page beside the day has no bar of its own
+there: its way back and its one control (a project's flag) stand in that
+room, on the line the day's date is on
 ([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own
-([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)). Settings
-is a sheet on an iPhone and an iPad and a window on a Mac, in either.
+([the seam](docs/seam.md#the-conversation-in-a-column-of-its-own)); the row
+whose page was opened beside the day is drawn as selected there too. Settings
+is a sheet on an iPhone and an iPad and a window on a Mac, in either. The
+sheet, and the conversation's where it is one, is light or dark as the day
+under it is: dark over the closing ground whatever the system's mode.
 
 ## Widgets
 
@@ -785,21 +825,25 @@ shape `docs/records.md` gives it.
 
 Settings is one form, in the order a person reaches for it
 (`SettingsPart`, in `apple/UI/Views/SettingsViews.swift`): the link's
-standing, the server and repository with Sign Out, what the device keeps,
-then the app's own part, then speech, what is this device's alone, and the
+standing, the server and repository with Sign Out, what is this device's
+alone, what the device keeps, then the app's own part, then speech, and the
 app. What waits to be sent is said as what it is, "3 changes". The app's
-own part is **How Moss behaves** (the assistant's standing instructions,
-one line each, which opens in place to all of its words, its switch and
-Edit, written as guarded patches) and **Preparing the day** (whether and
+own part is **How Moss behaves** (the assistant's standing instructions
+behind one line, "Moss's instructions, 14", which opens in place to each of
+them with all of its words, its switch and Edit, written as guarded
+patches) and **Preparing the day** (whether and
 when the assistant prepares, and how long an urgent mark nobody checked
 waits, and the two fields about an agent session: "Added to every brief",
 the owner's own words, several lines, and "Where a session starts", the
 address that opens a new session at their agent host, which holds `{prompt}`
 where the brief goes), from the one `today/preference`. What is this
 device's alone is a Mac's text size and **Columns**, what a wide window
-draws beside the day ([A wide window](#a-wide-window)): one section of the
-form whose two options are its own rows, kept on the device and in no
-record.
+draws beside the day ([A wide window](#a-wide-window)). Each is one section
+of the form whose options are its own rows, with the round mark of a choice
+of one, kept on the device and in no record; both of Columns' options say
+what choosing them means. Columns is drawn only where the window can have
+two columns, held as it is or turned on its side: an iPad, an iPhone Duo
+while it is open, a Mac. A phone that never has two draws no such section.
 
 ## Running it
 

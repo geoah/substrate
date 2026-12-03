@@ -1,10 +1,10 @@
 import Foundation
 
 /// How the assistant behaves, as Settings draws it: its standing
-/// instructions, oldest first as it reads them, one line each, which opens
-/// in place to all of its words, its switch and its text to edit. They are
-/// the assistant's everywhere it works, not this app's alone, and the
-/// footer says so.
+/// instructions, oldest first as it reads them, behind one line that says
+/// how many there are (`line`) and opens in place to them, each with all of
+/// its words, its switch and its text to edit. They are the assistant's
+/// everywhere it works, not this app's alone, and the footer says so.
 public struct MossSettings: Codable, Equatable, Hashable, Sendable {
     public struct Row: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -41,6 +41,11 @@ public struct MossSettings: Codable, Equatable, Hashable, Sendable {
         self.empty = empty
         self.footer = footer
     }
+
+    /// The one line the instructions stand behind, which says what they
+    /// are and then how many, as every line that stands for items does:
+    /// "Moss's instructions, 14". Nil where there is none to open to.
+    public var line: String? { rows.isEmpty ? nil : Words.counted("Moss's instructions", rows.count) }
 }
 
 /// Which of the two fields about a session's brief: both are properties of
