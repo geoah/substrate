@@ -594,24 +594,25 @@ struct DayScreen<Notices: View>: View {
     /// - Parameters:
     ///   - asking: the conversation that was asked for.
     ///   - lead: the room the day's bar takes above its first card.
-    private func chatCard(_ asking: Asking, lead: CGFloat) -> some View {
+    private func chatCard(_ asking: Asking, lead: CGFloat) -> AnyView {
         let card = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
-        return NavigationStack {
-            // What was asked for is a screen of its own, so its words are sent as it opens.
-            conversation(asking.door, request: asking.id, closes: true, writes: asking.writes)
-                .id(asking.id)
-                #if os(iOS)
-            // The stack's own fill is the card's, not the system's page.
-            .containerBackground(TodayLook.card.color, for: .navigation)
-                #endif
-        }
-        .background(.card)
-        .clipShape(card)
-        .cardShadow()
-        .padding(.top, sizes.columnTop + lead)
-        .padding([.horizontal, .bottom], sizes.side)
-        // To the window's own bottom edge, as the day's ground goes: the room a keyboard takes is still kept.
-        .ignoresSafeArea(.container, edges: .bottom)
+        return AnyView(
+            erasing: NavigationStack {
+                // What was asked for is a screen of its own, so its words are sent as it opens.
+                conversation(asking.door, request: asking.id, closes: true, writes: asking.writes)
+                    .id(asking.id)
+                    #if os(iOS)
+                // The stack's own fill is the card's, not the system's page.
+                .containerBackground(TodayLook.card.color, for: .navigation)
+                    #endif
+            }
+            .background(.card)
+            .clipShape(card)
+            .cardShadow()
+            .padding(.top, sizes.columnTop + lead)
+            .padding([.horizontal, .bottom], sizes.side)
+            // To the window's own bottom edge, as the day's ground goes: the room a keyboard takes is still kept.
+            .ignoresSafeArea(.container, edges: .bottom))
     }
 
     /// Puts the conversation's card on the screen, or takes it off.
@@ -755,18 +756,19 @@ struct DayScreen<Notices: View>: View {
     /// whatever its bar holds: the way back and the page's one control (a
     /// project's flag) stand in the bar's row above it, on the line the
     /// day's date is on (`PageScaffold`, `inColumn`).
-    private func pageColumn(_ column: PageColumn, page: PagePresentation?, lead: CGFloat, shadowRoom: CGFloat) -> some View {
+    private func pageColumn(_ column: PageColumn, page: PagePresentation?, lead: CGFloat, shadowRoom: CGFloat) -> AnyView {
         // A page that was opened has the way back to what stood there; a row's own page has nowhere to go back to.
         let way: (() -> Void)? = column.back ? { back() } : nil
-        return ZStack(alignment: .top) {
-            if let route = column.route, let page {
-                side(for: page, back: way).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
-            } else {
-                side(for: app.page(.projects), back: nil).transition(.opacity)
+        return AnyView(
+            ZStack(alignment: .top) {
+                if let route = column.route, let page {
+                    side(for: page, back: way).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
+                } else {
+                    side(for: app.page(.projects), back: nil).transition(.opacity)
+                }
             }
-        }
-        .inColumn(lead: lead)
-        .shadowRoom(shadowRoom)
+            .inColumn(lead: lead)
+            .shadowRoom(shadowRoom))
     }
 
     /// Today in a column of its own, the last of three: the part as one
@@ -775,8 +777,8 @@ struct DayScreen<Notices: View>: View {
     /// column's. It begins under the bar's row, where every column
     /// begins: its head level with the head that leads the first column,
     /// and its first line one head lower.
-    private func todayColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
-        PaneView(pane: app.pane, sections: [.today], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
+    private func todayColumn(lead: CGFloat, shadowRoom: CGFloat) -> AnyView {
+        AnyView(PaneView(pane: app.pane, sections: [.today], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom))
     }
 
     // MARK: The day and its page
@@ -872,38 +874,42 @@ struct DayScreen<Notices: View>: View {
     ///     page's field is the one field.
     ///   - one: the window has one column for the day and a page.
     ///   - pageCovered: a conversation's card stands over the page column.
+    // The day, its page column, Today's column and the conversation's card are each type-erased: their
+    // concrete view types together outgrew a device's main-thread stack (iPad, three columns, a Release build),
+    // which the simulator's larger stack never shows.
     private func day(
         field shown: Bool, sections: [PaneSection] = PaneSection.allCases, controls: Bool = true, shadowRoom: CGFloat = 0,
         covered: Bool = false, one: Bool = true, pageCovered: Bool = false
-    ) -> some View {
+    ) -> AnyView {
         // The columns beside the day stand under the bar's room, in both arrangements.
-        return PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
-            // Before the field: it keeps the column's own width.
-            .shadowRoom(shadowRoom)
-            // Over the day's own field, and so placed before it: the nearer to the day, the higher.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !covered { sendLines(one: one, pageCovered: pageCovered) }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if shown {
-                    if covered {
-                        // The page over the day has the one field. The day's own is not kept under it: it was
-                        // found by a screen reader there, a second "Add or ask" with its microphone and its
-                        // conversation. Its room is kept, so the day stands where it was scrolled.
-                        Color.clear.frame(height: fieldRoom).accessibilityHidden(true)
-                    } else {
-                        field.onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { height in
-                            fieldRoom = height
+        return AnyView(
+            erasing: PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
+                // Before the field: it keeps the column's own width.
+                .shadowRoom(shadowRoom)
+                // Over the day's own field, and so placed before it: the nearer to the day, the higher.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !covered { sendLines(one: one, pageCovered: pageCovered) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if shown {
+                        if covered {
+                            // The page over the day has the one field. The day's own is not kept under it: it was
+                            // found by a screen reader there, a second "Add or ask" with its microphone and its
+                            // conversation. Its room is kept, so the day stands where it was scrolled.
+                            Color.clear.frame(height: fieldRoom).accessibilityHidden(true)
+                        } else {
+                            field.onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                fieldRoom = height
+                            }
                         }
                     }
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if controls { WindowControlsRoom() }
-            }
-            .edgeFade(.top)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if controls { WindowControlsRoom() }
+                }
+                .edgeFade(.top))
     }
 
     /// The bar was laid out at a height. The first is taken as it is; a
