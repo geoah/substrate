@@ -1,10 +1,11 @@
 import Foundation
 import SubstrateCore
 
-// The pane: the bar, then the day in four parts, each in the order it is
-// drawn. What stands above Next; Next with its lines; what stands below
-// it; the clock. On one column they follow each other; a wider window may
-// put Next and the clock side by side, and needs nothing made again for it.
+// The pane: the bar, then the day in its parts, each in the order it is
+// drawn. What stands above the named parts; Next with its lines; what
+// stands below it; Today, the day's timeline. On one column they follow
+// each other; a wider window may put Next and Today side by side, and
+// needs nothing made again for it.
 
 extension DayEngine {
     // MARK: How today stands on a project
@@ -59,7 +60,7 @@ extension DayEngine {
 
     var bar: BarPresentation { BarPresentation(date: Words.longDate(now, calendar), dateShort: Words.shortDate(now, calendar)) }
 
-    // MARK: The clock
+    // MARK: Today's timeline
 
     /// When a task is needed, among tasks of one flag: its time, else the
     /// start of its day when that is today or past, else never.
@@ -75,7 +76,7 @@ extension DayEngine {
     /// The meetings of today that have not ended, each as its line, tied
     /// to the ones it shares time with, in two parts: the ones that stand
     /// above Next, on now or starting within ten minutes, each ending with
-    /// Join where it has a link; and the rest, for the clock. Meetings that
+    /// Join where it has a link; and the rest, for Today's timeline. Meetings that
     /// share time stay together: the whole of an overlap stands above Next
     /// once one of its meetings the owner may go to is that near.
     var meetingLines: (above: [MeetingRow], clock: [(at: Date, row: MeetingRow)]) {
@@ -115,13 +116,14 @@ extension DayEngine {
         count == 2 ? "These two overlap. Choose one." : "These \(Words.low(Words.num(count))) overlap. Choose which you go to."
     }
 
-    /// The clock: the rest of today's meetings and the routines still to
-    /// log, each at its time, in one order; directly above the next
-    /// meeting what the assistant asks about something flagged High that
-    /// the meeting cuts short; and the wrap at the close.
+    /// The timeline of Today: the rest of today's meetings and the
+    /// routines still to log, each at its time, in one order; directly
+    /// above the next meeting what the assistant asks about something
+    /// flagged High that the meeting cuts short; and the wrap at the
+    /// close. While the day's meetings are not read it says so first.
     func clock(meetings: [(at: Date, row: MeetingRow)], next: [NextEntry], interrupted: Bool) -> [PaneItem] {
         var timed: [(at: Date, order: Int, item: PaneItem)] = meetings.enumerated().map { ($1.at, $0, .meeting($1.row)) }
-        // Until the day's meetings are read the clock says so, first: an empty clock would say there are none.
+        // Until the day's meetings are read the timeline says so, first: an empty one would say there are none.
         if !day.meetingsRead { timed.append((.distantPast, -2, .note(NoteLine(id: DayEngine.calendarNote, text: DayEngine.readingCalendar)))) }
         // A routine stands at the time it is due, until it is logged: none is out of reach before or after its time.
         for routine in todaysRoutines where doneAt(routine) == nil {
@@ -145,11 +147,11 @@ extension DayEngine {
         return !todaysMeetings.contains { $0.end > now && attends($0) != false }
     }
 
-    /// The wrap, as the last line of the clock, all day and until the day
-    /// is closed: the last thing ahead. Before the evening it is never the
-    /// one thing of a clock with nothing else on it. Once the day is
+    /// The wrap, as the last line of Today, all day and until the day is
+    /// closed: the last thing ahead. Before the evening it is never the
+    /// one thing of a timeline with nothing else on it. Once the day is
     /// closing it says how it stands.
-    /// - Parameter others: the clock holds something else.
+    /// - Parameter others: the timeline holds something else.
     func wrapRow(after others: Bool) -> Row? {
         let evening = calendar.date(bySettingHour: DayEngine.eveningHour, minute: 0, second: 0, of: now).map { now >= $0 } ?? false
         guard others || evening else { return nil }
@@ -165,15 +167,12 @@ extension DayEngine {
         // which stands above that meeting; Next's rows; and what is behind the line under them.
         let parts = nextParts(above: lines.above)
         let things = parts.rows
-        // The tasks to work on now, wherever each is drawn: what the clock reads.
+        // The tasks to work on now, wherever each is drawn: what Today's timeline reads.
         let next = DayEngine.tasks(of: parts.things)
         var above: [PaneItem] = []
 
         // 2. The night: one closed line, only while it holds something unread.
         if nightWaits { above.append(.night(night(leads: false))) }
-        // What is done today and the meetings that ended, closed: the day's first line under the bar, where it is
-        // found without scrolling past the clock.
-        if let earlier { above.append(.earlier(earlier)) }
         // 3. What cannot wait, above everything else of the day. Then a meeting that is on now or starts within ten
         // minutes, with Join, and directly above it what is owed at it: what must happen before a meeting stands
         // above that meeting.
@@ -207,16 +206,19 @@ extension DayEngine {
             // every open task.
             lines: [looksDoneLine].compactMap { $0 }, more: more)
 
-        // 7 and 8. Below Next, what is looked up and not worked from: what yesterday left, and the plan's row once
-        // the plan is saved, the way back into it. The priorities are no thing of the day: the list of projects
-        // has the way to them.
+        // 7. Below Next, the plan's row once the plan is saved: the way back into it. The priorities are no thing
+        // of the day: the list of projects has the way to them.
         var below: [PaneItem] = []
-        let yesterday = yesterdayRow(yesterdayLeft, state: .next)
-        if let yesterday { below.append(.row(yesterday)) }
         if plan == nil, let saved = savedPlanRow { below.append(.row(saved)) }
 
-        // 9. The clock, the day's last part.
-        let clock = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
+        // 8. Today, the day's last part. First what yesterday left, while it is unanswered; then what is done
+        // today and the meetings that ended, one closed line; then the timeline, which ends with the wrap.
+        let yesterday = yesterdayRow(yesterdayLeft, state: .next)
+        let timeline = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
+        var today: [PaneItem] = []
+        if let yesterday { today.append(.row(yesterday)) }
+        if let earlier { today.append(.earlier(earlier)) }
+        today += timeline
 
         // What the moment is, and what leads it, which a widget says first: what cannot wait, a meeting that is on or
         // about to start, a routine that is due, as a reminder says it, and else the first thing to act on in the
@@ -249,8 +251,8 @@ extension DayEngine {
         // The task the field just made, where the day draws its row: in Next, or above the meeting it is owed at.
         let drawn = Set(rows.map(\.row.id)).union(moved.map { "task:" + $0 })
         return PanePresentation(
-            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart, below: nothing ? [] : below, clock: clock,
-            ground: ground,
+            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart, below: nothing ? [] : below,
+            today: TodayPart(items: nothing ? timeline : today), ground: ground,
             // Named once its row is drawn, and only where the day holds it: the write reaches the records a moment
             // after the note of it, and a view scrolls when this changes.
             composer: ComposerPresentation(
@@ -295,8 +297,8 @@ extension DayEngine {
     /// Said in place of Next's rows when nothing is in it.
     static let nothingNeedsYou = "Nothing needs you now"
 
-    /// The clock's one quiet line while the day's meetings are not read
-    /// yet, as a routine says "Reading…" until its logs are.
+    /// Today's one quiet line while the day's meetings are not read yet,
+    /// as a routine says "Reading…" until its logs are.
     static let readingCalendar = "Reading the calendar\u{2026}"
     static let calendarNote = "calendar"
 

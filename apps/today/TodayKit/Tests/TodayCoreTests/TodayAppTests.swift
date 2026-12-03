@@ -81,7 +81,7 @@ struct OrderTests {
         #expect(night.unread && !night.leads)
         #expect(night.line == "Overnight: twelve things on seven projects. One may be yours.")
         // One row and one tap for a group: five items, named inside the app only.
-        let routine = rows(pane.clock)[0]
+        let routine = rows(timeline(pane))[0]
         #expect(routine.title == "Morning medication" && routine.line == "5 items" && routine.state == .next)
         guard case let .routine(card) = routine.body else { return #expect(Bool(false)) }
         #expect(card.items.map(\.name).sorted() == ["Magnesium", "Omega-3", "Probiotic", "Vitamin D", "Zinc"])
@@ -95,7 +95,7 @@ struct OrderTests {
 
     @Test func whereLoggingStoppedTheRoutineSaysSoAndYesterdayIsNotAskedAfter() throws {
         let pane = try #require(TodayFixtures.all.first { $0.name == "today-wake-stale" }).app.pane
-        guard case let .routine(card) = rows(pane.clock)[0].body else { return #expect(Bool(false)) }
+        guard case let .routine(card) = rows(timeline(pane))[0].body else { return #expect(Bool(false)) }
         #expect(card.notLogged == "Not logged since Sat 17 Oct.")
         // Not a month of doses: nothing of yesterday's routines is asked after, and the task that was due is on the plan page.
         #expect(row(pane, "yesterday") == nil)
@@ -108,9 +108,10 @@ struct OrderTests {
     @Test func theMorningIsTheNightsLineAboveNextAndThePlansRowLeadingItAndNothingBelowIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
-        // What is done today is the first line under the night's, closed; the plan's row is Next's first while
-        // the plan is not saved.
-        #expect(pane.above.map(\.id) == ["night", "earlier"] && pane.next.plan?.id == "plan" && pane.below.isEmpty)
+        // Above Next is the night's line alone; the plan's row is Next's first while the plan is not saved; and
+        // what is done today is Today's first line, closed.
+        #expect(pane.above.map(\.id) == ["night"] && pane.next.plan?.id == "plan" && pane.below.isEmpty)
+        #expect(pane.today.items.first?.id == "earlier")
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(suggestedLine(page("08:20", .openTasks)), "the suggested tasks are a line of the page of every open task")
@@ -120,9 +121,9 @@ struct OrderTests {
         let waking = try #require(row(TodayCoreTests.pane("07:05"), "yesterday"))
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication" && waking.glyph == .routine)
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
-        // What yesterday left is asked after below Next: it is no thing to work from.
+        // What yesterday left is asked after as Today's first line: it is no thing to work from.
         #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night"] && TodayCoreTests.pane("07:05").next.plan != nil)
-        #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["row:yesterday"])
+        #expect(TodayCoreTests.pane("07:05").below.isEmpty && TodayCoreTests.pane("07:05").today.items.first?.id == "row:yesterday")
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")
         #expect(saved.lead == "row:plan")
@@ -140,12 +141,12 @@ struct OrderTests {
         #expect(plan.title == "Today's plan" && plan.line == "Saved at 08:44, thirteen tasks" && plan.trailing == .page(.plan))
         guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
-        // Saved, it stands below Next: above Next are what is done and what is happening alone, and what leads
-        // is the first of Next.
-        #expect(pane.above.map(\.id) == ["earlier", "happening"] && pane.below.map(\.id) == ["row:plan"])
+        // Saved, it stands below Next: above Next is what is happening alone, and what leads is the first of
+        // Next.
+        #expect(pane.above.map(\.id) == ["happening"] && pane.below.map(\.id) == ["row:plan"])
         #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
-        // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
-        guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
+        // "Earlier today" keeps its line, Today's first, and what yesterday left is named there with its answer.
+        guard case let .earlier(earlier)? = pane.today.items.first else { return #expect(Bool(false)) }
         #expect(earlier.lines.contains { $0.text == "Plan saved." && $0.button == nil })
         #expect(earlier.lines.contains { $0.text == "From yesterday: Verify the safety vendor endpoint claims, moved to today." })
         // The page says it is saved, and has nothing to save until something changes.
@@ -162,14 +163,14 @@ struct OrderTests {
         #expect(above.map(\.id) == ["physio"] && above[0].until == "in 8 min")
         #expect(above[0].step?.kind == .join && above[0].step?.title == "Join" && above[0].step?.url == "https://meet.example.com/physio-second")
         // It is drawn once: the clock holds the rest of the day's meetings, and only the next fixed point says how long until it.
-        #expect(!pane.clock.contains { $0.id == "meeting:physio" })
+        #expect(!timeline(pane).contains { $0.id == "meeting:physio" })
         #expect(meetings(pane).filter { $0.until != nil }.map(\.id) == ["physio"])
         #expect(meetings(pane).filter { $0.step != nil }.map(\.id) == ["physio"], "no meeting hours ahead ends with Join")
         // Next is as it was a minute before: nothing waits behind a sentence.
         #expect(pane.next.rows.map(\.id) == TodayCoreTests.pane("07:49").next.rows.map(\.id) && pane.next.rows.count == 7)
         // A morning routine nobody logged stands on the clock with its own way to log it.
         let unlogged = TodayFixtures.present(TodayFixtures.state(at: "07:52", edit: nothingLogged), at: "07:52").pane
-        let routine = try #require(rows(unlogged.clock).first { if case .routine = $0.body { true } else { false } })
+        let routine = try #require(rows(timeline(unlogged)).first { if case .routine = $0.body { true } else { false } })
         #expect(routine.title == "Morning medication")
         guard case let .routine(card) = routine.body else { return #expect(Bool(false)) }
         #expect(card.done?.command == .log(row: routine.id, done: true))
@@ -181,7 +182,7 @@ struct OrderTests {
         #expect(pane.ground == .working && pane.lead == "row:task:t-vigil")
         let tasks = pane.next.rows.map(\.row)
         #expect(tasks.count == 7 && tasks.allSatisfy { $0.state == .next }, "nothing of Next is drawn in full by itself")
-        #expect(!(pane.above + pane.clock + pane.below).contains { $0.id.hasPrefix("row:task:") })
+        #expect(!(pane.above + timeline(pane) + pane.below).contains { $0.id.hasPrefix("row:task:") })
         // The owner's High flag first, then the rest.
         #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, .medium, .medium, .medium])
         // A task with no first step ends its closed row with its tick, and no flag control.
@@ -219,8 +220,9 @@ struct OrderTests {
     @Test func whatIsHappeningSitsDirectlyAboveTheItemThatLeads() throws {
         let pane = pane("11:30")
         let index = try #require(pane.items.firstIndex { if case .happening = $0 { true } else { false } })
-        #expect(pane.items[index + 1].id == pane.lead)
-        #expect(index > 0, "not at the top of the page")
+        // Directly above the next thing to act on. Nothing else stands above Next at 11:30: what is done today
+        // is Today's line.
+        #expect(pane.items[index + 1].id == pane.lead && pane.above.map(\.id) == ["happening"])
         guard case let .happening(happening) = pane.items[index] else { return }
         // Grouped by project in flag order.
         #expect(happening.groups.map(\.name) == ["Lantern", "Security hardening", "Hiring"])
@@ -367,7 +369,7 @@ struct OrderTests {
         #expect(pane.lead == "meeting:tomas" && pane.ground == .meeting)
         let live = meetings(pane).first { $0.id == "tomas" }
         #expect(live?.live == true && live?.leads == false && live?.step?.kind == .join)
-        #expect(pane.above.contains { $0.id == "meeting:tomas" } && !pane.clock.contains { $0.id == "meeting:tomas" })
+        #expect(pane.above.contains { $0.id == "meeting:tomas" } && !timeline(pane).contains { $0.id == "meeting:tomas" })
         #expect(live?.card.purpose?.hasPrefix("Weekly 1:1.") == true)
         #expect(live?.card.betweenTitle == "Open between you and Tomas" && live?.card.between.map(\.id) == ["p-tomas"])
         #expect(live?.card.raise == ["Tomas sent core PR 4127 with no words. It reads as a review request."])
@@ -1201,8 +1203,8 @@ struct SaveCardTests {
     // full at the close.
     @Test func theWrapEndsTheClockAndSavesWhereEachThingGoes() async throws {
         let pane = pane("22:15")
-        #expect(pane.ground == .closing && pane.clock.last?.id == "row:wrap")
-        #expect(TodayCoreTests.pane("11:30").clock.last?.id == "row:wrap" && TodayCoreTests.pane("07:05").clock.last?.id == "row:wrap")
+        #expect(pane.ground == .closing && timeline(pane).last?.id == "row:wrap")
+        #expect(timeline(TodayCoreTests.pane("11:30")).last?.id == "row:wrap" && timeline(TodayCoreTests.pane("07:05")).last?.id == "row:wrap")
         #expect(row(TodayCoreTests.pane("11:30"), "wrap")?.line == "What got done, what carries over, and what is first tomorrow")
         // Before the evening it is never the one thing of a clock with nothing else on it; from the evening it is.
         let bare: (inout TodayApp.State) -> Void = { state in
@@ -1211,8 +1213,8 @@ struct SaveCardTests {
                 state.linked.records[key] = nil
             }
         }
-        #expect(TodayCoreTests.pane("11:30", edit: bare).clock.isEmpty)
-        #expect(TodayCoreTests.pane("18:05", edit: bare).clock.map(\.id) == ["row:wrap"])
+        #expect(timeline(TodayCoreTests.pane("11:30", edit: bare)).isEmpty)
+        #expect(timeline(TodayCoreTests.pane("18:05", edit: bare)).map(\.id) == ["row:wrap"])
         guard case let .wrap(card) = try #require(row(pane, "wrap")).body else { return #expect(Bool(false)) }
         #expect(card.carry.map(\.id).contains("p-vendor"))
         #expect(card.carry.allSatisfy { $0.options.selected?.id == "tomorrow" && $0.options.selected?.suggested == true })
@@ -1241,7 +1243,7 @@ struct UrgentTests {
         #expect(card.voices == [.init(who: "Moss", says: "agrees it cannot wait.")])
         #expect(card.unchecked == nil)
         // It stands above the day and takes nothing's place: Next is under it, as it was.
-        #expect(pane.above.map(\.id).prefix(2) == ["earlier", "row:urgent:inc-2"] && pane.next.rows.first?.id == "task:t-vigil")
+        #expect(pane.above.first?.id == "row:urgent:inc-2" && pane.next.rows.first?.id == "task:t-vigil")
         // No option is selected in advance, and the owner can only take urgent off.
         #expect(card.options.selected == nil && card.options.rows.map(\.name) == ["Not now", "Not urgent"])
         // What is happening never repeats the thing that leads.
@@ -1310,7 +1312,7 @@ struct WriteTests {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:52"), performsEffects: false)
         await load(harness, "07:52", edit: nothingLogged)
         func open() async -> [Row] {
-            rows(await harness.presentation.pane.clock).filter { if case .routine = $0.body { true } else { false } }
+            rows(timeline(await harness.presentation.pane)).filter { if case .routine = $0.body { true } else { false } }
         }
         let before = await open()
         let routine = try #require(before.first)
@@ -1327,7 +1329,7 @@ struct WriteTests {
         await load(harness, "07:05")
         let pane = await harness.presentation.pane
         // The routine stands on the clock, which it leads on waking.
-        let routine = try #require(rows(pane.clock).first)
+        let routine = try #require(rows(timeline(pane)).first)
         await harness.send(.log(row: routine.id, done: true))
         let entries = writes(harness).flatMap(\.entries)
         #expect(entries.count == 5 && entries.allSatisfy { $0.method == .put && $0.kind == TodayKinds.log && $0.baseVersion == 0 })
@@ -1339,7 +1341,7 @@ struct WriteTests {
                 "series": "substrate.reamde.dev/health/medicationschedule/vitd", "scheduledAt": "2026-11-19T07:33:00Z", "at": "2026-11-19T07:05:00Z",
             ])
         // The row is done at once, laid over before the server answers.
-        #expect(rows(await harness.presentation.pane.clock).first?.id != routine.id)
+        #expect(rows(timeline(await harness.presentation.pane)).first?.id != routine.id)
     }
 
     @Test func aFinishWaitsAndCanBeTakenBackAndIsNeverLost() {
@@ -1445,7 +1447,7 @@ struct WriteTests {
     @Test func whatIsFinishedStaysInTheDayAsARowThatTakesItBack() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:05"), performsEffects: false)
         await load(harness, "07:05")
-        let routine = try #require(rows(await harness.presentation.pane.clock).first)
+        let routine = try #require(rows(timeline(await harness.presentation.pane)).first)
         let task = try #require(rows(await harness.presentation.pane).first { $0.id.hasPrefix("task:") })
         func earlier() async -> EarlierPresentation? {
             for item in await harness.presentation.pane.items { if case let .earlier(earlier) = item { return earlier } }
@@ -1475,7 +1477,7 @@ struct WriteTests {
         await harness.send(.unlogRow(routine.id))
         let removed = writes(harness).flatMap(\.entries).dropFirst(before)
         #expect(removed.count == 5 && removed.allSatisfy { $0.method == .purge && $0.kind == TodayKinds.log })
-        #expect(rows(await harness.presentation.pane.clock).first?.id == routine.id)
+        #expect(rows(timeline(await harness.presentation.pane)).first?.id == routine.id)
         #expect(await earlier()?.rows.contains { $0.id == routine.id } != true)
         // A row skipped says so.
         await harness.send(.log(row: routine.id, done: false))
@@ -1485,7 +1487,7 @@ struct WriteTests {
     @Test func oneItemOfAGroupIsTickedByItselfAndTheGroupsButtonLogsTheRest() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:05"), performsEffects: false)
         await load(harness, "07:05")
-        let routine = try #require(rows(await harness.presentation.pane.clock).first)
+        let routine = try #require(rows(timeline(await harness.presentation.pane)).first)
         func card() async throws -> RoutineCard {
             let row = try #require(rows(await harness.presentation.pane).first { $0.id == routine.id })
             guard case let .routine(card) = row.body else { throw CancellationError() }
@@ -2289,7 +2291,7 @@ struct ReadTests {
     @Test func aGroupIsOneRowADayWhateverItsSlotsInSlotOrder() throws {
         // The morning doses sit a minute apart, 07:30 to 07:34, to keep their order.
         let pane = pane("07:05")
-        let routine = rows(pane.clock)[0]
+        let routine = rows(timeline(pane))[0]
         #expect(routine.id == "routine:g:Morning medication:2026-11-19" && routine.line == "5 items")
         guard case let .routine(card) = routine.body else { return #expect(Bool(false)) }
         #expect(card.items.map(\.name) == ["Magnesium", "Omega-3", "Probiotic", "Vitamin D", "Zinc"])
@@ -2302,7 +2304,7 @@ struct ReadTests {
         #expect(morning.allSatisfy { $0.body == "5 items" })
         // Part of the way through the group's minutes it is still one row, and no reminder is planned for a slot gone by.
         let midway = TodayFixtures.present(TodayFixtures.state(at: "07:32"), at: "07:32")
-        #expect(rows(midway.pane.clock).first?.id == routine.id)
+        #expect(rows(timeline(midway.pane)).first?.id == routine.id)
         #expect(midway.reminders.filter { $0.title == "Morning medication" }.count == 2)
     }
 

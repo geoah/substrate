@@ -732,7 +732,7 @@ struct NextTests {
         let pane = await ticked.presentation.pane
         #expect(!pane.next.rows.contains { $0.id == "heard:t-stefan" })
         let earlier = try #require(
-            pane.above.compactMap { item -> EarlierPresentation? in if case let .earlier(earlier) = item { earlier } else { nil } }.first)
+            pane.today.items.compactMap { item -> EarlierPresentation? in if case let .earlier(earlier) = item { earlier } else { nil } }.first)
         let done = try #require(earlier.rows.first { $0.id == "task:t-stefan" })
         guard case let .tick(again) = done.trailing else { return #expect(Bool(false)) }
         #expect(done.state == .done && again.command == .reopen("t-stefan") && again.role == .primary)
@@ -826,7 +826,7 @@ struct NextTests {
                 let task = row.id.hasPrefix("task:") || row.id.hasPrefix("heard:")
                 #expect(row.row.menu.isEmpty != task, "\(fixture.name) \(row.id)")
             }
-            for case let .row(row) in fixture.app.pane.clock { #expect(row.menu.isEmpty, "\(fixture.name) \(row.id)") }
+            for case let .row(row) in timeline(fixture.app.pane) { #expect(row.menu.isEmpty, "\(fixture.name) \(row.id)") }
         }
         let starts = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.starts), at: "11:30").pane
         #expect(starts.next.rows.filter { $0.rule == .session }.allSatisfy { $0.row.menu.isEmpty })
@@ -925,7 +925,7 @@ struct NextTests {
     /// abandoned, "Done" would bring it back as done today.
     @Test func aFinishThatFindsItsTaskClosedWritesNothing() async throws {
         func earlier(_ harness: ControllerHarness<TodayApp>) async -> [String] {
-            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { return earlier.rows.map(\.id) } }
+            for item in await harness.presentation.pane.today.items { if case let .earlier(earlier) = item { return earlier.rows.map(\.id) } }
             return []
         }
         // The suggestion faded while its tick counted: the tick's command arrives at a record that is abandoned.
@@ -1004,51 +1004,61 @@ struct NextTests {
         #expect(stefan.row.project != nil && stefan.row.chips == .none)
     }
 
-    @Test func earlierTodayIsTheDaysFirstLineUnderTheBarAfterTheNight() throws {
-        // What is done today is one closed line where it is found without scrolling: first under the bar.
+    @Test func earlierTodayIsTodaysOwnLineAfterWhatYesterdayLeft() throws {
+        // What is done today is one closed line of Today, the day's timeline: the first where yesterday left nothing.
         let working = pane("11:30")
-        guard case let .earlier(earlier)? = working.above.first else { return #expect(Bool(false), "the day's first line") }
-        #expect(!earlier.entries.isEmpty && working.above.first?.id == "earlier")
-        // It is a thing of what stands above Next, and of no other part.
-        for part in [working.next.items, working.clock, working.below] { #expect(!part.contains { $0.id == "earlier" }) }
+        guard case let .earlier(earlier)? = working.today.items.first else { return #expect(Bool(false), "Today's first line") }
+        #expect(!earlier.entries.isEmpty && earlier.title == "Earlier today" && working.today.items.first?.id == "earlier")
+        // It is a thing of Today, and of no other part: nothing of it stands above Next.
+        for part in [working.above, working.next.items, working.below] { #expect(!part.contains { $0.id == "earlier" }) }
         #expect(working.items.filter { $0.id == "earlier" }.count == 1)
-        // While the night holds something unread, the night's line is first and this one follows it, before
-        // everything else of the day.
+        // While the night holds something unread, the night's line is above Next and this one is still Today's.
         let waking = pane("07:55")
-        #expect(Array(waking.above.map(\.id).prefix(2)) == ["night", "earlier"] && waking.items.filter { $0.id == "earlier" }.count == 1)
-        // What cannot wait stands under it as under the night.
+        #expect(waking.above.first?.id == "night" && !waking.above.contains { $0.id == "earlier" } && waking.today.items.first?.id == "earlier")
+        #expect(waking.items.filter { $0.id == "earlier" }.count == 1)
+        // What cannot wait stands above Next alone: what is done is not over it.
         let urgent = TodayFixtures.all.first { $0.name == "today-interrupt" }?.app.pane
-        let ids = urgent?.above.map(\.id) ?? []
-        #expect(ids.first == "earlier" && ids.dropFirst().first?.hasPrefix("row:urgent:") == true)
+        #expect(urgent?.above.first?.id.hasPrefix("row:urgent:") == true && urgent?.today.items.first?.id == "earlier")
+        // What yesterday left, while it is unanswered, stands before it: it asks something of the owner.
+        let unanswered = pane("11:30") { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.log && record.id.hasPrefix("b12_") {
+                state.linked.records[key] = nil
+            }
+        }
+        #expect(Array(unanswered.today.items.map(\.id).prefix(2)) == ["row:yesterday", "earlier"])
+        // The timeline follows it: everything still open in time order, and the wrap last.
+        #expect(Array(working.today.items.dropFirst()) == timeline(working) && working.today.items.last?.id == "row:wrap")
         // A day on which nothing is done yet has no such line.
         let fresh = pane("11:30", edit: only([task("one", ["dueDay": "2026-11-19"])]))
         #expect(
-            fresh.above.contains { $0.id == "earlier" } == !fresh.items.compactMap { item -> EarlierPresentation? in
+            fresh.today.items.contains { $0.id == "earlier" } == !fresh.items.compactMap { item -> EarlierPresentation? in
                 if case let .earlier(earlier) = item { earlier } else { nil }
             }.isEmpty)
     }
 
-    @Test func theClockSaysTheCalendarIsBeingReadUntilItsMeetingsAre() throws {
-        // A cold launch on a device that kept no meetings: the clock is not known to be empty, and says so first.
+    @Test func todaySaysTheCalendarIsBeingReadUntilItsMeetingsAre() throws {
+        // A cold launch on a device that kept no meetings: the timeline is not known to be empty, and says so
+        // first, under what is done today.
         let cold: (inout TodayApp.State) -> Void = { state in
             state.windows.meetings = []
             state.windows.calendars = []
             state.windows.readAt = nil
         }
         let reading = pane("11:30", edit: cold)
-        #expect(reading.clock.first == .note(NoteLine(id: "calendar", text: "Reading the calendar\u{2026}")))
-        #expect(!reading.clock.contains { if case .meeting = $0 { true } else { false } })
+        #expect(timeline(reading).first == .note(NoteLine(id: "calendar", text: "Reading the calendar\u{2026}")))
+        #expect(Array(reading.today.items.map(\.id).prefix(2)) == ["earlier", "note:calendar"])
+        #expect(!timeline(reading).contains { if case .meeting = $0 { true } else { false } })
         // A row of Next that rests on a meeting is not there yet, and is once they are read.
         let owed = pane("11:30").next.rows.filter { $0.rule == .owed }.map(\.id)
         #expect(reading.next.rows.allSatisfy { $0.rule != .owed })
         let read = pane("11:30")
-        #expect(!read.clock.contains { $0.id == "note:calendar" } && read.next.rows.filter { $0.rule == .owed }.map(\.id) == owed)
+        #expect(!timeline(read).contains { $0.id == "note:calendar" } && read.next.rows.filter { $0.rule == .owed }.map(\.id) == owed)
         // What the device kept counts where it covers today: a read of its own day and the two after.
         func noted(_ readAt: Date?, calendars: Bool = true) -> Bool {
             pane("11:30") { state in
                 state.windows.readAt = readAt
                 if !calendars { state.discovery?.calendars = [] }
-            }.clock.contains { $0.id == "note:calendar" }
+            }.today.items.contains { $0.id == "note:calendar" }
         }
         #expect(!noted(TodayFixtures.at("23:50", day: -2)) && noted(TodayFixtures.at("00:10", day: -3)) && noted(nil))
         // A repository with no calendar has none to read, and its clock says nothing of one.
@@ -1081,11 +1091,11 @@ struct NextTests {
         }
         // Eight minutes before: it stands above Next and ends with Join.
         let before = pane("14:12")
-        #expect(before.above.contains { $0.id == "meeting:tomas" } && !before.clock.contains { $0.id == "meeting:tomas" })
+        #expect(before.above.contains { $0.id == "meeting:tomas" } && !timeline(before).contains { $0.id == "meeting:tomas" })
         let tomas = try #require(rows("14:12").first { $0.id == "tomas" })
         #expect(tomas.step?.kind == .join && tomas.step?.title == "Join" && tomas.step?.label == "Join Tomas" && tomas.step?.url != nil)
         // Eleven minutes before it is on the clock, with no button.
-        #expect(pane("14:09").clock.contains { $0.id == "meeting:tomas" } && rows("14:09").allSatisfy { $0.step == nil })
+        #expect(timeline(pane("14:09")).contains { $0.id == "meeting:tomas" } && rows("14:09").allSatisfy { $0.step == nil })
         // While it is on it still ends with Join, and the next one comes to stand under it ten minutes before its start.
         #expect(rows("14:25").filter { $0.step != nil }.map(\.id) == ["tomas"])
         #expect(pane("14:31").above.compactMap { item -> String? in if case let .meeting(row) = item { row.id } else { nil } } == ["tomas", "viktor"])
@@ -1203,7 +1213,7 @@ struct NextTests {
         #expect(writes(harness).flatMap(\.entries).first { $0.recordID == "d-rota" }?.properties?["status"] == "done")
         let pane = await harness.presentation.pane
         #expect(pane.next.lines.first?.title == "Tasks that look done, 2")
-        guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
+        guard case let .earlier(earlier)? = pane.today.items.first else { return #expect(Bool(false)) }
         #expect(earlier.rows.contains { $0.id == "task:d-rota" && $0.state == .done })
     }
 
@@ -1279,7 +1289,7 @@ struct NextTests {
         #expect(door.title == "All tasks, 80" && door.opens == .openTasks && door.role == .quiet && door.command == nil)
         // No count stands twice on one screen: every line of the day says its own, and no other thing says it.
         var counts: [String] = pane.next.lines.map(\.title) + [door.title]
-        for item in pane.below + pane.above {
+        for item in pane.above + pane.below + pane.today.items {
             if case let .line(line) = item { counts.append(line.title) }
             if case let .earlier(earlier) = item { counts.append("\(earlier.title), \(earlier.count)") }
         }
@@ -1307,7 +1317,7 @@ struct NextTests {
         // clock, which is the day's last part.
         let pane = pane("08:20")
         #expect(pane.next.lines.isEmpty && !pane.items.contains { if case .line = $0 { true } else { false } })
-        #expect(pane.items.last == pane.clock.last && !pane.clock.isEmpty)
+        #expect(pane.items.last == timeline(pane).last && !timeline(pane).isEmpty)
         // The suggested tasks' line is at the head of the page of every open task, which the door on Next's head
         // opens: it counts the ones to answer and opens their page.
         let suggested = try #require(try open("08:20").lines.last)
@@ -1719,7 +1729,7 @@ struct OverlapChainTests {
 
     @Test func aPairStillAsksAsBeforeAndItsLinesStayTogetherOnTheClock() throws {
         let pane = pane("11:30", edit: TodayFixtures.unchosen)
-        let rows = pane.clock.compactMap { item -> MeetingRow? in if case let .meeting(row) = item { row } else { nil } }
+        let rows = timeline(pane).compactMap { item -> MeetingRow? in if case let .meeting(row) = item { row } else { nil } }
         let pair = rows.filter { $0.tie?.id == "ov-henrik+karim" }
         #expect(pair.map(\.id) == ["henrik", "karim"] && pair[1].tie?.ask == "These two overlap. Choose one." && pair[0].tie?.ask == nil)
         let at = try #require(rows.firstIndex { $0.id == "henrik" })

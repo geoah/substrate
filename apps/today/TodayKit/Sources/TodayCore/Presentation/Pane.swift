@@ -1,24 +1,25 @@
 import Foundation
 
-/// The pane: the day, from top to bottom. The bar, then four parts, each
-/// in the order it is drawn: what stands above Next, Next with its lines,
-/// what stands below it, and the clock. The day leads with Next: only
-/// what comes before working stands above it, and what is looked up
-/// (the saved plan) is below it. On one column the parts
-/// follow each other (`items`); a window with the room may draw Next and
-/// the clock side by side, and reads the parts for it. Then the field,
-/// and over it what is said wherever the owner is: the assistant's
-/// answer, and the replies on their way (`sends`).
+/// The pane: the day, from top to bottom. The bar, then its parts, each
+/// in the order it is drawn: what stands above the named parts, which has
+/// no name; Next; what stands below it; and Today. A named part is drawn
+/// under its head (`PartHead`), and the two are drawn the same way. The
+/// day leads with Next: only what cannot wait stands above it, and
+/// everything that has its time in the day is Today's. On one column the
+/// parts follow
+/// each other (`items`); a window with the room may draw Next and Today
+/// side by side, and reads the parts for it. Then the field, and over it
+/// what is said wherever the owner is: the assistant's answer, and the
+/// replies on their way (`sends`).
 public struct PanePresentation: Codable, Equatable, Sendable {
     /// The bar: the date and "Projects". A view puts Settings at its end
     /// where the system gives the app no menu for it.
     public var bar: BarPresentation
     /// What stands above Next, and nothing else does: the night while it
-    /// holds something unread and what is done today, one closed line
-    /// each; what cannot wait; a meeting that is on or starts within ten
-    /// minutes, with what is owed at it directly above it, as the rows
-    /// Next would have held; and what is happening, directly above the
-    /// next thing to act on.
+    /// holds something unread, one closed line; what cannot wait; a
+    /// meeting that is on or starts within ten minutes, with what is owed
+    /// at it directly above it, as the rows Next would have held; and
+    /// what is happening, directly above the next thing to act on.
     public var above: [PaneItem]
     /// Next: "Plan the day" first, while today's plan is not saved; at
     /// most seven things to work on, each with why; where more have a
@@ -27,15 +28,12 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     /// meeting that is on or about to start is not among its rows: it
     /// stands above that meeting (`above`), and is listed once.
     public var next: NextPresentation
-    /// What stands below Next, between it and the clock: what yesterday
-    /// left, and "Today's plan" once it is saved. The priorities are no
-    /// thing of the day: the list of projects has the way to them
-    /// (`ProjectsPage.priorities`).
+    /// What stands below Next, between it and Today: "Today's plan" once
+    /// it is saved. The priorities are no thing of the day: the list of
+    /// projects has the way to them (`ProjectsPage.priorities`).
     public var below: [PaneItem]
-    /// The clock: the rest of today's meetings, each its own line, the
-    /// routines still to log at the time each is due, and the wrap at the
-    /// close. The day's last part.
-    public var clock: [PaneItem]
+    /// Today, the day's last part: its timeline (`TodayPart`).
+    public var today: TodayPart
     public var ground: Ground
     public var composer: ComposerPresentation
     /// The answer to what was typed into the field, in place over it.
@@ -54,15 +52,15 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), below: [PaneItem] = [], clock: [PaneItem] = [],
-        ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
-        empty: String? = nil, sends: [SendLine] = []
+        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), below: [PaneItem] = [],
+        today: TodayPart = TodayPart(), ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil,
+        lead: String? = nil, empty: String? = nil, sends: [SendLine] = []
     ) {
         self.bar = bar
         self.above = above
         self.next = next
         self.below = below
-        self.clock = clock
+        self.today = today
         self.ground = ground
         self.composer = composer
         self.answer = answer
@@ -73,8 +71,8 @@ public struct PanePresentation: Codable, Equatable, Sendable {
 
     /// Every thing of the day in the one order it is drawn in on one
     /// column: what is above Next, Next's rows and its lines, what is
-    /// below it, the clock.
-    public var items: [PaneItem] { above + next.items + below + clock }
+    /// below it, Today's lines.
+    public var items: [PaneItem] { above + next.items + below + today.items }
 
     /// The rows of the things to work on, in the order drawn, wherever
     /// each stands: what is owed at a meeting that is on or about to
@@ -148,6 +146,31 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.text = text
         self.button = button
     }
+}
+
+/// Today: the day's last named part, and its timeline. Under its head, in
+/// the order drawn: what yesterday left, while it is unanswered ("Not
+/// logged yesterday"); what is done today, one closed line that opens in
+/// place ("Earlier today, 13 tasks and 4 routines done"); "Reading the
+/// calendar…" while the day's meetings are not read; then everything
+/// still open in time order, the routines not logged at the time each is
+/// due and the rest of today's meetings, each its own line, with what the
+/// assistant asks about something a meeting cuts short directly above
+/// that meeting; and "Close the day", the day's last line.
+public struct TodayPart: Codable, Equatable, Sendable {
+    /// "Today": the part's name, on its head.
+    public var title: String
+    /// Its lines, in the order drawn.
+    public var items: [PaneItem]
+
+    public init(title: String = "Today", items: [PaneItem] = []) {
+        self.title = title
+        self.items = items
+    }
+
+    /// The part's head: its name. A view draws it wherever the part holds
+    /// anything, and no name over nothing.
+    public var head: PartHead { PartHead(title) }
 }
 
 /// The head of a named part of the day ("Next", "Today"): its name, and at

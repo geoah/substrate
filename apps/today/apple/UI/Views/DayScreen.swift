@@ -14,7 +14,7 @@ import UIKit
 /// assistant in a column of its own, and with more room still the
 /// projects, or the open page, between the two (`DayColumns`). Or the page
 /// of what is selected in Next beside the day, and with more room still
-/// Next, that page and the clock side by side (`NextColumns`). Navigation
+/// Next, that page and Today side by side (`NextColumns`). Navigation
 /// is the screen's own: a path of routes, one level deep in what it shows,
 /// with back returning to where it was.
 struct DayScreen<Notices: View>: View {
@@ -579,7 +579,7 @@ struct DayScreen<Notices: View>: View {
     /// made as a conversation opened, the stack was in the accessibility
     /// tree with nothing of it drawn: an element named "Toolbar" as large
     /// as the card's place, over the page column of an iPad held upright
-    /// and over the clock's column on its side (found on a simulator on 3
+    /// and over the last column on its side (found on a simulator on 3
     /// December), which told a tool that everything in that column was
     /// covered. Hiding the stack's own views from a screen reader did not
     /// take the element away, so there is no stack while nothing is asked
@@ -646,27 +646,27 @@ struct DayScreen<Notices: View>: View {
     private static var keyboardPatience: Duration { .milliseconds(700) }
     #endif
 
-    // MARK: Next, a page, the clock
+    // MARK: Next, a page, Today
 
     /// The arrangement that leads with Next (`Arrangement.next`).
     ///
     /// The first column is the day in one view whatever the columns: the
     /// whole day in one column and in two, so it keeps its place (how far
     /// it is scrolled, what is open in it) through a fold, and the same
-    /// order without the clock's part in three (Next with what stands
-    /// above it and below it), where the clock has the last column and
-    /// scrolls by itself. The field stays under the first column, and
+    /// order without Today in three (Next with what stands above it and
+    /// below it), where Today has the last column and scrolls by
+    /// itself. The field stays under the first column, and
     /// steps aside while a conversation's card is open, whose own field is
     /// then the one field to the assistant. The page column holds what
     /// `PageColumn` says; a page covers the day only where the day has the
     /// window to itself, as on a phone.
     ///
     /// Every column's first card stands at one height: the day's first
-    /// card stands under its bar, so the page's card, the clock's first
-    /// line and a conversation's card stand under as much room
-    /// (`barRoom`), and the three share one top line whatever is said
-    /// above the bar. That room is the bar's row in each column: the page
-    /// column has the way back in it where a page was opened.
+    /// card stands under its bar, so the page's card, Today's first line
+    /// and a conversation's card stand under as much room (`barRoom`),
+    /// and the three share one top line whatever is said above the bar.
+    /// That room is the bar's row in each column: the page column has the
+    /// way back in it where a page was opened, and Today's has its head.
     ///
     /// - Parameters:
     ///   - window: the window's width, and its whole height, which the
@@ -690,10 +690,8 @@ struct DayScreen<Notices: View>: View {
                     day(
                         // While a conversation's card is open its own field is the one field to the assistant: the
                         // day's steps aside, and is back when the card is closed.
-                        field: !talking, sections: columns == .three ? PaneSection.besideTheClock : PaneSection.allCases,
-                        // Where the clock has a column, what is done today heads it and is not said here.
-                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered,
-                        one: columns == .one, pageCovered: talking && columns == .two
+                        field: !talking, sections: columns == .three ? PaneSection.besideToday : PaneSection.allCases, controls: false,
+                        shadowRoom: gutter, covered: covered, one: columns == .one, pageCovered: talking && columns == .two
                     )
                     .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
                     .opacity(covered ? 0 : 1)
@@ -708,8 +706,8 @@ struct DayScreen<Notices: View>: View {
                             .givingWay(talking && columns == .two)
                     }
                     if columns == .three {
-                        clockColumn(lead: lead, shadowRoom: gutter)
-                            .frame(width: widths.clock)
+                        todayColumn(lead: lead, shadowRoom: gutter)
+                            .frame(width: widths.today)
                             .givingWay(talking)
                     }
                 }
@@ -767,15 +765,14 @@ struct DayScreen<Notices: View>: View {
         .shadowRoom(shadowRoom)
     }
 
-    /// The clock in a column of its own, the last of three. What is done
-    /// today heads it, since what is done belongs with the clock: "Earlier
-    /// today", the day's first line where the day has one column. Under it
-    /// the rest of today's meetings, the routines and the wrap, which say
-    /// first that the calendar is being read while it is. It has no bar
-    /// and no field, which are the first column's, and its first line
-    /// stands where every column's first card does.
-    private func clockColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
-        PaneView(pane: app.pane, sections: [.clock], earlier: .heads, bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
+    /// Today in a column of its own, the last of three: the part as one
+    /// column draws it, what yesterday left and what is done today first,
+    /// then the timeline. It has no bar and no field, which are the first
+    /// column's. Its head stands in the bar's row, on the line the day's
+    /// date is on, and its first line where every column's first card
+    /// does.
+    private func todayColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
+        PaneView(pane: app.pane, sections: [.today], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
     }
 
     // MARK: The day and its page
@@ -859,9 +856,7 @@ struct DayScreen<Notices: View>: View {
 
     /// - Parameters:
     ///   - sections: the parts of the day the column holds: all of them but
-    ///     where Next and the clock have a column each.
-    ///   - earlier: where what is done today stands among them: with the
-    ///     day, but where the clock's column heads with it.
+    ///     where Next and Today have a column each.
     ///   - controls: whether the day leaves the room the system's window
     ///     controls take; false where whoever holds it leaves that room for
     ///     every column.
@@ -874,11 +869,11 @@ struct DayScreen<Notices: View>: View {
     ///   - one: the window has one column for the day and a page.
     ///   - pageCovered: a conversation's card stands over the page column.
     private func day(
-        field shown: Bool, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, controls: Bool = true,
-        shadowRoom: CGFloat = 0, covered: Bool = false, one: Bool = true, pageCovered: Bool = false
+        field shown: Bool, sections: [PaneSection] = PaneSection.allCases, controls: Bool = true, shadowRoom: CGFloat = 0,
+        covered: Bool = false, one: Bool = true, pageCovered: Bool = false
     ) -> some View {
         // The columns beside the day stand under the bar's room, in both arrangements.
-        return PaneView(pane: app.pane, sections: sections, earlier: earlier, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
+        return PaneView(pane: app.pane, sections: sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
             // Before the field: it keeps the column's own width.
             .shadowRoom(shadowRoom)
             // Over the day's own field, and so placed before it: the nearer to the day, the higher.

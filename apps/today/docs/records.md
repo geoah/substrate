@@ -1943,7 +1943,7 @@ someone for once something is said in its thread after their word, and the reaso
   answer with them ([above](#a-tasks-row-what-its-tick-and-its-menu-write)).
 
 While the day's meetings have not been read (the repository holds calendars and no window read covers
-today), the clock says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
+today), Today says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
 meeting may appear once they arrive.
 
 ## The plan: what yesterday left, and what is on today

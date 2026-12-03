@@ -122,18 +122,19 @@ extension HandScenes {
         return rows.map(PaneItem.meeting)
     }
 
-    /// A day with a full Next: seven rows, the lines under them, and a
-    /// clock with a chain still to choose.
+    /// A day with a full Next: seven rows, the line under them, and a
+    /// Today with what is done and a chain still to choose.
     static let full = pane(
         .working,
-        above: [.earlier(earlier), .happening(happening())],
+        above: [.happening(happening())],
         next: nextRows, lines: [looksDoneLine],
         below: [.row(planRow)],
-        clock: [
+        today: [
+            .earlier(earlier),
             .meeting(
                 meeting(
                     "tomas", "14:20", "14:40", "Tomas", people: ["TV"],
-                    line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings."))
+                    line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.")),
         ] + chain(toChoose: true) + [
             .row(
                 Row(
@@ -145,8 +146,11 @@ extension HandScenes {
     /// whose door leads to the three tasks that are open.
     static let quiet = pane(
         .working,
-        above: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))], empty: "Nothing needs you now",
-        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))], open: 3)
+        empty: "Nothing needs you now",
+        today: [
+            .earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: [])),
+            .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
+        ], open: 3)
 
     // MARK: Every open task
 

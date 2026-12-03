@@ -2,8 +2,16 @@ import Foundation
 
 @testable import TodayCore
 
+/// Today's timeline alone, as the tests of what is still ahead read it:
+/// what is open in time order, with what is said while the calendar is
+/// read, and the wrap. Without Today's first lines, what yesterday left
+/// and what is done today.
+func timeline(_ pane: PanePresentation) -> [PaneItem] {
+    pane.today.items.filter { $0.id != "row:yesterday" && $0.id != "earlier" }
+}
+
 /// A pane as indented text: what a reader checks a moment's order by. Its
-/// four parts, each under its name, in the order drawn.
+/// parts, each under its name, in the order drawn.
 func outline(_ pane: PanePresentation) -> String {
     var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
     func item(_ item: PaneItem) -> String {
@@ -56,7 +64,7 @@ func outline(_ pane: PanePresentation) -> String {
     out += pane.next.lines.map { "  " + item(.line($0)) }
     out.append("below:")
     out += pane.below.map { "  " + item($0) }
-    out.append("clock:")
-    out += pane.clock.map { "  " + item($0) }
+    out.append("today:")
+    out += pane.today.items.map { "  " + item($0) }
     return out.joined(separator: "\n")
 }

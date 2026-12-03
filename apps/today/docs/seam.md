@@ -65,17 +65,20 @@ own against the kit.
   or not, the same wherever the record is drawn: in the day, on a project's page, on the task's own. The device
   keeps the folds across launches, and everything starts shown
   ([below](#projects-inside-projects-and-a-tasks-steps)).
-- **Which part goes where.** The day is four named parts, in the order drawn (`PanePresentation.above`,
-  `next`, `below`, `clock`; `PaneSection` in a view). The day leads with Next, so `above` holds only what
-  comes before working: the night while unread and what is done today, one closed line each; what cannot
+- **Which part goes where.** The day is four parts, in the order drawn (`PanePresentation.above`,
+  `next`, `below`, `today`; `PaneSection` in a view). The day leads with Next, so `above` holds only what
+  comes before working: the night while unread, one closed line; what cannot
   wait; a meeting that is on or starts within ten minutes, with what is owed at it directly above it; and
   what is happening, directly above Next. `next` is its head (`NextPresentation.head`: its name and its
   `door`, "All tasks, 80"), "Plan the day" while today's plan is not saved (`NextPresentation.plan`, the
   first of `listed`, on the rows' surface and none of the seven), its rows and its lines: what
   looks done, which opens in place. A line that opens a page of its own is none of them: what is not with
-  the owner and the suggested tasks are `OpenTasksPage.lines`, the first lines of the page that door opens. `below` is what is looked up and not worked from: what yesterday left, and
+  the owner and the suggested tasks are `OpenTasksPage.lines`, the first lines of the page that door opens. `below` is what is looked up and not worked from:
   "Today's plan" once it is saved (the priorities are no part of the day: `ProjectsPage.priorities` is the
-  way to them). `clock` is the day's last part. One column draws
+  way to them). `today` is the day's last part (`TodayPart`: its name, "Today", and its `items`): what
+  yesterday left, what is done today ("Earlier today"), and then the timeline, which says the calendar is
+  being read until it is, holds the routines still to log and the meetings in time order, and ends with
+  the wrap. One column draws
   them in that order as one list of places, so a thing that moves from one part to another is seen to move:
   a meeting that comes within ten minutes, a task that is finished, the plan's row, which keeps its id
   from the head of Next to below it as the plan is saved, and what is owed at a meeting, which is a thing of Next
@@ -84,14 +87,14 @@ own against the kit.
   row and no claim on a row takes its place there (`PanePresentation.nextRows` is those
   rows and Next's, the plan's first while it leads, in the order drawn: what a window that selects rows
   selects among). A window that
-  gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above`,
-  `next` and `below` in its first column (`PaneSection.besideTheClock`) and `clock` in its last, and
-  nothing is made again for it. What is done today is of `above`; there it heads the clock's column
-  instead, and the first column draws `above` without it (`EarlierPlace`).
+  gives Next and Today a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above`,
+  `next` and `below` in its first column (`PaneSection.besideToday`) and `today` in its last, and
+  nothing is made again for it: what is done today is Today's own line, and stands wherever Today does.
   A named part is headed by `PartHead` and nothing else (`PanePlace.Kind.head`, drawn by `PartHeadView`):
   its name, and at the end of the name's line its one door. Next's head is drawn wherever Next has a door or
   rows, so the door to every open task also stands over `NextPresentation.empty`, which is said in the
-  rows' place; with neither, no name is drawn over nothing.
+  rows' place; with neither, no name is drawn over nothing. Today's head (`TodayPart.head`) is drawn
+  wherever Today holds anything.
   Where Next holds more than its rows (`NextPresentation.more`), one place stands directly under them, on
   the rows' own surface (`PanePlace.Kind.more`, drawn by `MoreLineView`): the line's words where a row's
   title starts, and the arrow of what opens in place where a row's tick ends. Whether it is open is view
@@ -213,15 +216,16 @@ every project again, as the day counts them, unless a project's page asked for t
 | Type                                                         | Draws                                                                                                   |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `TodayPresentation`                                          | The root: `pane`, `page(_:)`, the kit's notices, problem, settings, storage and about, and `writing`    |
-| `PanePresentation`                                           | The day: `bar`, then its four parts, each in the order drawn (`above`, `next`, `below`, `clock`; `items` is all of them as one column has them, and `nextRows` the rows of the things to work on wherever each stands), `ground`, `composer`, `answer`, and `lead`, what a widget says first: what cannot wait, a meeting that is on or about to start, a routine that is due, else the first thing to act on in the order drawn (the plan while it is not saved, the first of Next, what yesterday left) |
-| `PaneItem`                                                   | One thing of the day: night, earlier, happening, row, meeting, unfinished, line, note. A `note` is one quiet line: the clock's "Reading the calendar…" while the day's meetings are not read |
+| `PanePresentation`                                           | The day: `bar`, then its four parts, each in the order drawn (`above`, `next`, `below`, `today`; `items` is all of them as one column has them, and `nextRows` the rows of the things to work on wherever each stands), `ground`, `composer`, `answer`, and `lead`, what a widget says first: what cannot wait, a meeting that is on or about to start, a routine that is due, else the first thing to act on in the order drawn (the plan while it is not saved, the first of Next, what yesterday left) |
+| `PaneItem`                                                   | One thing of the day: night, earlier, happening, row, meeting, unfinished, line, note. A `note` is one quiet line: Today's "Reading the calendar…" while the day's meetings are not read |
+| `TodayPart`                                                  | Today, the day's last part: its `title` ("Today"; `head` is its `PartHead`) and its `items` in the order drawn: what yesterday left, what is done today, then the timeline, which ends with the wrap |
 | `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
 | `PartHead`                                                   | The head of a named part of the day: its `title` ("Next") and its one `door`, a button that opens a page ("All tasks, 80"), nil where the part has no list elsewhere |
 | `NextPresentation`, `NextRow`, `NextRule`                    | Next: its `title` and its `door` (`head`: "All tasks, 80", which opens the page of every open task and counts what that page lists; nil where it would hold nothing), `plan` ("Plan the day", Next's first row while today's plan is not saved, which opens the plan's page; `listed` is it and then the rows), at most seven `rows`, each a `Row` of the day (an open task's, a suggestion's, or an agent session's) with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); its `lines`; and `more` (`NextMore`), what else has a reason to be in Next and no row there: a `title` that counts them ("More that needs you, 3") and their `rows`, in Next's order, twenty at most, each the row Next would hold. A session that asked something always has a row. A task the saved plan picked takes one too where the plan picked seven tasks or fewer, a suggested task's first and then the last unclaimed thing's; no claim takes another's, so beside a session that asked a plan of seven has its seventh task behind the line. Where the plan picked more, its tasks take a suggested task's row only (`DayEngine.rowClaim`, `split`); what is owed at a meeting about to start is taken out before the rows are counted (`nextParts`), so it is in neither list and costs Next no row. A rule is a case of `NextRule`, in the order they run. A row's `line` is the rule's reason: for someone waiting, who asked and when where the task's advice says both ("Lena asked Tue 1 Dec 18:55"), which a suggestion's row says from the same reading (`SuggestedItem.asked`) |
 | `FirstStep`                                                  | The first step of a thing, as a button with a word on its closed row (`Row.step`), there beside what ends the row and never in its place: its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`: the step with its task, and Answer with who is answered, "Answer Lena: Tell Lena which build goes to the pilot", "Open in Slack: Review the rollout"), and the address `open` and `join` open. `leaves` says the button ends with the arrow of a link that opens elsewhere; `opensRow` that a tap opens the row it ends |
 | `DayLine`, `LooksDone`                                       | One line that stands for more, in the day or at the head of a page: its mark, its words, which say what and then how many once, in digits ("Tasks that look done, 3", "Not with you now, 2", "Suggested tasks, 4", "Priorities, 4"), and what a tap does (`opens`): a page, or in place the open tasks that look done. In the day there is one, what looks done, under Next's rows; the ones that open a page stand at the head of a page (`OpenTasksPage.lines`, `ProjectsPage.priorities`), where a view draws them with `PageLines`. The suggested tasks' line counts the ones to answer, and says "Moss would drop 3 suggestions" where only such wait; its `hint` is what a tap does as a screen reader says it, where the eye has the arrow ("They open as a page, one row each. Nothing changes until you save."). A `LooksDone` is a task's row: its title, the `project` it is on, why it looks done (`reason`), an empty tick, `still`, "Still open", a button that says it is not done (nil where the repository cannot keep the word) and ends the project's line, and a task's `menu`. It opens in place (`looksdone:<task>`) to the line the check quotes and what the check rests on (`evidence`, as a suggestion's: the record's page at its source, which the root reads for it, and the record) |
 | `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it". In the day only while it holds something unread |
-| `EarlierPresentation`                                        | "Earlier today": the first thing of `above` after the night, so the day's first line under the bar. Its title and its count, which a view says as one line ("Earlier today, 13 tasks and 4 routines done": what was finished, named and counted, a meeting that ended and a skipped routine listed and not counted), and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
+| `EarlierPresentation`                                        | "Earlier today": a line of `today`, after what yesterday left and before the timeline. Its title and its count, which a view says as one line ("Earlier today, 13 tasks and 4 routines done": what was finished, named and counted, a meeting that ended and a skipped routine listed and not counted), and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from. On a project's page the first line of each day also says the day (`day`, "Thu 19 Nov") |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
@@ -301,7 +305,7 @@ Two meetings that share time, or a chain of more where each overlaps the next (1
 17:40, 17:30 to 18:15), are one overlap and one choice. They are `PaneItem.meeting` lines like any other,
 one under the other, each with a `MeetingRow.tie` that names the overlap and the others (`others`), whether
 it is not the first (`second`) and whether it is the `last`. Nothing is drawn around them and nothing
-between them. On the clock they stay together, in order of their start.
+between them. In Today's timeline they stay together, in order of their start.
 
 - **No choice yet** (`tie.toChoose`): one band marks them all, the last says `tie.ask` ("These two overlap.
   Choose one.", "These four overlap. Choose which you go to."), none says a line of its own, and they have
@@ -319,8 +323,8 @@ between them. On the clock they stay together, in order of their start.
 - Where one of them is open as its card, that card holds the options and the others are plain lines
   (`tie.otherLeads`, or the view's own open state).
 
-A meeting that is on now or starts within ten minutes stands above Next (`PanePresentation.above`), not on
-the clock, and the lines it is tied to come with it. Where it has a link and the owner goes to it, its
+A meeting that is on now or starts within ten minutes stands above Next (`PanePresentation.above`), not in
+Today, and the lines it is tied to come with it. Where it has a link and the owner goes to it, its
 `step` is Join, which the line ends with in place of its arrow. A meeting that has ended has none.
 
 What is owed at such a meeting stands directly above its line: the things in Next that the meeting's
@@ -941,20 +945,19 @@ chosen.
   `DayColumns.fit` as where there is a conversation to show, so the two cannot drift apart.
 - **Two columns** are the day and the page column. The day is one view, as one column has it, so it keeps
   how far it is scrolled and what is open in it when a fold is opened and closed.
-- **Three columns** are Next, the page column and the clock. The first is the pane with `above`, `next`
-  and `below` (`PaneView(sections:)` with `PaneSection.besideTheClock`): the one column's order without the
-  clock's part, under the day's one bar and over the field. The last is the pane with `clock`, and no
+- **Three columns** are Next, the page column and Today. The first is the pane with `above`, `next`
+  and `below` (`PaneView(sections:)` with `PaneSection.besideToday`): the one column's order without
+  Today, under the day's one bar and over the field. The last is the pane with `today`, and no
   bar. Each scrolls by itself. Going between two columns and three keeps what is selected and what is
   open, and may lose how far the day was scrolled.
-- **What is done today heads the clock's column.** "Earlier today" is the day's first line under the bar
-  in one column and in two, where the day is whole. Where the clock has a column of its own, what is done
-  belongs with it: the clock's column draws it first, as a part of its own that joins nothing under it
-  (`EarlierPlace.heads`), and the first column draws `above` without it (`.elsewhere`). It opens in place
-  there as it does in the day, and the device keeps the one choice for both. While the calendar is being
-  read, "Reading the calendar…" is the clock's first line in every arrangement: under what is done in
-  the clock's column, and the first line of the clock in the day.
+- **Today's column is Today, whole.** Its head stands in the room the day's bar takes in the first column,
+  on the line the day's date is on (`PaneSectionsView.headRoom`), and scrolls away with the column as the
+  bar does with its own. Under it stand what yesterday left, "Earlier today", which opens in place there as
+  it does in the day (the device keeps the one choice for both), and the timeline. While the calendar is
+  being read, "Reading the calendar…" follows what is done in every arrangement. Nothing says where a
+  thing of Today stands: it is Today's, in the day whole and in Today's own column.
 - **The widths** are `NextColumns.widths(in:sizes:)`. Beside the day the page has what the conversation has
-  in the other arrangement. Of three the clock has a little over a quarter, between 320 and 460 points,
+  in the other arrangement. Of three Today has a little over a quarter, between 320 and 460 points,
   and Next and the page share the rest evenly, up to 640 each. In a window wider than the three at their
   widest they stand in its middle.
 - **The page column** holds what `PageColumn.of(path:selected:entries:)` says, in this order: the page
@@ -999,17 +1002,17 @@ chosen.
   while nothing was selected, and no row while the page is not a row's. A row behind "More that needs you"
   is one of `PageColumn.entries` too, and is selected the same way while its line is open. In the other
   arrangement the row whose page was opened beside the day is drawn as selected by the same rule.
-  Everything else opens in place where it stands: a meeting on the clock, what looks done, the night.
+  Everything else opens in place where it stands: a meeting of Today, what looks done, the night.
 - **What was open in place.** A row that stood open in one column is what was being read: when the window
   gains the page column its page stands there, and the row is a closed line of its list
   (`PaneViewState.inPlace`). In one column again it is open where it was.
 - **The conversation is no column.** What asks for one (the button before the field, "Open the
-  conversation" on an answer's card, a thing's box) opens it as a card over the last column, the clock of
+  conversation" on an answer's card, a thing's box) opens it as a card over the last column, Today of
   three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card, and the
   navigation stack the chat's screen needs for its bar, are on the screen only while a conversation is
   open. Kept there closed, the stack was in the accessibility tree with nothing of it drawn: an element
-  named "Toolbar" as large as the card's place, over the page column of an iPad held upright and over the
-  clock's column on its side, which told a tool that everything in that column was covered; hiding the
+  named "Toolbar" as large as the card's place, over the page column of an iPad held upright and over
+  Today's column on its side, which told a tool that everything in that column was covered; hiding the
   stack's own views from a screen reader did not take it away. While a conversation is open the card is
   one view over whichever column is the last, so a window that goes between two columns and three keeps
   the conversation as it is, and one conversation takes another's place inside the same stack. A stack
@@ -1023,7 +1026,7 @@ chosen.
   the column. In one column it is the sheet, which is light or dark as the ground under it is
   (`Ground.sheetScheme`), as Settings' sheet is.
 - **Every column's first card stands at one height.** The day's first card stands under its bar, so the
-  page's card, the clock's first line and a conversation's card stand under as much room: the bar's
+  page's card, Today's first line under its head and a conversation's card stand under as much room: the bar's
   height as it was laid out (`PaneView.barRoom`), with whatever is said above it. The three share one top
   line, a page's card stays where it is when a way back appears over it, and the margins are the other
   arrangement's (`PaneSizes.side` from the window's edges and from the column beside). The room the
@@ -1052,7 +1055,7 @@ conversation open and with nothing in Next, on an iPad both ways and in a Mac's 
 page column: that a task's page holds what its opened row holds, that a session's row has no page and
 opens in place, that a step taken in a row selects it and asks its page for the part, that Answer brings
 the reply's field into view in a window that is too low to show it, that the row the owner came back to is
-selected, and that what is done heads the clock's column and is in no other. The gallery draws both
+selected, and that what is done is Today's own line, in the day whole and in Today's column. The gallery draws both
 arrangements (`arrangement-…`, [the screens](../apple/README.md#the-gallery)).
 
 Not done: what is typed and not sent in a conversation over the page column is lost when a row is selected

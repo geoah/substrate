@@ -143,14 +143,17 @@ The rules the guide gives hold in the views, not in each screen:
   glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
   target wide at the card's other edge. A panel inside a card is one more box to read.
 - The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
-  it, the clock). Above Next stand only the night's line and "Earlier today", what cannot wait, a meeting that
+  it, Today). Above Next stand only the night's line, what cannot wait, a meeting that
   is on or about to start with what is owed at it directly above it, and what is happening; "Plan the day"
-  is Next's first row while the plan is not saved; what yesterday left and the saved plan's row are below Next, over the
-  clock. The priorities are no part of it: the list of projects has the way to them. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
+  is Next's first row while the plan is not saved; the saved plan's row is below Next; and Today, the day's
+  last part, begins with what yesterday left and "Earlier today" and goes on as the timeline. The priorities
+  are no part of it: the list of projects has the way to them. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
   all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
-  that gives the clock a column of its own draws two lists side by side (`PaneView(sections:)`: every part
-  but the clock, `PaneSection.besideTheClock`, and the clock). Next's head is drawn wherever Next has a
-  door or rows, also over what it says in its rows' place; no part draws a name over nothing.
+  that gives Today a column of its own draws two lists side by side (`PaneView(sections:)`: every part
+  but Today, `PaneSection.besideToday`, and Today). A named part is under its head (`PartHeadView`): Next's
+  wherever Next has a door or rows, also over what it says in its rows' place, and Today's wherever Today
+  holds anything; no part draws a name over nothing. In a column of its own Today's head stands in the room
+  the day's bar takes in the first column (`PaneSectionsView.headRoom`).
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
@@ -173,8 +176,8 @@ The rules the guide gives hold in the views, not in each screen:
 A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
 from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
 two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
-what is selected in Next, and three are Next (with what stands above it and below it), that page and the
-clock, which what is done today then heads (`EarlierPlace`); a conversation opens as a card over the last of
+what is selected in Next, and three are Next (with what stands above it and below it), that page and
+Today, whole under its head; a conversation opens as a card over the last of
 them, and the day's own field steps aside while it is open. A task's row of Next is selected by
 a tap, and by a step that is taken in it, which asks its page for the reply or the brief
 (`PaneViewState.take`); it is drawn with a quiet fill and an outline (`SelectedLine`). Its tick, its menu
@@ -231,10 +234,10 @@ arrangement, opened in place) and with a conversation open, where a stand-in say
 screen is; the states and the windows between; and the setting as Settings draws it
 (`arrangement-setting-…`). Over the day where each thing starts (`arrangement-start-…`): a row selected with
 its reply on its page, a send counting there, the conversation over the last column, "Earlier today" opened
-at the head of the clock's column, and the other arrangement once at each size; then the brief asked for
+in Today's column, and the other arrangement once at each size; then the brief asked for
 from its row, a session's row opened in place, each page that opens in the column, the row the owner came
 back to, the reply's other states, a window too low for the reply until Answer brings it into view, and
-the clock while the calendar is read. What belongs
+Today while the calendar is read. What belongs
 on a meeting and on a suggestion is drawn from the core's own day (`relevance-…`): a meeting with three
 links, a 1:1 with what is open between the two and what only names the other, one with only its
 invitation's links, two with no dossier, "Not related" while it counts and once the link is gone, and the
@@ -247,7 +250,7 @@ page is read (`sources-unread-…`), where a line has its record alone and a sou
 Where each thing starts is drawn from the core's own day by `Tests/StartGalleryTests.swift` (`start-…`),
 each scene at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark: the day
 with each way a row ends (a task's tick with Answer, Start a session or Open under it, a session's row), at
-the narrowest phone too; the clock while the calendar is read; the reply in each of
+the narrowest phone too; Today while the calendar is read; the reply in each of
 `TodayFixtures.replyStates`, in its opened row and on its task's page, the ten seconds drawn three seconds
 in; the reply in a short frame, as over a keyboard, and the page and the opened row brought to where a
 keyboard brings them, in a frame 480 points high that holds the field with two lines of words, where they
@@ -286,6 +289,16 @@ the line under it, that a narrow row's project and reason are always two lines a
 they fit, that a long name is cut beside a button, that a reason runs to two lines and to all of them at
 an accessibility size, that a project's counts end its name's first line and no word of the name is broken
 for them; and what the screen keeps of a row.
+
+The day in its named parts is drawn by `Tests/PartsGalleryTests.swift` (`parts-…`), from the core's own
+day: the day at four moments (waking, with the night unread, the plan not saved and a routine yesterday
+left; mid morning, with a routine not logged and meetings ahead; a meeting about to start with something
+owed at it; the evening, with the day closing: `parts-day-…`), each on a phone in light and in dark, the
+whole day drawn long, at a large text size, in two columns and in three, and once in the other
+arrangement; Next's head with its door, over its rows and over "Nothing needs you now"
+(`parts-next-head-…`); "Plan the day" leading Next (`parts-plan-leads-…`); the page of every open task
+with its two first lines and with neither (`parts-tasks-lines-…`); and the list of projects with the way
+to the priorities as its first line (`parts-projects-…`).
 
 `Tests/PagesGallery.swift` draws the pages under the loads they must hold, from `TodayFixtures.pages`
 (`pages-…`): the suggested tasks with seventy to answer and with four, rows opened, the last group opened,

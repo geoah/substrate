@@ -82,6 +82,53 @@ extension GalleryTests {
         try await gallery.write("parts-plan-leads-cold-open", DayScreen(app: TodayFixtures.present(cold, at: "07:05")))
     }
 
+    /// 10:40 on the invented day, with the morning's meditation never
+    /// logged: a routine that was due is still open, and meetings are
+    /// ahead.
+    static func midMorning() -> TodayPresentation {
+        TodayFixtures.present(
+            TodayFixtures.state(at: "10:40") { state in
+                for (key, record) in state.linked.records where record.kind == TodayKinds.log && record.id.hasPrefix("meditate_20261119") {
+                    state.linked.records[key] = nil
+                }
+            }, at: "10:40")
+    }
+
+    /// The day at the four moments the design draws: waking, with the
+    /// night unread, the plan not saved and a routine yesterday left;
+    /// mid morning, with a routine not logged and meetings ahead; a
+    /// meeting about to start, with something owed at it; and the evening,
+    /// with the day closing.
+    static func moments() throws -> [(name: String, app: TodayPresentation)] {
+        [
+            ("waking", heaviestMorning()), ("morning", midMorning()), ("premeet", try fixture("today-premeet")),
+            ("closing", try fixture("today-wrap")),
+        ]
+    }
+
+    /// The day in its parts, one column: what stands above, Next under
+    /// its head, and Today under its own, which begins with what yesterday
+    /// left and what is done today and ends with the close of the day. At
+    /// each of the four moments: on a phone in light and in dark, the
+    /// whole day drawn long, and at a large text size; then in two columns
+    /// and in three, where Today has the last column and its head stands
+    /// in the bar's row; and in the other arrangement, which draws the day
+    /// whole.
+    @Test func theDayInItsPartsAtFourMoments() async throws {
+        let long = CGSize(width: 393, height: 2400)
+        for (name, app) in try Self.moments() {
+            #expect(app.pane.today.title == "Today" && !app.pane.today.items.isEmpty)
+            try await gallery.both("parts-day-\(name)-phone") { DayScreen(app: app) }
+            try await gallery.both("parts-day-\(name)-long", size: long) { DayScreen(app: app) }
+            try await gallery.write("parts-day-\(name)-large-text", DayScreen(app: app).environment(\.dynamicTypeSize, .accessibility2), size: long)
+            for (size, frame) in Self.nextSizes.dropFirst() {
+                try await gallery.both("parts-day-\(name)-\(size)", size: frame) { DayScreen(app: app).environment(\.arrangement, .next) }
+            }
+            try await gallery.write(
+                "parts-day-\(name)-whole-ipad-side", DayScreen(app: app).environment(\.arrangement, .day), size: CGSize(width: 1180, height: 820))
+        }
+    }
+
     /// A morning of the heavy day on which a task waits on someone, a
     /// session runs and ten suggested tasks wait for an answer.
     static func morningWithBothLines() -> TodayPresentation {

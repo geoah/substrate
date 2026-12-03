@@ -308,7 +308,7 @@ struct GlanceTests {
             let state = await harness.state
             let day = GlancePresenter.day(state, now: TodayFixtures.at("08:20"), calendar: TodayFixtures.calendar)
             var done: [String] = []
-            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
+            for item in await harness.presentation.pane.today.items { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
             return (day.left, day.tasks.standing, done)
         }
         let harness = root(app(), at: "08:20")

@@ -1139,8 +1139,8 @@ struct ListOrderTests {
             let ids = pane.next.lines.map(\.id)
             #expect(ids == day.filter(ids.contains), "\(ids)")
             // No such line stands anywhere else in the day: not below Next, and not under the clock, which ends the day.
-            #expect(!(pane.above + pane.below + pane.clock).contains { if case .line = $0 { true } else { false } })
-            #expect(pane.clock.isEmpty || pane.items.last == pane.clock.last)
+            #expect(!(pane.above + pane.below + timeline(pane)).contains { if case .line = $0 { true } else { false } })
+            #expect(timeline(pane).isEmpty || pane.items.last == timeline(pane).last)
             seen.formUnion(ids)
             guard case let .openTasks(tasks) = open else { continue }
             let lines = tasks.lines.map(\.id)

@@ -74,13 +74,13 @@ import TodayCore
 
     /// A meeting is eight minutes away and a morning's routines were not
     /// logged: the meeting stands above Next and ends with Join, nothing is
-    /// folded away, and a routine is opened on the clock to be logged.
+    /// folded away, and a routine is opened in Today's timeline to be logged.
     @Test func aMeetingAboutToStartAndARoutineStillToLogDraw() async throws {
         let unlogged = TodayFixtures.state(at: "07:52") { state in
             for (key, record) in state.linked.records where record.kind == TodayKinds.log { state.linked.records[key] = nil }
         }
         let app = TodayFixtures.present(unlogged, at: "07:52")
-        let routines = app.pane.clock.compactMap { item -> Row? in
+        let routines = app.pane.today.items.compactMap { item -> Row? in
             if case let .row(row) = item, case .routine = row.body { row } else { nil }
         }
         let routine = try #require(routines.first)

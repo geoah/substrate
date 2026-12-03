@@ -151,7 +151,7 @@ import TodayCore
 
     /// The columns fill the window between them, none is narrower than a
     /// small iPhone, the day is never the narrower of two, and of three
-    /// Next and the page are as wide as each other and the clock no wider.
+    /// Next and the page are as wide as each other and Today no wider.
     @Test(arguments: [402.0, 660, 669, 744, 834, 951, 1032, 1099, 1100, 1133, 1180, 1210, 1376, 1600, 1728, 1740])
     func theColumnsShareTheWindow(width: Double) {
         let width = CGFloat(width)
@@ -163,12 +163,12 @@ import TodayCore
         case .one:
             #expect(widths == NextColumns.Widths(first: width) && widths.last == 0)
         case .two:
-            #expect(widths.clock == 0 && widths.page >= 320 && widths.first >= 340 && widths.first >= widths.page && widths.last == widths.page)
+            #expect(widths.today == 0 && widths.page >= 320 && widths.first >= 340 && widths.first >= widths.page && widths.last == widths.page)
             // The page has what the conversation has in the other arrangement.
             #expect(widths.page == DayColumns.chat.chatWidth(in: width, sizes: sizes))
         case .three:
-            #expect(widths.clock >= 320 && widths.page >= 340 && widths.first == widths.page && widths.clock <= widths.page)
-            #expect(widths.last == widths.clock)
+            #expect(widths.today >= 320 && widths.page >= 340 && widths.first == widths.page && widths.today <= widths.page)
+            #expect(widths.last == widths.today)
         }
     }
 
@@ -177,10 +177,10 @@ import TodayCore
     @Test func aVeryWideWindowKeepsTheColumnsReadable() {
         let sizes = PaneSizes()
         let widths = NextColumns.three.widths(in: 2560, sizes: sizes)
-        #expect(widths == NextColumns.Widths(first: 640, page: 640, clock: 460) && widths.total == 1740)
+        #expect(widths == NextColumns.Widths(first: 640, page: 640, today: 460) && widths.total == 1740)
         // At a smaller text size the columns are narrower with everything in them.
         let smaller = PaneSizes(scale: TextSize.smallest.scale)
-        #expect(NextColumns.three.widths(in: 2560, sizes: smaller) == NextColumns.Widths(first: 512, page: 512, clock: 368))
+        #expect(NextColumns.three.widths(in: 2560, sizes: smaller) == NextColumns.Widths(first: 512, page: 512, today: 368))
         #expect(abs(NextColumns.three.widths(in: 900, sizes: smaller).total - 900) < 0.001)
     }
 
@@ -539,8 +539,9 @@ import TodayCore
     }
 
     /// Every column's first card stands at one height, in both arrangements:
-    /// the day's first card under its bar, a page's card, the clock's first
-    /// line and a conversation's card, whether the page has a way back, a
+    /// the day's first card under its bar, a page's card, Today's first
+    /// line under its head (which stands in the bar's row of its column)
+    /// and a conversation's card, whether the page has a way back, a
     /// control of its own in its bar (a project's flag) or neither, and
     /// whether Next holds anything. On an iPad on its side and upright, and
     /// in a Mac's window. Measured in the picture itself, so a page that
@@ -598,7 +599,7 @@ import TodayCore
             let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
             let widths = columns.widths(in: window.width, sizes: sizes)
             var others = [widths.first + widths.page / 2]
-            if columns == .three { others.append(widths.first + widths.page + widths.clock / 2) }
+            if columns == .three { others.append(widths.first + widths.page + widths.today / 2) }
             return (widths.first * 0.3, false, others)
         case .day:
             let columns = DayColumns.fit(width: window.width, height: window.height, chat: true, sizes: sizes)
@@ -934,55 +935,55 @@ import TodayCore
         #expect(early.selected == "row:task:c" && !early.isOpen("row:task:c"))
     }
 
-    /// What is done today is the day's first line where the day has one
-    /// column, and beside a page. Where the clock has a column, it heads
-    /// that column, and the first column draws the day without it: the
-    /// same order without the clock's part, so what stands below Next
-    /// (the saved plan) stays under Next. The two columns
-    /// hold every place of the day once. "Reading the calendar…" is the
-    /// clock's first line wherever the clock stands.
-    @Test func whatIsDoneHeadsTheClocksColumnWhereTheClockHasOne() throws {
-        func ids(_ pane: PanePresentation, _ sections: [PaneSection], _ earlier: EarlierPlace = .day) -> [String] {
-            PanePlace.places(of: pane, in: sections, earlier: earlier, open: [], showsDone: false).map(\.id)
+    /// What is done today is Today's own line: under Today's head in one
+    /// column and beside a page, and in Today's own column where it has
+    /// one. Nothing has to say where it stands: the first column is the
+    /// day's order without Today, so what stands below Next (the saved
+    /// plan) stays under Next, and the two columns hold every place of the
+    /// day once. "Reading the calendar…" follows it wherever Today stands.
+    @Test func whatIsDoneIsTodaysOwnLineWhereverTodayStands() throws {
+        func ids(_ pane: PanePresentation, _ sections: [PaneSection]) -> [String] {
+            PanePlace.places(of: pane, in: sections, open: [], showsDone: false).map(\.id)
         }
         let pane = GalleryTests.startDay().pane
         let day = ids(pane, PaneSection.allCases)
-        #expect(day.first == "earlier" && day.filter { $0 == "earlier" }.count == 1)
-        let first = ids(pane, PaneSection.besideTheClock, .elsewhere)
-        let clock = ids(pane, [.clock], .heads)
-        #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
-        // The first column ends with what stands below Next, and the clock's holds nothing of it.
-        #expect(first.contains("row:plan") && !clock.contains("row:plan") && first.last == pane.below.last?.id)
+        let earlier = try #require(day.firstIndex(of: "earlier"))
+        #expect(day.filter { $0 == "earlier" }.count == 1 && day[earlier - 1] == "today:head")
+        let first = ids(pane, PaneSection.besideToday)
+        let today = ids(pane, [.today])
+        #expect(!first.contains("earlier") && Array(today.prefix(2)) == ["today:head", "earlier"] && today.filter { $0 == "earlier" }.count == 1)
+        // The first column ends with what stands below Next, and Today's holds nothing of it.
+        #expect(first.contains("row:plan") && !today.contains("row:plan") && first.last == pane.below.last?.id)
         #expect(try #require(first.firstIndex(of: "row:plan")) > (try #require(first.lastIndex { $0.hasPrefix("row:") && $0 != "row:plan" })))
-        #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
-        // The rest of each column is in the day's own order.
-        #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })
-        // At its head it is a part of its own: nothing joins it, opened or closed.
+        // The two columns are the day's places, each once and in the day's own order.
+        #expect(first + today == day && Set(day).count == day.count)
+        // The head of Today's column is the part's own, and what is done follows it, opened or closed.
         for shown in [false, true] {
-            let places = PanePlace.places(of: pane, in: [.clock], earlier: .heads, open: [], showsDone: shown)
-            #expect(places.first?.id == "earlier" && places.first?.joined == false && places.dropFirst().first?.joined == false)
+            let places = PanePlace.places(of: pane, in: [.today], open: [], showsDone: shown)
+            #expect(places.first?.isHead == true && places.dropFirst().first?.id == "earlier" && places.dropFirst().first?.joined == false)
         }
-        // With the night's line: the night stays in the first column, and what is done heads the clock's.
+        // With the night's line: the night stays above Next, in the first column, and what is done is Today's.
         let waking = GalleryTests.startDay("08:00").pane
-        #expect(Array(ids(waking, PaneSection.allCases).prefix(2)) == ["night", "earlier"])
-        #expect(ids(waking, PaneSection.besideTheClock, .elsewhere).first == "night" && ids(waking, [.clock], .heads).first == "earlier")
-        // While the calendar is read the clock says so first: under what is done in its own column, and where the
-        // clock begins in one column.
+        #expect(ids(waking, PaneSection.allCases).first == "night" && ids(waking, PaneSection.besideToday).first == "night")
+        #expect(Array(ids(waking, [.today]).prefix(2)) == ["today:head", "earlier"])
+        // While the calendar is read Today says so under what is done, in its own column and in the day's.
         let reading = GalleryTests.startDay { state in
             TodayFixtures.starts(&state)
             state.windows.meetings = []
             state.windows.readAt = nil
         }.pane
         let note = "note:calendar"
-        #expect(reading.clock.first?.id == note)
-        #expect(Array(ids(reading, [.clock], .heads).prefix(2)) == ["earlier", note])
+        #expect(Array(reading.today.items.map(\.id).prefix(2)) == ["earlier", note])
+        #expect(Array(ids(reading, [.today]).prefix(3)) == ["today:head", "earlier", note])
         let whole = ids(reading, PaneSection.allCases)
-        #expect(whole.first == "earlier" && whole.firstIndex(of: note) == whole.count - reading.clock.count, "the clock is the day's last part")
-        // A day with nothing done yet: the clock's column begins with the clock.
+        #expect(whole.firstIndex(of: "today:head") == whole.count - reading.today.items.count - 1, "Today is the day's last part")
+        // A day with nothing done yet: Today begins with what it says of the calendar.
         var none = reading
-        none.above.removeAll { $0.id == "earlier" }
-        #expect(ids(none, [.clock], .heads).first == note)
-        #expect(ids(none, PaneSection.besideTheClock, .elsewhere) == ids(none, PaneSection.besideTheClock))
+        none.today.items.removeAll { $0.id == "earlier" }
+        #expect(Array(ids(none, [.today]).prefix(2)) == ["today:head", note])
+        // A Today that holds nothing draws no head, and its column nothing.
+        none.today.items = []
+        #expect(ids(none, [.today]).isEmpty && !ids(none, PaneSection.allCases).contains("today:head"))
     }
 
     // MARK: The screen, with where each thing starts

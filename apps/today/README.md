@@ -1,7 +1,7 @@
 # Substrate Today
 
 One pane for the day, on iPhone, iPad and Mac: what to work on next first
-and the clock under it, with the assistant on every item. It is built on the kit (`apps/kit`) and drawn from records: every
+and today under it, with the assistant on every item. It is built on the kit (`apps/kit`) and drawn from records: every
 screen is a presentation TodayKit makes, and the SwiftUI views draw it and
 send commands, nothing else
 ([docs/plans/app-kit.md](../../docs/plans/app-kit.md)).
@@ -35,14 +35,9 @@ closed line and what interrupts. From top to bottom, on one column:
    app no menu for it (an iPhone, an iPad).
 2. **The night**, one closed line, only while it holds something unread. It is
    "Overnight" until midday and "While you were away" after.
-3. "Earlier today, 13 tasks and 4 routines done": what is finished today,
-   closed until it is opened, and opening in place. It counts what the owner
-   finished and names it; a meeting that merely ended is listed and not
-   counted, and nor is a routine that was skipped. It is the day's first
-   line under the bar, after the night's where there is one.
-4. **What cannot wait**: an urgent task that was checked, drawn in full above
+3. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else that is to do.
-5. **A meeting that is on now or starts within ten minutes**, which ends with
+4. **A meeting that is on now or starts within ten minutes**, which ends with
    Join where it has a link, and directly above it **what is owed at that
    meeting**: the things with a reason to be in Next that the meeting's
    dossier ties to it, each as the row Next would hold, with its project, its
@@ -51,8 +46,8 @@ closed line and what interrupts. From top to bottom, on one column:
    stands there, nor behind Next's line, and it is back in Next when the
    meeting is over. Meetings that share time are lines tied to each other, so
    what is owed at any of them stands above the first of their lines.
-6. **What is happening** since the last look, directly above Next.
-7. **Next**, under its head: its name, and at the end of the name's line
+5. **What is happening** since the last look, directly above Next.
+6. **Next**, under its head: its name, and at the end of the name's line
    the door to every open task, "All tasks, 80", which says how many there
    are. Its first row is "Plan the day" while today's plan is not saved:
    planning is the next thing to do. Then at most seven things to work on,
@@ -60,34 +55,42 @@ closed line and what interrupts. From top to bottom, on one column:
    reason to be in Next than it has rows, one line under the seventh says
    so, "More that needs you, 3", and opens in place to them
    ([Next](#next)).
-8. Under Next's rows, only what opens in place: the line that says Next
+7. Under Next's rows, only what opens in place: the line that says Next
    holds more, and "Tasks that look done, 3" where a check found some
    finished. Each names what it stands for and then says how many, in
    digits. What is not with the owner now and the suggested tasks are lists
    of their own and no lines of the day: the page of every open task has
    the way to each ([The pages](#the-pages)).
-9. **What yesterday left**, and "Today's plan" once the plan is saved: the
-   same row that led Next as "Plan the day", which is the way back into the
-   plan from then on.
-10. **The clock**: the rest of today's meetings, each its own line, the routines
-    still to log at the time each is due, and the wrap as its last line. While
-    the day's meetings have not been read yet it says so first, in one quiet
-    line, "Reading the calendar…".
-11. "Add or ask", fixed at the bottom.
+8. "Today's plan" once the plan is saved: the same row that led Next as
+   "Plan the day", which is the way back into the plan from then on.
+9. **Today**, under its head, the day's last part. In this order:
+   - **what yesterday left**, "Not logged yesterday", while a routine of
+     yesterday's is still to answer;
+   - "Earlier today, 13 tasks and 4 routines done": what is finished today,
+     closed until it is opened, and opening in place. It counts what the
+     owner finished and names it; a meeting that merely ended is listed and
+     not counted, and nor is a routine that was skipped;
+   - "Reading the calendar…", one quiet line, while the day's meetings have
+     not been read yet;
+   - everything still open, in time order: the rest of today's meetings,
+     each its own line, and the routines still to log at the time each is
+     due;
+   - the wrap, "Close the day", as its last line.
+10. "Add or ask", fixed at the bottom.
 
 The priorities are no part of the day: they are looked up and not worked
 from, and the list of projects has the way to them as its first line
 ([The pages](#the-pages)).
 
-Those are four parts (what stands above Next, 2 to 6; Next with its lines, 7
-and 8; what stands below it, 9; and the clock), and a view draws
+Those are four parts (what stands above Next, 2 to 5; Next with its lines, 6
+and 7; what stands below it, 8; and Today, 9), and a view draws
 them by name: one column draws them in this order, and a window with the room
-gives the clock a column of its own with nothing made again: its first
-column is then the same order without the clock's part
-([A wide window](#a-wide-window)). "Earlier today" is in the first of the
-four, which it heads after the night; where the clock has a column of its
-own it heads that column instead, since what is done belongs with the
-clock. What leads the day, which a widget says first, follows the same
+gives Today a column of its own with nothing made again: its first
+column is then the same order without Today
+([A wide window](#a-wide-window)). The two that have a name, Next and Today,
+are each under a head that says it, wherever the part holds anything; what
+is done today is Today's own line, so it stands wherever Today does. What
+leads the day, which a widget says first, follows the same
 order: what cannot wait, else a meeting that is on or about to start, else
 a routine that is due, else the first thing to act on as it is drawn (the
 plan while it is not saved, the first of Next, and what yesterday left only
@@ -523,7 +526,7 @@ shows or hides them, and the device keeps the choice.
 
 The rules are the engine's, and a test pins each:
 
-- **Tasks stand in Next, never between meetings.** The clock holds meetings,
+- **Tasks stand in Next, never between meetings.** Today holds meetings,
   routines and the wrap. A task is in Next when a rule names it, and on the
   page of every open task whether one does or not.
 - **Meetings that overlap are one choice.** Two that share time, or a chain of
@@ -775,7 +778,7 @@ place there.
 
 | Arrangement                                                        | Two columns                   | Three columns                                                                                     |
 | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it and below it; the page column; what is done today and the clock    |
+| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it and below it; the page column; Today                               |
 | **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
 Where the day leads with Next:
@@ -804,12 +807,13 @@ Where the day leads with Next:
 - **A page that is opened stands in the page column**, with the way back to
   what stood there: the page of every open task, the suggested tasks, a
   project, what is not with the owner, and every other page.
-- **"Earlier today"** is the day's first line in one column and in two. In
-  three it heads the clock's column and the first column does not draw it.
-  "Reading the calendar…" is the clock's first line in every arrangement.
-- **The first of three columns is the day's order without the clock**: what
-  stands above Next, Next and its lines, then what yesterday left and the
-  saved plan under them.
+- **Today is the last of three columns**, whole: its head, what yesterday
+  left, "Earlier today" and the timeline. Its head stands in the room the
+  day's bar takes in the first column, on the line the day's date is on, so
+  Today's first line stands beside the first card under that bar. In one
+  column and in two the day is whole, and Today is its last part.
+- **The first of three columns is the day's order without Today**: what
+  stands above Next, Next and its lines, then the saved plan under them.
 - **The conversation is no column.** It opens as a card over the last column
   when it is asked for, and Done gives the column back. "Add or ask" stands
   under the first column, and steps aside while the card is open: the
@@ -820,7 +824,7 @@ Where the day leads with Next:
 Every column's first card stands at one height, in both arrangements: under
 the room the day's bar takes. A page beside the day has no bar of its own
 there: its way back and its one control (a project's flag) stand in that
-room, on the line the day's date is on
+room, on the line the day's date is on, as the head of Today's column does
 ([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own

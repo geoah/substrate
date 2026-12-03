@@ -188,7 +188,7 @@ extension GalleryTests {
         try await write("arrangement-next-ipad-side-project", arranged(.next, app, path: [.project("extapi")]), size: side)
         try await write("arrangement-next-duo-opened", arranged(.next, app, path: [.openTasks], selected: second.id), size: duo)
         // What opens in place still does, in its own column: a meeting on the clock, what looks done under Next.
-        let meeting = app.pane.clock.compactMap { item -> String? in
+        let meeting = app.pane.today.items.compactMap { item -> String? in
             if case let .meeting(row) = item, !row.off, row.tie == nil { "meeting:" + row.id } else { nil }
         }.first
         try await write(

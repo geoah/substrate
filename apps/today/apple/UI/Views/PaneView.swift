@@ -2,35 +2,34 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// The pane: the day, from top to bottom. The bar, then the day's four
-/// parts (`PaneSection`): what stands above Next, Next with its lines,
-/// what stands below it, and the clock. On one column they follow each
+/// The pane: the day, from top to bottom. The bar, then the day's parts
+/// (`PaneSection`): what stands above the named parts, Next with its
+/// lines, what stands below it, and Today. On one column they follow each
 /// other in one list of places (`PaneSectionsView`), so a thing that moves
 /// from one part to another is seen to move: the plan's row from the head
 /// of Next to below it as the plan is saved, what is owed at a meeting
-/// from Next to above that meeting as it comes near. The field is fixed at the
-/// bottom by whoever holds the pane.
+/// from Next to above that meeting as it comes near, a meeting from Today
+/// to above Next. The field is fixed at the bottom by whoever holds the
+/// pane.
 ///
-/// A window that gives Next and the clock a column each draws the pane
-/// twice, each with the parts its column holds (`sections`), and each
-/// scrolls by itself: the first with the bar and every part but the
-/// clock, the clock's without the bar. What is done today then heads the
-/// clock's column (`earlier`).
+/// A window that gives Next and Today a column each draws the pane twice,
+/// each with the parts its column holds (`sections`), and each scrolls by
+/// itself: the first with the bar and every part but Today, Today's
+/// without the bar.
 struct PaneView<Header: View>: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     /// The parts of the day this column holds, in the order drawn.
     var sections: [PaneSection] = PaneSection.allCases
-    /// Where "Earlier today" stands among them.
-    var earlier = EarlierPlace.day
     /// Whether the bar stands on top, with what is said above it and what
-    /// is said of a repository with nothing in it. False for the clock in
-    /// a column of its own: the day has one bar, in its first column.
+    /// is said of a repository with nothing in it. False for Today in a
+    /// column of its own: the day has one bar, in its first column.
     var bar = true
     /// Without the bar: the room the first column's bar takes with what
-    /// stands above it, left at the top, so this column's first line stands
-    /// beside the first card under that bar. It scrolls away with the
-    /// column, as the bar does with its own.
+    /// stands above it. The head of this column's first part stands in
+    /// that room, on the line the day's date is on, so the column's first
+    /// line stands beside the first card under that bar. It scrolls away
+    /// with the column, as the bar does with its own.
     var lead: CGFloat = 0
     /// Opens Settings, where the system gives the app no menu for it: a
     /// button at the end of the bar.
@@ -65,10 +64,12 @@ struct PaneView<Header: View>: View {
                             barRoom?($0)
                         }
                     }
-                    PaneSectionsView(pane: pane, sections: sections, earlier: earlier)
+                    // Without the bar, the column's first head has the bar's row: the gap under that row is the
+                    // one every place has above it.
+                    PaneSectionsView(pane: pane, sections: sections, headRoom: bar ? nil : lead - sizes.gap)
                 }
                 .padding(.horizontal, sizes.side)
-                .padding(.top, sizes.columnTop + (bar ? 0 : lead))
+                .padding(.top, sizes.columnTop)
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -86,50 +87,34 @@ struct PaneView<Header: View>: View {
 }
 
 extension PaneView where Header == EmptyView {
-    init(
-        pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, bar: Bool = true, lead: CGFloat = 0
-    ) {
-        self.init(pane: pane, sections: sections, earlier: earlier, bar: bar, lead: lead) { EmptyView() }
+    init(pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, bar: Bool = true, lead: CGFloat = 0) {
+        self.init(pane: pane, sections: sections, bar: bar, lead: lead) { EmptyView() }
     }
 }
 
-/// A named part of the day. One column draws all four in this order: the
-/// day leads with Next, so little stands above it. A window with the room
-/// may give Next and the clock a column each: it draws `PaneSectionsView`
-/// twice, with the parts each column holds, and nothing is made again for
-/// it.
+/// A part of the day. One column draws all of them in this order: the day
+/// leads with Next, so little stands above it. A window with the room may
+/// give Next and Today a column each: it draws `PaneSectionsView` twice,
+/// with the parts each column holds, and nothing is made again for it.
 enum PaneSection: String, CaseIterable, Sendable {
-    /// What stands above Next: the night and what is done today ("Earlier
-    /// today"), one closed line each; what cannot wait; a meeting that is
-    /// on or about to start, with what is owed at it directly above it;
-    /// what is happening.
+    /// What stands above the named parts, and has no name: the night, one
+    /// closed line; what cannot wait; a meeting that is on or about to
+    /// start, with what is owed at it directly above it; what is
+    /// happening.
     case above
     /// Next, under its head: "Plan the day" while the plan is not saved,
     /// its rows, and the lines under them.
     case next
-    /// What stands below Next: what yesterday left, and "Today's plan"
-    /// once it is saved.
+    /// What stands below Next: "Today's plan" once it is saved.
     case below
-    /// The clock: meetings, routines, the wrap. The day's last part.
-    case clock
+    /// Today, under its head: what yesterday left, what is done today
+    /// ("Earlier today"), then the timeline, the routines still to log
+    /// and the meetings in time order, and the wrap. The day's last part.
+    case today
 
-    /// The parts the first column holds where the clock has a column of
-    /// its own: the same order without the clock's part.
-    static let besideTheClock: [PaneSection] = allCases.filter { $0 != .clock }
-}
-
-/// Where what is done today ("Earlier today") stands among the parts a
-/// column draws. It is the day's first line under the bar, after the
-/// night's, and the day has it there, in what stands above Next. Where the
-/// clock has a column of its own, what is done belongs with the clock: it
-/// heads that column, and the first column draws the day without it.
-enum EarlierPlace: Sendable {
-    /// Where the day has it: one column, and the day whole beside a page.
-    case day
-    /// At the head of this column, before its first part: the clock's.
-    case heads
-    /// In another column, which it heads: not drawn in this one.
-    case elsewhere
+    /// The parts the first column holds where Today has a column of its
+    /// own: the same order without Today.
+    static let besideToday: [PaneSection] = allCases.filter { $0 != .today }
 }
 
 extension PanePresentation {
@@ -139,7 +124,7 @@ extension PanePresentation {
         case .above: above
         case .next: next.items
         case .below: below
-        case .clock: clock
+        case .today: today.items
         }
     }
 }
@@ -243,26 +228,20 @@ struct PanePlace: Identifiable {
 
     /// The places of the parts named, in their order. The lines of one run
     /// join within a part and never across two.
-    /// - Parameter earlier: where what is done today stands among them.
-    static func places(
-        of pane: PanePresentation, in sections: [PaneSection], earlier: EarlierPlace = .day, open: Set<String>, showsDone: Bool
-    ) -> [PanePlace] {
+    static func places(of pane: PanePresentation, in sections: [PaneSection], open: Set<String>, showsDone: Bool) -> [PanePlace] {
         var out: [PanePlace] = []
-        // At the head of a column it is a part of its own: it joins nothing under it.
-        if earlier == .heads {
-            for slot in PaneSlot.slots(of: pane.above.filter(\.isEarlier), open: open, showsDone: showsDone) {
-                out.append(PanePlace(id: slot.id, kind: .slot(slot)))
-            }
-        }
         for section in sections {
-            if section == .next {
+            switch section {
+            case .next:
                 out += next(pane.next, open: open, showsDone: showsDone)
-                continue
-            }
-            // Only the day itself has what is done among what stands above Next.
-            let items = earlier == .day ? pane.items(in: section) : pane.items(in: section).filter { !$0.isEarlier }
-            for slot in PaneSlot.slots(of: items, open: open, showsDone: showsDone) {
-                out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+            case .today:
+                // A named part is headed wherever it holds anything: no name is drawn over nothing.
+                if !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
+                fallthrough
+            case .above, .below:
+                for slot in PaneSlot.slots(of: pane.items(in: section), open: open, showsDone: showsDone) {
+                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+                }
             }
         }
         return out
@@ -317,13 +296,6 @@ struct PanePlace: Identifiable {
     }
 }
 
-extension PaneItem {
-    /// What is done today: "Earlier today".
-    var isEarlier: Bool {
-        if case .earlier = self { true } else { false }
-    }
-}
-
 /// The parts of the day named, from top to bottom in one column, one
 /// place each, whatever each is drawn as: what is finished leaves, the
 /// next takes its place, and the rest closes up (`Motion`).
@@ -331,8 +303,13 @@ struct PaneSectionsView: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     var sections: [PaneSection] = PaneSection.allCases
-    /// Where "Earlier today" stands among them.
-    var earlier = EarlierPlace.day
+    /// Where the column has no bar of its own (Today's, the last of
+    /// three): the room the day's bar takes in the first column. The head
+    /// of the column's first part stands in that room, on the line the
+    /// day's date is on, as a page's way back does in the page column: so
+    /// the first line under it stands where every column's first card
+    /// does. Nil where the bar stands over the parts.
+    var headRoom: CGFloat?
 
     @Environment(PaneViewState.self) private var state
     /// The fill of the selected row is one thing down the column: it moves
@@ -340,11 +317,16 @@ struct PaneSectionsView: View {
     @Namespace private var selection
 
     var body: some View {
-        let places = PanePlace.places(of: pane, in: sections, earlier: earlier, open: state.inPlace, showsDone: state.showsDone)
+        let places = PanePlace.places(of: pane, in: sections, open: state.inPlace, showsDone: state.showsDone)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(places) { place in
+                let first = place.id == places.first?.id
+                // The head in the bar's row: in the middle of a row a target tall, at the foot of the bar's room.
+                let room = first && place.isHead ? headRoom : nil
                 PanePlaceView(place: place, selection: selection)
-                    .padding(.top, top(place, first: place.id == places.first?.id))
+                    .frame(minHeight: room.map { min($0, sizes.target) })
+                    .frame(minHeight: room, alignment: .bottom)
+                    .padding(.top, top(place, first: first))
                     .id(place.id)
                     .transition(.arrive)
             }
@@ -352,11 +334,21 @@ struct PaneSectionsView: View {
     }
 
     /// The room above a place: none on the first and between two lines of
-    /// one surface, a little more above a part's name.
+    /// one surface, a little more above a part's name. A column with no
+    /// bar that begins with no head leaves the bar's room over its first
+    /// place.
     private func top(_ place: PanePlace, first: Bool) -> CGFloat {
-        if first || place.joined { return 0 }
-        if case .head = place.kind { return sizes.gap + sizes(6) }
+        if first { return place.isHead ? 0 : headRoom.map { $0 + sizes.gap } ?? 0 }
+        if place.joined { return 0 }
+        if place.isHead { return sizes.gap + sizes(6) }
         return sizes.gap
+    }
+}
+
+extension PanePlace {
+    /// It is the head of a named part.
+    var isHead: Bool {
+        if case .head = kind { true } else { false }
     }
 }
 

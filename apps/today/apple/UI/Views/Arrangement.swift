@@ -7,12 +7,13 @@ import TodayCore
 /// kept in its defaults, in no record. A window too narrow for two columns
 /// draws the day alone whichever is chosen.
 public enum Arrangement: String, CaseIterable, Identifiable, Sendable {
-    /// Next, a page, the clock (`NextColumns`). With two columns the day
-    /// stands whole and the page column beside it; with three, Next with
-    /// what stands above it, the page column, and the clock with what is
-    /// below it. A row of Next is selected, not opened in place, and its
-    /// page stands in the page column. The conversation is no column: one
-    /// that is asked for opens as a card over the last column.
+    /// Next, a page, Today (`NextColumns`; Settings calls it "Next, a
+    /// page, the clock"). With two columns the day stands whole and the
+    /// page column beside it; with three, Next with what stands above it
+    /// and below it, the page column, and Today. A row of Next is
+    /// selected, not opened in place, and its page stands in the page
+    /// column. The conversation is no column: one that is asked for opens
+    /// as a card over the last column.
     case next
     /// The day, a page, the conversation (`DayColumns`): the conversation
     /// has a column of its own beside the day, and a page or the projects
@@ -87,7 +88,7 @@ enum NextColumns: Equatable, Sendable {
     /// The day as one view, as one column has it, and the page column.
     case two
     /// Next with what stands above it and below it, the page column, and
-    /// the clock. Each scrolls by itself.
+    /// Today. Each scrolls by itself.
     case three
 
     /// - Parameters:
@@ -110,17 +111,17 @@ enum NextColumns: Equatable, Sendable {
         var first: CGFloat
         /// The page column's; none where the day has the window to itself.
         var page: CGFloat = 0
-        /// The clock's; none but in three columns.
-        var clock: CGFloat = 0
+        /// Today's; none but in three columns.
+        var today: CGFloat = 0
 
-        var total: CGFloat { first + page + clock }
+        var total: CGFloat { first + page + today }
         /// The last column's, which a conversation that was asked for stands over.
-        var last: CGFloat { clock > 0 ? clock : page }
+        var last: CGFloat { today > 0 ? today : page }
     }
 
     /// The width of each column in a window `width` wide. Beside the day
     /// the page has what the conversation has in the other arrangement, a
-    /// little under half. Of three, the clock has a little over a quarter,
+    /// little under half. Of three, Today has a little over a quarter,
     /// and Next and the page share the rest evenly. No column is narrower
     /// than a small iPhone nor wider than is read with ease: in a window
     /// wider than the three at their widest, they stand in its middle.
@@ -132,10 +133,10 @@ enum NextColumns: Equatable, Sendable {
             let page = DayColumns.chat.chatWidth(in: width, sizes: sizes)
             return Widths(first: width - page, page: page)
         case .three:
-            let clock = min(max(width * 0.27, sizes(320)), sizes(460))
-            let rest = width - clock
+            let today = min(max(width * 0.27, sizes(320)), sizes(460))
+            let rest = width - today
             let page = min(max(rest * 0.5, sizes(340)), sizes(640))
-            return Widths(first: min(rest - page, sizes(640)), page: page, clock: clock)
+            return Widths(first: min(rest - page, sizes(640)), page: page, today: today)
         }
     }
 }
