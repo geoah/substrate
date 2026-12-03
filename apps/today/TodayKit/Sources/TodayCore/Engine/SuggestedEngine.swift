@@ -333,7 +333,7 @@ extension DayEngine {
                 if let details = task.details, DayEngine.saysOnlyTheAsk(details, quote) { (item.quote, item.brief) = (nil, nil) }
                 // The quotation's own line names who said it: where that is who the check says is waiting, it is
                 // said once, by that line.
-                if reply.ask.line != nil, let who = asker(task) {
+                if reply.ask.line != nil, let who = saidBy(task) {
                     let waiting = checkedWaiters(task)
                     if !waiting.isEmpty, waiting.allSatisfy({ DayEngine.sameName($0, who) }) { item.waiting = nil }
                 }

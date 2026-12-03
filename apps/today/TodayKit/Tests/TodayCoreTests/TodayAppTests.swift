@@ -2900,6 +2900,71 @@ struct DigestSourceTests {
         #expect(Set(read.none) == [TodayFixtures.chat("b-product-review"), TodayFixtures.said("m-gone")] && read.failed.isEmpty)
     }
 
+    @Test func aMessagesPageIsReadWithWhoWroteItAndWhetherThatIsTheOwner() async throws {
+        let stub = StubTransport()
+        func serve(_ record: Record) throws {
+            stub.on("GET", "/api/v1/\(record.kind)/\(record.id)", json: String(decoding: try JSONEncoder().encode(record), as: UTF8.self))
+        }
+        let account = Record(id: "acme", kind: "\(Self.p)/slack/account", properties: ["user": .string("\(Self.p)/slack/user/u-me")], version: 1)
+        let lena = Record(id: "u-lena", kind: "\(Self.p)/slack/user", properties: ["name": "lena.f", "profile": ["realName": "Lena Fischer"]], version: 1)
+        let me = Record(id: "u-me", kind: "\(Self.p)/slack/user", properties: ["realName": "Robin Vale"], version: 1)
+        func message(_ id: String, by user: String) -> Record {
+            Record(
+                id: id, kind: TodayFixtures.messageKind,
+                properties: [
+                    "permalink": .string("https://example.slack.com/archives/D0LENA/p\(id.count)"), "channelType": "im",
+                    "account": .string("\(Self.p)/slack/account/acme"), "user": .string("\(Self.p)/slack/user/\(user)"),
+                ], version: 1)
+        }
+        let records = [account, lena, me, message("m-ask", by: "u-lena"), message("m-again", by: "u-lena"), message("m-promise", by: "u-me")]
+        for record in records { try serve(record) }
+        // One person's record the app may not read: their message keeps its page, with nobody named.
+        let hidden = Record(
+            id: "m-hidden", kind: TodayFixtures.messageKind,
+            properties: [
+                "permalink": "https://example.slack.com/archives/D0LENA/p9", "channelType": "im", "account": .string("\(Self.p)/slack/account/acme"),
+                "user": .string("\(Self.p)/slack/user/u-gone"),
+            ], version: 1)
+        try serve(hidden)
+        stub.on("GET", "/api/v1/\(Self.p)/slack/user/u-gone", status: 403, json: #"{"error":{"code":"forbidden","message":"not allowed"}}"#)
+        let client = SubstrateClient(server: try #require(TodayFixtures.server), token: "t", transport: stub)
+        let asked = ["m-ask", "m-again", "m-promise", "m-hidden"].map(TodayFixtures.said)
+        let read = await TodayReads.sources(client, asked)
+        // Another person's message: their name, and not the owner's. The owner's own: the account's person wrote it.
+        let ask = try #require(read.found[TodayFixtures.said("m-ask")])
+        #expect(ask.author == "Lena Fischer" && ask.mine == false && ask.group == "Direct message")
+        let promise = try #require(read.found[TodayFixtures.said("m-promise")])
+        #expect(promise.author == "Robin Vale" && promise.mine == true)
+        // Each person and the account are read once for the batch, however many messages name them.
+        #expect(stub.sent("GET", "/api/v1/\(Self.p)/slack/user/u-lena").count == 1 && stub.sent("GET", "/api/v1/\(Self.p)/slack/account/acme").count == 1)
+        let unnamed = try #require(read.found[TodayFixtures.said("m-hidden")])
+        #expect(unnamed.author == nil && unnamed.mine == false && read.failed.isEmpty && read.none.isEmpty)
+    }
+
+    @Test func thePageOfWhatACheckQuotedFromIsReadWhereItIsAnotherRecordThanTheTasksOrigin() async {
+        // The check of an open task quoted a later message of its thread, and one of a finished task another. A
+        // third check quoted the message that settles its task, which is not what was asked.
+        let quoted = TodayFixtures.said("m-quoted-elsewhere")
+        let done = TodayFixtures.said("m-quoted-of-a-done-task")
+        let settling = TodayFixtures.said("m-that-settles")
+        let harness = await signedIn("11:30") { state in
+            state.linked.records[RecordFold.key(TodayKinds.advice, "p-vendor")] = TodayFixtures.advice(
+                "p-vendor", "task", "It was asked for.", check: ["verdict": "show", "quote": "Can you check the vendor claims?", "quoteFrom": .string(quoted)],
+                open: true)
+            state.linked.records[RecordFold.key(TodayKinds.advice, "p-kenji")] = TodayFixtures.advice(
+                "p-kenji", "task", "It was said.", check: ["verdict": "show", "quote": "I will catch Kenji", "quoteFrom": .string(done)])
+            state.linked.records[RecordFold.key(TodayKinds.advice, "p-marcus")] = TodayFixtures.advice(
+                "p-marcus", "done", "A later message shows it done.",
+                check: ["verdict": "settled", "quote": "Thanks, got the list.", "quoteFrom": .string(settling)], open: true)
+        }
+        let open = await harness.state.linked.records[RecordFold.key(TodayFixtures.taskKind, "p-marcus")]?["status"]?.text
+        #expect(open == "open" || open == "proposed")
+        let asked = await drain(harness).flatMap { $0 }
+        // Its author says whose words the quotation holds: it is read as an origin is. A finished task's is not, and
+        // neither is a message quoted for settling a task: no line says who wrote that.
+        #expect(asked.contains(quoted) && !asked.contains(done) && !asked.contains(settling) && Set(asked).count == asked.count)
+    }
+
     /// The root signed in at a moment of the invented day, with no page read yet and every effect held.
     private func signedIn(_ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) async -> ControllerHarness<TodayApp> {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment(clock), performsEffects: false)
@@ -3018,10 +3083,15 @@ struct DigestSourceTests {
                 notes: state.notes, windows: state.windows, sources: kept, moss: nil, at: TodayFixtures.at("08:30"),
                 today: CivilDay(year: 2026, month: 11, day: 19), zone: TodayFixtures.zone.identifier))
         // Every message's page the fixture's tasks hold was kept with no channel: each is asked for again, with the
-        // one task's that was never read, and nothing else is.
+        // one task's that was never read. So is a mail's page kept with no word of whether the owner sent it. Nothing
+        // else is.
         let first = await asking(harness)
-        #expect(first.contains(origin) && first.count == 8)
-        #expect(first.allSatisfy { kept[$0] == nil || (kept[$0]?.name == "Slack" && kept[$0]?.group == nil) })
+        #expect(first.contains(origin) && first.count == 8, "\(first)")
+        #expect(
+            first.allSatisfy { path in
+                guard let page = kept[path] else { return true }
+                return (page.name == "Slack" && page.group == nil) || (SourcePages.namesAuthor(path) && page.mine == nil)
+            }, "\(first)")
         // Read with its channel, it says it; read with none again, it is left as it is.
         var asked: [String] = []
         while case let batch = await asking(harness), !batch.isEmpty, asked.count < 80 {
@@ -3035,9 +3105,10 @@ struct DigestSourceTests {
         #expect(Set(asked).count == asked.count, "each once")
         let group = await harness.state.sources[origin]?.group
         #expect(group == "#security-ops")
-        #expect(
-            !asked.contains(TodayFixtures.origin("p-ticket")) && !asked.contains(TodayFixtures.mail("g-grant")),
-            "a page with no channel to say is not read again")
+        // An issue's page has no channel to say and names no author: it is not read again. A mail's page that was
+        // kept without a word of who sent it is read once more, and then left as it is.
+        #expect(!asked.contains(TodayFixtures.origin("p-ticket")), "a page with nothing more to say is not read again")
+        #expect(asked.filter { $0 == TodayFixtures.mail("g-grant") }.count <= 1)
     }
 }
 

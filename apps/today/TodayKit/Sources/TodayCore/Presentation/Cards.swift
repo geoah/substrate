@@ -512,8 +512,7 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// Wed 18 Nov 21:37, from a message, with Kenji", from when it was
     /// said; "Suggested …" where the record only says when the suggestion
     /// was written. Empty on its own page where the line over its quoted
-    /// ask says the same moment and person: a view draws no line for it
-    /// then.
+    /// ask says the same moment: a view draws no line for it then.
     public var origin: String
     /// What was said, all of it, as Markdown.
     public var quote: String?

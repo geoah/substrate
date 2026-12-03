@@ -29,19 +29,91 @@ public extension DayEngine {
     /// that is read. A task made from anything but a chat message has none.
     func replyPlace(_ task: TaskItem) -> ReplyPlace? { task.origin.flatMap { day.starts.places[$0] } }
 
-    /// Who asked, as a sentence names them: who the task's advice says
-    /// asked (`asking`, the one reading of it), else the first person the
-    /// task names.
-    func asker(_ task: TaskItem) -> String? { asking(task)?.who ?? task.people.first.flatMap(day.person)?.short }
+    /// Who said the words a task was made from, as far as the records say.
+    /// Every line that names a person over a quotation reads this and
+    /// nothing else: the line over a reply's quoted ask, the label of a
+    /// brief's quotation, and whether a suggestion's waiting line would
+    /// repeat it. A person a task only names is never one of them: a task
+    /// about Kenji is not Kenji's words.
+    enum Speaker: Equatable {
+        /// The owner's own words (`ownSaying`): the task's record says so,
+        /// the check read the line as the owner's, or the owner wrote the
+        /// message quoted.
+        case owner
+        /// A person a record names: who the task's advice says asked
+        /// (`asking`), else who wrote the message quoted, where its record
+        /// names them and they are not the owner.
+        case person(who: String, contact: Person?)
+        /// No record says who.
+        case nobody
+    }
+
+    /// The words a task's check quoted, where they are what was said: the
+    /// sentence that makes the task the owner's. A quote that settles a
+    /// task is a later message, and is not the ask.
+    func askQuote(_ advice: Advice?) -> String? { advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil }
+
+    /// The record a task's quotation is from: where its check says it
+    /// quoted its ask from, else what the task was made from.
+    func quotedPath(_ task: TaskItem) -> String? {
+        let advice = advice(task)
+        return (askQuote(advice) != nil ? advice?.quoteFrom : nil) ?? task.origin
+    }
+
+    /// Its page, which says who wrote that record, once it is read
+    /// (`SourcePage.author`, `mine`).
+    func quotedPage(_ task: TaskItem) -> SourcePage? { quotedPath(task).flatMap { day.sources[$0] } }
+
+    /// The person who wrote a record, as a line names them, where its page
+    /// says who and that is not the owner. A person of a chat's workspace
+    /// is named as every row names a person (`askerName`). A mail's header
+    /// may name a company, which has no first name: its sender is named
+    /// whole, as the header has it, unless it is a contact the task names.
+    func writer(of path: String?, for task: TaskItem) -> (who: String, contact: Person?)? {
+        guard let path, let page = day.sources[path], page.mine != true, let name = page.author.flatMap(Advice.kept) else { return nil }
+        let people = task.people.compactMap(day.person)
+        if SourcePages.isChatMessage(path) {
+            let named = askerName(name, among: people)
+            return (named.short, named.person)
+        }
+        if let person = people.first(where: { names(name, $0) }) { return (person.short, person) }
+        return (Words.written(name), nil)
+    }
+
+    func speaker(_ task: TaskItem) -> Speaker {
+        // The owner's own first: their words are never under another person's name, whoever asked in the same thread.
+        if ownSaying(task, quoted: askQuote(advice(task))) != nil { return .owner }
+        if let asking = asking(task) { return .person(who: asking.who, contact: asking.person) }
+        // Nobody is said to have asked: who wrote the message, by its own record.
+        if quotedPage(task)?.mine == true { return .owner }
+        if let writer = writer(of: quotedPath(task), for: task) { return .person(who: writer.who, contact: writer.contact) }
+        return .nobody
+    }
+
+    /// The person who said the words a task was made from, as a sentence
+    /// names them: "Lena". Nil for the owner's own words, and where no
+    /// record says who.
+    func saidBy(_ task: TaskItem) -> String? {
+        if case let .person(who, _) = speaker(task) { who } else { nil }
+    }
 
     /// A person as a sentence names them: the first word of their name.
     internal static func short(_ name: String) -> String { name.split(separator: " ").first.map(String.init) ?? name }
 
+    /// Who a reply to what a task was made from is to, as far as the
+    /// records say: who its advice says asked, else who wrote the message
+    /// it goes under, where that message's record names a person who is
+    /// not the owner. Nil where neither says: never a person the task only
+    /// names, who may not be in the conversation at all.
+    func repliedTo(_ task: TaskItem) -> String? { asking(task)?.who ?? writer(of: task.origin, for: task)?.who }
+
     /// Where a reply to what a task was made from goes, in code and in
     /// words. Nil for a task made from anything a reply cannot be
-    /// addressed to.
+    /// addressed to. It names who it is to where a record says who
+    /// (`repliedTo`): a reply under the owner's own message, or under one
+    /// nobody is recorded as writing, names its conversation and no person.
     func replyTarget(_ task: TaskItem) -> ReplyTarget? {
-        replyPlace(task).map { ReplyTarget($0, person: asker(task)) }
+        replyPlace(task).map { ReplyTarget($0, person: repliedTo(task)) }
     }
 
     /// Whether the repository keeps receipts: without one nothing is sent.
@@ -354,15 +426,28 @@ public extension DayEngine {
     internal func replyAsk(_ task: TaskItem, _ advice: Advice?) -> ReplyCard.Ask {
         // The sentence that makes it the owner's is the ask; a quote that settles it is a later message. Only what a
         // check quoted word for word is drawn as what was said: the task's description is whoever made the task's.
-        let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
-        // Who asked and when, as a suggestion's row says it: "Lena, Tue 1 Dec 18:55".
-        let who = asker(task)
-        let line = [who, askedAt(task).map(dateTime)].compactMap { $0 }.joined(separator: ", ")
+        let quoted = askQuote(advice)
+        let when = askedAt(task).map(dateTime)
+        // Who said it and when, by the records alone (`speaker`): "Lena, Tue 1 Dec 18:55" for a person a record
+        // names, "You said Wed 18 Nov 21:37" for the owner's own words, and the time alone where no record says
+        // who: "Today 08:05". Never a person the task only names.
+        let line: String
         // It stands over the quotation. Where a check quoted nothing, the task's description is what says the ask,
-        // and where that names who asked, the line is not drawn under it to say so a second time.
-        let described = task.details.map { text in who.map { DayEngine.holds(text, $0) } ?? false } ?? false
+        // and where that names who said it, the line is not drawn under it to say so a second time.
+        var described = false
+        switch speaker(task) {
+        case .owner:
+            // When is said only where nobody else is named as asking: the time kept is then when these words were
+            // said. With no time to say, the line still says whose the quotation is.
+            line = (asking(task) == nil ? when : nil).map { "You said \($0)" } ?? (quoted != nil ? "You said this" : "")
+            described = DayEngine.ownWords(in: task.details) != nil
+        case let .person(who, _):
+            line = [who, when].compactMap { $0 }.joined(separator: ", ")
+            described = task.details.map { DayEngine.holds($0, who) } ?? false
+        case .nobody:
+            line = when ?? ""
+        }
         let drawn = !line.isEmpty && (quoted != nil || !described)
-        // Where nobody is named the line starts with when: "Today 08:05".
         return ReplyCard.Ask(quote: quoted.map(Words.unmarked), line: drawn ? Words.cap(line) : nil, links: day.links(for: task.origin))
     }
 
@@ -640,7 +725,8 @@ public extension DayEngine {
 
     /// The owner's own words a task was made from, as its brief quotes
     /// them, and nil where no record says the words are the owner's. They
-    /// are the owner's where the task's own record says so (its
+    /// are the owner's where the owner wrote the message the check quoted
+    /// from (`quotedPage`), where the task's own record says so (its
     /// description is the sentence "You said …: “…”", `ownWords`),
     /// or where the check read that very line in the thread as the owner's
     /// own (`holderWhy` is `asked`, and `holderQuote` holds it).
@@ -650,6 +736,8 @@ public extension DayEngine {
     func ownSaying(_ task: TaskItem, quoted: String?) -> String? {
         let said = DayEngine.ownWords(in: task.details)
         guard let quoted else { return said }
+        // The owner wrote the message the check quoted from: its own record says whose words they are.
+        if quotedPage(task)?.mine == true { return quoted }
         if let said, DayEngine.holds(said, quoted) { return quoted }
         if let advice = advice(task), advice.holderWhy == .asked, let line = advice.holderQuote, DayEngine.holds(line, quoted) { return quoted }
         return nil
@@ -691,9 +779,11 @@ public extension DayEngine {
     ///    says whose words they are, and when and where as its row says
     ///    them. Someone's ask: "Priya asked Wed 18 Nov 15:20, in Linear:"
     ///    over the line a check quoted. The owner's own words: "What I
-    ///    said, Wed 18 Nov 17:10, in Slack, #launch:". Neither: where it
-    ///    is from and when over the line a check quoted ("From Gmail, Sat
-    ///    14 Nov 09:10:"), and where no check quoted one, the task's own
+    ///    said, Wed 18 Nov 17:10, in Slack, #launch:". Words nobody is
+    ///    recorded as asking with, whose message names its author: "Stefan
+    ///    said Tue 17 Nov 11:00, in Slack:". None of them: where it is
+    ///    from and when over the line a check quoted ("From Gmail, Sat 14
+    ///    Nov 09:10:"), and where no check quoted one, the task's own
     ///    words (its description, else its name), said to be the task's;
     /// 3. its links: its page at the source and its record, and the place
     ///    its description names where it has no page;
@@ -713,7 +803,7 @@ public extension DayEngine {
         guard first || place != nil else { return nil }
 
         // What was asked or said: only what a check quoted is said to be anyone's own words.
-        let quoted = advice?.verdict == .show || advice?.verdict == nil ? advice?.quote : nil
+        let quoted = askQuote(advice)
         let own = task.details.flatMap(DayEngine.briefWords)
         let asked = asking(task)
         // Whose words they are, by the records alone. The owner's own first: a line that is the owner's is not
@@ -728,11 +818,14 @@ public extension DayEngine {
             let label = ["What I said", asked == nil ? when : nil, source.map { "in \($0)" }].compactMap { $0 }.joined(separator: ", ")
             parts.append([label + ":", DayEngine.quotation(mine)].joined(separator: "\n"))
         } else {
-            // Who asked, when and where. Where no record says who, only where it is from and when: nobody is said
-            // to have asked.
+            // Who asked, when and where. Where no record says who asked, who wrote the message the check quoted,
+            // where its record names them: they said it, and nobody is said to have asked. Where no record says who,
+            // only where it is from and when.
             let said: String =
                 if let asked {
                     (["\(asked.who) asked"] + [when].compactMap { $0 }).joined(separator: " ") + (source.map { ", in \($0)" } ?? "")
+                } else if quoted != nil, let who = saidBy(task) {
+                    (["\(who) said"] + [when].compactMap { $0 }).joined(separator: " ") + (source.map { ", in \($0)" } ?? "")
                 } else if let source {
                     (["From \(source)"] + [when].compactMap { $0 }).joined(separator: ", ")
                 } else {

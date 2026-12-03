@@ -224,7 +224,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `BriefSettings`, `BriefSetting`                              | Settings, "Preparing the day": the two fields about a session's brief, each a label, the text the preference holds, a placeholder and one line of what it is for. A view keeps what is typed until the field is left and then sends `setBrief(_:_:)` |
 | `MossSettings`                                               | Settings, "How Moss behaves": each standing instruction as one line, which opens in place to all of its words, its switch (`on`) and its text to edit, and ends with the arrow of what opens in place; one that is off says `off` on its closed line |
 | `TaskPlace`                                                  | A task's place outside the app, which its first step Open opens ([below](#where-each-thing-starts)) |
-| `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation (its `line`, "Lena, Tue 1 Dec 18:55", is set where a quotation is drawn, and where none is and the task's description does not name who asked; a description that says only the quoted ask is not drawn beside it, `DayEngine.saysOnlyTheAsk`), `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes`, and how its send stands (`state`) |
+| `ReplyCard`                                                  | A reply, opened: the `ask` as a quotation (its `line` says who said it and when by the records alone, `DayEngine.speaker`: "Lena, Tue 1 Dec 18:55" for who the advice says asked or the person who wrote the message quoted, "You said Wed 18 Nov 21:37" for the owner's own words, the time alone where no record says who, and never the first person the task names; it is set where a quotation is drawn, and where none is and the task's description does not name who said it; a description that says only the quoted ask is not drawn beside it, `DayEngine.saysOnlyTheAsk`), `question`, `since` (the thread since the ask, read live), `facts`, the `field`, where it `goes` (it names who it is to by the same records, `DayEngine.repliedTo`: who asked, else who wrote the message it goes under), and how its send stands (`state`) |
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
 | `SendLine`                                                   | A reply on its way, or one that did not go, for wherever the owner is (`PanePresentation.sends`, in the order the sends began): the task's id and name, where it goes (`goes`), and by `state` the reply's own `countdown` with its Stop (`counting`), `sending` ("Sending…"), or the `notice` with `open` ("Open the reply", the task's page) and `close` (`notSent`). `said` names it to a screen reader |
@@ -327,7 +327,9 @@ where that is ("Slack, #api-reliability"), and the record alone until that page 
 **Where a line came from, in words** (`SourcePages.label`, `Day.source(of:)`): the place, then what the
 source is inside it. The place is known from the record's kind before anything is read (Slack, Gmail,
 Google Calendar, Linear, GitHub, Notion), else it is the read page's own name (a file in a drive is "Google
-Docs" by its address). What it is inside the place is `SourcePage.group`, known once the page is read: a
+Docs" by its address). A page also says the person who wrote its record and whether that is the owner
+(`SourcePage.author`, `SourcePage.mine`), which is what says whose words a quotation of it holds. What it is
+inside the place is `SourcePage.group`, known once the page is read: a
 Slack message's channel as "#name", "direct message" or "group message". So a line says "Slack" first and
 "Slack, #api-reliability" once read. It is joined with a comma, and nothing in the app joins facts with a
 middot. `HappeningItem.source` is that label as a sentence ("Slack, #api-reliability."), and what something
@@ -1043,9 +1045,9 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   view draws the tick in the title's trailing place. Over its title it says when it was done ("Done at 11:52"),
   unless its reply says the same moment ("Sent at 11:43."). A suggested task's page says where it came from
   under its title (`SuggestedItem.origin`, a fragment: "Heard Wed 18 Nov 21:37, from a message, with Kenji"),
-  once: where the line over its quoted ask says the same moment and person, `origin` is empty and no line is
-  drawn for it; and with no quotation to stand over, the reply's "who, when" line is not set, since the origin
-  says it.
+  once: where the line over its quoted ask says the same moment, `origin` is empty and no line is drawn for
+  it (who it is with is its chip's, and where it is from its links'); and with no quotation to stand over, the
+  reply's "who, when" line is not set, since the origin says it.
 - **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the
   task's, so one way back covers all of it.
 
