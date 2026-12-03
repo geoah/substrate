@@ -42,7 +42,7 @@ second app draws them.
 | A tree's rows       | `Indented`, `FoldArrow`, `StepsCount`, `StepsView`, `StepLineView`, `StepFieldView` |
 | A row opened        | `RowView` with its body from `DayCards`: opened in place, or drawn in full where it cannot wait |
 | The bar and the priorities | `BarView`; `PrioritiesView` over `PriorityLineView`, one line a flagged project, and the line that opens in place to the ones not drawn |
-| Updates             | `UpdateRowView`, one project's updates: a line of its list that opens in place as its own card, with `UpdateItemView` for each thing that came in (its links under its words, `SourceLinksView`) and `UpdateDecisionView` under the item it is asked of. The part is headed by `PartHeadView`, as every named part is. `UpdatesPageView` over `UpdatesGroupView` is the page of every update |
+| Updates             | `UpdateRowView`, one project's updates: a line of its list that opens in place as its own card, with `UpdateItemView` for each thing that came in (its links under its words, `SourceLinksView`) and `UpdateDecisionView`, the options of whose they are, under the item they are about, or after the items with the reason said over them where they are about the project. The part is headed by `PartHeadView`, as every named part is. `UpdatesPageView` over `UpdatesGroupView` is the page of every update |
 | The urgent card     | `UrgentCardView`, on `.card(urgent: true)`                              |
 | The save card       | `SuggestedItemView` (one suggestion, with `SuggestedProofView`, `SuggestedEvidenceView`, `SuggestedOtherField` and `SuggestedToldView`), `WrapCardView`, `PlanPageView` (with `PlanLeftView`), with `SaveRowView` |
 | The suggested tasks | `SuggestedPageView`: `SuggestedGroupView` (a group's head, the button that takes the assistant's answer, its rows; closed until opened where the group is), `SuggestedRowView` (one suggestion as a suggested task's row, drawn by `RowView`: the assistant's mark, its project, its tick and its menu, opening in place to its `SuggestedItemView`), and `SaveBarView`, the page's one Save |
@@ -251,11 +251,12 @@ core's own day (`updates-core-…`), on a phone in light and in dark, at the nar
 text size: the part under its head with its three rows (one that may be the owner's, one with several new
 things, one on no project), with a project's name too long for its line, with something marked urgent
 that waits, and with nothing new, its head alone (`updates-part-…`); a row opened in place as its own
-card, with its new items, the question under the first and its links, answered, and holding something
-marked urgent (`updates-row-open-…`); the page of every update with its three groups, rows opened, one
-of them read, and the page once all of it is read (`updates-page-…`); and the part in the first column of
-three, with a row opened there and the page in the page column, in two columns and in the other
-arrangement (`updates-columns-…`). The component sheet `guide-updates` has each state of a row.
+card, with its new items and their links, the question that is about the project after them, the options
+under their own item where the question is one of the items (`updates-row-open-its-item`), answered, and
+holding something marked urgent (`updates-row-open-…`); the page of every update with its three groups,
+rows opened, one of them read, and the page once all of it is read (`updates-page-…`); and the part in the
+first column of three, with a row opened there and the page in the page column, in two columns and in the
+other arrangement (`updates-columns-…`). The component sheet `guide-updates` has each state of a row.
 
 Where each thing starts is drawn from the core's own day by `Tests/StartGalleryTests.swift` (`start-…`),
 each scene at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark: the day

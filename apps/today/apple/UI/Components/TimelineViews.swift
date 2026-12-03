@@ -92,9 +92,9 @@ struct UnderTime<Content: View>: View {
 /// the options of whose they are directly under the item they are about,
 /// or after all the items, with the reason said over them, where they are
 /// about the project; then "Got it" and "Open the project". It is one
-/// surface that changes
-/// from the list's to a card's (`PanelSurface`), so the row is seen to open
-/// and to close, and nothing is put under the line as a second panel.
+/// surface that changes from the list's to a card's (`PanelSurface`), so
+/// the row is seen to open and to close, and nothing is put under the line
+/// as a second panel.
 struct UpdateRowView: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.words) private var words
