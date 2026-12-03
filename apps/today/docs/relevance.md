@@ -337,7 +337,8 @@ a property, so the app reads the same records
   packet says who is in the conversation.
 - **A thing said in a meeting carries when the meeting began**, on the task (`originAt`, which
   `stamporigin` writes and corrects), in the packet (`source.at`, `task.said`) and on a dossier's link to a
-  meeting's notes. Where no meeting is known there is no time, rather than the time the notes were made.
+  meeting's notes. Where no meeting is known there is no time, rather than the time the notes were made;
+  and a meeting that began more than twelve hours before its notes, or after them, is not known as theirs.
 
 What an app must do for it: nothing new. A suggestion with `verdict: unsure` is drawn as one Moss is not
 sure of, with its reason; a row is one "someone is waiting" on only where the advice has a `waiting` line;

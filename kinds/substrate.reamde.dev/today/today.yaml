@@ -252,9 +252,12 @@ data:
   # the start of the meeting the transcript names, or nothing; its trigger
   # passes every change to a task made from a transcript, so a stamp its
   # maker wrote with the notes' own time is rewritten, or cleared where no
-  # meeting is known; and called by hand with no delivery it does so for
-  # every live task made from a meeting (its read budget is 300 calls and
-  # 1200 rows, from 4 and 4, and its timeout sixty seconds, from ten).
+  # meeting is known (none named, one that is gone, one that starts after
+  # the notes were made or more than twelve hours before them, as another
+  # occurrence of a series does); and called by hand with no delivery it
+  # does so for every live task made from a meeting (its read budget is
+  # 300 calls and 1200 rows, from 4 and 4, and its timeout sixty seconds,
+  # from ten).
   # `evidence` and `gather` say the meeting's start the same way.
   version: 9
 ---

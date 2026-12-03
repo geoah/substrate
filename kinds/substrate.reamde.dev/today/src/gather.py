@@ -67,6 +67,9 @@ ONE_WORD = 6             # letters a title's only distinctive word needs to be s
 BREAK = "[…]"            # between two parts of one record that are not next to each other in it
 # Two clocks: a meeting may start this long after its own notes say they were made and still be theirs.
 STARTS_BEFORE = datetime.timedelta(minutes=5)
+# And notes are made within this long of when their meeting began: another occurrence of the series,
+# a cancelled one of a week before, is not the meeting these notes are of.
+HELD_WITHIN = datetime.timedelta(hours=12)
 MAX_BETWEEN = 1          # tasks open between the owner and the one other person that are shown
 ADVICE_READ = 20         # suggested tasks whose check is read to see whether they are still open
 GONE = ("settled", "merge", "drop")   # verdicts of a check that say a suggestion is no longer open
@@ -435,12 +438,13 @@ def held_at(host, row, cache):
     """When a meeting's transcript or notes were said, as an instant: the start of the meeting they
     name (`meeting`), read off that event. Never the record's own `at`, which is when its document
     was made, some minutes after the meeting or an hour (today 9). None where it names no meeting,
-    where the meeting cannot be read or has no start, and where the meeting starts later than the
-    document was made: a meeting that had not begun is not the one these notes are of."""
+    where the meeting cannot be read or has no start, and where the meeting is not the one these
+    notes are of: it starts later than the document was made, so it had not begun, or more than
+    twelve hours before it, as another occurrence of its series does."""
     props = (row or {}).get("properties") or {}
     held = _get(host, _ref(props.get("meeting")), cache)
     began, made = _at(host, ((held or {}).get("properties") or {}).get("at")), _at(host, props.get("at"))
-    if began is None or (made is not None and began > made + STARTS_BEFORE):
+    if began is None or (made is not None and (began > made + STARTS_BEFORE or began < made - HELD_WITHIN)):
         return None
     return _iso(began)
 
