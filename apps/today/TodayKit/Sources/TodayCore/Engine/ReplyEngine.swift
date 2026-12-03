@@ -142,19 +142,29 @@ public extension DayEngine {
     ///   remembers the owner went;
     /// - none otherwise, and where the checker judged there is none: the
     ///   row then ends with its tick.
+    ///
+    /// The button's word is the same on every row. What a screen reader
+    /// is told says whose it is as well (`FirstStep.label`): "Answer Lena:
+    /// Tell Lena which build goes to the pilot".
     func firstStep(_ task: TaskItem) -> FirstStep? {
         guard task.isOpen || task.isProposed else { return nil }
         let advice = advice(task)
         let sends = sendTarget(task) != nil
         let open = place(of: task).map { FirstStep.open($0, task: task.id) }
-        switch advice?.step {
-        case .check?: return .session
-        case Advice.Step.none?: return nil
-        case .open?: return open
-        case .answer?: return sends || open != nil ? .answer : nil
-        // Not judged.
-        case nil: return sends ? .answer : open
-        }
+        let step: FirstStep? =
+            switch advice?.step {
+            case .check?: .session
+            case Advice.Step.none?: nil
+            case .open?: open
+            case .answer?: sends || open != nil ? .answer : nil
+            // Not judged.
+            case nil: sends ? .answer : open
+            }
+        guard var step else { return nil }
+        // Answer says who is answered where the task says who asked; every step says which task it is of.
+        let words = step.kind == .answer ? asker(task).map { "\(step.title) \($0)" } ?? step.label : step.label
+        step.label = DayEngine.said(words, of: task.name)
+        return step
     }
 
     // MARK: Receipts
@@ -271,12 +281,25 @@ public extension DayEngine {
     static let sendingWords = "Sending\u{2026}"
 
     /// The ten seconds of a send, with the button that stops it: one
-    /// value for the reply's card and for its line (`SendLine`).
+    /// value for the reply's card and for its line (`SendLine`). Two
+    /// replies may count at once, and the word "Stop" names neither: a
+    /// screen reader is told whose reply each one stops (`stopSaid`).
     internal func countdown(_ sending: ReplyDraft.Sending, task: String) -> ReplyCard.Countdown {
         ReplyCard.Countdown(
             began: sending.since, ends: sending.since.addingTimeInterval(ReplyDraft.countdown),
             line: "Sending in \(Int(ReplyDraft.countdown)) seconds",
-            stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task))))
+            stop: ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: task)), said: stopSaid(task)))
+    }
+
+    /// What a send's Stop is called to a screen reader: "Stop sending
+    /// your reply to Lena", by who asked; where the task names nobody, by
+    /// the task itself ("Stop sending your reply: Renew the vendor
+    /// contract").
+    internal func stopSaid(_ id: String) -> String {
+        let words = "Stop sending your reply"
+        guard let task = day.task(id) else { return words }
+        if let who = asker(task) { return "\(words) to \(who)" }
+        return DayEngine.said(words, of: task.name)
     }
 
     // MARK: The replies on their way

@@ -376,7 +376,8 @@ struct NextTests {
         // so its row still ends with its tick: the button is beside it, on the reason's line, and never in its place.
         let marcus = try #require(pane.next.rows.first { $0.id == "task:p-marcus" })
         let open = try #require(marcus.step)
-        #expect(open.kind == .open && open.title == "Open" && open.label == "Open in Slack" && open.leaves && !open.opensRow)
+        // The word drawn is "Open"; a screen reader is told where it goes and which task it is of.
+        #expect(open.kind == .open && open.title == "Open" && open.label == "Open in Slack: " + marcus.row.title && open.leaves && !open.opensRow)
         // Its tap is remembered for the task, so the row stands opened when the owner comes back.
         #expect(open.url?.hasPrefix("https://example.slack.com/archives/") == true && open.command == .start(.open(task: "p-marcus")))
         guard case let .tick(done) = marcus.row.trailing else { return #expect(Bool(false), "a task's row ends with its tick") }
@@ -504,6 +505,44 @@ struct NextTests {
                 return "\(entry.kind)/\(entry.kind == TodayKinds.correction ? "new" : entry.recordID) \(held) \(entry.batch ?? "")"
             }
         }
+    }
+
+    /// A row's controls say one word each, the same on every row: Answer,
+    /// Open, Start a session, a suggested task's tick, the entries of the
+    /// row's menu. A screen reader that goes from control to control
+    /// heard the same word again and again and could not tell whose it
+    /// was. Each is told with its task, and Answer with who is answered;
+    /// the words drawn are as they were.
+    @Test func aScreenReaderIsToldWhoseEachControlOfARowIs() throws {
+        let day = TodayCoreTests.engine("11:30") { TodayFixtures.starts(&$0) }
+        func step(_ id: String) throws -> FirstStep {
+            let task = try #require(day.day.task(id))
+            return try #require(day.firstStep(task))
+        }
+        // Answer: who is answered, and the task.
+        let answer = try step("s-pilot")
+        #expect(answer.kind == .answer && answer.title == "Answer" && answer.label == "Answer Lena: Tell Lena which build goes to the pilot")
+        // Start a session: the task.
+        let session = try step("s-export")
+        #expect(session.title == "Start a session" && session.label == "Start a session: Find out why the export job slowed down")
+        // Another Answer is another's: the two are told apart by ear.
+        #expect(try step("s-checklist").label == "Answer Ines: Confirm who owns the launch checklist")
+        // Open says where it goes and its task: `aTasksRowAlwaysEndsWithItsTickAndItsFirstStepIsAButtonBesideIt` holds it.
+        // A session's own Open says what it opens already, and is as it was.
+        #expect(FirstStep.open(session: "https://agents.example.com/s/b2").label == "Open the session")
+        // The menu behind a long press: each entry with its task, in the menu's own words.
+        let morning = TodayCoreTests.pane("08:20")
+        let wei = try #require(morning.next.rows.first { $0.id == "heard:t-wei" }).row
+        #expect(wei.menu.map(\.said) == wei.menu.map { "\($0.title): \(wei.title)" })
+        #expect(wei.menu.first { $0.title == "Won't do" }?.spoken == "Won't do: " + wei.title)
+        let vendor = try #require(morning.next.rows.first { $0.id == "task:p-vendor" }).row
+        #expect(vendor.menu.map(\.spoken) == ["Done: " + vendor.title, "Won't do: " + vendor.title])
+        // A suggested task's tick answers it "Already done": said with its task.
+        guard case let .tick(tick) = wei.trailing else { return #expect(Bool(false), "a suggested task's row ends with its tick") }
+        #expect(tick.title == "Already done" && tick.said == "Already done: " + wei.title)
+        // A control whose word says it all is named by its word.
+        #expect(ButtonPresentation("Save").said == nil && ButtonPresentation("Save").spoken == "Save")
+        #expect(DayEngine.said("Done", of: "  ") == "Done")
     }
 
     /// A long press on a task's row opens the system's menu (the owner,

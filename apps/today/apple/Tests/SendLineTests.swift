@@ -197,7 +197,7 @@ import TodayCore
 
         // The reply is sent again, and that send does not go either, for the same reason or another: it is new.
         state.putAway(notSent)
-        state.followed(sends: [line(.counting)])
+        state.followed(sends: [line(.counting)], after: [notSent]) { _ in nil }
         #expect(state.noticed.isEmpty)
         #expect(state.lines(of: [notSent]) == [notSent], "the same words, of another send")
         notSent.notice = away
@@ -216,6 +216,68 @@ import TodayCore
         #expect(first?.task == Self.pilot)
         state.want(reply: Self.pilot)
         #expect(state.wanted?.task == Self.pilot && state.wanted != first, "asked for twice, it is shown twice")
+    }
+
+    /// What a screen reader is told of a send as it moves: that the ten
+    /// seconds began, that it was taken back, that it did not go and why,
+    /// and that it went. It was told nothing: the countdown and the notice
+    /// were only drawn.
+    @Test func aScreenReaderHearsWhatASendDid() {
+        let counting = line(.counting)
+        let sending = line(.sending)
+        let notSent = line(.notSent, notice: "Lena Fischer wrote since. Not sent.")
+        // Send was pressed.
+        #expect(PaneViewState.told(of: [counting], after: []) == ["Sending your reply in ten seconds. To Lena, direct message. Stop takes it back."])
+        // Nothing changed, the seconds pass, and zero comes: nothing more is said while it is on its way.
+        #expect(PaneViewState.told(of: [counting], after: [counting]).isEmpty && PaneViewState.told(of: [sending], after: [counting]).isEmpty)
+        // Stop.
+        #expect(PaneViewState.told(of: [], after: [counting]) == ["Your reply was taken back. Nothing was sent. To Lena, direct message."])
+        // It did not go, from the ten seconds or from past them: why, and where it was to go. Said once.
+        for before in [counting, sending] {
+            #expect(PaneViewState.told(of: [notSent], after: [before]) == ["Lena Fischer wrote since. Not sent. To Lena, direct message."])
+        }
+        #expect(PaneViewState.told(of: [notSent], after: [notSent]).isEmpty)
+        // Sent again after that, its ten seconds are said again; and the same words of a later send are a new notice.
+        #expect(PaneViewState.told(of: [counting], after: [notSent]).count == 1)
+        // A second reply's send is its own.
+        #expect(PaneViewState.told(of: [sending, line(.counting, of: Self.checklist)], after: [sending]).count == 1)
+        // It went: said once its card says so, and not on the line's leaving alone, since for a moment before
+        // that the card still waits for its receipt.
+        #expect(PaneViewState.told(of: [], after: [sending]).isEmpty)
+        #expect(PaneViewState.sent(sending) == "Your reply was sent. To Lena, direct message.")
+    }
+
+    /// How a send ended is said from its card, each time the day is drawn
+    /// again, until the card says: once that it went, and once that it
+    /// may have gone.
+    @Test func aSendThatWasWithItsProviderIsSaidOnceItsCardSaysHowItEnded() {
+        let sending = line(.sending)
+        func card(_ state: ReplyCard.State, doubt: ReplyCard.Doubt? = nil) -> ReplyCard {
+            ReplyCard(id: Self.pilot, state: state, ask: ReplyCard.Ask(), doubt: doubt)
+        }
+        // Its line is gone, and its task's page has no reply yet: the receipt is still on its way. Nothing is said.
+        var state = PaneViewState(showsDone: false)
+        #expect(state.says(of: [], after: [sending]) { _ in nil }.isEmpty)
+        #expect(state.says(of: [], after: []) { _ in nil }.isEmpty)
+        // The card says it went: said, once.
+        #expect(state.says(of: [], after: []) { _ in card(.sent) } == ["Your reply was sent. To Lena, direct message."])
+        #expect(state.says(of: [], after: []) { _ in card(.sent) }.isEmpty)
+        // Nobody knows whether it went: the card's own words, once; and then how it ends.
+        state = PaneViewState(showsDone: false)
+        let doubt = ReplyCard.Doubt(line: "This may have gone.", text: "4.2.")
+        #expect(state.says(of: [], after: [sending]) { _ in card(.doubt, doubt: doubt) } == ["This may have gone. To Lena, direct message."])
+        #expect(state.says(of: [], after: []) { _ in card(.doubt, doubt: doubt) }.isEmpty)
+        #expect(state.says(of: [], after: []) { _ in card(.sent) } == ["Your reply was sent. To Lena, direct message."])
+        // It did not go, and its words are the field's again: its notice was said from its line, and nothing more is.
+        state = PaneViewState(showsDone: false)
+        let notSent = line(.notSent, notice: "Not sent. The channel is archived.")
+        #expect(state.says(of: [notSent], after: [sending]) { _ in card(.writing) } == ["Not sent. The channel is archived. To Lena, direct message."])
+        #expect(state.says(of: [notSent], after: [notSent]) { _ in card(.sent) }.isEmpty, "it is no send that waits to be heard of")
+        // A send that is on its way again is its own: what was kept of the one before is dropped.
+        state = PaneViewState(showsDone: false)
+        #expect(state.says(of: [], after: [sending]) { _ in nil }.isEmpty)
+        #expect(state.says(of: [line(.counting)], after: []) { _ in card(.counting) }.count == 1)
+        #expect(state.says(of: [], after: [line(.counting)]) { _ in card(.sent) } == ["Your reply was taken back. Nothing was sent. To Lena, direct message."])
     }
 
     // MARK: A card on the screen, true to the eye

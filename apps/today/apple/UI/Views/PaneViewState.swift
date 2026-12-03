@@ -256,9 +256,12 @@ final class PaneViewState {
     /// takes back whichever was chosen.
     func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation]) -> ButtonPresentation {
         guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command else { return tick }
+        let entry = menu.first { $0.command == waits }
         var other = tick
         other.command = waits
-        other.title = menu.first { $0.command == waits }?.title ?? tick.title
+        other.title = entry?.title ?? tick.title
+        // What a screen reader is told is the choice's as well, with its task.
+        other.said = entry?.said ?? tick.said
         return other
     }
 
@@ -552,9 +555,83 @@ final class PaneViewState {
 
     /// The day was drawn again with these sends. A reply that is on its
     /// way again has no notice the owner has had: why its next send did
-    /// not go is new, whatever its words.
-    func followed(sends: [SendLine]) {
+    /// not go is new, whatever its words. And a screen reader hears what
+    /// each send did since the day was last drawn: nothing on the screen
+    /// said so to it (`says`).
+    /// - Parameters:
+    ///   - before: the sends as the day had them until now.
+    ///   - reply: the reply's card of a task as the day has it now.
+    func followed(sends: [SendLine], after before: [SendLine], reply: (String) -> ReplyCard?) {
         for line in sends where line.state != .notSent && noticed[line.id] != nil { noticed[line.id] = nil }
+        for words in says(of: sends, after: before, reply: reply) { AccessibilityNotification.Announcement(words).post() }
+    }
+
+    /// What a screen reader is told as the sends change: what `told`
+    /// reads from the lines alone, and how a send that was with its
+    /// provider ended. Such a send has no line any more, and for a moment
+    /// its card does not say how it ended (its receipt is still on its
+    /// way), so it is kept here and its card is asked again each time the
+    /// day is drawn: that it went is said once its card says so, and that
+    /// it may have gone is said once, in the card's own words.
+    func says(of sends: [SendLine], after before: [SendLine], reply: (String) -> ReplyCard?) -> [String] {
+        var said = Self.told(of: sends, after: before)
+        for line in before where line.state == .sending && !sends.contains(where: { $0.id == line.id }) { settling[line.id] = Settling(line: line) }
+        for line in sends { settling[line.id] = nil }
+        for (task, waits) in settling.sorted(by: { $0.key < $1.key }) {
+            guard let card = reply(task) else { continue }
+            switch card.state {
+            case .sent:
+                said.append(Self.sent(waits.line))
+                settling[task] = nil
+            case .doubt:
+                guard !waits.doubted, let doubt = card.doubt else { continue }
+                said.append([doubt.line, waits.line.goes.map { $0 + "." }].compactMap { $0 }.joined(separator: " "))
+                settling[task]?.doubted = true
+            // It is the owner's to write again: a notice, where there is one, was said from its line.
+            case .writing, .counting, .sending:
+                settling[task] = nil
+            }
+        }
+        return said
+    }
+
+    /// A send that left its line while with its provider, until its card
+    /// says how it ended.
+    private struct Settling {
+        var line: SendLine
+        /// That it may have gone was said.
+        var doubted = false
+    }
+
+    @ObservationIgnored private var settling: [String: Settling] = [:]
+
+    /// What a screen reader is told when the sends change, in the order
+    /// the sends began: that a reply's ten seconds began, with the way
+    /// back; that a send did not go, with why and where it was to go; and
+    /// that one was taken back by its Stop. That one went is said once
+    /// its card says so (`sent`).
+    static func told(of sends: [SendLine], after before: [SendLine]) -> [String] {
+        var out: [String] = []
+        for line in sends {
+            let was = before.first { $0.id == line.id }
+            switch line.state {
+            case .counting where was?.state != .counting:
+                out.append(["Sending your reply in ten seconds.", line.goes.map { $0 + "." }, "Stop takes it back."].compactMap { $0 }.joined(separator: " "))
+            case .notSent where was?.notice != line.notice:
+                out.append([line.notice, line.goes.map { $0 + "." }].compactMap { $0 }.joined(separator: " "))
+            default: break
+            }
+        }
+        // Stop: the line of a send that was counting is gone, and nothing says why it would not have gone.
+        for line in before where line.state == .counting && !sends.contains(where: { $0.id == line.id }) {
+            out.append(["Your reply was taken back. Nothing was sent.", line.goes.map { $0 + "." }].compactMap { $0 }.joined(separator: " "))
+        }
+        return out
+    }
+
+    /// What a screen reader is told of a reply that went.
+    static func sent(_ line: SendLine) -> String {
+        ["Your reply was sent.", line.goes.map { $0 + "." }].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The reply a line asked to see, until the day's screen has shown

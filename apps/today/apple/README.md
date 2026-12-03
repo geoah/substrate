@@ -125,6 +125,11 @@ The rules the guide gives hold in the views, not in each screen:
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
+- A control whose word is the same on every row says whose it is to a screen reader, and draws its word
+  alone: a button reads `ButtonPresentation.spoken` (`PaneButton`, `SendCountdownView`, `said(_:)` on a
+  menu's entry and `rowActions`), a first step its `label` (`StepButton`). What a send did is announced
+  (`PaneViewState.followed(sends:after:reply:)`), and the seconds of its countdown are marked as text that
+  updates often.
 - Colour is `TodayLook`'s and nothing else names one. The mock-up is light only; the dark values are
   `TodayLook`'s second column, chosen so words stay at 4.5:1. A flag is its stripe's colour alone, so each of the
   three reads at 3:1 or more on a card and on a list over every ground, in both appearances, and they stay apart

@@ -562,7 +562,8 @@ struct SendCountdownView: View {
                 }
             }
             .buttonStyle(.today(.primary, left: left))
-            .accessibilityLabel(countdown.stop.title)
+            // The word drawn is "Stop"; a screen reader is told whose reply it stops.
+            .accessibilityLabel(countdown.stop.spoken)
             .accessibilityHint("Takes the send back. Nothing has gone yet.")
             TimelineView(.periodic(from: countdown.began, by: 1)) { context in
                 Text(state.line(of: countdown, at: instant ?? context.date))
@@ -570,6 +571,8 @@ struct SendCountdownView: View {
                     .monospacedDigit()
                     .foregroundStyle(.ink)
                     .contentTransition(.numericText(countsDown: true))
+                    // The seconds change under a screen reader's cursor: it reads them as they are, each time it is asked.
+                    .accessibilityAddTraits(.updatesFrequently)
             }
         }
         .onAppear(perform: run)

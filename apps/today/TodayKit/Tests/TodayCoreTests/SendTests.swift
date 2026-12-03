@@ -221,7 +221,11 @@ struct SendTests {
         #expect(card.field == ReplyCard.Field(text: words, locked: true), "the words go as they stand, trimmed")
         #expect(
             card.countdown?.began == sender.now && card.countdown?.ends == sender.now.addingTimeInterval(10) && card.countdown?.line == "Sending in 10 seconds")
-        #expect(card.countdown?.stop == ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: pilot))))
+        // The button's word is "Stop"; a screen reader is told whose reply it stops, since two may count at once.
+        #expect(
+            card.countdown?.stop
+                == ButtonPresentation("Stop", role: .quiet, command: .start(.stop(task: pilot)), said: "Stop sending your reply to Lena"))
+        #expect(card.countdown?.stop.title == "Stop" && card.countdown?.stop.spoken == "Stop sending your reply to Lena")
         // A second press while it counts is the first.
         sender.harness.clearTrace()
         await sender.harness.send(.start(.send(task: pilot, text: "other words")))
@@ -2397,5 +2401,29 @@ struct SendLineTests {
         #expect(engine.sendLines.map(\.id) == ["no-such-task"] && gone.open == nil && gone.close?.title == "Close")
         #expect(gone.title.isEmpty && gone.said == "Your reply")
         #expect(engine.pane.sends == engine.sendLines)
+    }
+
+    /// A send's Stop says whose reply it stops to a screen reader: who
+    /// asked, where the task says so, else the task, and the words alone
+    /// where the task is gone. On the reply's card and on its line it is
+    /// the same button.
+    @Test func aSendsStopSaysWhoseReplyItStops() async throws {
+        var sender = await Sender.make()
+        await sender.open()
+        await sender.harness.send(.start(.send(task: pilot, text: words)))
+        let card = try #require(await sender.card())
+        let line = try #require(await lines(sender).first)
+        #expect(line.countdown == card.countdown && line.countdown?.stop.said == "Stop sending your reply to Lena")
+        let engine = DayEngine(
+            TodayPresenter.day(
+                TodayFixtures.state(at: "11:30") { state in
+                    TodayFixtures.starts(&state)
+                    // A task that names nobody: nothing says who asked.
+                    state.linked.records[RecordFold.key(TodayKinds.task, "t-nobody")] = TodayFixtures.task(
+                        "t-nobody", "Renew the vendor contract", created: TodayFixtures.at("09:00"))
+                }, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        #expect(engine.stopSaid(pilot) == "Stop sending your reply to Lena")
+        #expect(engine.stopSaid("t-nobody") == "Stop sending your reply: Renew the vendor contract")
+        #expect(engine.stopSaid("no-such-task") == "Stop sending your reply")
     }
 }

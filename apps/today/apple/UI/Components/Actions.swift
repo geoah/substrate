@@ -128,14 +128,15 @@ struct PaneButton: View {
     @ViewBuilder private var plain: some View {
         if button.iconOnly, button.glyph == .done {
             // A tick is no icon in a tinted circle: empty while its thing is open, filled once it is finished.
-            TickButton(label: button.title, done: button.role == .primary, part: button.part, action: act)
+            TickButton(label: button.spoken, done: button.role == .primary, part: button.part, action: act)
         } else if button.iconOnly, let glyph = button.glyph {
-            IconButton(glyph, label: button.title, small: small, look: button.role == .primary ? .filled : .quiet, action: act)
+            IconButton(glyph, label: button.spoken, small: small, look: button.role == .primary ? .filled : .quiet, action: act)
         } else {
             Button(action: act) {
                 ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil)
             }
             .buttonStyle(.today(kind))
+            .said(button.said)
         }
     }
 
@@ -171,7 +172,8 @@ private struct RowMenu: ViewModifier {
         } else {
             content.contextMenu {
                 ForEach(entries, id: \.title) { entry in
-                    Button(entry.title) { pane.perform(entry) }
+                    // The word drawn is the entry's; a screen reader is told whose it is.
+                    Button(entry.title) { pane.perform(entry) }.said(entry.said)
                 }
             }
         }
@@ -179,7 +181,9 @@ private struct RowMenu: ViewModifier {
 }
 
 /// The same entries as a screen reader's actions, on the element that
-/// names the row.
+/// names the row. An action is nothing drawn: it is named in full, with
+/// its task (`ButtonPresentation.spoken`), as it is read out of the row's
+/// own context in the list of actions.
 private struct RowActions: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
@@ -190,7 +194,7 @@ private struct RowActions: ViewModifier {
         } else {
             content.accessibilityActions {
                 ForEach(entries, id: \.title) { entry in
-                    Button(entry.title) { pane.perform(entry) }
+                    Button(entry.spoken) { pane.perform(entry) }
                 }
             }
         }
@@ -198,6 +202,14 @@ private struct RowActions: ViewModifier {
 }
 
 extension View {
+    /// Names a control to a screen reader where its presentation says more
+    /// than the word drawn (`ButtonPresentation.said`): whose Stop it is,
+    /// which task a menu's entry is of. Where it says no more, the control
+    /// is named by what it draws, as before.
+    @ViewBuilder func said(_ said: String?) -> some View {
+        if let said { accessibilityLabel(said) } else { self }
+    }
+
     /// Gives a task's row its menu behind a long press (`RowMenu`).
     func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
     /// Gives the row's own element the menu's entries as actions (`RowActions`).

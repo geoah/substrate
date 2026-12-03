@@ -318,9 +318,13 @@ extension DayEngine {
     /// open task: Done, as its tick, and Won't do, which drops it. A
     /// suggested task: Keep as a task, Done, Won't do, Bad suggestion where
     /// the repository keeps the owner's corrections, and Not mine where
-    /// they can say why. Nothing for a task that is closed.
+    /// they can say why. Nothing for a task that is closed. Each entry
+    /// names its task to a screen reader (`ButtonPresentation.said`): the
+    /// menu's words alone do not say which row they are of.
     func rowMenu(_ task: TaskItem) -> [ButtonPresentation] {
-        func entry(_ title: String, _ command: TodayCommand) -> ButtonPresentation { ButtonPresentation(title, role: .quiet, command: command) }
+        func entry(_ title: String, _ command: TodayCommand) -> ButtonPresentation {
+            ButtonPresentation(title, role: .quiet, command: command, said: DayEngine.said(title, of: task.name))
+        }
         let done = entry(DayEngine.doneWords, .done(task.id))
         let wontDo = entry(DayEngine.wontDoWords, .row(task: task.id, .wontDo))
         guard task.isProposed else { return task.isOpen ? [done, wontDo] : [] }
@@ -332,9 +336,21 @@ extension DayEngine {
 
     /// The tick of a suggested task's row: empty, it answers the
     /// suggestion "Already done", after the wait every tick has.
+    /// A screen reader is told which suggestion ("Already done: Book the
+    /// room"): the row's own button names it, and the tick is a control
+    /// of its own.
     func suggestedTick(_ task: TaskItem) -> ButtonPresentation {
-        ButtonPresentation(
-            DayEngine.answerNames[.done] ?? "Already done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
+        let title = DayEngine.answerNames[.done] ?? "Already done"
+        return ButtonPresentation(
+            title, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id), said: DayEngine.said(title, of: task.name))
+    }
+
+    /// A control's word with the name of the task it is of, as a screen
+    /// reader is told it: "Won't do: Renew the vendor contract". The word
+    /// alone where the task has no name.
+    static func said(_ word: String, of name: String) -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? word : "\(word): \(name)"
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,

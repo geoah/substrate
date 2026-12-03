@@ -186,11 +186,11 @@ struct DayScreen<Notices: View>: View {
         // read. While an answer is being written the day changes with every word, and is drawn at once.
         .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices))
         .onChange(of: reduced, initial: true) { _, reduced in state.reduced = reduced }
-        // What was just sent is in the day now: it is drawn from its records again. And the replies on their
-        // way are followed.
-        .onChange(of: app.pane) { _, pane in
+        // What was just sent is in the day now: it is drawn from its records again. And what the replies on
+        // their way did since is followed: a screen reader hears it.
+        .onChange(of: app.pane) { before, pane in
             state.followed(open: pane.unfinished)
-            state.followed(sends: pane.sends)
+            state.followed(sends: pane.sends, after: before.sends, reply: reply(of:))
         }
         // A line of a reply that did not go asked for it, from here or from a sheet over the window.
         .onChange(of: state.wanted) { _, wanted in

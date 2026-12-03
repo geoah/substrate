@@ -131,6 +131,15 @@ own against the kit.
   every line in a bar at its bottom (`SendLinesOver`), and the window under it draws none: the
   conversation's sheet is the screen's own, and Settings' is the root's, which is why the root holds the
   screen's `PaneViewState` and hands it to `DayScreen`.
+- **What a send did is said to a screen reader.** The countdown and a notice are only drawn, so each
+  time the day is drawn again the screen compares the sends with those before
+  (`PaneViewState.followed(sends:after:reply:)`) and posts an announcement: that the ten seconds began
+  and Stop takes it back, that a send was taken back, that one did not go, with why and where it was to
+  go (`told(of:after:)`), and how a send that was with its provider ended, once its card says so: that
+  it went, or, in the card's own words, that it may have gone (`says(of:after:reply:)`). The seconds are
+  text that
+  updates often, and a send's Stop is told as whose it is (`Countdown.stop.said`, "Stop sending your
+  reply to Lena"): two replies may count at once.
 - **The row the owner came back to.** A task's card says where they went (`TaskCard.opened`), and where
   that is the place opened last from this device (`OpenedMark.returned`) its row stands opened: once for
   each mark (`PaneViewState.cameBack(to:mark:moving:)`), so a row closed by hand stays closed until they go
@@ -166,7 +175,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
 | `PrioritiesPresentation`, `PriorityLine`                     | The priorities: one line a flagged project, and the edit icon button that opens their page. The ones that ask something of the owner are first (`needsYou`, or a `suggestion`), then the rest in flag order. `lines` are the ones drawn, four at most where there are more than five; `rest` are behind `more` ("3 more"), the card's last line, which a view opens in place (`priorities:more`). A line is the stripe, the tile, the name, `context` where it is inside another project ("In Home"), and what is open on it (`standing`: "9 open", or "needs you" with `needsYou` where a thing of Next is on it). What the assistant suggests is `suggestion` ("to Low", "add as High"), in its place |
 | `NextPresentation`, `NextRow`, `NextRule`                    | Next: at most seven `rows`, each a `Row` of the day (an open task's, a suggestion's, or an agent session's) with the rule that put it there; `empty`, said in the rows' place ("Nothing needs you now", or "Reading…" before the records are read); and its `lines`. A rule is a case of `NextRule`, in the order they run. A row's `line` is the rule's reason: for someone waiting, who asked and when where the task's advice says both ("Lena asked Tue 1 Dec 18:55"), which a suggestion's row says from the same reading (`SuggestedItem.asked`) |
-| `FirstStep`                                                  | The first step of a thing, as a button with a word on its closed row (`Row.step`), there beside what ends the row and never in its place: its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`, "Open in Slack"), and the address `open` and `join` open. `leaves` says the button ends with the arrow of a link that opens elsewhere; `opensRow` that a tap opens the row it ends |
+| `FirstStep`                                                  | The first step of a thing, as a button with a word on its closed row (`Row.step`), there beside what ends the row and never in its place: its `kind` (`answer`, `session`, `open`, `join`), its word (`title`), what VoiceOver is told (`label`: the step with its task, and Answer with who is answered, "Answer Lena: Tell Lena which build goes to the pilot", "Open in Slack: Review the rollout"), and the address `open` and `join` open. `leaves` says the button ends with the arrow of a link that opens elsewhere; `opensRow` that a tap opens the row it ends |
 | `DayLine`, `LooksDone`                                       | One line that stands for more: its mark, its words, which say what and how many once ("3 look done", "Not with you now, 2", "All open tasks, 80", "Suggested tasks, 4"), and what a tap does (`opens`): a page, or in place the open tasks that look done. The suggested tasks' line counts the ones to answer, and says "Moss would drop 3 suggestions" where only such wait; its `hint` is what a tap does as a screen reader says it, where the eye has the arrow ("They open as a page, one row each. Nothing changes until you save."). A `LooksDone` is its title, why it looks done (`reason`), the line the check quotes, what the check rests on (`evidence`, as a suggestion's), an empty tick, and `still`, "Still open", a button that says it is not done (nil where the repository cannot keep the word) |
 | `NightPresentation`, `NightItem`, `NightDecision`            | The night: one line folded; open, by project, with "Got it". In the day only while it holds something unread |
 | `EarlierPresentation`                                        | "Earlier today": the first thing of `above` after the night, so the day's first line under the bar. Its title and its count, which a view says as one line ("Earlier today, 25 done"), and its `entries` in one order by when they happened: a `row` for what was finished (`Row.State.done`: crossed out, its filled tick takes it back), a `meeting` that ended (`MeetingRow.ended`: dimmed), a `line` for bookkeeping |
@@ -197,7 +206,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `Filters`, `PageFilter`, `SearchField`                       | What a page lists, which the core keeps: `filter(_:)` carries a `PageFilter` (which open tasks, `OpenTasksFilter`; which projects, `ProjectsFilter`; which of a project's tasks, `TasksFilter`; the suggested tasks' project, chosen on their page or asked for by a project's page in opening it). A `SearchField` is the words of a page's field ([below](#a-pages-filter-and-its-field)) |
 | `PlanPage.Left`                                              | A task yesterday left, the first section of the plan page: its own list, nothing selected until chosen  |
 | `OptionList`, `OptionRow`                                    | The one control for a choice. `mark` round or square; a row's tap sends `command`. A filter's row says how many it would list at its trailing edge (`count`) |
-| `ButtonPresentation`, `SaveRow`, `ReadyMessage`              | A button (`command`, `opens` or `url`); the end of a save card; a message ready with its own Send. An icon button with the `done` glyph is a tick, and its `part` is how much of what it finishes is logged already |
+| `ButtonPresentation`, `SaveRow`, `ReadyMessage`              | A button (`command`, `opens` or `url`); the end of a save card; a message ready with its own Send. An icon button with the `done` glyph is a tick, and its `part` is how much of what it finishes is logged already. `said` is what a screen reader is told in place of the word drawn, where the word does not say whose the button is (a send's Stop, a suggested task's tick, an entry of a row's menu); `spoken` is that, else the word |
 | `FlagControl`                                                | A flag where it can change: the stripe, the word, the three options, and `open` when drawn open         |
 | `Flag`, `Stripe`, `Glyph`, `Tile`, `Badge`, `Icon`, `Pill`   | The marks: flag stripe (hollow when suggested), kind glyph, project tile, person badge, pill            |
 | `Chips`, `ProjectChip`, `PersonChip`, `StaleNote`, `Ground`  | Chips under a title, the stale pill with its sentence, the six grounds                                  |
@@ -631,7 +640,9 @@ long press and mark as bad suggestion/done/won't do or something".
   outline draining around the undo arrow; once the three seconds have run, a choice that is no Done shows
   the undo arrow in a quiet box and never a filled tick (`FinishingControl.drops`), since the task was not
   done. A screen reader hears what was marked ("Marked as won't do in three seconds. The same button
-  undoes it.").
+  undoes it."). Each entry, and a suggested task's tick, is told with its task (`ButtonPresentation.said`:
+  "Won't do: Book the room", "Already done: Book the room"), in the menu and among the row's actions; the
+  words drawn are the entry's alone.
 - **The page of every open task lists the suggested tasks that wait.** `DayEngine.listedTasks` is the open
   tasks and the suggested ones to answer (`toAnswer`: a verdict to keep it, `unsure`, or no check yet),
   and the page's groups, its count, its filter's counts and the day's line ("All open tasks, 86") are all
