@@ -117,7 +117,7 @@ extension GalleryTests {
         try await write(
             "pages-large-text-projects-all", all.screen.environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 6400))
         // A branch folded away: how many it holds is said beside its arrow.
-        all.folded = ["project:reflection"]
+        all.folded = ["project:redwood"]
         try await both("pages-long-projects-all-folded", size: CGSize(width: 393, height: 3000)) { all.screen }
         // What is typed narrows the list, whatever the filter: the page's own view, with its words typed.
         guard case let .projects(page) = all.app.page(.projects) else {
@@ -168,9 +168,9 @@ extension GalleryTests {
         try await write(
             "pages-large-text-project-long", project.screen.environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 5200))
         // A project that holds projects, with them opened.
-        var holds = PageDrawing(app: app, route: .project("reflection"))
+        var holds = PageDrawing(app: app, route: .project("redwood"))
         try await phone("project-holds", holds, long: 1600)
-        holds.opened = ["project:inside:reflection", "project:happened:reflection"]
+        holds.opened = ["project:inside:redwood", "project:happened:redwood"]
         try await both("pages-long-project-holds-open", size: CGSize(width: 393, height: 2200)) { holds.screen }
         // An empty project draws its name and one sentence, and no heading over nothing.
         let empty = PageDrawing(app: app, route: .project("trip"))

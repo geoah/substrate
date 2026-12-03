@@ -425,8 +425,8 @@ struct SessionWordsTests {
         // Made on Monday, with a run in progress that was last active two minutes ago; made today and silent for
         // forty minutes; one whose record holds only when it was made; one that holds no time at all.
         let records = [
-            session("active", "running", ["project": "geoah/rxtx.dev", "startedAt": TodayFixtures.ts("23:09", day: -3), "at": TodayFixtures.ts("11:28")]),
-            session("quiet", "running", ["project": "geoah/rxtx.dev", "startedAt": TodayFixtures.ts("10:01"), "at": TodayFixtures.ts("10:50")]),
+            session("active", "running", ["project": "studio/lantern", "startedAt": TodayFixtures.ts("23:09", day: -3), "at": TodayFixtures.ts("11:28")]),
+            session("quiet", "running", ["project": "studio/lantern", "startedAt": TodayFixtures.ts("10:01"), "at": TodayFixtures.ts("10:50")]),
             session("edge", "running", ["at": TodayFixtures.ts("11:00")]),
             session("made", "running", ["startedAt": TodayFixtures.ts("09:15", day: -1)]),
             session("bare", "running", [:]),
@@ -563,7 +563,7 @@ struct AskOnceTests {
         // Other words than the quotation's, in the same frame or in a sentence of its own: it stays.
         #expect(
             !DayEngine.saysOnlyTheAsk(
-                "You said to Amr on Wednesday 2 December: \"yes. Yes.\"", "[Someone in the room] Summarize contracts: explain the agreements."))
+                "You said to Andrei on Wednesday 18 November: \"fine. Fine.\"", "[Someone in the room] Draft the rollback: write the steps."))
         #expect(!DayEngine.saysOnlyTheAsk("Lena asked which build the pilot group gets.", quote))
 
         let day = started()
@@ -833,22 +833,22 @@ struct WaitingOrderTests {
             edit: only([
                 // Three open tasks someone waits on: asked Tuesday at 19:01, asked Tuesday at 18:55, and one whose
                 // check names only a day, which was heard on Monday.
-                task("riley", flag: "medium"), waiting("riley", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("19:01", day: -2)),
-                task("nathan"), waiting("nathan", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
-                task("chase", day: -3), waiting("chase", "Tim Dawson, since Monday 16 November"),
+                task("second", flag: "medium"), waiting("second", "Marcus Bell, since Tuesday 17 November", asked: TodayFixtures.at("19:01", day: -2)),
+                task("first"), waiting("first", "Marcus Bell, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
+                task("monday", day: -3), waiting("monday", "Tomas Varga, since Monday 16 November"),
                 // Two suggested ones: the assistant flags the newer one High, and the older one was asked on Sunday.
                 task("new", flag: "high", status: "proposed", day: 0), waiting("new", "Wei Zhao, since Thursday 19 November", open: false),
                 task("old", status: "proposed", day: -1),
                 waiting("old", "Ana Lima, since Sunday 15 November", asked: TodayFixtures.at("10:00", day: -4), open: false),
             ]))
         // Open before suggested, then whoever has waited longest first: no flag reorders them.
-        #expect(day.nextEntries.map(\.task.id) == ["chase", "nathan", "riley", "old", "new"])
+        #expect(day.nextEntries.map(\.task.id) == ["monday", "first", "second", "old", "new"])
         #expect(day.nextEntries.allSatisfy { $0.rule == .waiting })
         // The owner's own High flag still stands above every rule, and the other rules stand where they did.
         let mixed = engine(
             edit: only([
-                task("waited"), waiting("waited", "Nathan Cole, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
-                task("mine", flag: "high"), waiting("mine", "Tim Dawson, since Wednesday 18 November", asked: TodayFixtures.at("09:00", day: -1)),
+                task("waited"), waiting("waited", "Marcus Bell, since Tuesday 17 November", asked: TodayFixtures.at("18:55", day: -2)),
+                task("mine", flag: "high"), waiting("mine", "Tomas Varga, since Wednesday 18 November", asked: TodayFixtures.at("09:00", day: -1)),
                 task("due", ["dueDay": "2026-11-19"]), task("put-off", ["deferrals": 2]),
                 task("heard", status: "proposed"),
                 waiting("heard", "Ana Lima, since Sunday 15 November", asked: TodayFixtures.at("10:00", day: -4), open: false),
@@ -869,10 +869,10 @@ struct WaitingOrderTests {
         let day = engine(
             edit: only([
                 // Due tomorrow by its day, and by its time; due the day after; due today.
-                task("chase", ["dueDay": "2026-11-20"]), waiting("chase", "Tim Dawson, since Tuesday 17 November"),
+                task("soon", ["dueDay": "2026-11-20"]), waiting("soon", "Tomas Varga, since Tuesday 17 November"),
                 task("timed", ["dueAt": "2026-11-20T15:00:00Z"]), waiting("timed", "Ana Lima and Ben Ortiz, since Tuesday 17 November"),
-                task("later", ["dueDay": "2026-11-21"]), waiting("later", "Tim Dawson, since Tuesday 17 November"),
-                task("today", ["dueDay": "2026-11-19"]), waiting("today", "Tim Dawson, since Tuesday 17 November"),
+                task("later", ["dueDay": "2026-11-21"]), waiting("later", "Tomas Varga, since Tuesday 17 November"),
+                task("today", ["dueDay": "2026-11-19"]), waiting("today", "Tomas Varga, since Tuesday 17 November"),
                 // Who asked and when, where a record says both: due tomorrow, the row says the day and who waits.
                 task("asked", ["dueDay": "2026-11-20"]),
                 waiting("asked", "Lena Fischer, since Wednesday 18 November", asked: TodayFixtures.at("18:55", day: -1), by: "Lena Fischer"),
@@ -880,19 +880,19 @@ struct WaitingOrderTests {
             ]))
         func reason(_ id: String) -> String? { day.nextEntries.first { $0.task.id == id }?.reason }
         func rule(_ id: String) -> NextRule? { day.nextEntries.first { $0.task.id == id }?.rule }
-        #expect(reason("chase") == "Due Fri 20 Nov, Tim is waiting" && rule("chase") == .waiting)
+        #expect(reason("soon") == "Due Fri 20 Nov, Tomas is waiting" && rule("soon") == .waiting)
         #expect(reason("timed") == "Due Fri 20 Nov, Ana and Ben are waiting")
         #expect(reason("asked") == "Due Fri 20 Nov, Lena is waiting")
         // Due later than that, the row says who waits, as it did.
-        #expect(reason("later") == "Tim is waiting since Tue 17 Nov" && reason("plain") == "Lena asked Wed 18 Nov 18:55")
+        #expect(reason("later") == "Tomas is waiting since Tue 17 Nov" && reason("plain") == "Lena asked Wed 18 Nov 18:55")
         // Due today it stands under rule 1 and says that, as it did.
         #expect(reason("today") == "Due today" && rule("today") == .due)
         // A suggested task that is due tomorrow says both too.
         let heard = engine(
             edit: only([
-                task("heard", status: "proposed", ["dueDay": "2026-11-20"]), waiting("heard", "Tim Dawson, since Tuesday 17 November", open: false),
+                task("heard", status: "proposed", ["dueDay": "2026-11-20"]), waiting("heard", "Tomas Varga, since Tuesday 17 November", open: false),
             ]))
-        #expect(heard.nextEntries.first?.reason == "Due Fri 20 Nov, Tim is waiting")
+        #expect(heard.nextEntries.first?.reason == "Due Fri 20 Nov, Tomas is waiting")
     }
 }
 
@@ -1250,7 +1250,7 @@ struct EarlierCountTests {
 
     @Test func noLineLowersAName() throws {
         // A task named after a person, done yesterday's way and today's: its name keeps its capital in every line.
-        let name = "Shruti asked for the cluster list"
+        let name = "Priya asked for the vendor list"
         let day = engine("11:30") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-vendor")]?.properties["name"] = .string(name)
             state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["name"] = .string(name)
@@ -1260,7 +1260,7 @@ struct EarlierCountTests {
         #expect(earlier.lines.contains { $0.text == "From yesterday: \(name), moved to today." }, "\(earlier.lines.map(\.text))")
         // What was finished, on its project's page.
         let all = try everyWord(day)
-        #expect(all.contains("finished: \(name).") && !all.contains("shruti"))
+        #expect(all.contains("finished: \(name).") && !all.contains("priya"))
         // Who marked a task urgent is said inside a sentence, and Moss keeps its name there.
         let moss = engine("11:40") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "inc-2")]?.properties["prioritySetBy"] = "assistant"
@@ -1283,7 +1283,7 @@ struct EarlierCountTests {
         // One task is one task, and a day with none finished has no such line.
         let one = engine(
             "22:15",
-            edit: only([task("done", name: "Send Tim the list", status: "done", ["completedAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00")))])]))
+            edit: only([task("done", name: "Send Tomas the list", status: "done", ["completedAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00")))])]))
         #expect(one.wrapCard.others == "1 task done today")
         #expect(engine("22:15", edit: only([task("open")])).wrapCard.others == nil)
     }
@@ -1295,7 +1295,7 @@ struct SaidOnceMoreTests {
         let place = ReplyPlace(
             provider: "providers.substrate.reamde.dev/slack", conversation: "D0LENA", ts: "1795110000.000200", thread: "1795110000.000100", kind: .direct)
         // Into a thread under the message it answers: said as that, and never as "the thread of your direct messages".
-        #expect(ReplyTarget.words(place, person: "Nathan") == "To Nathan, as a reply under their message")
+        #expect(ReplyTarget.words(place, person: "Marcus") == "To Marcus, as a reply under their message")
         #expect(ReplyTarget.words(place) == "In the direct message, as a reply under the message")
         var group = place
         group.kind = .group
@@ -1303,7 +1303,7 @@ struct SaidOnceMoreTests {
         // Beside the message, and in a channel's thread, as before.
         var beside = place
         beside.thread = nil
-        #expect(ReplyTarget.words(beside, person: "Nathan") == "To Nathan, direct message")
+        #expect(ReplyTarget.words(beside, person: "Marcus") == "To Marcus, direct message")
         var channel = place
         channel.kind = .channel
         channel.name = "#launch"
@@ -1391,24 +1391,24 @@ struct SaidOnceMoreTests {
 
 @Suite("No raw marks in a quotation", .timeLimit(.minutes(10)))
 struct QuotationMarksTests {
-    private let contact = "substrate://substrate.reamde.dev/core/contact/01m6shxq73ezetm4hptjqq1268"
+    private let contact = "substrate://substrate.reamde.dev/core/contact/ilse"
 
     @Test func aQuotationHasNoBoldMarksNoRecordLinkAndNoChatID() {
         // The marks of bold go and the words stay.
-        #expect(Words.unmarked("**George Antoniadis:** Give me 24 more hours") == "George Antoniadis: Give me 24 more hours")
+        #expect(Words.unmarked("**Lena Fischer:** Give me one more day") == "Lena Fischer: Give me one more day")
         // Two underscores are part of names as often as they are marks, and are left as they were written.
         #expect(Words.unmarked("call `__init__` first, then my__own__name") == "call `__init__` first, then my__own__name")
         // A record link is the name it was written under, with its scheme or as a record's path.
         #expect(
-            Words.unmarked("You said to [Clarin Cerf](\(contact)) on Tuesday 1 December: \u{201C}I can get you the list\u{201D}")
-                == "You said to Clarin Cerf on Tuesday 1 December: \u{201C}I can get you the list\u{201D}")
+            Words.unmarked("You said to [Ilse Brandt](\(contact)) on Tuesday 17 November: \u{201C}I will send it over\u{201D}")
+                == "You said to Ilse Brandt on Tuesday 17 November: \u{201C}I will send it over\u{201D}")
         #expect(Words.unmarked("See [the ticket](substrate.reamde.dev/tasks/task/t1).") == "See the ticket.")
         // A page on the web keeps its address: that is what the link says.
         #expect(Words.unmarked("see [the doc](https://example.com/x)") == "see [the doc](https://example.com/x)")
         // A chat's id is the name written with it, and else nobody's: never the id.
         #expect(
-            Words.unmarked("<@U012AB3CD> can you roll Wiz out? cc <@U9ZZ|shruti> in <#C01AB|launch> and <#C02CD> <!here>")
-                == "@someone can you roll Wiz out? cc @shruti in #launch and a channel @here")
+            Words.unmarked("<@U012AB3CD> can you roll the pilot out? cc <@U9ZZ|priya> in <#C01AB|launch> and <#C02CD> <!here>")
+                == "@someone can you roll the pilot out? cc @priya in #launch and a channel @here")
         // Words with no marks are as they were, and so is what only looks like one.
         for plain in [
             "Which build should we give the pilot group on Monday?", "a < b and c > d", "[sic]", "2 ** 3 is 8".replacingOccurrences(of: " ** ", with: " x "),
@@ -1416,7 +1416,7 @@ struct QuotationMarksTests {
             #expect(Words.unmarked(plain) == plain)
         }
         // Two passages are told to be the same whatever marks one of them carries.
-        #expect(DayEngine.holds("You said to [Clarin Cerf](\(contact)): **I can** get you the list", "you said to Clarin Cerf: I can get you the list"))
+        #expect(DayEngine.holds("You said to [Ilse Brandt](\(contact)): **I will** send it over", "you said to Ilse Brandt: I will send it over"))
         #expect(DayEngine.sameWords("<@U012AB3CD> **ship it**", "@someone ship it"))
     }
 
@@ -1441,12 +1441,12 @@ struct QuotationMarksTests {
             TodayFixtures.starts(&state)
             state.linked.records[RecordFold.key(TodayKinds.advice, "s-pilot")]?.properties["quote"] = nil
             state.linked.records[RecordFold.key(TodayKinds.task, "s-pilot")]?.properties["description"] = .string(
-                "**Lena Fischer:** Give me 24 more hours to try this.\nAsk [Clarin Cerf](\(contact)) for the list, see [the plan](https://example.com/plan).")
+                "**Lena Fischer:** Give me one more day to try this.\nAsk [Ilse Brandt](\(contact)) for the list, see [the plan](https://example.com/plan).")
         }
         let task = try #require(written.day.task("s-pilot"))
         let own = try #require(written.sessionBrief(task))
         #expect(
-            own.brief.contains("> Lena Fischer: Give me 24 more hours to try this.\n> Ask Clarin Cerf for the list, see [the plan](https://example.com/plan)."),
+            own.brief.contains("> Lena Fischer: Give me one more day to try this.\n> Ask Ilse Brandt for the list, see [the plan](https://example.com/plan)."),
             "\(own.brief)")
         #expect(!own.prompt.contains("**") && !own.prompt.contains("substrate://"))
         // The words of the brief that are not a quotation are as they were: its opening, its links, the task's name.

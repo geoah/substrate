@@ -120,9 +120,9 @@ enum Words {
     /// What was said, as a quotation holds it wherever it is drawn, copied
     /// or handed over: the words, with none of the marks of where they
     /// were written. A record link is the name it was written under
-    /// ("[Clarin Cerf](substrate://…)" is "Clarin Cerf"), the marks of
-    /// bold are taken out ("**George Antoniadis:**" is "George
-    /// Antoniadis:"), and a chat's id for a person or a channel
+    /// ("[Ilse Brandt](substrate://…)" is "Ilse Brandt"), the marks of
+    /// bold are taken out ("**Lena Fischer:**" is "Lena Fischer:"),
+    /// and a chat's id for a person or a channel
     /// ("<@U012AB3CD>") is the name written with it, where there is one,
     /// and else "@someone": no id is shown as words. A link to a page on
     /// the web stays as it was written, since its address is what it says.

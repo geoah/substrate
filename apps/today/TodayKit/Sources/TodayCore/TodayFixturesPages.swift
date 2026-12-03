@@ -38,10 +38,10 @@ public extension TodayFixtures {
     static func thirty(_ state: inout TodayApp.State) {
         meet(&state)
         let lists: [Record] = [
-            list("reflection", "Reflection", "high", summary: "The assistant programme: what it reads, what it may write, and who reviews it."),
-            list("applications", "Applications", "medium", summary: applicationsDescription, parent: "reflection"),
+            list("redwood", "Redwood", "high", summary: "The assistant programme: what it reads, what it may write, and who reviews it."),
+            list("applications", "Applications", "medium", summary: applicationsDescription, parent: "redwood"),
             list("onboarding", "Onboarding flow", "low", parent: "applications"), list("reviewtool", "Review tooling", parent: "applications"),
-            list("platform", "Platform", parent: "reflection"), list("platformhiring", "Platform hiring", "medium"),
+            list("platform", "Platform", parent: "redwood"), list("platformhiring", "Platform hiring", "medium"),
             list("payments", "Payments handover"), list("people", "People handbook"), list("planning", "Planning help"),
             list("research", "Research notes"), list("release", "Release train", "low"), list("retro", "Retro actions"),
             list("council", "Customer council"), list("costs", "Cost review"), list("trip", "Summer trip"),
@@ -55,9 +55,9 @@ public extension TodayFixtures {
         }
         let early = at("10:00", day: -9)
         let tasks: [Record] = [
-            task("r-charter", "Sign off the programme charter", list: "reflection", flag: "high", created: early, extra: ["dueDay": "2026-11-17"]),
-            task("r-budget", "Send the budget line to finance", list: "reflection", flag: "medium", people: ["andrei"], created: early),
-            task("r-readers", "Name the two readers for the pilot", list: "reflection", created: at("09:00", day: -3)),
+            task("r-charter", "Sign off the programme charter", list: "redwood", flag: "high", created: early, extra: ["dueDay": "2026-11-17"]),
+            task("r-budget", "Send the budget line to finance", list: "redwood", flag: "medium", people: ["andrei"], created: early),
+            task("r-readers", "Name the two readers for the pilot", list: "redwood", created: at("09:00", day: -3)),
             task("pl-oncall", "Agree the on-call rota for the pilot", list: "platform", flag: "medium", created: early, extra: ["dueDay": "2026-11-19"]),
             task("pl-quota", "Raise the quota for the test tenant", list: "platform", created: early),
             task("ph-panel", "Book the interview panel", list: "platformhiring", flag: "high", people: ["mira"], created: early),
@@ -110,7 +110,7 @@ public extension TodayFixtures {
     static var applicationsDescription: String {
         var out: [String] = [
             "# Applications", "",
-            "The part of **Reflection** that people outside the team use: the forms, the review queue and the letters that go out. "
+            "The part of **Redwood** that people outside the team use: the forms, the review queue and the letters that go out. "
                 + "It began as a spreadsheet in January and is now three services and a queue.",
             "", "## Where it stands", "",
             "The intake form is live for two of the five programmes. The review queue holds about forty applications a week, and a "
@@ -118,7 +118,7 @@ public extension TodayFixtures {
                 + "slowest part of the whole path and the one people complain about most.",
             "",
             "The work this quarter is to move the last three programmes onto the form, and to stop writing letters by hand. Both depend "
-                + "on the review tooling, which is its own project under this one. See the [working notes](https://example.com/reflection/applications/notes) "
+                + "on the review tooling, which is its own project under this one. See the [working notes](https://example.com/redwood/applications/notes) "
                 + "for the weekly state.",
             "", "## What we agreed", "",
             "- An application is **never rejected by a rule alone**: a person reads every one that a rule would turn down.",
@@ -406,7 +406,7 @@ public extension TodayFixtures {
             },
             fixture(
                 "today-pages-projects", at: "11:30",
-                routes: [.projects, .project("applications"), .project("reflection"), .project("trip"), .project("officemove"), .task("a-09"), .task("a-13")],
+                routes: [.projects, .project("applications"), .project("redwood"), .project("trip"), .project("officemove"), .task("a-09"), .task("a-13")],
                 edit: thirty),
         ]
             + ProjectsFilter.allCases.filter { $0 != .needs }.map { filter in

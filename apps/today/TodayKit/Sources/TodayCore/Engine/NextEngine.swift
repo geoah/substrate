@@ -182,8 +182,8 @@ extension DayEngine {
     }
 
     /// Rule 2's reason for a task that is due within a day as well: both,
-    /// the day first, since that is the nearer fact, "Due Thu 3 Dec, Tim is
-    /// waiting". Nil for a task that is not due that soon.
+    /// the day first, since that is the nearer fact, "Due Fri 20 Nov, Tomas
+    /// is waiting". Nil for a task that is not due that soon.
     func dueAndWaiting(_ task: TaskItem) -> String? {
         guard dueWithinADay(task), let due = dueWords(task) else { return nil }
         let who = waiters(task).map { $0 == "Someone" ? "someone" : $0 }
@@ -397,8 +397,8 @@ extension DayEngine {
 
     /// The project a row of Next says before its reason: the task's own,
     /// by its own name, always. A reason that happens to hold the
-    /// project's name does not stand for it: "the Lethe standup" in a
-    /// reason is a meeting, and not the project Lethe. Nil on no project.
+    /// project's name does not stand for it: "the Lantern standup" in a
+    /// reason is a meeting, and not the project Lantern. Nil on no project.
     func rowProject(_ task: TaskItem) -> ProjectChip? { chip(task.list) }
 
     /// A thing of Next as its row: its title, its project and the reason
