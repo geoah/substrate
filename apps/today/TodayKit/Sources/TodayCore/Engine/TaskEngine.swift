@@ -233,9 +233,10 @@ extension DayEngine {
         reason(task) == nil ? task.details.map { Words.excerpt(Words.plain($0), limit: Words.lineExcerptLimit) } : nil
     }
 
-    /// A task's description as an open task shows it: all of it.
+    /// A task's description as an open task shows it: all of it, as
+    /// Markdown, with a chat's ids said as names (`Words.named`).
     func details(_ task: TaskItem) -> String? {
-        task.details.map(Words.prose).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        task.details.map(Words.prose).map(Words.named).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
     /// A task, open. It holds all of its description.
@@ -263,10 +264,7 @@ extension DayEngine {
     }
 
     /// Whether two texts say the same words, whatever their marks and case.
-    static func sameWords(_ a: String, _ b: String) -> Bool {
-        func flat(_ text: String) -> String { text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") }
-        return flat(a) == flat(b)
-    }
+    static func sameWords(_ a: String, _ b: String) -> Bool { Words.flat(a) == Words.flat(b) }
 
     /// Where an open task starts, laid into its card: that the owner went
     /// to its place, the reply to what it was made from, the brief for a

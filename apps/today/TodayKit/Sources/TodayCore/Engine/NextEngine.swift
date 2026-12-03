@@ -511,7 +511,8 @@ extension DayEngine {
     func looksDoneRow(_ task: TaskItem) -> LooksDone {
         let advice = advice(task)
         return LooksDone(
-            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.dot), quote: advice?.quote,
+            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.dot),
+            quote: advice?.quote.map(Words.unmarked),
             evidence: advice.flatMap(evidence),
             tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
             still: keepsReasons ? ButtonPresentation(DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id))) : nil)

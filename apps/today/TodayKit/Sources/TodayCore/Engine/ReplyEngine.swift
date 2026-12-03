@@ -289,18 +289,22 @@ public extension DayEngine {
         let described = task.details.map { text in who.map { DayEngine.holds(text, $0) } ?? false } ?? false
         let drawn = !line.isEmpty && (quoted != nil || !described)
         // Where nobody is named the line starts with when: "Today 08:05".
-        return ReplyCard.Ask(quote: quoted, line: drawn ? Words.cap(line) : nil, links: day.links(for: task.origin))
+        return ReplyCard.Ask(quote: quoted.map(Words.unmarked), line: drawn ? Words.cap(line) : nil, links: day.links(for: task.origin))
     }
 
     internal func replyFacts(_ advice: Advice?) -> [ReplyCard.Fact] {
         (advice?.facts ?? []).enumerated().map { index, fact in
-            ReplyCard.Fact(id: "fact\(index)", quote: fact.quote, source: day.source(of: fact.record), links: day.links(for: fact.record))
+            ReplyCard.Fact(
+                id: "fact\(index)", quote: Words.unmarked(fact.quote), source: day.source(of: fact.record), links: day.links(for: fact.record))
         }
     }
 
     /// One message of a thread as a line of the row.
     internal func replyLine(_ message: ThreadMessage) -> ReplyCard.Line {
-        ReplyCard.Line(id: message.ts, who: message.mine ? "You" : message.name, time: dateTime(message.at), text: message.text, mine: message.mine)
+        // What was written in the thread, with no id of the chat's in it.
+        ReplyCard.Line(
+            id: message.ts, who: message.mine ? "You" : message.name, time: dateTime(message.at), text: Words.unmarked(message.text),
+            mine: message.mine)
     }
 
     internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
@@ -556,9 +560,8 @@ public extension DayEngine {
     /// Whether one text holds the words of another, whatever their marks
     /// and case.
     internal static func holds(_ text: String, _ words: String) -> Bool {
-        func flat(_ text: String) -> String { text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") }
-        let inner = flat(words)
-        return !inner.isEmpty && (" " + flat(text) + " ").contains(" " + inner + " ")
+        let inner = Words.flat(words)
+        return !inner.isEmpty && (" " + Words.flat(text) + " ").contains(" " + inner + " ")
     }
 
     /// The owner's own words a task was made from, as its brief quotes
@@ -582,15 +585,20 @@ public extension DayEngine {
     /// hold all of it.
     static let briefLimit = 1200
 
-    /// A text as a quotation in plain text: each line after "> ".
+    /// A text as a quotation in plain text: each line after "> ", with
+    /// none of the marks of where it was written (`Words.unmarked`). A
+    /// brief is read as plain text where it is drawn and by whoever it is
+    /// handed to: a name is a name there, not bold marks or a record's
+    /// address.
     internal static func quotation(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
+        Words.unmarked(text).split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
     }
 
     /// A task's own words for a brief: its description as it was written,
-    /// since an agent reads Markdown and a link's target is what it needs,
-    /// less the paths of records in brackets, and cut at a word where it
-    /// is longer than an address carries well.
+    /// since an agent reads Markdown and a web link's target is what it
+    /// needs, less the paths of records in brackets, and cut at a word
+    /// where it is longer than an address carries well. Quoted, it loses
+    /// its bold marks, its record links and a chat's ids (`quotation`).
     internal static func briefWords(_ text: String) -> String? {
         let prose = Words.prose(text)
         guard !prose.isEmpty else { return nil }

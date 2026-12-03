@@ -330,7 +330,7 @@ extension DayEngine {
     func related(_ link: Dossier.Link, of meeting: Meeting) -> MeetingCard.Related {
         var out = MeetingCard.Related(
             id: link.id, pill: Pill(.neutral, link.label), inferred: link.inferred ? Pill(.caution, "Inferred") : nil, title: link.title,
-            date: link.at.map(said), quote: link.quote, why: link.why)
+            date: link.at.map(said), quote: link.quote.map(Words.unmarked), why: link.why)
         if let task = link.task.flatMap(day.task) {
             // A task is opened as a task: its page, in the app.
             out.title = link.title ?? task.name

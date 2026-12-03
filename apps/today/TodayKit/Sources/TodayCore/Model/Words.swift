@@ -117,6 +117,67 @@ enum Words {
         return out
     }
 
+    /// What was said, as a quotation holds it wherever it is drawn, copied
+    /// or handed over: the words, with none of the marks of where they
+    /// were written. A record link is the name it was written under
+    /// ("[Clarin Cerf](substrate://…)" is "Clarin Cerf"), the marks of
+    /// bold are taken out ("**George Antoniadis:**" is "George
+    /// Antoniadis:"), and a chat's id for a person or a channel
+    /// ("<@U012AB3CD>") is the name written with it, where there is one,
+    /// and else "@someone": no id is shown as words. A link to a page on
+    /// the web stays as it was written, since its address is what it says.
+    static func unmarked(_ text: String) -> String {
+        var out = ""
+        var rest = Substring(text)
+        // "[label](target)", where the target is a record: the label stays.
+        while let open = rest.firstIndex(of: "[") {
+            guard let label = rest[open...].firstIndex(of: "]"), rest[label...].dropFirst().first == "(",
+                let end = rest[label...].firstIndex(of: ")")
+            else {
+                out += rest[...open]
+                rest = rest[rest.index(after: open)...]
+                continue
+            }
+            let target = rest[rest.index(label, offsetBy: 2) ..< end].trimmingCharacters(in: .whitespaces)
+            if target.lowercased().hasPrefix("substrate:") || RecordPaths.isWhole(target) {
+                out += rest[..<open]
+                out += rest[rest.index(after: open) ..< label]
+            } else {
+                out += rest[...end]
+            }
+            rest = rest[rest.index(after: end)...]
+        }
+        out += rest
+        // The marks of bold. Two underscores are left alone: they are part of names as often as they are marks.
+        out = out.replacingOccurrences(of: "**", with: "")
+        return named(out)
+    }
+
+    /// A text with a chat's ids said as names: a person ("<@U012AB3CD>"),
+    /// a channel, and a call to everyone there. The name written with the
+    /// id where there is one ("<@U012AB3CD|lena>" is "@lena"), and else
+    /// "@someone": the app keeps no list of a chat's people to look one up
+    /// in, and an id is no word. For a text drawn as Markdown, whose own
+    /// marks a view draws: a quotation drawn as plain words takes
+    /// `unmarked`.
+    static func named(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var out = text
+        out = out.replacing(/<@[UW][A-Z0-9]+\|([^>]+)>/) { "@" + $0.output.1.drop(while: { $0 == "@" }) }
+        out = out.replacing(/<@[UW][A-Z0-9]+>/, with: "@someone")
+        out = out.replacing(/<#[CG][A-Z0-9]+\|([^>]+)>/) { "#" + $0.output.1.drop(while: { $0 == "#" }) }
+        out = out.replacing(/<#[CG][A-Z0-9]+>/, with: "a channel")
+        out = out.replacing(/<!(here|channel|everyone)(\|[^>]*)?>/) { "@" + $0.output.1 }
+        return out
+    }
+
+    /// The words of a text alone, for telling whether two passages say the
+    /// same: without case, and without marks, which a quotation never has
+    /// (`unmarked`) while the text it was taken from may.
+    static func flat(_ text: String) -> String {
+        unmarked(text).lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
+
     /// What a cut left open is closed: a link with no end loses its
     /// bracket and what there is of its target, and a mark of emphasis or
     /// of code with no partner is taken out, so none is drawn as written.

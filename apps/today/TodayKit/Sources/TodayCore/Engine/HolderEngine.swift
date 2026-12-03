@@ -328,7 +328,8 @@ public extension DayEngine {
                     if said != nil, suggestion.quote != nil { said? += ":" }
                 }
                 return OptionRow(
-                    id: name, name: name, line: said, selected: chosen, suggested: suggested, quote: suggested ? suggestion?.quote.map(DayEngine.quoted) : nil,
+                    id: name, name: name, line: said, selected: chosen, suggested: suggested,
+                    quote: suggested ? suggestion?.quote.map { DayEngine.quoted(Words.unmarked($0)) } : nil,
                     command: .start(.waitOn(task: task.id, name: name)))
             }
             // The closed line says who is suggested, with the pill, as a project's does: nothing claims it is so.
