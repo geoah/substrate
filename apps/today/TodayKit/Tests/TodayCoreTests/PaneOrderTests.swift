@@ -133,9 +133,10 @@ struct PaneOrderTests {
         #expect(door.title == "Plan" && door.opens == .plan && door.role == .quiet && door.command == nil && door.spoken == "Today's plan")
         #expect(after.today.head == PartHead("Today", door: door) && after.lead == "row:" + (after.next.rows.first?.id ?? ""))
         #expect(after.items == after.above + (after.updates?.items ?? []) + after.next.items + after.today.items)
-        // The page the door opens says when the plan was saved, and how many are still for today.
+        // The page the door opens says when the plan was saved and how much it was saved with, as the row did,
+        // and how many are still for today.
         let page = engine("11:30").planPage
-        #expect(page.title == "Today's plan" && page.saved == "Plan saved at 08:44." && page.barLine.hasPrefix("10 for today"))
+        #expect(page.title == "Today's plan" && page.saved == "Plan saved at 08:44, thirteen tasks." && page.barLine.hasPrefix("10 for today"))
         // The door is the plan's for as long as it is saved, to the end of the day.
         #expect(pane("22:15").today.door == door && pane("08:43").today.door == nil)
     }

@@ -195,8 +195,19 @@ extension DayEngine {
             save: ButtonPresentation(
                 "Save the plan", role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
             reset: day.drafts.plan == nil ? nil : ButtonPresentation("Reset", role: .quiet, command: .planReset),
-            saved: day.plan?.savedAt.map { "Plan saved at \(clock($0))." },
+            saved: planSavedLine,
             empty: all.isEmpty && left.isEmpty ? "Nothing is on the table today." : nil)
+    }
+
+    /// "Plan saved at 08:44, thirteen tasks.": said on the plan's page once
+    /// the plan is saved. It says when, and how much the plan was saved
+    /// with, which the plan's row in the day said until that row gave way
+    /// to the door on Today's head; the bar under it says what is still
+    /// open of it. Nil until the plan is saved.
+    var planSavedLine: String? {
+        guard let saved = day.plan?.savedAt else { return nil }
+        let count = day.plan?.picked.count ?? 0
+        return "Plan saved at \(clock(saved)), \(count == 0 ? "no task" : Words.low(Words.things(count, "task")))."
     }
 
     /// "one left from yesterday", for the plan's row in the day, whose

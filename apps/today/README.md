@@ -225,8 +225,9 @@ left from yesterday"). It is none of the seven, costs Next no row, and is
 never behind "More that needs you". Where it is all Next holds, Next does
 not say that nothing needs the owner. Once the plan is saved the row is
 gone from the day, and the way back into the plan is the door on Today's
-head, "Plan": the plan's page says when it was saved and what it still
-holds for today.
+head, "Plan": the plan's page says when it was saved and how much it was
+saved with ("Plan saved at 08:44, thirteen tasks."), and under that what it
+still holds for today.
 
 **Next's head says how many tasks there are.** The part's name stands on a
 line of its own, on the ground, and the line ends with the part's one door,

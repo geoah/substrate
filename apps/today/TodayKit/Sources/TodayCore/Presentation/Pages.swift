@@ -699,7 +699,8 @@ public struct PlanPage: Codable, Equatable, Sendable {
     public var save: ButtonPresentation
     /// "Reset", while the draft differs from what the assistant suggests.
     public var reset: ButtonPresentation?
-    /// "Plan saved at 08:44."
+    /// "Plan saved at 08:44, thirteen tasks.": when, and how much it was
+    /// saved with.
     public var saved: String?
     /// Nothing is on the table.
     public var empty: String?

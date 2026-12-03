@@ -1054,7 +1054,7 @@ struct FragmentTests {
         #expect(before.planRow(state: .next)?.line == "What is for today and how much each matters, three overlaps to choose, one left from yesterday")
         // Saved, the plan is no row: the door on Today's head is one word, and its page says the rest in sentences.
         let saved = engine("11:30")
-        #expect(saved.planRow(state: .next) == nil && saved.planDoor?.title == "Plan" && saved.planPage.saved == "Plan saved at 08:44.")
+        #expect(saved.planRow(state: .next) == nil && saved.planDoor?.title == "Plan" && saved.planPage.saved == "Plan saved at 08:44, thirteen tasks.")
         #expect(engine("11:30").wrapRow(state: .next)?.line == "What got done, what carries over, and what is first tomorrow")
         #expect(engine("22:15").wrapRow(state: .next, closing: true)?.line == "Five things carry over")
         // What yesterday left, on the plan's page: its day alone is a fragment, and its day with a reason is two sentences.

@@ -146,14 +146,14 @@ struct OrderTests {
             before.title == "Plan the day"
                 && before.line == "What is for today and how much each matters, three overlaps to choose, one left from yesterday")
         // Saved, the plan is no row of the day: Today's head has the way back into it, a door that opens its
-        // page, and the page says when the plan was saved and how many it still holds for today: thirteen were
-        // saved, and three of them are done since.
+        // page. The page says what the row said, when the plan was saved and how much it was saved with, and
+        // under it how many it still holds for today: thirteen were saved, and three of them are done since.
         let pane = pane("11:30")
         #expect(row(pane, "plan") == nil && pane.next.plan == nil)
         let door = try #require(pane.today.door)
         #expect(door.title == "Plan" && door.opens == .plan && pane.today.head == PartHead("Today", door: door))
         guard case let .plan(plan) = page("11:30", .plan) else { return #expect(Bool(false)) }
-        #expect(plan.title == "Today's plan" && plan.saved == "Plan saved at 08:44." && plan.barLine == "10 for today, 4 of them High.")
+        #expect(plan.title == "Today's plan" && plan.saved == "Plan saved at 08:44, thirteen tasks." && plan.barLine == "10 for today, 4 of them High.")
         // Nothing stands above the named parts, Updates is all that stands over Next, and what leads is the first
         // of Next.
         #expect(pane.above.isEmpty && pane.updates != nil)
@@ -164,7 +164,7 @@ struct OrderTests {
         #expect(earlier.lines.contains { $0.text == "From yesterday: Verify the safety vendor endpoint claims, moved to today." })
         // The page says it is saved, and has nothing to save until something changes.
         guard case let .plan(page) = page("11:30", .plan) else { return #expect(Bool(false)) }
-        #expect(page.saved == "Plan saved at 08:44." && !page.save.enabled && page.left.isEmpty)
+        #expect(page.saved == "Plan saved at 08:44, thirteen tasks." && !page.save.enabled && page.left.isEmpty)
     }
 
     // Nothing is folded before a meeting any more: the tasks are in Next and the routines in Today, so the
