@@ -736,10 +736,10 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 		"Advise holds that in code too: the task was made from that pull request (it is marked `origin`), or the task's own `name` or `description` holds its address or its number, as \"#12\" or \"PR 12\", and names no other repository.",
 		"One that the source only names in its words does not count for an open task.",
 		"Someone the owner is waiting on is never written there: that is `holder`, in step 4.",
-		// Nobody waits without a record that shows who asked (today 9).
+		// In a meeting nobody waits who did not speak there (today 9); on every
+		// other source the line is the checker's, as before.
 		"Whoever asked for it waits, and so does whoever the owner said it to.",
-		"Name there only a person the packet shows in the conversation: someone who wrote a message of the thread, or who speaks under their own name in the meeting.",
-		"Advise leaves out a line that names anyone else: a room, a group, someone only mentioned, or a name only the task's own words give.",
+		"For a task made from a meeting, name there only a person who speaks in it under their own name, as said above: advise leaves out a line that names a room, a group, or someone who says nothing there.",
 		// A room is not a person (today 9): the rule, its two wrong readings,
 		// and what the code does where the checker does not follow it.
 		"One marked `room` is no person: it is a room, a site or a device",
@@ -835,7 +835,7 @@ func TestTodayBodiesHoldTheirRules(t *testing.T) {
 	}
 	check := todayHarness + todayFadeAndPrepareCheck + todayGatherCheck + todayAdmitCheck + todayEvidenceAndAdviseCheck + todayOpenTasksCheck +
 		todayAdviceFromBeforeCheck + todayLooksDoneCheck + todayTrackerQuoteCheck + todayByAppCheck + todayContentCheck + todayPromptCheck +
-		todayNamesCheck + todaySecondReviewCheck + todayThirdReviewCheck + todayRoomsCheck + todayStampsCheck
+		todayNamesCheck + todaySecondReviewCheck + todayThirdReviewCheck + todayRoomsCheck + todayRoomsReviewCheck + todayStampsCheck
 	if err := os.WriteFile(filepath.Join(dir, "check.py"), []byte(check), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -6011,44 +6011,13 @@ def _():
         assert words in PROMPT, words
 
 
-# ---- 3: nobody is written as waiting without a record that shows who asked ----------------------
+# ---- 3: in a meeting, nobody is written as waiting who did not speak there ---------------------
 # A \x60waiting\x60 line is the model's, and the name in it may be the task's own
 # guess: on the owner's day a person was written as waiting who had said
-# nothing in the meeting at all. So everyone it names is someone the packet
-# shows speaking or sending.
-NOT_SHOWN = "it names someone the packet does not show asking"
-
-
-@case("3 in a thread, who waits is someone who wrote there: never someone only tagged, a group, or a name nobody there goes by")
-def _():
-    # Cleo Vance asked, in a thread of three messages; Ben Ortiz is only tagged in it.
-    for line in ("Cleo Vance, since Wednesday 18 November", "Cleo, since Wednesday 18 November", "Cleo Vance since Wednesday 18 November",
-                 "Vance, who asked twice, since Wednesday 18 November"):
-        out, props = starts(base=dict(SHOW, waiting=line))
-        assert props["waiting"] == line and "dropped" not in out, (line, out)
-    for line in ("Ben Ortiz, since Wednesday 18 November", "Dana Reyes, since Wednesday 18 November", "The finance team, since Wednesday 18 November",
-                 "since Wednesday 18 November", "Ada Park, since Wednesday 18 November", "Cleo Vance and Ben Ortiz, since Wednesday 18 November",
-                 "Someone, since Wednesday 18 November", "C, since Wednesday 18 November"):
-        out, props = starts(base=dict(SHOW, waiting=line))
-        assert props["waiting"] is None and [d["what"] for d in out["dropped"]] == ["waiting"] and NOT_SHOWN in out["dropped"][0]["why"], (line, out)
-        # The verdict stands, with the sentence it rests on: only the line is left out.
-        assert out["written"] == "show" and props["quote"] == SHOW["quote"], (line, out)
-    # A mail thread: whoever sent a mail of it.
-    mailed = dict(verdict="show", reason="Cleo sent you the draft on Tuesday 17 November.", quoteFrom=MAIL + "/g1", quote="Attached is the Harbor pricing draft with the new tiers.")
-    out, host = advised_("p3", **dict(mailed, waiting="Cleo Vance, since Tuesday 17 November"))
-    assert out == {"written": "show"} and written(host, "p3")["waiting"] == "Cleo Vance, since Tuesday 17 November", out
-    out, host = advised_("p3", **dict(mailed, waiting="Ben Ortiz, since Tuesday 17 November"))
-    assert written(host, "p3")["waiting"] is None and NOT_SHOWN in out["dropped"][0]["why"], out
-    # A bot or an app that posted there asked nothing, and waits for nothing.
-    paged = copy.deepcopy(gh)
-    paged[SLACK_USER]["u-pager"] = record(SLACK_USER, "u-pager", NOW, name="pager", realName="Pager Desk", userId="UPAGER", isBot=True)
-    paged[SLACK]["sp"] = said("sp", "2026-11-18T11:10:00Z", "u-pager", "Reminder: the vendor list is due.", "c-launch", parent=ref(SLACK, "s1"))
-    out, props = starts("os1", paged, base=dict(SHOW, waiting="Pager Desk, since Wednesday 18 November"))
-    assert props["waiting"] is None and NOT_SHOWN in out["dropped"][0]["why"], out
-    # A tracker item, a note or a pull request shows nobody asking: the packet does not say who wrote it.
-    out, host = advised_("p8", verdict="show", reason="The outage note asks you for the postmortem.", quoteFrom=NOTE + "/n2", quote="Ada, please send the postmortem.",
-                         waiting="Cleo Vance, since Tuesday 10 November")
-    assert out["written"] == "show" and written(host, "p8")["waiting"] is None and NOT_SHOWN in out["dropped"][0]["why"], out
+# nothing in the meeting at all. So for a task made from a meeting everyone it
+# names is someone who speaks there. (As first built this ran on every source,
+# and dropped lines that were true: todayRoomsReviewCheck, below.)
+NOT_SHOWN = "it names someone who does not speak in the meeting"
 
 
 @case("3 in a meeting, who waits is someone who speaks under their own name: never someone who said nothing there")
@@ -6078,7 +6047,8 @@ def _():
         assert advise._goes_by(name, person) is one, (name, person)
     # The prompt asks for the line where it is true, and says who it may name.
     for words in ("Whoever asked for it waits, and so does whoever the owner said it to.",
-                  "Name there only a person the packet shows in the conversation: someone who wrote a message of the thread, or who speaks under their own name in the meeting.",
+                  "For a task made from a meeting, name there only a person who speaks in it under their own name, as said above: "
+                  "advise leaves out a line that names a room, a group, or someone who says nothing there.",
                   "Where the task's own words say who the owner said it to and that person speaks in the meeting, they wait: say so in \x60waiting\x60.",
                   "Where nobody of that name speaks, the name is a reader's guess: name nobody."):
         assert words in PROMPT, words
@@ -6279,6 +6249,67 @@ def _():
 
 
 assert not FOUND, "\n".join(["%d of the cases of version 9 failed:" % len(FOUND)] + FOUND)
+`
+
+// todayRoomsReviewCheck holds one case for each thing the review of version 9
+// changed before it was installed: a waiting line checked against who speaks
+// only in a meeting, and a person who is not taken for a room. It goes before
+// todayStampsCheck, which binds names the earlier consts use.
+const todayRoomsReviewCheck = `
+# ==== the review of version 9, before it was installed: what its first build got wrong ====
+# The build that fixed the owner's day was reviewed with probes against its
+# bodies. Its new rules reached further than the fault they were written for:
+# one dropped waiting lines that were true, and two took a person for a room.
+# Each case here fails on that build. Every name, room and company is invented.
+FOUND = []
+
+
+@case("B1 outside a meeting a waiting line stands as version 8 kept it: a pull request, a tracker item, a thread, a mail, a note, a bot's relay")
+def _():
+    # A pull request and a tracker item: the packet holds no author at all, so nobody could be shown asking.
+    out, host = open_("opr", verdict="show", reason="Ben asked you to review the rename on Tuesday 17 November.", quote="The origin itself",
+                      waiting="Ben Ortiz, since Tuesday 17 November")
+    assert out == {"written": "show"} and written(host, "opr")["waiting"] == "Ben Ortiz, since Tuesday 17 November", out
+    out, host = open_("oi2", items, verdict="show", reason="Cleo opened it for you on Thursday 12 November.", quote="please rotate it before Friday 27 November",
+                      waiting="Cleo Vance, since Thursday 12 November")
+    assert out == {"written": "show"} and written(host, "oi2")["waiting"] == "Cleo Vance, since Thursday 12 November", out
+    # A thread: someone it only tags, someone who wrote nothing there, a group, a line that names nobody.
+    for line in ("Ben Ortiz, since Wednesday 18 November", "Dana Reyes, since Wednesday 18 November", "The finance team, since Wednesday 18 November",
+                 "Cleo Vance and Ben Ortiz, since Wednesday 18 November", "since Wednesday 18 November"):
+        out, props = starts(base=dict(SHOW, waiting=line))
+        assert props["waiting"] == line and "dropped" not in out, (line, out)
+    # A mail, by someone who sent none of the thread; and a note, which nobody sends.
+    mailed = dict(verdict="show", reason="Cleo sent you the draft on Tuesday 17 November.", quoteFrom=MAIL + "/g1", quote="Attached is the Harbor pricing draft with the new tiers.")
+    out, host = advised_("p3", **dict(mailed, waiting="Ben Ortiz, since Tuesday 17 November"))
+    assert out == {"written": "show"} and written(host, "p3")["waiting"] == "Ben Ortiz, since Tuesday 17 November", out
+    out, host = advised_("p8", verdict="show", reason="The outage note asks you for the postmortem.", quoteFrom=NOTE + "/n2", quote="Ada, please send the postmortem.",
+                         waiting="Cleo Vance, since Tuesday 10 November")
+    assert out == {"written": "show"} and written(host, "p8")["waiting"] == "Cleo Vance, since Tuesday 10 November", out
+    # The packets the review probed with: a pull request, a forward that holds the ask in what it quotes, a bot
+    # that relays a person, and a mail from an address with no name.
+    for source in ({"where": "pullrequest", "text": "Please review"},
+                   {"messages": [{"by": "the owner", "mine": True, "text": "fyi", "quoted": "Ana: can you send the deck?"}]},
+                   {"messages": [{"by": "Forms", "bot": True, "text": "Ana Lima requested your approval"}]},
+                   {"messages": [{"by": "alima@example.com", "text": "can you send?"}]}):
+        assert advise.not_waiting({}, {"source": source, "task": {"status": "open"}}, {}, "Ana Lima, since Monday 30 November", None) is None, source
+
+
+@case("B1 in a meeting the names are compared with accents and case set aside")
+def _():
+    own = dict(verdict="show", quoteFrom=R1, quote="I will book the dry run on Monday.", reason="You said on Wednesday 18 November that you would book the dry run.")
+    accented = copy.deepcopy(meet)
+    accented[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace("**Juniper:** We can hear you fine.", "**Zoë Adler:** We can hear you fine.\n\n**Zoë Adler:** Go on.")
+    for line in ("Zoe Adler, since Wednesday 18 November", "ZOE ADLER, since Wednesday 18 November", "Zoë Adler, since Wednesday 18 November", "Zoe, since Wednesday 18 November"):
+        out, host = advised_("rt4", accented, **dict(own, waiting=line))
+        assert out == {"written": "show"} and written(host, "rt4")["waiting"] == line, (line, out)
+    for name, person, one in (("Zoe Adler", "Zoë Adler", True), ("Zoë", "Zoe Adler", True), ("Jose Lima", "José Lima", True), ("Zoe Adler", "Zoë Lund", False)):
+        assert advise._goes_by(name, person) is one, (name, person)
+    # Still nobody who says nothing there, and the line says why.
+    out, host = advised_("rt4", accented, **dict(own, waiting="Nia Okafor, since Wednesday 18 November"))
+    assert written(host, "rt4")["waiting"] is None and "it names someone who does not speak in the meeting" in out["dropped"][0]["why"], out
+
+
+assert not FOUND, "\n".join(["%d of the cases of the review of version 9 failed:" % len(FOUND)] + FOUND)
 `
 
 const todayStampsCheck = `

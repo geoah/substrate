@@ -484,7 +484,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `mergeInto`      | reference at `lifecycle`       | For `merge`: the task it is the same as                                                                                                                           |
 | `quote`          | string                         | The sentence the verdict rests on, word for word: for `show`, `drop`, and a `settled` that names a later message                                                  |
 | `quoteFrom`      | reference, any                 | The record the quote is from                                                                                                                                      |
-| `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November". Since version 9 only someone a record shows asking: who wrote a message of the thread, or speaks under their own name in the meeting |
+| `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November". Since version 9, for a task made from a meeting, only someone who speaks in it under their own name |
 | `checkedAt`      | datetime                       | When it was checked                                                                                                                                               |
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
 | `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
@@ -544,13 +544,15 @@ person waiting, who was a guess: the task's maker heard a room agree and wrote '
 - **For a suggestion that is not shown, no `step`, `question` or `facts` is kept**: each presumes it is
   the owner's.
 
-**Nobody is written as waiting without a record that shows who asked.** A `waiting` line is the model's,
-and the name in it may be the task's own guess. Everyone it names (what stands before its first comma, or
-before "since", parted at "and") is someone the packet shows speaking or sending: who wrote a message of
-the thread, never a bot or an app, or who speaks under their own name in the meeting. A group, someone a
-thread only tags or mentions, and a name only the task's own words give are left out and named in
-`dropped`, and the verdict stands. A tracker item and a pull request show nobody asking, so a task made
-from one says nobody waits.
+**In a meeting, nobody is written as waiting who did not speak there.** A `waiting` line is the model's,
+and the name in it may be the task's own guess. For a task made from a meeting, everyone it names (what
+stands before its first comma, or before "since", parted at "and") speaks in that meeting under their own
+name, accents and case set aside. A room, a group and a name only the task's own words give are left out
+and named in `dropped`, and the verdict stands. **Only in a meeting**: no other packet says who is in the
+conversation. A pull request and a tracker item carry no author, a forward holds the ask in what it
+quotes, a bot relays a person, and a mail may come from an address with no name. As first built the rule
+ran on every source and dropped lines that were true, so for a thread, a mail, a note, a tracker item and
+a pull request the line stands as it did in version 8.
 
 **A thing said in a meeting carries when the meeting began**
 ([`originAt`](#when-a-tasks-words-were-said-originat)).

@@ -331,9 +331,10 @@ a property, so the app reads the same records
   with who the record gives it to, and nothing beside it; so is a `show` on a task whose own quoted words
   are a room's and nowhere the owner's. The owner's own words under their own name, a step the notes give
   them by name, and a task they took on stand as before.
-- **Nobody is written as waiting without a record that shows who asked.** Everyone a `waiting` line names
-  wrote a message of the thread, or speaks under their own name in the meeting. A room, a group and a
-  name only the task's own words give are left out.
+- **In a meeting, nobody is written as waiting who did not speak there.** For a task made from a meeting,
+  everyone a `waiting` line names speaks in it under their own name. A room, a group and a name only the
+  task's own words give are left out. On every other source the line stands as before: only a meeting's
+  packet says who is in the conversation.
 - **A thing said in a meeting carries when the meeting began**, on the task (`originAt`, which
   `stamporigin` writes and corrects), in the packet (`source.at`, `task.said`) and on a dossier's link to a
   meeting's notes. Where no meeting is known there is no time, rather than the time the notes were made.
