@@ -5905,12 +5905,7 @@ def _():
     # What the notes say someone in a room did is the same, in their own sentence.
     unsure_("rt6", 'The notes of Wednesday 18 November give this to "Someone in Lantern (Lisbon, 2)", not you by name.', verdict="show", quoteFrom=R1,
             quote="someone in Lantern (Lisbon, 2) and someone in Quay (411 - Porto) went through the sign-up list", reason="You went through the sign-up list.")
-    # A person who says that someone in a place the record labels nobody by will do it has not said the owner will: the
-    # sentence says so and claims no room.
-    elsewhere = copy.deepcopy(meet)
-    elsewhere[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace("**Tern (Northside \\- Porto):** Sounds good.", "**Cleo Vance:** Someone in finance will send the list.")
-    unsure_("rt6", "The notes of Wednesday 18 November give this to someone they do not name, not you by name.", elsewhere, verdict="show", quoteFrom=R1,
-            quote="Someone in finance will send the list.", reason="You will send the list.")
+    # (A quote that says "someone in" what the record labels nobody by, a team, is judged as any other: todayRoomsReviewCheck.)
 
 
 @case("1 a model cannot talk its way past by quoting another line: the words the task itself quotes are a room's")
@@ -6418,6 +6413,28 @@ def _():
     late[EVENT]["earlier"]["properties"]["at"] = "2026-11-10T15:00:00Z"
     series = next(c for c in packet("oneoff", "2026-11-23T19:00:00Z", late)[0]["candidates"] if c["via"] == "series")
     assert (series["record"], series["title"], series["at"]) == (TRANSCRIPT + "/y2", "Sync, 2026-11-17", None), series
+
+
+@case("N1 a quote that says someone in a team, which the record labels nobody by, is not written as unsure for that")
+def _():
+    WALKED = "The cutover moved to the 28th and the first day was walked through."
+
+    def noted(line):
+        store = copy.deepcopy(meet)
+        store[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace(WALKED, line)
+        return store
+    # A line of the summary, under nobody's label: finance is a team, and no room of this record.
+    for line in ("Ask someone in finance for the numbers before the dry run.", "Someone in the vendor's team will send the list on Friday."):
+        out, host = advised_("rt6", noted(line), verdict="show", quoteFrom=R1, quote=line, reason="The notes ask for it before the dry run.")
+        assert out == {"written": "show"} and written(host, "rt6")["quote"] == line, (line, out)
+    # A room's name that only begins another word is not that room.
+    line = "Someone in Quayside will bring the passes."
+    out, host = advised_("rt6", noted(line), verdict="show", quoteFrom=R1, quote=line, reason="The passes are coming.")
+    assert out == {"written": "show"}, out
+    # A ROOM THE RECORD NAMES IS STILL NOBODY BY NAME, by any way of writing it.
+    for line, room in (("Someone in Lantern will write up the plan.", LANTERN), ("We agreed that someone in Quay (411 - Porto) checks the list.", QUAY)):
+        unsure_("rt6", 'The notes of Wednesday 18 November give this to "Someone in %s", not you by name.' % room, noted(line), verdict="show", quoteFrom=R1,
+                quote=line, reason="You will do it.")
 
 
 assert not FOUND, "\n".join(["%d of the cases of the review of version 9 failed:" % len(FOUND)] + FOUND)
