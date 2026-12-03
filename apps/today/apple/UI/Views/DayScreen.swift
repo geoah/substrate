@@ -3,6 +3,10 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 /// The app's whole screen from one presentation: the pane on its ground,
 /// the page a route names in its place, and the field fixed at the bottom.
 /// A window with the room draws more beside the day, in the arrangement
@@ -546,6 +550,15 @@ struct DayScreen<Notices: View>: View {
     /// is one view over whichever column is the last, so a window that
     /// goes between two columns and three keeps the conversation as it is.
     ///
+    /// Kept there while it is closed, the stack's own bars stayed in the
+    /// accessibility tree though nothing of them was drawn: an element
+    /// named "Toolbar" as large as the column, over the page column of an
+    /// iPad held upright (found on a simulator on 3 December), which told
+    /// a tool that the reply's field and Send under it were covered.
+    /// Hiding the card from a screen reader does not reach the system's
+    /// own views inside a stack, so they are hidden where they are
+    /// (`StackHidden`) for as long as nothing is asked for.
+    ///
     /// - Parameter lead: the room the day's bar takes above its first card.
     private func chatCard(lead: CGFloat) -> some View {
         let card = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
@@ -561,6 +574,8 @@ struct DayScreen<Notices: View>: View {
             #if os(iOS)
             // The stack's own fill is the card's, not the system's page.
             .containerBackground(TodayLook.card.color, for: .navigation)
+            // While nothing is asked for, nothing of the stack is in the accessibility tree (`StackHidden`).
+            .background(StackHidden(hidden: asking == nil))
             #endif
         }
         .background(.card)
@@ -911,6 +926,73 @@ extension PanePresentation {
         return out
     }
 }
+
+#if os(iOS)
+/// Takes the navigation stack it stands in out of the accessibility tree,
+/// or puts it back: the stack's own view and everything in it, the bars
+/// the system keeps there too. A stack that is kept in the hierarchy while
+/// nothing of it is drawn (the conversation's card while it is closed) is
+/// hidden from a screen reader by SwiftUI as far as its own content goes;
+/// the system's bars inside the stack are views of their own, and stayed.
+/// Put in the background of the stack's root, it finds the stack up the
+/// responder chain.
+private struct StackHidden: UIViewRepresentable {
+    var hidden: Bool
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.hides = hidden
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.hides = hidden
+        probe.apply()
+    }
+
+    final class Probe: UIView {
+        /// Whether the stack it stands in is out of the accessibility tree.
+        var hides = false
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+        /// The stack is there to be found once the probe is in a window,
+        /// or a moment after: a stack takes its root's controller as its
+        /// child after that root's views are in the window. Nothing calls
+        /// this view again while what it is told stays the same, so it
+        /// looks again by itself.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            apply()
+            Task { @MainActor [weak self] in
+                self?.apply()
+                try? await Task.sleep(for: .milliseconds(500))
+                self?.apply()
+            }
+        }
+
+        func apply() {
+            var next: UIResponder? = self
+            while let responder = next {
+                if let stack = responder as? UINavigationController {
+                    stack.view.accessibilityElementsHidden = hides
+                    // Its bars and whatever else the system keeps beside its content, each by itself as well.
+                    for view in stack.view.subviews { view.accessibilityElementsHidden = hides }
+                    return
+                }
+                next = responder.next
+            }
+        }
+    }
+}
+#endif
 
 /// What is on the screen from the day's records: when it changes, what
 /// changed is seen to move (`Motion`).

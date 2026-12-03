@@ -956,9 +956,16 @@ chosen.
   three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card is one view
   for as long as the window has more than one column, so its navigation stack is never made while a
   keyboard is leaving, and a window that goes between two columns and three keeps the conversation as it
-  is. The field stays under the first column. Over the page column, a row that is selected and a page
-  that is opened close the conversation: what was asked for has the column. In one column it is the
-  sheet.
+  is. Kept there while it is closed, the stack's own bars stayed in the accessibility tree, an element
+  named "Toolbar" as large as the column over whatever stood under it: hiding the card from a screen
+  reader does not reach the system's views inside a stack, so the stack hides them itself for as long as
+  nothing is asked for (`StackHidden`, which sets `accessibilityElementsHidden` on the navigation
+  controller's own view and on each view it keeps beside its content). The day's field stands under the
+  first column and steps aside while the card is open, since the conversation's own field is then the one
+  field to the assistant; it is back, with what was typed in it, when the card is closed. Over the page
+  column, a row that is selected and a page that is opened close the conversation: what was asked for has
+  the column. In one column it is the sheet, which is light or dark as the ground under it is
+  (`Ground.sheetScheme`), as Settings' sheet is.
 - **Every column's first card stands at one height.** The day's first card stands under its bar, so the
   page's card, the clock's first line and a conversation's card stand under as much room: the bar's
   height as it was laid out (`PaneView.barRoom`), with whatever is said above it. The three share one top
