@@ -218,14 +218,15 @@ extension DayEngine {
     /// was typed, when it is due, each in the words every line says it in
     /// (`addedWords`, `dueWords`).
     func reason(_ task: TaskItem) -> String? {
-        if let reason = task.reason { return reason }
+        // A row's line is a fragment: one sentence of the record's is said without its stop.
+        if let reason = task.reason { return Words.fragment(reason) }
         if addedToday(task) { return addedWords(task) }
         return dueWords(task)
     }
 
     /// A task's one line in a row: why it matters now, else the opening
     /// words of its description.
-    func why(_ task: TaskItem) -> String? { reason(task) ?? opening(task) }
+    func why(_ task: TaskItem) -> String? { reason(task) ?? opening(task).map(Words.fragment) }
 
     /// A task's line where it has no reason to give: the opening words of
     /// its description.
@@ -337,7 +338,7 @@ extension DayEngine {
     /// and a filled tick that opens it again.
     func doneRow(_ task: TaskItem, at: Date) -> Row {
         Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: "Done at \(clock(at)).", stripe: stripe(task),
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: "Done at \(clock(at))", stripe: stripe(task),
             state: .done,
             trailing: .tick(ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(task.id))),
             body: .task(taskCard(task)))

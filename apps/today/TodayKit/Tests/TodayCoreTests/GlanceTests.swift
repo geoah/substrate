@@ -98,7 +98,7 @@ struct GlanceTests {
     @Test func aRoutineSaysItsGroupAndACountAndNeverWhatIsInIt() throws {
         let day = glance("07:05")
         let now = try #require(day.now)
-        #expect(now.glyph == .routine && now.title == "Morning medication" && now.line == "5 items." && now.link == GlanceLinks.day)
+        #expect(now.glyph == .routine && now.title == "Morning medication" && now.line == "5 items" && now.link == GlanceLinks.day)
         #expect(day.next?.title == "Physiotherapy call" && day.next?.counts == true)
         // What was not logged yesterday is said, and not which.
         #expect(day.upcoming.first { $0.id == "row:yesterday" }?.line == nil)
@@ -108,7 +108,7 @@ struct GlanceTests {
         }
         let lines = [alone.now].compactMap { $0 } + alone.upcoming
         let dose = try #require(lines.first { $0.id.hasPrefix("row:routine:vitd") })
-        #expect(dose.title == "Medication" && dose.line == "1 item.")
+        #expect(dose.title == "Medication" && dose.line == "1 item")
         // Nothing a widget is handed, from waking to the end of tomorrow, names a medicine or a dose.
         for state in [TodayFixtures.state(at: "07:05"), TodayFixtures.state(at: "19:20")] {
             let whole = GlancePresenter.timeline(state, now: state.windows.readAt ?? .distantPast, calendar: TodayFixtures.calendar, limit: 200)
@@ -180,7 +180,7 @@ struct GlanceTests {
             pane(clock).items.compactMap { item -> String? in if case let .meeting(row) = item { row.line } else { nil } }
         }
         #expect(purposes.contains("Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings."))
-        #expect(purposes.contains("The checkpoint call you set up with the data platform group, to agree who keeps the custody records."))
+        #expect(purposes.contains("The checkpoint call you set up with the data platform group, to agree who keeps the custody records"))
         #expect(glance("14:12").now?.title == "Tomas" && glance("14:12").now?.line == nil)
         // A reminder is a routine's group and a count: no meeting has one, so no dossier reaches a notification.
         for clock in ["07:05", "14:12", "19:25"] {

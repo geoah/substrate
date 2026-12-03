@@ -154,13 +154,13 @@ enum HandScenes {
     static let earlier = EarlierPresentation(
         count: "16 done",
         entries: [
-            .row(doneRow("r-morning", .routine, "Morning medication", "Taken at 07:33.")),
-            .row(doneRow("r-skin", .routine, "Morning skincare", "Skipped at 07:40.")),
+            .row(doneRow("r-morning", .routine, "Morning medication", "Taken at 07:33")),
+            .row(doneRow("r-skin", .routine, "Morning skincare", "Skipped at 07:40")),
             .line(
                 EarlierPresentation.Line(
                     id: "e2", time: "08:38", text: "Thirteen suggested tasks answered.", button: ButtonPresentation("Open", role: .quiet, command: .refresh)
                 )),
-            .row(doneRow("t-vendor", .task, "Verify the safety vendor endpoint claims", "Done at 10:40.", flag: .high)),
+            .row(doneRow("t-vendor", .task, "Verify the safety vendor endpoint claims", "Done at 10:40", flag: .high)),
         ])
 
     static func happening(marked: Bool = false) -> HappeningPresentation {
@@ -284,7 +284,7 @@ enum HandScenes {
                 betweenTitle: "Open between you and Tomas",
                 between: [
                     TaskLine(
-                        id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "A suggestion, not answered yet.", pill: .suggested,
+                        id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "A suggestion, not answered yet", pill: .suggested,
                         stripe: Stripe(.medium, suggested: true), opens: .task("t-clash")),
                     TaskLine(id: "t-pr", title: "Review core PR 4127", line: "Today", opens: .task("t-pr")),
                 ],
@@ -391,7 +391,7 @@ enum HandScenes {
     }
 
     static let planRow = Row(
-        id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44. Thirteen tasks.", state: .next, trailing: .page(.plan),
+        id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44, thirteen tasks", state: .next, trailing: .page(.plan),
         body: .plan(
             PageRowCard(
                 line: "It opens as a page, and nothing changes until you save.",
@@ -434,12 +434,12 @@ enum HandScenes {
                     meeting(
                         "tomas", "14:20", "14:40", "Tomas", people: ["TV"],
                         line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.")),
-                .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: lantern)),
+                .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
             ] + tied() + [
-                .meeting(meeting("cloud", "21:00", "21:30", "Cloud standup", people: ["CR", "MB", "WZ"], line: "Moved to Friday.", off: true)),
+                .meeting(meeting("cloud", "21:00", "21:30", "Cloud standup", people: ["CR", "MB", "WZ"], line: "Moved to Friday", off: true)),
                 .row(
                     Row(
-                        id: "wrap", glyph: .night, title: "Close the day", line: "What got done, what carries over, and what is first tomorrow.",
+                        id: "wrap", glyph: .night, title: "Close the day", line: "What got done, what carries over, and what is first tomorrow",
                         state: .next, body: .wrap(wrap))),
             ],
             below: [.earlier(earlier), .line(suggestedLine)], answer: answer)
@@ -475,7 +475,7 @@ enum HandScenes {
             .night(nightUnread), .priorities(priorities(suggesting: true)),
             .row(
                 Row(
-                    id: "y-b12", glyph: .routine, title: "Not logged yesterday", line: "Vitamin B12.", state: .next,
+                    id: "y-b12", glyph: .routine, title: "Not logged yesterday", line: "Vitamin B12", state: .next,
                     body: .yesterday(
                         YesterdayCard(
                             items: [
@@ -507,12 +507,12 @@ enum HandScenes {
                     body: .routine(
                         RoutineCard(
                             items: [
-                                RoutineCard.Item(id: "s1", name: "Cleanser", logged: "Done at 07:31."), RoutineCard.Item(id: "s2", name: "Toner"),
+                                RoutineCard.Item(id: "s1", name: "Cleanser", logged: "Done at 07:31"), RoutineCard.Item(id: "s2", name: "Toner"),
                                 RoutineCard.Item(id: "s3", name: "Sunscreen", detail: "SPF 50"),
                             ],
                             done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
                             skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))))),
-            .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda.", until: "in 55 min")),
+            .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda", until: "in 55 min")),
         ],
         below: [.line(suggestedLine)])
 
@@ -726,7 +726,7 @@ enum HandScenes {
             .row(
                 Row(
                     id: "plan", glyph: .plan, title: "Plan the day",
-                    line: "What is for today and how much each matters. One is left from yesterday.", state: .next, trailing: .page(.plan),
+                    line: "What is for today and how much each matters, one left from yesterday", state: .next, trailing: .page(.plan),
                     body: .plan(
                         PageRowCard(
                             line: "It opens as a page, and nothing changes until you save.",
@@ -824,7 +824,7 @@ enum HandScenes {
                                 option("tonight", "Tonight, 20:30"), option("friday", "Friday morning"),
                             ]),
                         project: security)),
-                .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: lantern)),
+                .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
             ],
             below: [.earlier(EarlierPresentation(count: "22 done", entries: []))])
     }()
@@ -836,10 +836,10 @@ enum HandScenes {
         ],
         others: "Four others: the proxy update PR, Lin's score, the IT ticket and the form.",
         suggested: "Suggested tasks: twelve made tasks and one dismissed.",
-        moved: [WrapCard.Titled(id: "m1", title: "Read the incident write-up", line: "To the 16:30 gap, at 14:05.")],
+        moved: [WrapCard.Titled(id: "m1", title: "Read the incident write-up", line: "To the 16:30 gap, at 14:05")],
         carry: [
             WrapCard.Carry(
-                id: "c1", title: "Triage the Vigil findings and review the four lockdown PRs", why: "Two of four PRs are read.",
+                id: "c1", title: "Triage the Vigil findings and review the four lockdown PRs", why: "Two of four PRs are read",
                 options: OptionList(
                     .round,
                     [
@@ -849,7 +849,7 @@ enum HandScenes {
                         option("monday", "Monday"), option("drop", "Won't do"),
                     ]))
         ],
-        dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Won't do, at 08:38.")],
+        dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Won't do, at 08:38")],
         tomorrow: "Presentation interview at 14:00. All hands at 17:00.",
         save: SaveRow(button: ButtonPresentation("Save and close the day", role: .primary, wide: true, command: .saveWrap)))
 
@@ -862,7 +862,7 @@ enum HandScenes {
         clock: [
             .row(
                 Row(
-                    id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over.", state: .next, body: .wrap(wrap)))
+                    id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over", state: .next, body: .wrap(wrap)))
         ],
         below: [.earlier(EarlierPresentation(count: "31 done", entries: [])), .line(suggestedLine)])
 
@@ -873,7 +873,7 @@ enum HandScenes {
         suggestedTitle: "Moss suggests adding",
         suggested: [
             PriorityEntry(
-                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", line: "Four tasks today, one cannot wait long.",
+                id: "security", tile: tile("SH", suggested: true), name: "Security hardening", line: "Four tasks today, one cannot wait long",
                 flag: flagControl(nil, suggested: .high, open: true), opens: .project("security"))
         ],
         entries: [
@@ -942,7 +942,7 @@ enum HandScenes {
                 ])),
         tasks: [
             TaskLine(
-                id: "t-api", title: "External API is failing again", line: "The on-call paged you at 11:38.", pill: .urgent, opens: .task("t-api"),
+                id: "t-api", title: "External API is failing again", line: "The on-call paged you at 11:38", pill: .urgent, opens: .task("t-api"),
                 tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .done("t-api"))),
             TaskLine(
                 id: "t1", title: "Read the incident write-up", line: "Due today at 12:00", stripe: Stripe(.medium), opens: .task("t1"),
@@ -975,7 +975,7 @@ enum HandScenes {
         id: "tomas", badge: badge("TV"), name: "Tomas Varga", sees: "You see Tomas at 14:20.", tasksTitle: "Tasks with Tomas",
         tasks: [TaskLine(id: "t-clash", title: "Fix the 1:1 clash with Tomas", line: "Today", stripe: Stripe(.medium), opens: .task("t-clash"))],
         suggested: [suggestedItem("p-pr", "Review core PR 4127", origin: "Heard Wed 18 Nov 15:06, from a pull request, with Tomas.", quote: nil, own: true)],
-        meetings: [MeetingLine(id: "tomas", title: "Tomas", line: "14:20 to 14:40, in 2 h 50.")],
+        meetings: [MeetingLine(id: "tomas", title: "Tomas", line: "14:20 to 14:40, in 2 h 50")],
         moss: MossBox(
             subject: .person("tomas"), title: "Ask Moss about Tomas",
             asks: [ButtonPresentation("What is open with Tomas?", command: .ask(.person("tomas"), "open"))],
@@ -993,7 +993,7 @@ enum HandScenes {
 
     static let taskPage = TaskPage(
         id: "t-vigil", title: "Triage the Vigil findings and review the four lockdown PRs",
-        line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask.", stripe: Stripe(.high),
+        line: "Over 90 findings with no owner in the sources checked, and the 20:00 sync will ask", stripe: Stripe(.high),
         card: {
             var card = TaskCard(
                 id: "t-vigil", chips: Chips(project: security), details: "“I will go over these tomorrow”, Tue 17 Nov 20:26",
@@ -1006,7 +1006,7 @@ enum HandScenes {
         }())
 
     static func planItem(_ id: String, _ title: String, why: String, flag: Flag, ticked: Bool = true, suggested: Bool = true) -> PlanPage.Item {
-        PlanPage.Item(id: id, title: title, why: why, line: "This morning.", ticked: ticked, suggested: suggested, flag: flagControl(nil, suggested: flag))
+        PlanPage.Item(id: id, title: title, why: why, line: "This morning", ticked: ticked, suggested: suggested, flag: flagControl(nil, suggested: flag))
     }
 
     static let planPage = PlanPage(
@@ -1023,7 +1023,7 @@ enum HandScenes {
                         option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."), option("drop", "Won't do", "Closed as not done."),
                     ])),
             PlanPage.Left(
-                id: "l2", title: "Book the follow-up visit", line: "Was due Tue 17 Nov.",
+                id: "l2", title: "Book the follow-up visit", line: "Was due Tue 17 Nov",
                 options: OptionList(
                     .round,
                     [
@@ -1037,15 +1037,15 @@ enum HandScenes {
             PlanPage.Group(
                 id: "api", tile: tile("EA"), name: "External API reliability", count: "2 today", stripe: Stripe(.high), opens: .project("api"),
                 items: [
-                    planItem("c1", "Verify the safety vendor endpoint claims", why: "A day late, and the vendors saw last night's errors.", flag: .high),
+                    planItem("c1", "Verify the safety vendor endpoint claims", why: "A day late, and the vendors saw last night's errors", flag: .high),
                     planItem("c2", "Read the incident write-up", why: "Reading. It is due by noon.", flag: .medium),
                 ]),
             PlanPage.Group(
                 id: "eu", tile: tile("EU"), name: "EU AI Act", count: "1 today", stripe: Stripe(.high), opens: .project("eu"),
                 meetings: "Meetings today: EU AI Act, Sprout, checkpoints at 19:30.",
-                items: [planItem("c3", "Find the docs for the data platform meeting", why: "Your own call is at 19:30.", flag: .high)],
+                items: [planItem("c3", "Find the docs for the data platform meeting", why: "Your own call is at 19:30", flag: .high)],
                 moreTitle: "Not suggested for today (2)",
-                more: [planItem("c4", "Read the guidance update", why: "Nothing waits on it.", flag: .low, ticked: false, suggested: false)]),
+                more: [planItem("c4", "Read the guidance update", why: "Nothing waits on it", flag: .low, ticked: false, suggested: false)]),
         ],
         overlapsTitle: "The four overlaps",
         overlaps: [PlanPage.Overlap(id: "o-1500", name: "The 15:00 overlap", text: "Henrik and Karim both start at 15:00.", options: overlapCard.options)],

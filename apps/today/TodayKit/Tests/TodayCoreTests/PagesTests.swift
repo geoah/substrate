@@ -586,7 +586,7 @@ struct ProjectPageTests {
                 + Array(repeating: 3, count: 9))
         #expect(all.prefix(6).map(\.id) == ["a-01", "a-02", "a-11", "a-12", "a-21", "a-22"])
         // What is due leads its flag, the soonest first; then the ones with no date, the most recent first.
-        #expect(all.prefix(2).map(\.line) == ["Due today", "Two applicants read the old wording as a refusal."])
+        #expect(all.prefix(2).map(\.line) == ["Due today", "Two applicants read the old wording as a refusal"])
         #expect(all.filter { $0.stripe.flag == .medium }.prefix(3).map(\.id) == ["a-04", "a-13", "a-03"])
         // A line says why the task matters where its record does, else when it is due, as a real date, or until
         // when it is put off; a task with neither says nothing.

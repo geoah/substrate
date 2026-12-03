@@ -93,7 +93,7 @@ public enum GlancePresenter {
         case .routine:
             if let routine = engine.todaysRoutines.first(where: { $0.id == row.id }) {
                 title = engine.outsideTitle(routine)
-                if routine.isDose, routine.occurrences.count < 2 { line = "1 item." }
+                if routine.isDose, routine.occurrences.count < 2 { line = "1 item" }
             }
         case .yesterday:
             line = nil

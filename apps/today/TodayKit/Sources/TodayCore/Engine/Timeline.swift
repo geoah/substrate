@@ -309,7 +309,7 @@ extension DayEngine {
         switch task.status {
         case .done: line = finishedWords(task)
         case .abandoned: line = DayEngine.wontDoWords
-        case .proposed: line = "A suggestion, not answered yet."
+        case .proposed: line = "A suggestion, not answered yet"
         case .open:
             // On today, else when it comes back or is due, as a real date and in the words every line says it in.
             line = todaysTasks.contains(where: { $0.id == task.id }) ? "Today" : comesBack(task) ?? dueWords(task) ?? "Not today"
@@ -428,7 +428,7 @@ extension DayEngine {
         var row = MeetingRow(
             id: meeting.id, start: clock(meeting.start), end: clock(meeting.end), title: meeting.title,
             people: who.prefix(3).map { badge(name: $0.name, person: $0.person) },
-            attendance: attends.map { $0 ? "Going." : "Not going." }, line: attends == false ? nil : line,
+            attendance: attends.map { $0 ? "Going." : "Not going." }, line: attends == false ? nil : line.map(Words.fragment),
             until: isNext ? Words.until(meeting.start, now: now) : nil, live: meeting.start <= now && meeting.end > now, leads: leads,
             off: attends == false, card: meetingCard(meeting))
         row.tie = tie

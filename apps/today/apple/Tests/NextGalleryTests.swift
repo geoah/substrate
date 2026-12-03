@@ -194,7 +194,7 @@ extension GalleryTests {
         }
 
         private var joining: MeetingRow {
-            var row = h.meeting("tomas", "14:20", "14:40", "Tomas", people: ["TV"], line: "Weekly 1:1.", until: "in 8 min")
+            var row = h.meeting("tomas", "14:20", "14:40", "Tomas", people: ["TV"], line: "Weekly 1:1", until: "in 8 min")
             row.step = .join("https://example.com/meet", meeting: "Tomas")
             return row
         }
