@@ -89,6 +89,64 @@ extension GalleryTests {
         }
     }
 
+    /// A busy row opened: of nine new things it lists three, and one line
+    /// under them says "6 earlier", so "Got it" is on the screen; with the
+    /// line tapped, the six are listed where it stood and the line is gone.
+    /// On a phone in light and in dark and at an accessibility text size;
+    /// with a question about the fifth, which is listed after the three
+    /// with its options; and on the page, for a row with new items and for
+    /// one that is read.
+    @Test func anOpenedRowListsThreeAndALineOpensTheEarlierOnesInPlace() async throws {
+        func app(_ row: UpdateRow) -> TodayPresentation {
+            var updates = HandScenes.updates()
+            updates.door = ButtonPresentation("All updates, 10", role: .quiet, opens: .updates)
+            updates.rows = [row, HandScenes.unfiledUpdates]
+            return Self.day(updates)
+        }
+        let open = "update:api"
+        let all: Set<String> = [open, UpdateRowView.earlierID(open)]
+        let busy = app(HandScenes.busyUpdates())
+        // At a phone's own size: the three, the line and the buttons are on the screen.
+        try await gallery.both("updates-row-open-many") { DayScreen(app: busy, opened: [open], showsDone: false) }
+        try await gallery.both("updates-row-open-many-earlier", size: CGSize(width: 393, height: 1900)) {
+            DayScreen(app: busy, opened: all, showsDone: false)
+        }
+        try await gallery.both("updates-row-open-many-large-text", size: CGSize(width: 393, height: 1900)) {
+            DayScreen(app: busy, opened: [open], showsDone: false).environment(\.dynamicTypeSize, .accessibility2)
+        }
+        try await gallery.write(
+            "updates-row-open-many-earlier-large-text",
+            DayScreen(app: busy, opened: all, showsDone: false).environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 4200))
+        // A question about the fifth: after the three, with its options, and five are earlier.
+        let asked = app(HandScenes.busyUpdates(asked: true))
+        try await gallery.both("updates-row-open-many-asked", size: CGSize(width: 393, height: 1300)) {
+            DayScreen(app: asked, opened: [open], showsDone: false)
+        }
+        try await gallery.write(
+            "updates-row-open-many-asked-earlier", DayScreen(app: asked, opened: all, showsDone: false), size: CGSize(width: 393, height: 2100))
+        // On the page: a row with new items, and one that is read.
+        func page(_ row: UpdateRow) -> TodayPresentation {
+            var page = HandScenes.updatesPage
+            page.groups[1].rows = [row, HandScenes.hiringRead]
+            var pages = HandScenes.pages
+            pages[.updates] = .updates(page)
+            var app = busy
+            app.pages = PageSource(fixed: pages)
+            return app
+        }
+        let paged = UpdatesGroupView.openID("api")
+        let both: Set<String> = [paged, UpdateRowView.earlierID(paged)]
+        let tall = CGSize(width: 393, height: 1700)
+        let taller = CGSize(width: 393, height: 2500)
+        try await gallery.both("updates-page-open-many", size: tall) { DayScreen(app: page(HandScenes.busyUpdates()), path: [.updates], opened: [paged]) }
+        try await gallery.both("updates-page-open-many-earlier", size: taller) {
+            DayScreen(app: page(HandScenes.busyUpdates()), path: [.updates], opened: both)
+        }
+        let read = page(HandScenes.busyUpdates(read: true))
+        try await gallery.write("updates-page-open-many-read", DayScreen(app: read, path: [.updates], opened: [paged]), size: tall)
+        try await gallery.write("updates-page-open-many-read-earlier", DayScreen(app: read, path: [.updates], opened: both), size: taller)
+    }
+
     /// The page behind the part's door: since when it holds and a source
     /// that has not synced, the three groups, a project that is read drawn
     /// quiet, the projects that had nothing and "Got it, all read"; rows

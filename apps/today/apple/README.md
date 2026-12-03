@@ -282,7 +282,10 @@ things, one on no project), with a project's name too long for its line, with so
 that waits, and with nothing new, its head alone (`updates-part-…`); a row opened in place as its own
 card, with its new items and their links, the question that is about the project after them, the options
 under their own item where the question is one of the items (`updates-row-open-its-item`), answered, and
-holding something marked urgent (`updates-row-open-…`); the page of every update with its three groups,
+holding something marked urgent (`updates-row-open-…`); a busy row opened, three of nine things listed over
+the line "6 earlier" and the buttons, and the same with the line tapped, with a question about the fifth,
+and on the page for a row that is new and for one that is read (`updates-row-open-many-…`,
+`updates-page-open-many-…`); the page of every update with its three groups,
 rows opened, one of them read, and the page once all of it is read (`updates-page-…`); and the part in the
 first column of three, with a row opened there and the page in the page column, in two columns and in the
 other arrangement (`updates-columns-…`). The component sheet `guide-updates` has each state of a row.
