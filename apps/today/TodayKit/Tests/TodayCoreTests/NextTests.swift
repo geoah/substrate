@@ -367,12 +367,33 @@ struct NextTests {
         #expect(ids(plain.rows) == ["w1", "w2", "w3", "w4", "s1", "s2", "s3"] && plain.more.isEmpty)
 
         // With no suggested task among the rows, a session that asked still has a row: the last thing with no
-        // claim gives way to it. The plan's task takes no row from a task the owner took on: it is behind the
-        // line, in its place in Next's order.
+        // claim gives way to it. The invented day's plan picked thirteen tasks, more than Next has rows, so its
+        // task takes no row from a task the owner took on: it is behind the line, in its place in Next's order.
         let due = (1 ... 7).map { task("d\($0)", day: -$0, ["dueDay": "2026-11-19"]) }
         let crowded = engine("11:30", edit: only(due + [task("t-lin"), asked])).nextSplit
+        #expect(day.nextFacts.picked.count > DayEngine.nextLimit)
         #expect(ids(crowded.rows) == ["d1", "d2", "d3", "d4", "d5", "d6", "session asked"] && ids(crowded.more) == ["d7", "t-lin"])
         #expect(crowded.rows.map { day.rowClaim($0, with: day.nextFacts) }.last == .always)
+
+        // A plan no longer than Next is held whole in it. With one task picked, as on the day this was found,
+        // that task and the session both have rows, and the last two things with no claim are behind the line.
+        func withPlan(_ records: [Record], picks: [String]) -> DayEngine {
+            engine("11:30") { state in
+                only(records)(&state)
+                state.linked.records[RecordFold.key(TodayKinds.plan, "d20261119")]?.properties["picked"] = .array(
+                    picks.map { .string("\(TodayKinds.task)/\($0)") })
+            }
+        }
+        let one = withPlan(due + [task("t-lin"), asked], picks: ["t-lin"]).nextSplit
+        #expect(ids(one.rows) == ["d1", "d2", "d3", "d4", "d5", "session asked", "t-lin"] && ids(one.more) == ["d6", "d7"])
+        // Three picked, and the session: four of the seven rows are theirs, in Next's own order.
+        let three = withPlan(due + (1 ... 3).map { task("p\($0)", day: -$0) } + [asked], picks: ["p1", "p2", "p3"]).nextSplit
+        #expect(ids(three.rows) == ["d1", "d2", "d3", "session asked", "p1", "p2", "p3"] && ids(three.more) == ["d4", "d5", "d6", "d7"])
+        // Seven picked, all of them open, and the session: the session has its row, six of the plan's have theirs,
+        // and the seventh finds nothing to give way.
+        let seven = withPlan(due + (1 ... 7).map { task("p\($0)", day: -$0) } + [asked], picks: (1 ... 7).map { "p\($0)" }).nextSplit
+        #expect(ids(seven.rows) == ["session asked", "p1", "p2", "p3", "p4", "p5", "p6"])
+        #expect(ids(seven.more) == ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "p7"])
 
         // A session that ended with nobody looking is in Next by the same rule, and has no claim: it is behind
         // the line, where it is still one tap away.
@@ -398,7 +419,7 @@ struct NextTests {
         // Five someone waits for, then the session and the first of the plan's in the places of the suggested ones.
         #expect(ids(full.rows) == ["w1", "w2", "w3", "w4", "w5", "session asked", "p1"])
         #expect(ids(full.more) == ["s1", "s2", "s3", "p2", "p3", "p4", "p5", "p6", "p7", "p8"])
-        #expect(planned.rowClaim(full.rows[6], with: planned.nextFacts) == .overSuggested && planned.rowClaim(full.rows[0], with: planned.nextFacts) == .none)
+        #expect(planned.rowClaim(full.rows[6], with: planned.nextFacts) == .planned && planned.rowClaim(full.rows[0], with: planned.nextFacts) == .none)
     }
 
     @Test func theLineOpensToTwentyAtMostAndASessionIsNeverTheOneLeftOut() throws {

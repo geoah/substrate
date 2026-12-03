@@ -383,12 +383,13 @@ extension DayEngine {
     enum RowClaim {
         /// It has no claim: it stands where Next's order puts it.
         case none
-        /// A suggested task gives its row to it, and no task the owner
-        /// took on does: a task the saved plan picked for today.
-        case overSuggested
-        /// A suggested task gives its row to it, and where none is left
-        /// the last thing with no claim of its own does: a session that
-        /// asked the owner something.
+        /// A task the saved plan picked for today. A suggested task gives
+        /// its row to it; and where the plan is no longer than Next, so
+        /// does the last thing with no claim.
+        case planned
+        /// A session that asked the owner something. A suggested task
+        /// gives its row to it, and where none is left the last thing with
+        /// no claim of its own does.
         case always
     }
 
@@ -399,11 +400,8 @@ extension DayEngine {
     ///
     /// A session that asked something is in no other list of the day, and
     /// there are never many: it always has a row. A task the saved plan
-    /// picked (it, or a step of it that its row speaks for) takes a
-    /// suggested task's row and stops there: a plan may pick thirteen
-    /// tasks, and thirteen claims on seven rows would put every task
-    /// someone waits for, and every answer that is owed, behind the line
-    /// on the day the owner planned most.
+    /// picked (it, or a step of it that its row speaks for) is what the
+    /// owner said today is for (`split` says how far its claim goes).
     func rowClaim(_ thing: NextThing, with facts: NextFacts) -> RowClaim {
         switch thing {
         case let .session(session):
@@ -411,7 +409,7 @@ extension DayEngine {
         case let .task(entry):
             guard !entry.task.isProposed, !facts.picked.isEmpty else { return .none }
             let picked = facts.picked.contains(entry.task.path) || reached(entry.task).contains { $0.isOpen && facts.picked.contains($0.path) }
-            return picked ? .overSuggested : .none
+            return picked ? .planned : .none
         }
     }
 
@@ -421,9 +419,19 @@ extension DayEngine {
     /// The rows are the first seven, at most three of them suggestions.
     /// Then what has a claim on a row (`rowClaim`) and was left out takes
     /// the place of what gives way: a suggested task first, the last of
-    /// them; and for a session that asked something, where no suggested
-    /// task is left, the last thing that has no claim. What finds nothing
-    /// to give way waits behind the line with the rest.
+    /// them, and then the last thing that has no claim.
+    ///
+    /// A session that asked has its row whatever the day holds. A task
+    /// of the plan has its row wherever the plan is no longer than Next:
+    /// one that picked seven tasks or fewer is held whole, each of its
+    /// open tasks among the seven. A plan that picked more cannot be, and
+    /// Next is no second list of it (its page is): its tasks then take a
+    /// suggested task's row and no row of a task the owner took on, so a
+    /// plan of thirteen does not put every task someone waits for, and
+    /// every answer that is owed, behind the line on the day the owner
+    /// planned most. It is the plan as it was saved that is counted, so
+    /// what Next holds does not turn over as the plan's tasks are ticked.
+    /// What finds nothing to give way waits behind the line with the rest.
     ///
     /// The rest is listed behind one line, twenty at most
     /// (`moreLimit`). A task past the twentieth is still on the page of
@@ -443,8 +451,10 @@ extension DayEngine {
             rows.append(index)
         }
         let claims = ordered.map { rowClaim($0, with: facts) }
+        // A plan no longer than Next is held whole in it.
+        let held = facts.picked.count <= DayEngine.nextLimit
         for index in ordered.indices where claims[index] != .none && !rows.contains(index) {
-            let unclaimed = claims[index] == .always ? rows.last(where: { claims[$0] == .none }) : nil
+            let unclaimed = claims[index] == .always || held ? rows.last(where: { claims[$0] == .none }) : nil
             guard let out = rows.last(where: suggested) ?? unclaimed else { continue }
             rows.removeAll { $0 == out }
             rows.append(index)
