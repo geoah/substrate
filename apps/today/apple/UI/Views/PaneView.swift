@@ -374,7 +374,8 @@ struct PanePlaceView: View {
 /// title does, and its arrow, of what opens in place, ends where a row's
 /// tick does. A tap opens it in place to those things, each the row Next
 /// would hold, which follow it on the same surface in Next's order, and
-/// closes it again (`PanePlace.moreID`).
+/// closes it again (`PanePlace.moreID`), with any row that was opened in
+/// place behind it: what it holds is on the screen only while it is open.
 struct MoreLineView: View {
     @Environment(\.sizes) private var sizes
     var more: NextMore
@@ -386,7 +387,8 @@ struct MoreLineView: View {
         let open = state.isOpen(PanePlace.moreID)
         let font = sizes.text.bodyStrong
         Button {
-            state.toggle(PanePlace.moreID)
+            // What it holds is on the screen only while it is open: a row opened there is closed with it.
+            state.toggle(PanePlace.moreID, holding: more.rows.map { PaneItem.row($0.row).id })
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(more.title)

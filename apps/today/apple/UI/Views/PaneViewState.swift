@@ -763,6 +763,26 @@ final class PaneViewState {
         }
     }
 
+    /// Opens a line that holds rows of its own, or closes it, in one move:
+    /// the line that says Next holds more (`PanePlace.moreID`). What it
+    /// holds is drawn only while it is open, so a row opened in place
+    /// behind it is closed with it. Left marked open, the row's card would
+    /// count as on the screen with nothing of it drawn, a reply counting
+    /// on it would have no Stop anywhere until its view said it had gone,
+    /// and the row would arrive opened if it later became one of Next's
+    /// own.
+    /// - Parameter rows: the rows the line holds, as the day names them.
+    func toggle(_ id: String, holding rows: [String]) {
+        withAnimation(motion) {
+            if opened.contains(id) {
+                opened.remove(id)
+                opened.subtract(rows)
+            } else {
+                opened.insert(id)
+            }
+        }
+    }
+
     /// The same, and what gives way to it closes in the same move.
     func toggle(_ id: String, closing other: String?) {
         guard !selects.contains(id) else { return select(id) }
