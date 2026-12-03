@@ -6392,6 +6392,34 @@ def _():
     assert out == {"written": "show"} and written(host, "rt5")["waiting"] == "Dana Reyes, since Wednesday 18 November", out
 
 
+@case("M2 a meeting that began long before its notes were made is not theirs: no time, rather than another day's")
+def _():
+    # The transcript names another occurrence of its series, as a canceled one may be: a week before, and the night before.
+    for starts in ("2026-11-11T14:00:00Z", "2026-11-18T02:40:59Z"):
+        store = unmatched_(starts=starts)
+        # Nothing is stamped where the task has no time, and the notes' own time is taken off where its maker wrote it:
+        out, host = delivered_("rt1", changed_("rt1", store, originAt=None))
+        assert out == {"skipped": "the meeting it was said in is not known"} and host.effects.staged == [], (starts, out, host.effects.staged)
+        out, host = delivered_("rt1", store)
+        assert out["cleared"] == NOTES_MADE and host.effects.staged == [("patch", TASK, "rt1", {"originAt": None}, STAMP)], (starts, out, host.effects.staged)
+        # so \x60fade\x60 counts a suggestion made today from when it was written, never from last week.
+        got = packet_of("rt1", store)[0]
+        assert "at" not in got["source"] and "day" not in got["source"], (starts, got["source"])
+        assert got["task"]["said"] == "2026-11-18T15:00:00Z" == got["quietSince"], (starts, got["task"]["said"], got["quietSince"])
+    # Twelve hours to the second is still theirs: a day's workshop whose notes are made at its end.
+    store = unmatched_(starts="2026-11-18T02:41:00Z")
+    assert delivered_("rt1", store)[0] == {"restamped": "2026-11-18T02:41:00Z", "was": NOTES_MADE}
+    assert packet_of("rt1", store)[0]["source"]["at"] == "2026-11-18T02:41:00Z"
+    # Called by hand, such a task is cleared and the rest are rewritten as before.
+    out = stamporigin.main(tool(), Host(unmatched_(starts="2026-11-11T14:00:00Z")))["output"]
+    assert out["restamped"] == [] and sorted(e["task"] for e in out["cleared"]) == [TASK + "/" + i for i in ("ro1", "rt1", "rt2", "rt3", "rt4", "rt5", "rt6")], out
+    # A meeting's notes found for another meeting: named by the day they were made, with no time.
+    late = copy.deepcopy(world)
+    late[EVENT]["earlier"]["properties"]["at"] = "2026-11-10T15:00:00Z"
+    series = next(c for c in packet("oneoff", "2026-11-23T19:00:00Z", late)[0]["candidates"] if c["via"] == "series")
+    assert (series["record"], series["title"], series["at"]) == (TRANSCRIPT + "/y2", "Sync, 2026-11-17", None), series
+
+
 assert not FOUND, "\n".join(["%d of the cases of the review of version 9 failed:" % len(FOUND)] + FOUND)
 `
 

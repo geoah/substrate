@@ -48,7 +48,8 @@ the words the task itself quotes stand in the record. The record cannot say who 
 A THING SAID IN A MEETING WAS SAID WHEN THE MEETING BEGAN (today 9). A transcript's own `at` is when
 its document was made, some minutes after the meeting or an hour. So `source.at` is the start of the
 meeting the transcript names (`held_at`), and is left out where it names none, or one that starts
-later than the document was made. A task whose maker stamped it with the document's own time is read
+later than the document was made or more than twelve hours before it (another occurrence of its
+series). A task whose maker stamped it with the document's own time is read
 as said when the meeting began, or else when the task was written (`task.said`, and what `quietSince`
 and every "since the task was said" count from), as `stamporigin` will stamp it.
 
@@ -157,6 +158,9 @@ SAID = re.compile(r"\"([^\"\n]{1,300})\"|\u201c([^\u201d\n]{1,300})\u201d")
 QUOTED = 4               # passages a task quotes that are looked for in its meeting's record
 # Two clocks: a meeting may start this long after its own notes say they were made and still be theirs.
 STARTS_BEFORE = datetime.timedelta(minutes=5)
+# And notes are made within this long of when their meeting began. A transcript may name another
+# occurrence of its series, a cancelled one of a week before: these words were not said then.
+HELD_WITHIN = datetime.timedelta(hours=12)
 # A pull request's page address, wherever its code host is: it is matched against the mirrored pull
 # requests by their own page address, so an address that is not one finds nothing.
 PULL_URL = re.compile(r"https?://[^\s<>|\"'()\[\]]+/pull/\d+")
@@ -754,11 +758,13 @@ def held_at(host, transcript, held):
     """When a meeting's transcript or notes were said: the start of the meeting they name
     (`meeting`), read off that event. Never the record's own `at`: that is when the document was
     made, some minutes after the meeting, or an hour. None where it names no meeting, where the
-    meeting cannot be read or has no start, and where the meeting starts later than the document
-    was made: a meeting that had not begun is not the one these words were said in."""
+    meeting cannot be read or has no start, and where the meeting is not the one these words were
+    said in: it starts later than the document was made, so it had not begun, or more than twelve
+    hours before it, as another occurrence of its series does. A wrong day is worse than none:
+    what counts from it would call a thing said today a week old."""
     began = _at(host, ((held or {}).get("properties") or {}).get("at"))
     made = _at(host, (transcript or {}).get("at"))
-    if began is None or (made is not None and began > made + STARTS_BEFORE):
+    if began is None or (made is not None and (began > made + STARTS_BEFORE or began < made - HELD_WITHIN)):
         return None
     return began
 

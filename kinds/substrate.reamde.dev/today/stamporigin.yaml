@@ -21,9 +21,13 @@
 # the meeting was over. So for an origin that is a transcript (a kind named
 # `transcript`) the time is the START OF THE MEETING it names (`meeting`),
 # read off that event. Where it names none, where the event is gone or has
-# no start, and where the event starts later than the document was made (a
-# match to a meeting that had not begun), there is NO TIME, rather than the
-# document's.
+# no start, and where the event is not the meeting these words were said
+# in, there is NO TIME, rather than the document's or another day's. It is
+# not that meeting where it starts later than the document was made (it
+# had not begun), or more than twelve hours before it: a transcript may
+# name another occurrence of its series, a cancelled one of a week before,
+# and `fade` counts from this stamp, so that start would fade a suggestion
+# made today before anyone saw it.
 #
 # A line of a transcript may carry an offset of its own, and the start plus
 # that would be truer still. A task does not say which line it was made
@@ -113,6 +117,10 @@ data:
     # Two clocks: an origin may say a few minutes later than the task made
     # from it and still be what the task was made from.
     SLACK = datetime.timedelta(minutes=5)
+    # A meeting's notes are made within this long of when it began. A
+    # transcript may name another occurrence of its series, a cancelled one
+    # of a week before: that start is not when these words were said.
+    HELD_WITHIN = datetime.timedelta(hours=12)
     # The live tasks a call by hand reads, the newest written first.
     LIVE = 600
     # A task whose status is one of these is live: a suggestion, or one the
@@ -161,15 +169,18 @@ data:
         document was made: (said, made). `said` is the origin's own `at`. For
         a transcript it is the start of the meeting it names, and None where
         it names none, where that event is gone or has no start, and where
-        the event starts later than the document was made: a meeting that had
-        not begun is not the one these words were said in."""
+        the event is not the meeting these words were said in: it starts
+        later than the document was made, so it had not begun, or more than
+        twelve hours before it, as another occurrence of its series does.
+        `fade` counts from this stamp, so a start of a week before would
+        fade a suggestion made today before anyone saw it."""
         props = (origin or {}).get("properties") or {}
         own = host.observed.parse_instant(props.get("at") or "")
         if not of_a_meeting((origin or {}).get("kind")):
             return own, None
         held = _get(host, path_of(props.get("meeting")), cache) if path_of(props.get("meeting")) else None
         began = host.observed.parse_instant(((held or {}).get("properties") or {}).get("at") or "")
-        if began is None or (own is not None and began > own + SLACK):
+        if began is None or (own is not None and (began > own + SLACK or began < own - HELD_WITHIN)):
             return None, own
         return began, own
 

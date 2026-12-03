@@ -1103,10 +1103,13 @@ reader that counts from it says "heard yesterday" of words a week old. So:
   so every suggestion made from one said it was heard at the minute its notes were filed, when the
   meeting was over. For an origin that is a transcript (a kind named `transcript`) the time is the start
   of the meeting it names (`meeting`), read off that event. Where it names none, where the event is gone
-  or has no start, and where the event starts later than the document was made, there is no time, rather
-  than the document's: the app then says when the task was suggested. A line's own offset in the
-  transcript is not used: a task does not say which line it was made from, and the offsets count from when
-  the recording began, which the record does not say.
+  or has no start, and where the event is not the meeting these words were said in, there is no time,
+  rather than the document's or another day's: the app then says when the task was suggested. It is not
+  that meeting where it starts later than the document was made, or more than twelve hours before it: a
+  transcript may name another occurrence of its series, a cancelled one of a week before, and since
+  `fade` counts from this stamp, that start would fade a suggestion made today unseen. A line's own
+  offset in the transcript is not used: a task does not say which line it was made from, and the offsets
+  count from when the recording began, which the record does not say.
 - **And a stamp its maker wrote with the notes' own time is corrected.** The suggestions of that day
   arrived with `originAt` on them: their maker copies the transcript's `at`. So the trigger also passes
   every change to a task whose origin is a transcript, and where its `originAt` is the transcript's own
