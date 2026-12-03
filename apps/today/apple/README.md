@@ -11,7 +11,7 @@ proposal 098, one pane, and the order is proposal 111's: the day leads with Next
 | `UI/Look/`       | `TodayLook`: the guide's colours, sizes and type, on the kit's tokens where the kit has one             |
 | `UI/Components/` | the guide's seventeen components                                                                        |
 | `UI/Views/`      | the day (`DayScreen`, `PaneView` and its named parts), the columns of a wide window (`Arrangement`, `DayColumns`, `NextColumns`, `PageColumn`), the page of every open task (`OpenTasksPageView`), Settings' form, what the views keep to themselves (`PaneViewState`), the root |
-| `UI/Pages/`      | the other pages: priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks, what is not with the owner; and what every page is made of (`PageScaffold`, `PageFold`, `PageDoor`, `SearchFieldView`) |
+| `UI/Pages/`      | the other pages: every update (`UpdatesPage`), priorities, all projects, a project, a person, a meeting, a task, the plan, the suggested tasks, what is not with the owner; and what every page is made of (`PageScaffold`, `PageFold`, `PageDoor`, `SearchFieldView`) |
 | `Widgets/`       | the widget extension (`SubstrateTodayWidgets`, iPhone and iPad): the three widgets and the timeline it reads |
 | `Widgets/Views/` | the widgets' views and their look, compiled into the extension and into the tests                       |
 | `Widgets/Shared/`| the Keychain item the widgets' day is kept in, compiled into the extension and into `SubstrateTodayUI`  |

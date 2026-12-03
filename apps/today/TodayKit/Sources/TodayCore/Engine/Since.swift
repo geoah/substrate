@@ -123,9 +123,10 @@ extension DayEngine {
         )
     }
 
-    /// The item a project's row leads with, which its closed row shows:
-    /// its newest new one, and its newest since the owner stopped where
-    /// none is new.
+    /// The item of its digest a project's row leads with: its newest new
+    /// one, and its newest since the owner stopped where none is new. The
+    /// closed row shows it, except where something marked urgent waits in
+    /// the row and is shown first.
     func leading(_ digest: Digest) -> Digest.Item? {
         let items = updateItems(digest)
         return items.first { isNew($0, in: digest) } ?? items.first
