@@ -470,20 +470,62 @@ extension DayEngine {
         return (rows.map { ordered[$0] }, rest.map { ordered[$0] })
     }
 
-    /// Next as it is drawn: its rows, and what the line under them opens
-    /// to (`split`).
-    var nextSplit: (rows: [NextThing], more: [NextThing]) {
-        let facts = nextFacts
-        return split(nextOrdered(with: facts), with: facts)
+    /// Everything Next's rules hold, in the three places the day draws it.
+    struct NextParts {
+        /// What is owed at a meeting that stands above Next, by the id of
+        /// the meeting's line it stands directly above, each in Next's
+        /// order (`owed(of:at:)`). It is no row of Next and none of what
+        /// is behind the line.
+        var owed: [String: [NextEntry]] = [:]
+        /// Next's rows: seven at most.
+        var rows: [NextThing] = []
+        /// What else has a reason to be in Next, behind the line under its
+        /// rows: twenty at most.
+        var more: [NextThing] = []
+        /// The things to work on now, wherever the day draws each, in
+        /// Next's order: what stands above its meeting, and Next's rows.
+        var things: [NextThing] = []
     }
 
-    /// Next: at most seven, at most three of them suggestions, each thing
-    /// once, tasks and the sessions that need the owner in one order. It
-    /// may hold fewer, and may be empty.
-    var nextThings: [NextThing] { nextSplit.rows }
+    /// Next beside the meetings that stand above it (`meetingLines.above`:
+    /// on now, or about to start).
+    ///
+    /// What is owed at one of those meetings stands above that meeting. It
+    /// is found among everything the rules hold, not among Next's seven,
+    /// and taken out before the rows are counted: a task owed at a meeting
+    /// in eight minutes stands above it though seven things outrank it,
+    /// no claim on a row (`rowClaim`) takes its place there, it costs Next
+    /// no row, and it is never behind the line. Next's rows and what is
+    /// behind the line are the split of the rest (`split`).
+    func nextParts(above meetings: [MeetingRow]) -> NextParts {
+        let facts = nextFacts
+        let ordered = nextOrdered(with: facts)
+        let owed = owed(of: DayEngine.tasks(of: ordered), at: meetings)
+        let moved = Set(owed.values.joined().map(\.task.id))
+        func stands(_ thing: NextThing) -> Bool {
+            if case let .task(entry) = thing { moved.contains(entry.task.id) } else { false }
+        }
+        let (rows, more) = split(moved.isEmpty ? ordered : ordered.filter { !stands($0) }, with: facts)
+        return NextParts(owed: owed, rows: rows, more: more, things: moved.isEmpty ? rows : ordered.filter { stands($0) || rows.contains($0) })
+    }
 
-    /// The tasks of Next, in its order: what a project's "needs you" and
-    /// the assistant's question about something flagged High read.
+    /// Next as it is drawn: its rows, and what the line under them opens
+    /// to (`nextParts`).
+    var nextSplit: (rows: [NextThing], more: [NextThing]) {
+        let parts = nextParts(above: meetingLines.above)
+        return (parts.rows, parts.more)
+    }
+
+    /// The things to work on now, in Next's order, each once, tasks and
+    /// the sessions that need the owner alike: Next's rows (at most seven,
+    /// at most three of them suggestions), and with them what is owed at a
+    /// meeting that stands above Next, which is drawn above that meeting
+    /// and is no row of Next. It may hold fewer, and may be empty.
+    var nextThings: [NextThing] { nextParts(above: meetingLines.above).things }
+
+    /// The tasks among them, in the same order: what a project's "needs
+    /// you" and the assistant's question about something flagged High
+    /// read.
     var nextEntries: [NextEntry] { DayEngine.tasks(of: nextThings) }
 
     static func tasks(of things: [NextThing]) -> [NextEntry] {

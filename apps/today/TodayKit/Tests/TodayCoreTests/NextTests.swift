@@ -441,8 +441,8 @@ struct NextTests {
 
     @Test func whatIsOwedAtAMeetingAboutToStartIsNoRowOfNextAndNoneOfWhatIsBehindItsLine() throws {
         // Eight minutes before the 1:1 with Tomas: five tasks due today, the one his dossier ties to the meeting,
-        // and four put off twice. Ten have a reason; the first seven are the five, the one that is owed and one
-        // of the four.
+        // and four put off twice. Ten have a reason. The one that is owed stands above its meeting and costs Next
+        // no row: Next's seven are the five and two of the four, and the other two are behind the line.
         let records =
             (1 ... 5).map { task("d\($0)", day: -$0, ["dueDay": "2026-11-19"]) } + [task("p-tomas")]
             + (1 ... 4).map { task("o\($0)", day: -$0, ["deferrals": 2]) }
@@ -451,14 +451,68 @@ struct NextTests {
         let above = shown.above.map(\.id)
         let meeting = try #require(above.firstIndex(of: "meeting:tomas"))
         #expect(above[meeting - 1] == "row:task:p-tomas")
-        #expect(shown.next.rows.map(\.row.id) == ["task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:o1"])
+        #expect(shown.next.rows.map(\.row.id) == ["task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:o1", "task:o2"])
         let more = try #require(shown.next.more)
-        #expect(more.title == "More that needs you, 3" && more.rows.map(\.row.id) == ["task:o2", "task:o3", "task:o4"])
+        #expect(more.title == "More that needs you, 2" && more.rows.map(\.row.id) == ["task:o3", "task:o4"])
         let everywhere = above + shown.next.rows.map { "row:" + $0.row.id } + more.rows.map { "row:" + $0.row.id }
         #expect(everywhere.filter { $0 == "row:task:p-tomas" }.count == 1)
         // A window that selects rows selects it first, then Next's own, then what is behind the line.
         #expect(
             shown.nextRows.map(\.id) == ["task:p-tomas", "task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:o1", "task:o2", "task:o3", "task:o4"])
+        // Eleven minutes before, the meeting is on the clock and the task is a row of Next like any other: the
+        // sixth of its seven, with three behind the line.
+        let before = pane("14:09", edit: only(records))
+        #expect(before.next.rows.map(\.row.id) == ["task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:p-tomas", "task:o1"])
+        #expect(before.next.more?.rows.map(\.row.id) == ["task:o2", "task:o3", "task:o4"] && !before.above.contains { $0.id == "row:task:p-tomas" })
+    }
+
+    @Test func whatIsOwedStandsAboveItsMeetingWhenSevenThingsOutrankIt() throws {
+        // Seven tasks due today, and the one the dossier ties to the 1:1 that starts in eight minutes. By Next's
+        // order the seven are the due ones and the owed task is the eighth: it stands above its meeting all the
+        // same, Next keeps its seven, and nothing is behind a line.
+        let records = (1 ... 7).map { task("d\($0)", day: -$0, ["dueDay": "2026-11-19"]) } + [task("p-tomas")]
+        let day = engine("14:12", edit: only(records))
+        #expect(ids(day.nextOrdered(with: day.nextFacts)) == ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "p-tomas"])
+        let shown = day.pane
+        let above = shown.above.map(\.id)
+        let meeting = try #require(above.firstIndex(of: "meeting:tomas"))
+        #expect(meeting > 0 && above[meeting - 1] == "row:task:p-tomas", "\(above)")
+        #expect(shown.next.rows.map(\.row.id) == (1 ... 7).map { "task:d\($0)" } && shown.next.more == nil)
+        // The engine's own split is Next's: what is owed is of neither part.
+        let parts = day.nextParts(above: day.meetingLines.above)
+        #expect(parts.owed.mapValues { $0.map(\.task.id) } == ["tomas": ["p-tomas"]])
+        #expect(ids(parts.rows) == ["d1", "d2", "d3", "d4", "d5", "d6", "d7"] && parts.more.isEmpty)
+        #expect(ids(day.nextSplit.rows) == ids(parts.rows) && day.nextSplit.more.isEmpty)
+        // What reads the tasks to work on now (a project that needs the owner) reads it with Next's, in Next's order.
+        #expect(day.nextEntries.map(\.task.id) == ["d1", "d2", "d3", "d4", "d5", "d6", "d7", "p-tomas"])
+        // Eleven minutes before, it is what is behind the line, since seven things outrank it.
+        let before = pane("14:09", edit: only(records))
+        #expect(before.next.more?.rows.map(\.row.id) == ["task:p-tomas"] && !before.above.contains { $0.id == "row:task:p-tomas" })
+    }
+
+    @Test func aSavedPlanDoesNotTakeWhatIsOwedFromAboveItsMeeting() throws {
+        // Five tasks due today, the one owed at the 1:1 that starts in eight minutes, and a saved plan of three.
+        // The plan is no longer than Next, so its three have rows; they take them from a task with no claim, and
+        // never the place of what is owed, which stands above its meeting.
+        let records =
+            (1 ... 5).map { task("d\($0)", day: -$0, ["dueDay": "2026-11-19"]) } + [task("p-tomas")] + (1 ... 3).map { task("q\($0)", day: -$0) }
+        let planned: (inout TodayApp.State) -> Void = { state in
+            only(records)(&state)
+            state.linked.records[RecordFold.key(TodayKinds.plan, "d20261119")]?.properties["picked"] = .array(
+                (1 ... 3).map { .string("\(TodayKinds.task)/q\($0)") })
+        }
+        let shown = pane("14:12", edit: planned)
+        let above = shown.above.map(\.id)
+        let meeting = try #require(above.firstIndex(of: "meeting:tomas"))
+        #expect(meeting > 0 && above[meeting - 1] == "row:task:p-tomas", "\(above)")
+        #expect(shown.next.rows.map(\.row.id) == ["task:d1", "task:d2", "task:d3", "task:d4", "task:q1", "task:q2", "task:q3"])
+        let more = try #require(shown.next.more)
+        #expect(more.title == "More that needs you, 1" && more.rows.map(\.row.id) == ["task:d5"])
+        // The invented day's own plan picked none of the three, so they have no reason to be in Next: it holds the
+        // five, nothing is behind a line, and the owed task stands above its meeting.
+        let plain = pane("14:12", edit: only(records))
+        #expect(plain.next.rows.map(\.row.id) == (1 ... 5).map { "task:d\($0)" } && plain.next.more == nil)
+        #expect(plain.above.contains { $0.id == "row:task:p-tomas" })
     }
 
     @Test func inEveryFixtureWhatIsBehindTheLineIsCountedAndListedOnce() {

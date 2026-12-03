@@ -46,12 +46,13 @@ top to bottom, on one column:
    everything else that is to do.
 5. **A meeting that is on now or starts within ten minutes**, which ends with
    Join where it has a link, and directly above it **what is owed at that
-   meeting**: the things of Next the meeting's dossier ties to it, each as
-   the row Next would hold, with its project, its reason, its first step and
-   its tick. Such a thing is listed once: it is no row of Next while it
-   stands there, and it is back in Next when the meeting is over. Meetings
-   that share time are lines tied to each other, so what is owed at any of
-   them stands above the first of their lines.
+   meeting**: the things with a reason to be in Next that the meeting's
+   dossier ties to it, each as the row Next would hold, with its project, its
+   reason, its first step and its tick. They stand there whatever outranks
+   them in Next. Such a thing is listed once: it is no row of Next while it
+   stands there, nor behind Next's line, and it is back in Next when the
+   meeting is over. Meetings that share time are lines tied to each other, so
+   what is owed at any of them stands above the first of their lines.
 6. "Plan the day", only while today's plan is not saved: planning comes
    before working.
 7. **What is happening** since the last look, directly above Next.
@@ -148,8 +149,10 @@ its own, which its page holds: its tasks take a suggested task's row and no
 row of a task the owner took on, so a plan of thirteen does not put every task
 someone waits for behind the line. The plan is counted as it was saved, so
 Next does not turn over as its tasks are ticked. What is owed at a meeting
-that is on or about to start stands above that meeting: it is no row of Next
-and none of what is behind the line.
+that is on or about to start stands above that meeting, whatever outranks it
+and whatever claims a row: it is taken out before Next's rows are counted, so
+it costs Next none of its seven, and it is no row of Next and none of what is
+behind the line.
 
 A task has one row, and it is this one wherever a task is a line of a list:
 in Next, on the page of every open task, among the suggested tasks, under
