@@ -413,7 +413,7 @@ import TodayCore
 
     @Test func aSendThatDidNotGoIsSaidUntilTheOwnerHasHadItOnItsCardOrPutItAway() {
         let wrote = "Marcus Bell wrote since. Not sent."
-        let away = "The app was away when the ten seconds ended. Not sent."
+        let away = "You left the app. Not sent."
         var state = PaneViewState(showsDone: false)
         var notSent = line(.notSent, notice: wrote)
         // No card on the screen says it: the line does, in the window and on a sheet.

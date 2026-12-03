@@ -1292,7 +1292,7 @@ owner's again with its words, and the row says why.
 - The app is no longer in front (`TodayCommand.leftFront`, which the shell sends:
   [the seam](seam.md#what-the-shell-wires)). The system may go on running an app that left the front for
   seconds, and a Mac never stops one, so the ten seconds would end on time with nobody there to read what
-  arrives or to press Stop. The row then says "The app was away when the ten seconds ended. Not sent.".
+  arrives or to press Stop. The row then says "You left the app. Not sent.".
 - The message the read was made under is gone: the provider's `thread_not_found`, in the words of the
   read's failure, whether the server reports that as the function's failure or as not found. The row says
   "The message this answers is no longer there.", in place where its own read met it. It is not a read to

@@ -375,7 +375,7 @@ struct SendWorkTests {
         #expect(chat.posts.count == 1, "five seconds late")
         (rig, chat) = try await send(count: 15.001) { _, _, _ in }
         #expect(chat.posts.isEmpty && rig.server.writes.isEmpty, "a moment later than that")
-        #expect(await rig.card()?.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect(await rig.card()?.notice == "You left the app. Not sent.")
         #expect((await rig.card())?.field?.text == words)
     }
 
@@ -401,7 +401,7 @@ struct SendWorkTests {
         #expect(chat.posts.isEmpty && chat.reads.count == 1, "nothing is read for sending, and nothing is posted")
         #expect(rig.server.writes.isEmpty && chat.messages.count == 1, "no receipt was kept: the send never reached zero")
         let card = try #require(await rig.card())
-        #expect(card.state == .writing && card.notice == "The app was away when the ten seconds ended. Not sent." && card.field?.text == words)
+        #expect(card.state == .writing && card.notice == "You left the app. Not sent." && card.field?.text == words)
         // Left a moment after zero instead, with the receipt kept and the thread about to be read: taken back
         // there too, and the receipt says so.
         let late = try Rig(chat: chat)
@@ -417,7 +417,7 @@ struct SendWorkTests {
         #expect(late.server.writes.map(\.method) == ["PUT", "PATCH"])
         #expect(
             late.server.writes.last?.properties
-                == ["state": "refused", "error": "Withdrawn before anything was sent. The app was away when the ten seconds ended."])
+                == ["state": "refused", "error": "Withdrawn before anything was sent. You left the app."])
         #expect(await harness.state.starts.replies[pilot]?.phase == .writing)
     }
 

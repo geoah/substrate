@@ -523,7 +523,7 @@ card.
   `copy.button`, which opens the place (`url`) and sends the command that remembers the owner went.
   `notice` says why the last send did not go: "Lena Fischer wrote since. Not sent.", "Could not read the
   thread just now. Not sent.", "The message this answers is no longer there. Not sent.", "It took too
-  long. Not sent.", "The app was away when the ten seconds ended. Not sent." (the app left the front
+  long. Not sent.", "You left the app. Not sent." (the app left the front
   before the reply was with its provider), "This task was closed. Not sent.", "You are offline. Not sent,
   and nothing is queued.", or the provider's own words after "Not sent.". Under the field, `answers` (the
   other answers, below).

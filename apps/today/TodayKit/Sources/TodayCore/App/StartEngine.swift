@@ -99,7 +99,7 @@ extension TodayApp {
     static let askGone = "The message this answers is no longer there."
     static let askGoneLook = askGone + " Open the thread to look."
     static let tookTooLong = "It took too long."
-    static let wasAway = "The app was away when the ten seconds ended."
+    static let wasAway = "You left the app."
     static let taskClosed = "This task was closed."
     static let signInChanged = "The sign-in changed."
     static let wasCleared = "What this device kept was cleared."

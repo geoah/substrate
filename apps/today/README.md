@@ -330,9 +330,10 @@ The two sheets (the conversation and Settings) each have every line in a bar
 at their bottom, since no card under a sheet is seen, and the window under a
 sheet draws none. Two sends at once are two lines on one surface, in the order
 they began. Leaving the app still takes back a send that is not yet with its
-provider: on the way back the reply's card says "The app was away when the ten
-seconds ended. Not sent." where it is on the screen, and the line says it,
-with the way to the reply, where it is not. A screen reader is told what a
+provider: on the way back the reply's card says "You left the app. Not sent."
+where it is on the screen, and the line says it, with the way to the reply,
+where it is not. It says no more than that, since the send is taken back as
+the app leaves and not when the ten seconds end. A screen reader is told what a
 send did as it happens: that the ten seconds began and that Stop takes it
 back, that it was taken back or did not go and why, and that it went or may
 have gone. Stop, a first step, a suggested task's tick and the entries of a

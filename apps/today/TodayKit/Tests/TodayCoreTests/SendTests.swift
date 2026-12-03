@@ -638,7 +638,7 @@ struct SendTests {
     /// the reply went with nobody looking. On a Mac, an app that is not in front is never suspended at all.
     /// "The app is no longer in front" takes back every send not yet with the provider.
     @Test func leavingTheFrontTakesBackEverySendNotYetWithTheProvider() async throws {
-        let away = "The app was away when the ten seconds ended."
+        let away = "You left the app."
         let refused: JSONObject = ["state": "refused", "error": .string("Withdrawn before anything was sent. " + away)]
         // Counting: the ten seconds stop, the words stay, and their end, on time, sends nothing.
         var sender = await Sender.make()
@@ -758,7 +758,7 @@ struct SendTests {
         away.harness.clearTrace()
         await away.harness.deliver(.start(.due(task: pilot, receipt: late, at: away.now.addingTimeInterval(600))))
         #expect(away.asked == [.stopCounting(task: pilot)], "nothing is kept, read or posted")
-        #expect((await away.card())?.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect((await away.card())?.notice == "You left the app. Not sent.")
         #expect((await away.card())?.field?.text == words)
         // So does a tick that finds the ten seconds long over with their end never heard.
         var unheard = await Sender.make()
@@ -767,7 +767,7 @@ struct SendTests {
         unheard.harness.clearTrace()
         await unheard.harness.deliver(.ticked(unheard.now.addingTimeInterval(60)))
         #expect(unheard.asked == [.stopCounting(task: pilot)])
-        #expect((await unheard.draft())?.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect((await unheard.draft())?.notice == "You left the app. Not sent.")
         // A receipt the server refuses sends nothing: a message never goes out with no record of it.
         var refused = await Sender.make()
         await refused.open()
@@ -2327,20 +2327,20 @@ struct SendLineTests {
         #expect(await lines(sender).map(\.state) == [.counting])
         await sender.harness.send(.leftFront)
         var line = try #require(await lines(sender).first)
-        #expect(line.state == .notSent && line.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect(line.state == .notSent && line.notice == "You left the app. Not sent.")
         #expect(line.goes == "To Lena, direct message" && line.open?.title == "Open the reply" && line.open?.opens == .task(pilot))
         // Back in front, a minute later: it still says so, until the owner has had it.
         await sender.harness.advance(by: 60)
         await sender.harness.send(.foreground)
         line = try #require(await lines(sender).first)
-        #expect(line.state == .notSent && line.notice == "The app was away when the ten seconds ended. Not sent.")
+        #expect(line.state == .notSent && line.notice == "You left the app. Not sent.")
         #expect(await sender.card()?.field?.text == words, "the words are in the field")
         // Past zero, likewise.
         var later = await Sender.make()
         await later.open()
         _ = try await later.upToTheRead()
         await later.harness.send(.leftFront)
-        #expect(await lines(later).map(\.notice) == ["The app was away when the ten seconds ended. Not sent."])
+        #expect(await lines(later).map(\.notice) == ["You left the app. Not sent."])
     }
 
     @Test func twoSendsAreTwoLinesInTheOrderTheyBegan() async throws {
