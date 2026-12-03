@@ -1093,7 +1093,9 @@ data:
                     given.append(label)
         low = re.sub(r"\s+", " ", plain).lower()
         placed = {" ".join(_name_parts(bare(label[len(SOMEONE_IN):]))) for label in given if label.lower().startswith(SOMEONE_IN)}
-        placed |= {" ".join(_name_parts(bare(label))) for label in turns if SOMEONE_IN + bare(label).lower() in low}
+        # The name ends where a word does: "someone in Dana's team" places nobody in a room called Dana.
+        placed |= {" ".join(_name_parts(bare(label))) for label in turns
+                   if re.search(r"(?<![\w'])%s(?![\w'])" % re.escape(SOMEONE_IN + bare(label).lower()), low)}
         out, rooms = [], []
         for label, spoke in turns.items():
             if a_room(label, people, booked, placed):
