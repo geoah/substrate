@@ -183,10 +183,12 @@ extension DayEngine {
     /// What is done today, in one order by when it happened: what was
     /// finished as rows, a meeting that ended as its own row, and what is
     /// only bookkeeping as small lines.
-    var earlier: EarlierPresentation? {
-        var entries: [(at: Date, entry: EarlierPresentation.Entry)] = []
-        var lines: [(at: Date, line: EarlierPresentation.Line)] = []
-        // A suggestion answered "Done" is finished, but not something done today.
+    /// The tasks finished today, each with when, as "Earlier today" lists
+    /// them and as every line that counts them does: the day's first line
+    /// and the close. A suggestion answered "Done" on its page is
+    /// finished, but is not something done today; a step finished with
+    /// its task is in that task's row, and is not counted beside it.
+    var finishedToday: [(task: TaskItem, at: Date)] {
         let answered = day.notes.suggestedDone ?? []
         var done: [(task: TaskItem, at: Date)] = []
         for task in day.tasks where task.status == .done && !answered.contains(task.id) {
@@ -194,22 +196,49 @@ extension DayEngine {
             guard let at = task.completedAt ?? day.notes.doneAt?[task.id], isToday(at), at <= now else { continue }
             done.append((task, at))
         }
-        // A step finished with its task is in that task's row, not a row of its own.
         let finished = Set(done.map(\.task.id))
-        for (task, at) in done where !steps.ancestors(of: task.id).contains(where: finished.contains) {
-            entries.append((at, .row(doneRow(task, at: at))))
-        }
+        return done.filter { !steps.ancestors(of: $0.task.id).contains(where: finished.contains) }
+    }
+
+    /// Whether a routine's row was done, all of it: one that was skipped,
+    /// or of which a part was, is answered but is not something done.
+    func wasDone(_ row: RoutineRow) -> Bool {
+        doneAt(row) != nil && row.occurrences.allSatisfy { day.logs[$0.id]?.done == true }
+    }
+
+    /// What "Earlier today" says it holds, after its name: what was
+    /// finished, named and counted in digits, "13 tasks and 4 routines
+    /// done". A meeting that merely ended is listed and is not counted as
+    /// done, and nor is a routine that was skipped. With nothing finished
+    /// it says what it lists: "2 meetings", else "nothing done yet".
+    static func doneCount(tasks: Int, routines: Int, meetings: Int) -> String {
+        var parts: [String] = []
+        if tasks > 0 { parts.append("\(tasks) \(tasks == 1 ? "task" : "tasks")") }
+        if routines > 0 { parts.append("\(routines) \(routines == 1 ? "routine" : "routines")") }
+        if !parts.isEmpty { return Words.list(parts) + " done" }
+        return meetings > 0 ? "\(meetings) \(meetings == 1 ? "meeting" : "meetings")" : "nothing done yet"
+    }
+
+    var earlier: EarlierPresentation? {
+        var entries: [(at: Date, entry: EarlierPresentation.Entry)] = []
+        var lines: [(at: Date, line: EarlierPresentation.Line)] = []
+        let done = finishedToday
+        for (task, at) in done { entries.append((at, .row(doneRow(task, at: at)))) }
+        var routines = 0
         for row in todaysRoutines {
             guard let at = doneAt(row) else { continue }
             entries.append((at, .row(doneRow(row, at: at))))
+            if wasDone(row) { routines += 1 }
         }
         // A meeting is shown by its start, so it stands by its start: sorted by their ends, two that started
         // together stood above one that started before them.
+        var meetings = 0
         for meeting in todaysMeetings where meeting.end <= now && attends(meeting) != false {
             var row = meetingRow(meeting, leads: false)
             row.ended = true
             row.until = nil
             entries.append((meeting.start, .meeting(row)))
+            meetings += 1
         }
         if let saved = day.notes.suggestedSavedAt {
             lines.append((saved, .init(id: "suggested", time: clock(saved), text: "Suggested tasks saved: " + Words.low(savedLine(day.notes.suggestedSaved)))))
@@ -231,6 +260,6 @@ extension DayEngine {
         entries += lines.map { ($0.at, .line($0.line)) }
         guard !entries.isEmpty else { return nil }
         entries.sort { ($0.at, $0.entry.id) < ($1.at, $1.entry.id) }
-        return EarlierPresentation(count: "\(entries.count) done", entries: entries.map(\.entry))
+        return EarlierPresentation(count: DayEngine.doneCount(tasks: done.count, routines: routines, meetings: meetings), entries: entries.map(\.entry))
     }
 }

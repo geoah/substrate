@@ -35,9 +35,11 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
    app no menu for it (an iPhone, an iPad).
 2. **The night**, one closed line, only while it holds something unread. It is
    "Overnight" until midday and "While you were away" after.
-3. "Earlier today, 25 done": what is finished today, closed until it is
-   opened, and opening in place. It is the day's first line under the bar,
-   after the night's where there is one.
+3. "Earlier today, 13 tasks and 4 routines done": what is finished today,
+   closed until it is opened, and opening in place. It counts what the owner
+   finished and names it; a meeting that merely ended is listed and not
+   counted, and nor is a routine that was skipped. It is the day's first
+   line under the bar, after the night's where there is one.
 4. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else that is to do.
 5. **Priorities**, one line a flagged project: its own name, alone, and how
@@ -372,7 +374,9 @@ for the owner. A task that is not with the owner now is not offered here as
 well: it is said once, where it is held, and is offered as done when it is
 back. "All open tasks, 80" opens their page ([below](#the-pages)).
 
-**The close** says what went out from here: "Sent from Today in your name,
+**The close** says how many tasks were done in one line, "13 tasks done
+today", the count "Earlier today" has: they are that list's rows, and are not
+written out a second time. It says what went out from here: "Sent from Today in your name,
 2", each with its words, where it went, "You pressed Send at 11:43", how it stands,
 and the way to the message.
 

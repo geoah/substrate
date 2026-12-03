@@ -300,7 +300,9 @@ public struct EarlierPresentation: Codable, Equatable, Sendable {
 
     /// "Earlier today".
     public var title: String
-    /// "5 done".
+    /// What was finished, named and counted: "13 tasks and 4 routines
+    /// done". A meeting that ended is listed and not counted, and nor is
+    /// a routine that was skipped.
     public var count: String
     public var entries: [Entry]
 
@@ -1157,7 +1159,9 @@ public struct WrapCard: Codable, Equatable, Sendable {
 
     /// "Done today": what was flagged High, done or still open.
     public var done: [Done]
-    /// "Four others: the proxy update PR, Lin's score, …"
+    /// "13 tasks done today": every task finished today, counted once.
+    /// They are the rows of "Earlier today", and are not written out a
+    /// second time here.
     public var others: String?
     /// "Suggested tasks: twelve made tasks and one dismissed."
     public var suggested: String?

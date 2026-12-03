@@ -1026,7 +1026,7 @@ struct NextTests {
         }
         #expect(Set(counts).count == counts.count)
         let numbers = counts.flatMap { $0.split(whereSeparator: { !$0.isNumber }).map(String.init) }
-        #expect(numbers == ["3", "80", "11"], "three look done, eighty open, eleven done; no suggestion waits at 11:30")
+        #expect(numbers == ["3", "80", "3", "3"], "three look done, eighty open, three tasks and three routines done; no suggestion waits at 11:30")
         // The plan's row and the priorities say none of them again.
         let said = pane.above.flatMap { item -> [String] in
             switch item {
