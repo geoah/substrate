@@ -117,6 +117,17 @@ wrote in its own words has its days written the same way ("since Thu 19
 Nov"). A row always names its project, also where its reason happens to
 hold the project's name ("the Lethe standup" in a reason is a meeting, and
 no stand-in for the project Lethe); one on no project shows its reason alone.
+
+The line under a name is a fragment and has no full stop, on every row of
+the day, of a page and of a widget: "5 items", "At 07:45", "3 of 5 logged",
+"Done at 09:20", "Taken at 07:33", "Due Fri 20 Nov", "19:30 to 20:00". A
+line the app puts together of several parts joins them with commas ("Saved
+at 08:44, thirteen tasks, one left from yesterday"). Words a record wrote as
+one sentence (why a task matters, what a meeting is for) lose their last
+stop there, and words written as several sentences stay as they were
+written. A sentence that stands by itself in an opened card keeps its stop:
+"Sent at 11:43.", "Read at 11:29.", "Done at 09:20.".
+
 Its first step is a button with a word, there beside the tick and never in
 its place: it ends the first line under the name, so the name keeps its
 width. On a wide screen project, reason and button are that one line. On a
@@ -199,7 +210,7 @@ A task added today says so: one typed into the field, and one made today and
 put on today as it was made, whoever wrote its record for the owner (the
 assistant, asked to add it), reads "You added it at 20:54". "Moved to today"
 is said only of a task that was made on an earlier day, and the close of the
-day does not say "It was not done today." of something added that day.
+day does not say "It was not done today" of something added that day.
 
 A flag is not a reason. A row that is in Next only for the owner's High flag
 is its name and its project, with no line of why: the stripe says it, to a

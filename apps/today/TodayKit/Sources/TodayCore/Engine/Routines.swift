@@ -98,7 +98,7 @@ extension DayEngine {
                     : ButtonPresentation(word, glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence(occurrence.id, done: true))
                 return RoutineCard.Item(
                     id: occurrence.id, name: series?.name ?? "Untitled routine", detail: series.flatMap(detail),
-                    logged: log.map { $0.done ? "\(word) at \(clock($0.at))." : "Skipped." }, tick: tick)
+                    logged: log.map { $0.done ? "\(word) at \(clock($0.at))" : "Skipped" }, tick: tick)
             }
         let done = doneAt(row)
         return RoutineCard(
@@ -137,9 +137,9 @@ extension DayEngine {
         let count = routine.occurrences.count
         let line: String
         if count > 1 {
-            line = left < count ? "\(count - left) of \(count) logged." : "\(count) items."
+            line = left < count ? "\(count - left) of \(count) logged" : "\(count) items"
         } else {
-            line = day.series[routine.occurrences[0].series].flatMap(detail) ?? "At \(clock(routine.slot))."
+            line = day.series[routine.occurrences[0].series].flatMap(detail).map(Words.fragment) ?? "At \(clock(routine.slot))"
         }
         // Some of it is logged: its tick says how much, as its line does.
         let part = left > 0 && left < count ? Double(count - left) / Double(count) : nil
@@ -155,7 +155,7 @@ extension DayEngine {
     /// with when, and a filled tick that takes every log of it back.
     func doneRow(_ routine: RoutineRow, at: Date) -> Row {
         return Row(
-            id: routine.id, glyph: .routine, title: routine.title, line: "\(settled(routine)) at \(clock(at)).", state: .done,
+            id: routine.id, glyph: .routine, title: routine.title, line: "\(settled(routine)) at \(clock(at))", state: .done,
             trailing: .tick(ButtonPresentation("Take it back", glyph: .done, iconOnly: true, role: .primary, command: .unlogRow(routine.id))),
             body: .routine(routineCard(routine)))
     }
@@ -243,7 +243,7 @@ extension DayEngine {
                 : ButtonPresentation(word, glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence(occurrence.id, done: true))
             return RoutineCard.Item(
                 id: occurrence.id, name: series?.name ?? "Untitled routine", detail: series.flatMap(detail),
-                logged: log.map { $0.done ? "\(word)." : "Skipped." }, tick: tick)
+                logged: log.map { $0.done ? word : "Skipped" }, tick: tick)
         }
     }
 
@@ -317,7 +317,7 @@ extension DayEngine {
     func yesterdayDoneRow(_ item: Left) -> Row? {
         guard case let .routine(row) = item.kind, let answer = yesterdayWords(item) else { return nil }
         return Row(
-            id: item.id, glyph: .routine, title: row.title, line: "From yesterday: \(answer).", state: .done,
+            id: item.id, glyph: .routine, title: row.title, line: "From yesterday: \(answer)", state: .done,
             body: .yesterday(yesterdayCard([item])))
     }
 
@@ -331,7 +331,7 @@ extension DayEngine {
         }
         guard !named.isEmpty else { return nil }
         return Row(
-            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.cap(Words.list(named.map(Words.low))) + ".", state: state,
+            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.cap(Words.list(named.map(Words.low))), state: state,
             body: .yesterday(yesterdayCard(routines)))
     }
 

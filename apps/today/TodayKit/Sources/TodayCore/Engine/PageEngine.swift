@@ -246,10 +246,10 @@ extension DayEngine: PageMaking {
         switch task.status {
         case .done: return finishedWords(task)
         case .abandoned: return DayEngine.wontDoWords
-        case .proposed: return "A suggestion, not answered yet."
+        case .proposed: return "A suggestion, not answered yet"
         case .open: break
         }
-        if let reason = task.reason { return reason }
+        if let reason = task.reason { return Words.fragment(reason) }
         if addedToday(task) { return addedWords(task) }
         // When it is due, in the words a row of Next says it in; else when it comes back.
         return dueWords(task) ?? (shown ? comesBack(task) : nil)
@@ -365,7 +365,7 @@ extension DayEngine: PageMaking {
     /// when it is, in real times.
     func meetingLine(_ meeting: Meeting) -> MeetingLine {
         MeetingLine(
-            id: meeting.id, title: meeting.title, line: "\(clock(meeting.start)) to \(clock(meeting.end))" + (meeting.start <= now ? ", on now." : "."))
+            id: meeting.id, title: meeting.title, line: "\(clock(meeting.start)) to \(clock(meeting.end))" + (meeting.start <= now ? ", on now" : ""))
     }
 
     /// "1 suggested, Lena is waiting": the suggested tasks of one project,

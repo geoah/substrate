@@ -131,7 +131,7 @@ struct MomentTests {
         #expect(projects.everything.first { $0.id == "extapi" }?.pressing == "Was due Wed 18 Nov: A task")
         // What the plan says of a task yesterday left.
         guard case let .plan(plan) = day.page(.plan) else { return #expect(Bool(false)) }
-        #expect(plan.left.first { $0.id == "wednesday" }?.line == "Was due Wed 18 Nov.")
+        #expect(plan.left.first { $0.id == "wednesday" }?.line == "Was due Wed 18 Nov")
     }
 
     @Test func aTaskStillOnItsWayToTheServerWasAddedTodayAndNeverAtThePresentMinute() throws {
@@ -410,7 +410,7 @@ struct AddedTodayTests {
         #expect(project.tasks.first { $0.id == "trip" }?.line == "You added it at 20:54" && page.line == "You added it at 20:54")
         // The close of the day does not say of it that it was not done today: it was added this evening.
         let carry = day.wrapCard.carry
-        #expect(carry.first { $0.id == "trip" }?.why == "You added it at 20:54" && carry.first { $0.id == "moved" }?.why == "It was not done today.")
+        #expect(carry.first { $0.id == "trip" }?.why == "You added it at 20:54" && carry.first { $0.id == "moved" }?.why == "It was not done today")
     }
 }
 
@@ -949,5 +949,109 @@ struct BuildWordsTests {
         // A session names its tool and its host once, and no folder.
         let places = away.sessions.compactMap(\.place)
         #expect(!places.isEmpty && places.allSatisfy { !$0.contains(", in ") && !$0.contains("/") }, "\(places)")
+    }
+}
+
+@Suite("A row's second line is a fragment", .timeLimit(.minutes(10)))
+struct FragmentTests {
+    @Test func oneSentenceLosesItsStopAndSeveralStayAsTheyWereWritten() {
+        #expect(Words.fragment("5 items.") == "5 items" && Words.fragment("Done at 09:20") == "Done at 09:20")
+        #expect(Words.fragment("A day late, and the vendors saw last night's errors.") == "A day late, and the vendors saw last night's errors")
+        // Several sentences are prose.
+        #expect(Words.fragment("It is overdue. Nothing else waits on it today.") == "It is overdue. Nothing else waits on it today.")
+        #expect(Words.fragment("Is it done? Wei asked twice.") == "Is it done? Wei asked twice.")
+        // Words that were cut say so, and a question stays one.
+        #expect(Words.fragment("Reading\u{2026}") == "Reading\u{2026}" && Words.fragment("Which build?") == "Which build?")
+        #expect(Words.fragment("Version 4.2.") == "Version 4.2" && Words.fragment("  At 07:45. ") == "At 07:45")
+    }
+
+    /// Every line under a title, wherever a presentation holds one, as "title: line".
+    private func secondLines(_ value: Any, into out: inout [String]) {
+        if let object = value as? [String: Any] {
+            if let title = object["title"] as? String ?? object["name"] as? String {
+                // A row's line and a routine's item's. An option of a list says what choosing it does, in a sentence: it
+                // is no row.
+                for key in ["line", "logged", "detail"] {
+                    if let line = object[key] as? String, object["command"] == nil { out.append("\(title): \(line)") }
+                }
+                // What a task of the plan, and one carried over, says under its name. A dossier's link says why it
+                // matters in a sentence of its card, and is not one of them.
+                if let why = object["why"] as? String, object["ticked"] != nil || object["options"] != nil { out.append("\(title): \(why)") }
+            }
+            for inner in object.values { secondLines(inner, into: &out) }
+        } else if let list = value as? [Any] {
+            for inner in list { secondLines(inner, into: &out) }
+        }
+    }
+
+    private func everySecondLine(_ engine: DayEngine) throws -> [String] {
+        var out: [String] = []
+        let encoder = JSONEncoder()
+        var routes: [TodayRoute] = [.priorities, .projects, .plan, .suggested, .openTasks, .notWithYou]
+        routes += engine.day.lists.map { .project($0.id) } + engine.day.tasks.map { .task($0.id) } + engine.todaysMeetings.map { .meeting($0.id) }
+        secondLines(try JSONSerialization.jsonObject(with: encoder.encode(engine.pane)), into: &out)
+        for route in routes { secondLines(try JSONSerialization.jsonObject(with: encoder.encode(engine.page(route))), into: &out) }
+        secondLines(try JSONSerialization.jsonObject(with: encoder.encode(GlancePresenter.day(engine))), into: &out)
+        return out
+    }
+
+    @Test func noLineUnderATitleEndsWithAFullStopOnTheDayOnAPageOrInAWidget() throws {
+        var lines: Set<String> = []
+        for clock in ["07:05", "08:20", "11:30", "14:15", "19:45", "22:15"] {
+            lines.formUnion(try everySecondLine(engine(clock)))
+            lines.formUnion(try everySecondLine(engine(clock) { TodayFixtures.starts(&$0) }))
+        }
+        lines.formUnion(try everySecondLine(engine("11:30", edit: TodayFixtures.heavy)))
+        #expect(lines.count > 100)
+        for line in lines.sorted() {
+            let said = String(line.split(separator: ": ", maxSplits: 1, omittingEmptySubsequences: false).last ?? "")
+            #expect(Words.fragment(said) == said, "\(line)")
+        }
+        // The forms the day says most.
+        let said = Set(lines.map { String($0.split(separator: ": ", maxSplits: 1, omittingEmptySubsequences: false).last ?? "") })
+        for form in ["5 items", "At 07:45", "Done at 09:20", "Taken at 07:33", "Due today at 12:00", "On today's plan", "19:30 to 20:00"] {
+            #expect(said.contains(form), "\(form)")
+        }
+    }
+
+    @Test func aRoutinesRowItsItemsAndItsFinishedRowAreFragmentsAndItsCardKeepsItsSentence() throws {
+        // A group of several says how many it holds, and one thing alone says when.
+        let morning = engine("07:05")
+        let group = try #require(morning.todaysRoutines.first { $0.occurrences.count > 1 })
+        #expect(morning.row(group, state: .next).line == "\(group.occurrences.count) items")
+        let alone = try #require(
+            morning.todaysRoutines.first { $0.occurrences.count == 1 && morning.day.series[$0.occurrences[0].series].flatMap(morning.detail) == nil })
+        #expect(morning.row(alone, state: .next).line == "At \(morning.clock(alone.slot))")
+        // Finished, its row of what is done is a fragment, and the sentence in its opened card keeps its stop.
+        let done = engine("11:30")
+        let finished = try #require(done.todaysRoutines.first { done.doneAt($0) != nil })
+        let at = try #require(done.doneAt(finished))
+        let earlier = done.doneRow(finished, at: at)
+        #expect(earlier.line == "Taken at \(done.clock(at))" || earlier.line == "Done at \(done.clock(at))")
+        guard case let .routine(card) = earlier.body else { return #expect(Bool(false)) }
+        #expect(card.said == (earlier.line ?? "") + ".")
+        #expect(card.items.compactMap(\.logged).allSatisfy { !$0.hasSuffix(".") })
+        // A finished task: "Done at 09:20" on its row, "Done at 09:20." in its card.
+        let task = try #require(done.day.tasks.first { $0.status == .done && $0.completedAt.map(done.isToday) == true })
+        let stamp = try #require(task.completedAt)
+        #expect(done.doneRow(task, at: stamp).line == "Done at \(done.clock(stamp))" && done.taskCard(task).said == "Done at \(done.clock(stamp)).")
+        // A reply that went: "Sent at 11:43." and "Read at 11:29." are sentences in an opened card.
+        let started = engine("12:00") { TodayFixtures.starts(&$0) }
+        let thanks = try #require(started.day.task("s-thanks"))
+        #expect(started.taskCard(thanks).reply?.sent == "Sent at 11:43.")
+        #expect(TodayFixtures.reply("reply-writing")?.since?.note == "Read at 11:29.")
+    }
+
+    @Test func thePlansRowsAndTheClosesRowAreFragmentsJoinedByCommas() throws {
+        let before = engine("08:40")
+        #expect(before.planRow(state: .next)?.line == "What is for today and how much each matters, three overlaps to choose, one left from yesterday")
+        let saved = engine("11:30")
+        #expect(saved.savedPlanRow?.line == "Saved at 08:44, thirteen tasks")
+        #expect(engine("11:30").wrapRow(state: .next)?.line == "What got done, what carries over, and what is first tomorrow")
+        #expect(engine("22:15").wrapRow(state: .next, closing: true)?.line == "Five things carry over")
+        // What yesterday left, on the plan's page: its day alone is a fragment, and its day with a reason is two sentences.
+        let left = engine("08:40").day.tasks.first { $0.id == "p-vendor" }
+        let vendor = try #require(left)
+        #expect(engine("08:40").leftWords(of: vendor) == "Was due Wed 18 Nov. A day late, and the vendors saw last night's errors.")
     }
 }

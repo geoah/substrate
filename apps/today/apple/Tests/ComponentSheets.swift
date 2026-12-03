@@ -230,13 +230,13 @@ enum ComponentSheets {
         Group {
             ForEach(Flag.allCases, id: \.self) { flag in
                 Case(caption: flag.word) {
-                    RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday.", stripe: Stripe(flag))
+                    RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday", stripe: Stripe(flag))
                 }
             }
             Case(caption: "Suggested: hollow") {
-                RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday.", stripe: Stripe(.high, suggested: true))
+                RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday", stripe: Stripe(.high, suggested: true))
             }
-            Case(caption: "None: no stripe") { RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday.") }
+            Case(caption: "None: no stripe") { RowHead(icon: .glyph(.task), title: "File the IT ticket", line: "Kenji needs it before Monday") }
         }
     }
 
@@ -353,7 +353,7 @@ enum ComponentSheets {
                 PaneItemsView(items: [
                     .meeting(
                         h.meeting("m1", "14:20", "14:40", "Tomas", people: ["TV"], line: "Weekly 1:1. Tomas asked for this slot to move.", until: "in 40 min")),
-                    .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1.", project: h.lantern)),
+                    .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: h.lantern)),
                 ])
             }
             Case(caption: "Two meetings that share time: two lines, tied, and marked while no choice is made", carded: false) {
@@ -372,7 +372,7 @@ enum ComponentSheets {
                 PaneItemsView(items: [
                     .row(
                         Row(
-                            id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44. Thirteen tasks. One is left from yesterday.",
+                            id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44, thirteen tasks, one left from yesterday",
                             state: .next, trailing: .page(.plan),
                             body: .plan(PageRowCard(line: "", open: ButtonPresentation("Open the plan", opens: .plan))))),
                     .line(h.suggestedLine),
@@ -415,7 +415,7 @@ enum ComponentSheets {
             Case(caption: "A routine of several: each item has its tick, and Skip stands beside the button for the rest", carded: false) {
                 RowView(
                     row: Row(
-                        id: "r-evening", glyph: .routine, title: "Evening medication", line: "1 of 3 logged.", state: .next,
+                        id: "r-evening", glyph: .routine, title: "Evening medication", line: "1 of 3 logged", state: .next,
                         body: .routine(
                             RoutineCard(
                                 items: [

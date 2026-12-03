@@ -205,6 +205,22 @@ enum Words {
         return ".?!".contains(last) ? text : text + "."
     }
 
+    /// A row's second line, the line under a title in a list: a fragment,
+    /// with no full stop ("5 items", "Done at 09:20", "Due Fri 20 Nov").
+    /// Words a record wrote as one sentence lose their last stop there
+    /// ("A day late, and the vendors saw last night's errors"); words
+    /// written as several sentences are prose, and stay as they were
+    /// written. A sentence that stands by itself in an opened card keeps
+    /// its stop ("Sent at 11:43.") and is not passed through here.
+    static func fragment(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasSuffix("."), !trimmed.hasSuffix("..") else { return trimmed }
+        let body = trimmed.dropLast()
+        // A stop, a question or an exclamation with more words after it: more than one sentence.
+        for end in [". ", "? ", "! ", ".\n", "?\n", "!\n"] where body.contains(end) { return trimmed }
+        return String(body)
+    }
+
     /// "14:20".
     static func clock(_ date: Date, _ calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
