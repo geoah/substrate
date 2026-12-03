@@ -167,13 +167,24 @@ else.** The newest first, the first being the one the closed row showed;
 each with its time, all of its words, where it came from ("Slack,
 #api-reliability.") and the links to what it was written from. A time is a
 clock time, and the first item of an earlier day says the day over it ("Wed
-18 Nov"). Where the updates may be the owner's, the question and its two
-options, "Take it" and "Not mine", are one list directly under the first
-item; a question that is the item's own sentence is not said a second time.
-"Take it" makes a task of that item, on the project. Then "Got it" (this
-project's are read: the row leaves the day) and "Open the project". The
-opened row is the row's own card, as a task's row opens: no second panel
-stands under the line, and nothing is nested in it.
+18 Nov"). Then "Got it" (this project's are read: the row leaves the day)
+and "Open the project". The opened row is the row's own card, as a task's
+row opens: no second panel stands under the line, and nothing is nested in
+it.
+
+**Where the updates may be the owner's, the row holds one list of two
+options, "Take it" and "Not mine".** What asks gives its reason in one of
+two ways. Where the reason is one of the project's items, in that item's
+own sentence, the options stand directly under that item, wherever it stands
+in the list, and no question is said: the item's words are it. "Take it"
+makes a task of that item, on the project. An item that is read, or older
+than what the row holds, is listed for its options all the same, last and
+dimmed. Where the reason is a sentence of its own ("Nobody has these in the
+sources checked. Are they yours?"), it is about the project: it is said over
+the options after the row's items, before "Got it", so it is read after the
+things it is about and not under one of them, and "Take it" makes a task of
+the thing that leads the row. The closed row is the same in both: the
+"Yours?" pill, and the thing that leads.
 
 **Something marked urgent that the assistant holds back** is the first item
 of its project's row, with the urgent pill, who marked it, why it can wait

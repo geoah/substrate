@@ -81,7 +81,8 @@ struct OrderTests {
         // Twelve things on seven projects, all of them new: the head's door counts them, and three rows are drawn.
         let updates = try #require(pane.updates, "something came in since the owner stopped")
         #expect(updates.head == PartHead("Updates", door: ButtonPresentation("All updates, 12", role: .quiet, opens: .updates)))
-        #expect(updates.rows.map(\.name) == ["Security hardening", "EU AI Act", "External API reliability"])
+        // The two that may be the owner's first, the newest first, then a flagged one.
+        #expect(updates.rows.map(\.name) == ["Northfield bring-up", "Security hardening", "EU AI Act"])
         // It is a part of its own: nothing of it stands among what is above Next.
         #expect(!pane.above.contains { $0.id.hasPrefix("update") } && pane.items.filter { $0.id.hasPrefix("update:") }.count == 3)
         // One row and one tap for a group: five items, named inside the app only.
@@ -116,7 +117,7 @@ struct OrderTests {
         // plan's row is Next's first while the plan is not saved; and what is done today is Today's first line,
         // closed.
         #expect(pane.above.isEmpty && pane.next.plan?.id == "plan" && pane.today.door == nil)
-        #expect(pane.updates?.rows.count == 3 && Array(pane.items.map(\.id).dropFirst(2).prefix(2)) == ["update:extapi", "row:plan"])
+        #expect(pane.updates?.rows.count == 3 && Array(pane.items.map(\.id).dropFirst(2).prefix(2)) == ["update:euai", "row:plan"])
         #expect(pane.today.items.first?.id == "earlier" && pane.items == pane.above + (pane.updates?.items ?? []) + pane.next.items + pane.today.items)
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
@@ -1767,9 +1768,18 @@ struct WriteTests {
         // The row leaves the day, and the door counts what is left.
         let after = await row.presentation.pane.updates
         #expect(after?.rows.map(\.id) == ["security", "hiring"] && after?.door.title == "All updates, 3")
-        // On waking the project that may be the owner's stands first, and says so.
-        let waking = TodayCoreTests.pane("07:05").updates?.rows.first
-        #expect(waking?.id == "security" && waking?.end == .pill(Pill(.caution, "Yours?")) && waking?.decision?.under == waking?.items.first?.id)
+        // On waking the two projects that may be the owner's stand first, and say so. One's reason is one of
+        // its own items, which is not its newest: its options stand under that item, with no question said.
+        let waking = TodayCoreTests.pane("07:05").updates?.rows ?? []
+        #expect(waking.prefix(2).map(\.id) == ["northfield", "security"] && waking.prefix(2).allSatisfy { $0.end == .pill(Pill(.caution, "Yours?")) })
+        let northfield = try #require(waking.first)
+        #expect(
+            northfield.items.map(\.text) == ["Stefan gave the go-ahead on one node.", "Northfield asked for a list of nodes to be drained for a cable swap."])
+        #expect(northfield.decision?.under == northfield.items[1].id && northfield.decision?.question == nil)
+        #expect(northfield.decision?.options.rows.first?.line == "A task on Northfield bring-up: \(northfield.items[1].text)")
+        // The other's is a sentence of its own, about all that came in on it: it stands after the row's items.
+        let security = try #require(waking.dropFirst().first?.decision)
+        #expect(security.question == "Nobody has these in the sources checked. Are they yours?" && security.under == nil)
         // "Got it, all read": the night is read, as its own command writes it, and every project that holds
         // something new is marked, as its own "Got it" marks it. One command, on one button.
         let all = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)

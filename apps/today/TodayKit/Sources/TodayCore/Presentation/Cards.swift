@@ -145,8 +145,9 @@ public struct UpdatesPresentation: Codable, Equatable, Sendable {
 /// and under the name the first of `items` with when it happened before
 /// its words (`when`), two lines at most: the closed row shows the thing
 /// the opened row starts with. Opened in place it is the row's own card:
-/// `items`, each in full; `decision` directly under the first of them;
-/// then `gotIt` and `open`.
+/// `items`, each in full; `decision` directly under the item it is about,
+/// or after them all where it is about the project; then `gotIt` and
+/// `open`.
 public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// The one small thing a closed row ends its name's line with.
     public enum End: Codable, Equatable, Hashable, Sendable {
@@ -178,10 +179,14 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// else, and all of its items since the owner stopped where none is
     /// new (each then `read`). Something marked urgent that the assistant
     /// holds back is first among them, with its pill and its options.
-    /// Never empty.
+    /// The one item a `decision` is about is listed with it though it is
+    /// read, or older than what the row holds: last, and `read`. Never
+    /// empty.
     public var items: [UpdateItem]
-    /// Where the project's updates may be the owner's: the question and
-    /// its two options, drawn directly under the first of `items`.
+    /// Where the project's updates may be the owner's: its two options,
+    /// drawn directly under the item it is about (`UpdateDecision.under`),
+    /// and after the last of `items`, with its reason said, where it is
+    /// about the project.
     public var decision: UpdateDecision?
     /// "Got it": this project's are read. Nil where nothing in it is new.
     public var gotIt: ButtonPresentation?
@@ -224,7 +229,8 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
     /// "Slack. It answers what you asked at 09:20."
     public var source: String?
     /// Already read: a view draws it dimmed. False on a new item, and on
-    /// something marked urgent that waits.
+    /// something marked urgent that waits. True on the item listed among
+    /// new ones for the decision that stands under it.
     public var read: Bool
     /// The urgent pill, on something marked urgent that waits here.
     public var pill: Pill?
@@ -251,20 +257,28 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// Whether a project's updates are the owner's to take: one list of two
-/// options, "Take it" and "Not mine", which a tap answers at once.
+/// options, "Take it" and "Not mine", which a tap answers at once. A
+/// digest's reason for asking is either one of the project's items, in
+/// that item's own sentence, or a sentence of its own: the decision is
+/// then that item's, or the project's.
 public struct UpdateDecision: Codable, Equatable, Hashable, Sendable {
-    /// The item it stands directly under (`UpdateItem.id`): the first of
-    /// the row's that came in, which "Take it" makes a task of.
-    public var under: String
-    /// "Nobody has these in the sources checked. Are they yours?" Nil
-    /// where the question is the sentence of the item it stands under: it
+    /// The item it is about and stands directly under (`UpdateItem.id`),
+    /// wherever that stands in the row's list: the one the reason names in
+    /// its own sentence, which "Take it" makes a task of. Nil where the
+    /// reason is a sentence of its own: the decision is the project's, and
+    /// stands after the row's items and before its buttons; "Take it" then
+    /// makes a task of the item the row leads with.
+    public var under: String?
+    /// The reason, said over the options, where it is a sentence of its
+    /// own: "Nobody has these in the sources checked. Are they yours?" Nil
+    /// where it is the sentence of the item the decision stands under: it
     /// is not said twice.
     public var question: String?
     public var options: OptionList
     /// "Chosen.", once it is answered.
     public var chosen: String?
 
-    public init(under: String, question: String?, options: OptionList, chosen: String? = nil) {
+    public init(under: String?, question: String?, options: OptionList, chosen: String? = nil) {
         self.under = under
         self.question = question
         self.options = options

@@ -674,8 +674,10 @@ public enum TodayFixtures {
                     ("02:30", "Noor questioned one interview role as unapproved.", said("m-noor")),
                     ("10:15", "Grant's CV was updated before tonight's interview.", mail("g-grant")),
                 ]),
+            // What asks whose this is names the thing itself, in that item's own sentence, and it is not the newest.
             digest(
                 "northfield", line: "Stefan gave the go-ahead on one node.",
+                needsOwner: "Northfield asked for a list of nodes to be drained for a cable swap.",
                 [
                     ("04:17", "Northfield asked for a list of nodes to be drained for a cable swap.", said("m-drain")),
                     ("06:23", "Stefan gave the go-ahead on one node.", said("m-stefan")),

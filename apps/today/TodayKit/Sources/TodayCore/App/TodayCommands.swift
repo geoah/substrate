@@ -211,9 +211,10 @@ public extension TodayApp {
             }
         case let .answerNight(project, option):
             notes.night[project] = option
-            // The task is the thing the option's line named: the item the project's row leads with.
+            // The task is the thing the option's line named: the item the digest's reason names, and the one the
+            // project's row leads with where it names none.
             if option == "take", let digest = day.digests.first(where: { $0.key == project }),
-                let text = engine.leading(digest).map(DayEngine.taskName) ?? digest.line.map({ String($0.prefix(140)) })
+                let text = engine.takes(digest).map(DayEngine.taskName) ?? digest.line.map({ String($0.prefix(140)) })
             {
                 var properties: JSONObject = ["name": .string(text)]
                 if let list = day.list(project) { properties["list"] = TodayWrites.reference(list.path) }
