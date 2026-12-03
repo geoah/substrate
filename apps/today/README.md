@@ -142,17 +142,18 @@ no other list, is never the one left out. Two things keep a row whatever else
 has a reason to be there. A session that asked the owner something always has
 one: a suggested task gives way to it, the last of them first, and where none
 is among the seven, the last thing with no such claim does. A task the saved
-plan picked for today has one wherever the plan is no longer than Next: a plan
-that picked seven tasks or fewer is held whole in it, a suggested task giving
-way first and then the last thing with no claim. A longer plan is a list of
-its own, which its page holds: its tasks take a suggested task's row and no
-row of a task the owner took on, so a plan of thirteen does not put every task
-someone waits for behind the line. The plan is counted as it was saved, so
-Next does not turn over as its tasks are ticked. What is owed at a meeting
-that is on or about to start stands above that meeting, whatever outranks it
-and whatever claims a row: it is taken out before Next's rows are counted, so
-it costs Next none of its seven, and it is no row of Next and none of what is
-behind the line.
+plan picked for today takes a row the same way where the plan picked seven
+tasks or fewer: a suggested task's first, and then the last thing's with no
+claim. No claim takes a row from another, so beside a session that asked a
+plan of seven has six of its tasks in Next and the seventh behind the line. A
+longer plan is a list of its own, which its page holds: its tasks take a
+suggested task's row and no row of a task the owner took on, so a plan of
+thirteen does not put every task someone waits for behind the line. The plan
+is counted as it was saved, so Next does not turn over as its tasks are
+ticked. What is owed at a meeting that is on or about to start stands above
+that meeting, whatever outranks it and whatever claims a row: it is taken out
+before Next's rows are counted, so it costs Next none of its seven, and it is
+no row of Next and none of what is behind the line.
 
 A task has one row, and it is this one wherever a task is a line of a list:
 in Next, on the page of every open task, among the suggested tasks, under
