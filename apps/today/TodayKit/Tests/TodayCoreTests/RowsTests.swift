@@ -1,0 +1,158 @@
+import Foundation
+import SubstrateCore
+import SubstrateLocal
+import SubstrateRuntime
+import Testing
+
+@testable import TodayCore
+
+// One row for a task, everywhere (the interface review's decisions on rows
+// and cards): what the core says of a task's row on each list that draws
+// one, so a view draws Next's row on all of them; the brief as parts a view
+// draws on its card; a choice's line that says what it stands at; and what
+// a direct message's "Since then" draws at once.
+
+/// The invented day with proposal 111's records, as the app presents it.
+private func app(_ clock: String = "11:30", edit: @escaping (inout TodayApp.State) -> Void = { _ in }) -> TodayPresentation {
+    TodayFixtures.present(state(clock, edit: edit), at: clock)
+}
+
+private func state(_ clock: String = "11:30", edit: @escaping (inout TodayApp.State) -> Void = { _ in }) -> TodayApp.State {
+    TodayFixtures.state(at: clock) { state in
+        TodayFixtures.starts(&state)
+        edit(&state)
+    }
+}
+
+private func engine(_ clock: String = "11:30", edit: @escaping (inout TodayApp.State) -> Void = { _ in }) -> DayEngine {
+    DayEngine(TodayPresenter.day(state(clock, edit: edit), now: TodayFixtures.at(clock), calendar: TodayFixtures.calendar))
+}
+
+private func emptyTick(_ id: String) -> ButtonPresentation {
+    ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(id))
+}
+
+/// A task of the invented day, which a test names by an id it holds.
+private func task(_ engine: DayEngine, _ id: String) -> TaskItem { engine.day.task(id)! }
+
+@Suite("One row for a task, everywhere", .timeLimit(.minutes(10)))
+struct RowsTests {
+    // MARK: A session's row
+
+    @Test func aSessionsRowSaysWhatRunsItWhereATasksProjectStands() throws {
+        let day = app()
+        let engine = engine()
+        // A session that asked something is a row of Next (rule 4), whatever else the day's seven hold.
+        let asked = engine.nextRow(try #require(engine.sessionsNeeding.first { $0.id == "studio-b2" })).row
+        #expect(asked.id == "session:studio-b2")
+        // Its name; what runs it and where, once, on the line a task's project has; why it is here; and Open.
+        #expect(asked.title == "Draft the migration plan" && asked.project == nil)
+        #expect(asked.place == "Claude Code on studio")
+        #expect(asked.line == "Asked you something Tue 17 Nov 12:29" && asked.step?.title == "Open")
+        // It is no task: it has no tick and no menu, and ends with the arrow of what opens in place.
+        #expect(asked.trailing == .opens && asked.menu.isEmpty)
+        // A task's row says no place: its project is where it is.
+        let first = try #require(day.pane.next.rows.first { $0.row.project != nil }).row
+        #expect(first.place == nil)
+        #expect(day.pane.next.rows.allSatisfy { $0.row.place == nil || $0.rule == .session })
+        // On the page of what is not with the owner, a session that runs says the same of itself.
+        guard case let .notWithYou(page) = day.page(.notWithYou) else { return #expect(Bool(false)) }
+        let running = try #require(page.sessions.first)
+        #expect(running.place == "Claude Code on studio" && running.line == "Running, last active today 11:28" && running.step?.title == "Open")
+    }
+
+    // MARK: Looks done, and not with you now
+
+    @Test func aTaskThatLooksDoneIsATasksRowWithItsProjectItsTickAndItsMenu() throws {
+        let engine = DayEngine(
+            TodayPresenter.day(TodayFixtures.state(at: "11:30", edit: TodayFixtures.settled), now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        let rows = engine.lookDone.map(engine.looksDoneRow)
+        #expect(rows.count == 3)
+        for row in rows {
+            let task = try #require(engine.day.task(row.id))
+            // The project it is on, as a row of Next says it: its own name, alone.
+            #expect(row.project?.id == task.list && row.project?.name == engine.day.list(task.list)?.name)
+            // An empty tick, which finishes it; "Still open", told with its task; and a task's menu.
+            #expect(row.tick == emptyTick(row.id))
+            #expect(row.still?.title == "Still open" && row.still?.said == "Still open: \(task.name)")
+            #expect(row.still?.command == .start(.stillOpen(task: row.id)))
+            #expect(row.menu.map(\.title) == ["Done", "Won't do"] && row.menu.first?.command == .done(row.id))
+        }
+        // What the opened row holds: the line the check quotes, and what it rests on.
+        let quota = try #require(rows.first { $0.id == "d-quota" })
+        #expect(quota.quote == "Quota is up to 2 TB as of this morning." && quota.evidence?.label == "What shows it is done")
+    }
+
+    @Test func aTaskTheOwnerWaitsOnSomeoneForIsATasksRowWithItsTick() throws {
+        guard case let .notWithYou(page) = app().page(.notWithYou) else { return #expect(Bool(false)) }
+        let row = try #require(page.waiting.first { $0.id == "s-capacity" })
+        // Its project, who has it, who waits on the owner for it, "Give it to me", its tick and its menu.
+        #expect(row.project?.name == "Lantern" && row.line == "Waiting on Andrei since Wed 18 Nov")
+        #expect(row.waiting == "Lena asked Wed 18 Nov 09:48")
+        #expect(row.give?.title == "Give it to me" && row.give?.said == "Give it to me: Get the capacity numbers to Lena")
+        #expect(row.tick == emptyTick("s-capacity") && row.menu.map(\.title) == ["Done", "Won't do"])
+    }
+
+    // MARK: The suggested tasks' page
+
+    @Test func aRowOfTheSuggestedTasksPageIsASuggestedTasksRowAsInNext() throws {
+        guard case let .suggested(page) = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30").page(.suggested) else {
+            return #expect(Bool(false))
+        }
+        let engine = DayEngine(TodayPresenter.day(TodayFixtures.state(at: "08:30"), now: TodayFixtures.at("08:30"), calendar: TodayFixtures.calendar))
+        #expect(!page.items.isEmpty)
+        for item in page.items where item.told == nil {
+            let task = try #require(engine.day.task(item.id))
+            // Its tick answers it "Done", told with its task, and its menu is the five its row of Next has.
+            #expect(item.tick?.command == .done(item.id) && item.tick?.said == "Done: \(task.name)")
+            #expect(item.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+            // While the page lists every project, the row says which it is on.
+            #expect(item.project?.id == engine.day.list(task.list)?.id)
+        }
+        #expect(page.items.contains { $0.project != nil })
+        // The row in Next and the row here are one thing: the same tick, the same menu.
+        let next = try #require(
+            engine.nextThings.compactMap { thing -> Row? in
+                if case let .task(entry) = thing, entry.task.isProposed { engine.nextRow(entry).row } else { nil }
+            }.first)
+        let same = try #require(page.items.first { "heard:" + $0.id == next.id })
+        let tick = try #require(same.tick)
+        #expect(next.trailing == .tick(tick) && next.menu == same.menu && next.project == same.project)
+    }
+
+    @Test func narrowedToOneProjectASuggestedRowDoesNotSayItsProject() throws {
+        let all = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30")
+        guard case let .suggested(page) = all.page(.suggested) else { return #expect(Bool(false)) }
+        let list = try #require(page.items.compactMap(\.project).first?.id)
+        let narrowed = TodayFixtures.present(TodayFixtures.state(at: "08:30") { $0.drafts.filters.suggested = list }, at: "08:30")
+        guard case let .suggested(one) = narrowed.page(.suggested) else { return #expect(Bool(false)) }
+        // The filter's line says the project: no row says it again.
+        #expect(!one.items.isEmpty && one.items.allSatisfy { $0.project == nil })
+        #expect(one.filter?.value == page.items.compactMap(\.project).first?.name)
+    }
+
+    @Test func aSuggestionAnsweredInWordsHasNeitherTickNorMenu() throws {
+        // Answered in the owner's own words, it is with the assistant: nothing more is asked of it, and its row
+        // offers nothing that would answer it again.
+        guard case let .suggested(page) = fixture("today-suggested-told").page(.suggested) else { return #expect(Bool(false)) }
+        let told = try #require(page.items.first { $0.told != nil })
+        #expect(told.tick == nil && told.menu.isEmpty)
+    }
+
+    // MARK: A task's page
+
+    @Test func aTasksPageEndsItsTitleWithItsTickAndItsCardHasNoDone() throws {
+        let day = TodayFixtures.present(TodayFixtures.state(at: "08:30"), at: "08:30")
+        // A suggested task's page: the tick answers it "Done", as its row's does.
+        guard case let .task(suggested) = day.page(.task("t-stefan")) else { return #expect(Bool(false)) }
+        #expect(suggested.suggestion != nil && suggested.tick?.command == .done("t-stefan"))
+        #expect(suggested.tick?.said == "Done: \(suggested.title)" && suggested.tick?.role == .secondary)
+        // An open task's: the empty tick that finishes it.
+        guard case let .task(open) = app().page(.task("s-pilot")) else { return #expect(Bool(false)) }
+        #expect(open.tick == emptyTick("s-pilot"))
+    }
+
+    private func fixture(_ name: String) -> TodayPresentation {
+        TodayFixtures.all.first { $0.name == name }!.app
+    }
+}

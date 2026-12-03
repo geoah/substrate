@@ -958,7 +958,10 @@ struct NextTests {
         await load(harness, "11:30", edit: TodayFixtures.settled)
         // Each row under "Tasks that look done, 3" has its two answers: the empty tick, and "Still open", a button with its word.
         guard case let .looksDone(rows)? = await harness.presentation.pane.next.lines.first?.opens else { return #expect(Bool(false)) }
-        #expect(rows.map(\.still) == rows.map { ButtonPresentation("Still open", role: .quiet, command: .start(.stillOpen(task: $0.id))) })
+        // Every row has the button, so a screen reader is told whose each is; the word drawn is the same on all.
+        #expect(
+            rows.map(\.still)
+                == rows.map { ButtonPresentation("Still open", role: .quiet, command: .start(.stillOpen(task: $0.id)), said: "Still open: \($0.title)") })
         // Pressed, it writes his word as a correction of that task, and from that moment it is not offered as done.
         await harness.send(.start(.stillOpen(task: "d-invite")))
         let written = writes(harness).flatMap(\.entries)

@@ -161,21 +161,47 @@ struct PaneButton: View {
 /// Mac, with each entry the core gives, in its order. An entry does what
 /// its button says; one that closes the row is a finish, so it waits in
 /// the row's tick's place where the same control takes it back, and
-/// nothing asks to confirm. A row with no entries has no menu.
+/// nothing asks to confirm. A row with no entries has no menu: a menu with
+/// nothing in it is not shown. The view is one shape whatever the entries
+/// are, so a row whose entries come and go (it is opened, its records are
+/// read) stays the same view, and is seen to change and not to be put in
+/// another's place.
 private struct RowMenu: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
-        if entries.isEmpty {
-            content
-        } else {
-            content.contextMenu {
-                ForEach(entries, id: \.title) { entry in
-                    // The word drawn is the entry's; a screen reader is told whose it is.
-                    Button(entry.title) { pane.perform(entry) }.said(entry.said)
-                }
-            }
+        content.contextMenu { RowMenuEntries(entries: entries, pane: pane) }
+    }
+}
+
+/// The same menu with what the system lifts over it drawn by the row:
+/// where the menu is the long press of a part that draws nothing of its
+/// own (the layer behind an opened row's head).
+private struct RowMenuLifting<Lifted: View>: ViewModifier {
+    var entries: [ButtonPresentation]
+    @ViewBuilder var lifted: () -> Lifted
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            RowMenuEntries(entries: entries, pane: pane)
+        } preview: {
+            lifted()
+        }
+    }
+}
+
+/// The entries of a row's menu, in the order given.
+private struct RowMenuEntries: View {
+    var entries: [ButtonPresentation]
+    var pane: PaneActions
+
+    var body: some View {
+        ForEach(entries, id: \.title) { entry in
+            // The word drawn is the entry's; a screen reader is told whose it is. What takes something away is
+            // drawn as the system draws such an entry.
+            Button(entry.title, role: entry.role == .destructive ? .destructive : nil) { pane.perform(entry) }.said(entry.said)
         }
     }
 }
@@ -183,19 +209,16 @@ private struct RowMenu: ViewModifier {
 /// The same entries as a screen reader's actions, on the element that
 /// names the row. An action is nothing drawn: it is named in full, with
 /// its task (`ButtonPresentation.spoken`), as it is read out of the row's
-/// own context in the list of actions.
+/// own context in the list of actions. One shape whatever the entries, as
+/// the menu is.
 private struct RowActions: ViewModifier {
     var entries: [ButtonPresentation]
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
-        if entries.isEmpty {
-            content
-        } else {
-            content.accessibilityActions {
-                ForEach(entries, id: \.title) { entry in
-                    Button(entry.spoken) { pane.perform(entry) }
-                }
+        content.accessibilityActions {
+            ForEach(entries, id: \.title) { entry in
+                Button(entry.spoken) { pane.perform(entry) }
             }
         }
     }
@@ -212,6 +235,10 @@ extension View {
 
     /// Gives a task's row its menu behind a long press (`RowMenu`).
     func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
+    /// The same, with what the system lifts over the menu drawn by the row (`RowMenuLifting`).
+    func rowMenu(_ entries: [ButtonPresentation], @ViewBuilder lifted: @escaping () -> some View) -> some View {
+        modifier(RowMenuLifting(entries: entries, lifted: lifted))
+    }
     /// Gives the row's own element the menu's entries as actions (`RowActions`).
     func rowActions(_ entries: [ButtonPresentation]) -> some View { modifier(RowActions(entries: entries)) }
 }

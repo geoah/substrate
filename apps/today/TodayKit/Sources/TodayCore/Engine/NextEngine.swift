@@ -459,18 +459,20 @@ extension DayEngine {
         return NextRow(rule: entry.rule, row: row)
     }
 
-    /// A session that needs the owner, as a row of Next: its name, why it
-    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08"),
-    /// and the button that opens its own page at its host. It is no task
-    /// and has no tick: it opens in place to what it asked, the end of its
-    /// last answer and the tasks it has.
+    /// A session that needs the owner, as a row of Next, on the grid a
+    /// task's row stands on: its name; what runs it and where, once, where
+    /// a task's project stands ("Claude Code on studio"), with the button
+    /// that opens its own page at its host at that line's end; and why it
+    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
+    /// 23:08"). It is no task and has no tick: it opens in place to what
+    /// it asked, the end of its last answer and the tasks it has.
     func nextRow(_ session: AgentSession) -> NextRow {
         let card = sessionRow(session)
         return NextRow(
             rule: .session,
             row: Row(
                 id: "session:" + session.id, glyph: .session, title: session.name, line: card.line, state: .next, trailing: .opens,
-                body: .session(card), step: card.step))
+                body: .session(card), step: card.step, place: card.place))
     }
 
     func nextRow(_ thing: NextThing) -> NextRow {
@@ -510,18 +512,24 @@ extension DayEngine {
         day.tasks.filter { looksDone($0) && !heldElsewhere($0) }.sorted { (heard($1), $1.id) < (heard($0), $0.id) }
     }
 
-    /// One of them as its row: what it is, why it looks done, the line
-    /// the check quotes, what the check rests on, and an empty tick. It is
-    /// offered: nothing is ticked for the owner.
+    /// One of them as its row: what it is, the project it is on, why it
+    /// looks done, the line the check quotes, what the check rests on, an
+    /// empty tick and a task's menu. It is offered: nothing is ticked for
+    /// the owner.
     func looksDoneRow(_ task: TaskItem) -> LooksDone {
         let advice = advice(task)
         return LooksDone(
             // Why it looks done is the row's line under its name: a fragment, as every such line is.
-            id: task.id, title: task.name, stripe: stripe(task), reason: advice?.reason.flatMap(Advice.kept).map(Words.fragment),
+            id: task.id, title: task.name, stripe: stripe(task), project: rowProject(task),
+            reason: advice?.reason.flatMap(Advice.kept).map(Words.fragment),
             quote: advice?.quote.map(Words.unmarked),
             evidence: advice.flatMap(evidence),
-            tick: ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
-            still: keepsReasons ? ButtonPresentation(DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id))) : nil)
+            tick: ButtonPresentation(DayEngine.doneWords, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
+            still: keepsReasons
+                ? ButtonPresentation(
+                    DayEngine.stillOpenWords, role: .quiet, command: .start(.stillOpen(task: task.id)),
+                    said: DayEngine.said(DayEngine.stillOpenWords, of: task.name)) : nil,
+            menu: rowMenu(task))
     }
 
     /// "Tasks that look done, 3": one line under Next, which opens in

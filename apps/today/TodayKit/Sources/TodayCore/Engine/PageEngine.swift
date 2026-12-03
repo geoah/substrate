@@ -503,7 +503,9 @@ extension DayEngine: PageMaking {
             // A finished task's mark is its filled tick, which opens it again: the glyph that leads its title stays a
             // task's, and is no second tick.
             id: task.id, eyebrow: eyebrow, glyph: .task, title: task.name, line: line, stripe: stripe(task),
-            tick: task.status == .done ? tick(task) : nil,
+            // Its title ends with its tick, as its row does: empty while it is open, where it finishes the task
+            // (a suggested task's answers it "Done"); filled once it is done, where it opens it again.
+            tick: task.isProposed ? (told == nil ? suggestedTick(task) : nil) : tick(task),
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
             suggestion: suggestion)
     }

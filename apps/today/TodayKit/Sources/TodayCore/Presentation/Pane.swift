@@ -328,11 +328,16 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// Won't do, Bad suggestion, and Not mine where the repository keeps
     /// that word. Empty on a row that is no task's.
     public var menu: [ButtonPresentation]
+    /// What stands where a task's project stands on a row that is on no
+    /// project and is somewhere all the same: a session's row says what
+    /// runs it and where, "Claude Code on studio". Its first step's button
+    /// ends that line, as it ends a project's. Nil on every task's row.
+    public var place: String?
 
     public init(
         id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
         chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil,
-        menu: [ButtonPresentation] = [], lineInCard: Bool = false
+        menu: [ButtonPresentation] = [], lineInCard: Bool = false, place: String? = nil
     ) {
         self.id = id
         self.glyph = glyph
@@ -348,6 +353,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.step = step
         self.menu = menu
         self.lineInCard = lineInCard
+        self.place = place
     }
 }
 

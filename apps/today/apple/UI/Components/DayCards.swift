@@ -171,7 +171,8 @@ struct SuggestedItemView: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 if headed {
-                    RowHead(icon: .glyph(.task), title: item.title, stripe: item.stripe)
+                    // The assistant's mark, as on its row everywhere: a suggested task is told from a task by it alone.
+                    RowHead(icon: .glyph(.moss), title: item.title, stripe: item.stripe)
                     Text(item.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -567,8 +568,10 @@ struct MarkedBlockView: View {
     }
 }
 
-/// A task, open: its chips, what was said, where it was left, its Flag and
-/// When lines, one primary button, and the assistant's box.
+/// A task, open: its chips, what was said, where it was left, where it
+/// starts, its Flag and When lines, the ways to what it was made from, and
+/// the assistant's line. It has no button that finishes the task: the tick
+/// that ends its title, on its opened row and on its page, is what does.
 struct TaskCardView: View {
     @Environment(\.sizes) private var sizes
     var card: TaskCard
@@ -625,7 +628,7 @@ struct TaskCardView: View {
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
             }
-            ActionRow(action: card.done, links: card.links)
+            if !card.links.isEmpty { SourceLinksView(links: card.links) }
             if let said = card.said { SavedLine(said) }
             if let moss = card.moss { MossBoxView(box: moss) }
         }

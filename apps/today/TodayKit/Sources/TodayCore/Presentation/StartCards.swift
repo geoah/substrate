@@ -633,31 +633,49 @@ public struct Holding: Codable, Equatable, Hashable, Sendable {
 }
 
 /// A task the owner is waiting on someone for, as a row of the page of
-/// what is not with them.
+/// what is not with them. It is a task's row, as Next's are: its title,
+/// its project with "Give it to me" at that line's end, who has it as its
+/// reason, and its tick: a task that is with someone else can still be
+/// marked done.
 public struct WaitingRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The task's id.
     public var id: String
     public var title: String
     public var page: TodayRoute
     public var stripe: Stripe
+    /// The project it is on, said before who has it, as a row of Next
+    /// says its project. Nil on no project.
+    public var project: ProjectChip?
     /// Who the owner waits on, and since when the owner said so: "Waiting
     /// on Dana since Thu 3 Dec", as the task's own row and card say it.
     public var line: String
     /// Who waits on the owner for it, in the words a row of Next says it
     /// in: "Lena asked Wed 18 Nov 09:48", "Lena is waiting since Wed 18
-    /// Nov". Nil where nobody is said to, or only the person waited on.
+    /// Nov". A second line of its reason. Nil where nobody is said to, or
+    /// only the person waited on.
     public var waiting: String?
     /// "Give it to me". Nil where the repository cannot keep the answer.
     public var give: ButtonPresentation?
+    /// Empty: it finishes the task, after the countdown every tick has.
+    public var tick: ButtonPresentation?
+    /// What a long press on it offers, as every task's row does
+    /// (`Row.menu`): Done and Won't do.
+    public var menu: [ButtonPresentation]
 
-    public init(id: String, title: String, stripe: Stripe = .none, line: String, waiting: String? = nil, give: ButtonPresentation? = nil) {
+    public init(
+        id: String, title: String, stripe: Stripe = .none, project: ProjectChip? = nil, line: String, waiting: String? = nil,
+        give: ButtonPresentation? = nil, tick: ButtonPresentation? = nil, menu: [ButtonPresentation] = []
+    ) {
         self.id = id
         self.title = title
         page = .task(id)
         self.stripe = stripe
+        self.project = project
         self.line = line
         self.waiting = waiting
         self.give = give
+        self.tick = tick
+        self.menu = menu
     }
 }
 

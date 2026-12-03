@@ -582,6 +582,17 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// The brief for an agent session, where its check asks for one or it
     /// has a place: composed by the app from records.
     public var session: SessionBrief?
+    /// As a row of the suggested tasks' page, which is a task's row as its
+    /// row of Next is. The project it is on, said before who asked while
+    /// the page lists every project; nil while the page is narrowed to one,
+    /// and on no project.
+    public var project: ProjectChip?
+    /// Its tick there: empty, it answers the suggestion "Done" after the
+    /// wait every tick has. Nil on one the owner answered in words.
+    public var tick: ButtonPresentation?
+    /// What a long press on its row there offers, as on its row of Next
+    /// (`Row.menu`). Empty on one the owner answered in words.
+    public var menu: [ButtonPresentation] = []
 
     /// What an advice to drop a suggestion rests on, under a label that
     /// says which: the task the suggestion repeats, as a line that opens
@@ -939,7 +950,9 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// A task, open: in the day as the current item, or as its own page.
+/// A task, open: in the day as the current item, or as its own page. It
+/// holds no button that finishes the task: its row's tick, which the
+/// opened row and the page's title keep, is what does.
 public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public struct Left: Codable, Equatable, Hashable, Sendable {
         /// "Where you left it, 13:55".
@@ -969,14 +982,13 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public var marked: MarkedBlock?
     /// "Flag", "Project" (for one the owner typed), "When".
     public var doors: [Door]
-    /// "Done".
-    public var done: ButtonPresentation?
     /// "Done at 11:52."
     public var said: String?
     public var moss: MossBox?
     /// What it was made from, as buttons that leave the app: its page at
     /// the source ("Slack"), and the record itself. Empty where it was made
-    /// from nothing: the owner typed it.
+    /// from nothing (the owner typed it), and where its reply or its brief,
+    /// drawn in full, carries the same links.
     public var links: [SourceLink] = []
     /// Its steps, under the label `stepsLabel`; nil where it has none.
     public var steps: Steps?
@@ -999,8 +1011,7 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, chips: Chips = .none, why: String? = nil, details: String? = nil, left: Left? = nil, deferred: String? = nil,
-        markedTitle: String? = nil, marked: MarkedBlock? = nil, doors: [Door] = [], done: ButtonPresentation? = nil, said: String? = nil,
-        moss: MossBox? = nil
+        markedTitle: String? = nil, marked: MarkedBlock? = nil, doors: [Door] = [], said: String? = nil, moss: MossBox? = nil
     ) {
         self.id = id
         self.chips = chips
@@ -1011,7 +1022,6 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         self.markedTitle = markedTitle
         self.marked = marked
         self.doors = doors
-        self.done = done
         self.said = said
         self.moss = moss
     }

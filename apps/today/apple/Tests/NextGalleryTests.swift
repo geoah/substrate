@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import SubstrateUI
 import SwiftUI
 import Testing
@@ -151,8 +152,11 @@ extension GalleryTests {
         }
         try await gallery.both("next-hand-quiet") { DayScreen(app: h.app(h.quiet)) }
         try await gallery.both("next-hand-tasks", size: CGSize(width: 393, height: 1900)) { DayScreen(app: h.app(h.full), path: [.openTasks]) }
-        // The sheet of its parts, each alone under a caption.
-        try await gallery.both("guide-next", size: CGSize(width: 393, height: 2150)) { NextSheet() }
+        // The sheet of its parts, each alone under a caption, in a picture as tall as what the sheet holds.
+        let sheet = CGSize(width: 393, height: 3000)
+        let holds = NSHostingView(rootView: NextSheet().fixedSize(horizontal: false, vertical: true).frame(width: sheet.width)).fittingSize.height
+        #expect(holds > 2000 && holds <= sheet.height, "the sheet holds \(holds) points, its picture \(sheet.height)")
+        try await gallery.both("guide-next", size: sheet) { NextSheet() }
         // The answer to what was typed, in place over the field, with the way to the conversation.
         let asked = AnswerCard(
             id: "a1", heading: "You said to Moss", question: "Order the SSD caddies before Friday",
@@ -192,14 +196,24 @@ extension GalleryTests {
 
         var body: some View {
             ComponentSheets.Sheet {
-                ComponentSheets.Case(caption: "A row of Next ends with its first step, else its tick: seven rows, each two lines", carded: false) {
+                ComponentSheets.Case(
+                    caption: "A row of Next: its title and its tick, where it is with its first step at that line's end, and why it is here",
+                    carded: false
+                ) {
                     PaneItemsView(items: h.nextRows.map { .row($0.row) })
+                }
+                ComponentSheets.Case(caption: "A session's row stands on a task's grid, and has no tick", carded: false) {
+                    PaneItemsView(items: [.row(h.nextRows[1].row), .row(h.sessionRow.row)])
                 }
                 ComponentSheets.Case(caption: "The lines under Next, closed: what a tap does is the arrow at their end", carded: false) {
                     PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)])
                 }
-                ComponentSheets.Case(caption: "What looks done, open: why, the line quoted, what it rests on, and an empty tick", carded: false) {
+                ComponentSheets.Case(caption: "What looks done, open: each a task's row, with \"Still open\" on its project's line", carded: false) {
                     PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)]).environment(ComponentSheets.opened("line:looksdone"))
+                }
+                ComponentSheets.Case(caption: "One of them opened in place: the line quoted and what it rests on, with its tick kept", carded: false) {
+                    PaneItemsView(items: [.line(h.looksDoneLine)])
+                        .environment(ComponentSheets.opened("line:looksdone", LooksDoneRowView.openID("d-quota")))
                 }
                 ComponentSheets.Case(caption: "A meeting about to start ends with Join", carded: false) {
                     PaneItemsView(items: [.meeting(joining)])

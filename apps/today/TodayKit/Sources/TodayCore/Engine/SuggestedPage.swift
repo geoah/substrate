@@ -187,19 +187,26 @@ extension DayEngine {
 
     // MARK: A row
 
-    /// A suggestion as a row of the page: its line of who asked, what the
-    /// assistant would do, and under them what it opens to. One the owner
-    /// answered in words is drawn with what was said, while that exchange
-    /// is here. Nil for one that is with the assistant and has no more to
-    /// show.
-    func rowItem(_ task: TaskItem) -> SuggestedItem? {
+    /// A suggestion as a row of the page, which is a task's row as its row
+    /// of Next is: the assistant's mark, its project while the page lists
+    /// every project, its line of who asked, what the assistant would do,
+    /// its tick and its menu, and under them what it opens to. One the
+    /// owner answered in words is drawn with what was said, while that
+    /// exchange is here, and has neither tick nor menu: it is answered.
+    /// Nil for one that is with the assistant and has no more to show.
+    /// - Parameter named: the page lists every project, so the row says
+    ///   which it is on. Narrowed to one, the filter's line says it.
+    func rowItem(_ task: TaskItem, named: Bool = true) -> SuggestedItem? {
         var item: SuggestedItem
         if correction(of: task) != nil {
             guard let told = toldItem(task) else { return nil }
             item = told
         } else {
             item = suggestedItem(task, own: false, named: true)
+            item.tick = suggestedTick(task)
+            item.menu = rowMenu(task)
         }
+        if named { item.project = rowProject(task) }
         // What is with the assistant says so, in its hue, where an open one says what it would do.
         if item.told != nil { (item.advised, item.chosen) = ("With Moss", nil) }
         let asked = askedLine(task)
@@ -272,7 +279,7 @@ extension DayEngine {
             let tasks = listed.filter { suggestedGroup($0) == group }
             guard !tasks.isEmpty else { return nil }
             let open = tasks.filter { correction(of: $0) == nil }
-            var items = tasks.compactMap(rowItem)
+            var items = tasks.compactMap { rowItem($0, named: chosen == nil) }
             // Where the head of the group says what Moss would do, a row does not say it again.
             if group == .task || group == .unsure { for index in items.indices where items[index].told == nil { items[index].advised = nil } }
             // Moss's answer for every row that has one and no pick yet.

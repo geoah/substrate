@@ -2619,12 +2619,12 @@ struct SourceTests {
         #expect(bare.suggestion?.reply?.ask.links.map(\.title) == ["Record"] && bare.suggestion?.links.isEmpty == true)
         guard case let .task(typed) = page("11:30", .task("t-pharmacy")) else { return #expect(Bool(false)) }
         #expect(typed.card.links.isEmpty)
-        // Made a task, it keeps them: beside its Done.
+        // Made a task, it keeps them, and its title ends with the tick that finishes it.
         let opened = TodayFixtures.state(at: "11:30") { state in
             state.linked.records[RecordFold.key(TodayKinds.task, "p-ticket")]?.properties["status"] = "open"
         }
         guard case let .task(open) = TodayFixtures.present(opened, at: "11:30").page(.task("p-ticket")) else { return #expect(Bool(false)) }
-        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.card.done != nil)
+        #expect(open.card.links.map(\.title) == ["Linear", "Record"] && open.tick?.command == .done("p-ticket"))
     }
 
     @Test func pagesAreReadABatchAtATimeAndKept() async {

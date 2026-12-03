@@ -370,9 +370,16 @@ public extension DayEngine {
             waiting = waitingWords(task)
         }
         // The owner waits on someone: "Waiting on Andrei since Wed 18 Nov", as the task's own row and card say it.
+        // It is a task's row: its project, its tick and its menu, as on every list.
         return WaitingRow(
-            id: task.id, title: task.name, stripe: stripe(task), line: "Waiting on \(held) since \(dated(hold.since))", waiting: waiting,
-            give: keepsWithMe ? ButtonPresentation(DayEngine.withMeWords, role: .quiet, command: .start(.giveToMe(task: task.id))) : nil)
+            id: task.id, title: task.name, stripe: stripe(task), project: rowProject(task),
+            line: "Waiting on \(held) since \(dated(hold.since))", waiting: waiting,
+            give: keepsWithMe
+                ? ButtonPresentation(
+                    DayEngine.withMeWords, role: .quiet, command: .start(.giveToMe(task: task.id)),
+                    said: DayEngine.said(DayEngine.withMeWords, of: task.name)) : nil,
+            tick: ButtonPresentation(DayEngine.doneWords, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id)),
+            menu: rowMenu(task))
     }
 
     /// The page behind "Not with you now": what the owner is waiting on

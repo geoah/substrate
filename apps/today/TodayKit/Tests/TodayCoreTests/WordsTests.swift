@@ -1110,9 +1110,10 @@ struct TaskPageOnceTests {
         let plain = try page(done, finished.id)
         #expect(plain.eyebrow == done.finishedWords(finished) && plain.tick?.command == .reopen(finished.id) && plain.tick?.role == .primary)
         #expect(plain.glyph == .task)
-        // An open task has no tick at its title: its Done is its card's.
+        // An open task's title ends with its empty tick, which finishes it: its card holds no Done of its own.
         let open = try page(done, "p-vendor")
-        #expect(open.tick == nil && open.eyebrow == nil && open.card.done != nil)
+        #expect(open.tick == ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done("p-vendor")))
+        #expect(open.eyebrow == nil)
     }
 }
 

@@ -254,7 +254,6 @@ extension DayEngine {
             id: task.id, chips: taskChips(task), details: details(task), left: left,
             deferred: task.deferrals >= 3 ? "Put off \(Words.low(Words.num(task.deferrals))) times." : nil,
             markedTitle: held ? "Marked urgent, and waiting" : nil, marked: held ? markedBlock(task) : nil, doors: doors,
-            done: task.isOpen ? ButtonPresentation("Done", role: .primary, command: .done(task.id)) : nil,
             said: task.status == .done ? Words.dot(finishedWords(task)) : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
@@ -285,10 +284,7 @@ extension DayEngine {
         card.opened = opened(task)
         card.brief = sessionBrief(task)
         card.holding = holding(task)
-        // One filled button on a card: where the card's first step is one (Send, Copy and open, Start a
-        // session), Done stands beside it tinted.
-        if card.reply?.leads == true || (card.brief?.first == true && card.brief?.start != nil) { card.done?.role = .secondary }
-        // One filled button: the reply's. A brief that is not the first step is tinted already.
+        // One filled button on a card: the reply's. A brief that is not the first step is tinted already.
         if card.reply?.leads == true, card.brief?.start?.role == .primary { card.brief?.start?.role = .secondary }
     }
 

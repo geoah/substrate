@@ -97,91 +97,49 @@ struct SuggestedGroupView: View {
     }
 }
 
-/// One suggestion as a row: its name, who asked and when, and what the
-/// assistant would do or what the owner chose. It opens in place to what
-/// it holds (what was said, what the advice rests on, the links, the five
-/// answers and the field under "Bad suggestion"), and the head stays where it is.
-/// It is one view closed and open, on one surface, as a row of the day is.
+/// One suggestion as a row of the page. It is a suggested task's row, as
+/// its row of Next is, and is drawn by the same view (`RowView`): the
+/// assistant's mark where a task's glyph stands, its name, its project
+/// while the page lists every project, who asked and when, its tick in
+/// the tick's column, which answers it "Done" after the wait every tick
+/// has, and its menu behind a long press. Under them it says what the
+/// assistant would do, or what the owner chose. A tap on its words opens
+/// it in place to what it holds (what was said, what the advice rests on,
+/// the links, the five answers and the field under "Bad suggestion"); the
+/// head stays where it is with its tick, and the button that closes the
+/// row stands beside it.
+///
+/// One the owner answered in words has neither tick nor menu: it is
+/// answered, and ends with the arrow of what opens in place.
 struct SuggestedRowView: View {
     @Environment(\.sizes) private var sizes
     var item: SuggestedItem
     var joins = Joins()
 
-    @Environment(PaneViewState.self) private var state
-
     static func openID(_ id: String) -> String { "suggested:row:" + id }
 
-    private var isOpen: Bool { state.isOpen(Self.openID(item.id)) }
-
-    /// A row with no flag keeps the stripe's room while it is a line, so
-    /// every row's icon stands on one line down the list.
-    private var insets: EdgeInsets {
-        if isOpen { return EdgeInsets(top: sizes.inset, leading: sizes.inset, bottom: sizes.inset, trailing: sizes.inset) }
-        return EdgeInsets(top: sizes.gap, leading: item.stripe.flag == nil ? sizes.row.leading : 10, bottom: sizes.gap, trailing: sizes.row.trailing)
+    /// The suggestion as a row of the day draws one.
+    private var row: Row {
+        Row(
+            id: "suggested:" + item.id, glyph: .moss, title: item.title, line: item.asked, stripe: item.stripe, state: .next,
+            trailing: item.tick.map(Row.Trailing.tick) ?? .opens, body: .heard(item), project: item.project, menu: item.menu)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            head
-            // What the opened row holds, under its head: the head has said its name and who asked.
-            if isOpen { SuggestedItemView(item: item, first: true, headed: false).transition(.unfold) }
-        }
-        .padding(insets)
-        .frame(minHeight: isOpen ? nil : sizes.row.minimumHeight)
-        .rowLine(!isOpen && joins.above)
-        .panel(isOpen ? .card() : .line(joins))
+        RowView(row: row, joins: joins, opens: Self.openID(item.id), status: status.map { AnyView($0) })
     }
 
-    /// The same head closed and open: a button over the whole line, which
-    /// opens the row and closes it, ending with the arrow of what opens in
-    /// place.
-    private var head: some View {
-        Button {
-            state.toggle(Self.openID(item.id))
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
-                HStack(alignment: .firstTextBaseline, spacing: sizes.lead) {
-                    FirstLineMark(width: sizes.leadBox, font: titleFont) { GlyphView(glyph: .task) }
-                    VStack(alignment: .leading, spacing: sizes.row.textGap) {
-                        Text(item.title)
-                            .font(titleFont)
-                            .foregroundStyle(.ink)
-                            .multilineTextAlignment(.leading)
-                            // A long name is two lines in the list, and whole once its row is opened.
-                            .lineLimit(isOpen ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .contentTransition(.interpolate)
-                            .accessibilityAddTraits(isOpen ? .isHeader : [])
-                        if let asked = item.asked {
-                            Text(asked).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        // Closed, what the owner chose, or what Moss would do: opened, the options say both.
-                        if !isOpen { status.transition(.face) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .stripe(item.stripe, inset: 6, room: 10)
-                FirstLineMark(width: sizes.row.chevron, font: titleFont) { RowChevron(turn: isOpen ? .open : .closed) }
-                    .padding(.trailing, isOpen ? 0 : sizes.row.chevronInset)
+    /// Closed, what the owner chose, or what Moss would do: opened, the options say both.
+    private var status: (some View)? {
+        let text: Text? =
+            if let chosen = item.chosen {
+                Text(chosen).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink)
+            } else if let advised = item.advised {
+                Text(advised).font(sizes.text.second.weight(.medium)).foregroundStyle(.mossWords)
+            } else {
+                nil
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(item.stripe.spoken)
-        .accessibilityHint(isOpen ? "Closes" : "Opens in place")
-    }
-
-    private var titleFont: Font { isOpen ? sizes.text.openTitle : sizes.text.rowTitle }
-
-    @ViewBuilder private var status: some View {
-        if let chosen = item.chosen {
-            Text(chosen).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if let advised = item.advised {
-            Text(advised).font(sizes.text.second.weight(.medium)).foregroundStyle(.mossWords).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        return text.map { $0.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
     }
 }
 

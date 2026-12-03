@@ -377,9 +377,11 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
     /// Why it matters, or when it is due: a fragment, as a row's line is.
     public var line: String?
     public var stripe: Stripe
-    /// A finished task's filled tick, which ends its title and opens the
-    /// task again, as its row of what is done does. Nil while the task is
-    /// open, whose Done is its card's.
+    /// The tick that ends its title, as it ends its row: empty on an open
+    /// task, which it finishes after the countdown every tick has, and on
+    /// a suggested one, which it answers "Done"; filled on a finished
+    /// task, which it opens again. Nil on one given up, and on a
+    /// suggestion the owner answered in words.
     public var tick: ButtonPresentation?
     /// The task it is a step of, as a quiet button that opens that task's
     /// page: "In Triage the Vigil findings". Nil for a task of its own.
