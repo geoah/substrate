@@ -89,6 +89,8 @@ enum IslandPage: Equatable { case chat, settings }
 
 /// Which of the island's own pages stands over the tabs; nil for the tab.
 @MainActor @Observable final class IslandNav {
+    /// Debug: the one peek SUBSTRATE_TODAY_PEEK asks for has been made.
+    @ObservationIgnored nonisolated(unsafe) static var peeked = false
     static let shared = IslandNav()
     var page: IslandPage?
     /// The Timeline at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
