@@ -226,8 +226,9 @@ public extension DayEngine {
             case nil: sends ? .answer : open
             }
         guard var step else { return nil }
-        // Answer says who is answered where the task says who asked; every step says which task it is of.
-        let words = step.kind == .answer ? asker(task).map { "\(step.title) \($0)" } ?? step.label : step.label
+        // Answer says who is answered where a record says who the reply is to (`repliedTo`); every step says which
+        // task it is of.
+        let words = step.kind == .answer ? repliedTo(task).map { "\(step.title) \($0)" } ?? step.label : step.label
         step.label = DayEngine.said(words, of: task.name)
         return step
     }
@@ -371,13 +372,13 @@ public extension DayEngine {
     }
 
     /// What a send's Stop is called to a screen reader: "Stop sending
-    /// your reply to Lena", by who asked; where the task names nobody, by
-    /// the task itself ("Stop sending your reply: Renew the vendor
-    /// contract").
+    /// your reply to Lena", by who the reply is to where a record says
+    /// (`repliedTo`); where none does, by the task itself ("Stop sending
+    /// your reply: Renew the vendor contract").
     internal func stopSaid(_ id: String) -> String {
         let words = "Stop sending your reply"
         guard let task = day.task(id) else { return words }
-        if let who = asker(task) { return "\(words) to \(who)" }
+        if let who = repliedTo(task) { return "\(words) to \(who)" }
         return DayEngine.said(words, of: task.name)
     }
 
