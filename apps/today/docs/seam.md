@@ -697,16 +697,11 @@ long press and mark as bad suggestion/done/won't do or something".
   actions (`rowActions`), and acts on an entry as on any button (`PaneActions.perform`). `LooksDone.menu`, `WaitingRow.menu` and
   `SuggestedItem.menu` are the same on their lists: every list that draws a task's row. A row keeps its
   menu when it is opened, as it keeps its tick: the long press is then its title's, and what the system
-  lifts is the row's closed line. One whose records are not read yet offers nothing. On an iPhone and an iPad the system lifts a closed row where it stands, under what
-  is fixed over the scroll view: a row cut by the field was lifted into the field's place, its second line
-  and "Add or ask" over each other. So the menu is offered only while the whole row, and eight points
-  around it, is inside the part of its scroll view that nothing fixed stands over (`RowMenu`): the day's
-  scroll view and a page's tell what they hold that part (`tellsClearRoom`, a `ClearRoom` in the window's
-  coordinates: the scroll view's frame less what its safe area keeps at the top and the bottom, where the
-  bar, the field, the lines of the replies on their way and the keyboard are counted, and in a column
-  less the bar's row laid over its top). It is read where the row is drawn, so a row that is cut when the
-  screen is first drawn is known to be, with nothing scrolled. A row that is cut is scrolled into view
-  first, as it is to be read. The accessibility actions are the row's wherever it stands.
+  lifts is the row's closed line. One whose records are not read yet offers nothing. A row with entries is offered
+  them wherever it stands, also where the field at the bottom cuts it: on an iPhone and an iPad the system
+  then lifts it where it stands, over the field's place. Withholding the menu from a cut row was tried and
+  taken out, since with no menu the system does not take the long press, which then fell through to the
+  row's own button and opened its page.
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |

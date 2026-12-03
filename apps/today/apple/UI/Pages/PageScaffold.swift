@@ -70,10 +70,6 @@ struct PageScaffold<Content: View, Bottom: View>: View {
             // What a first step is taken in comes into view when asked for, and a reply stays in view over the
             // keyboard while it is written (`ScrollPlace`).
             .scrollPlace(proxy)
-            // A line's menu is offered only while the line stands clear of what is fixed over the page
-            // (`RowMenu`): its own bar and field, which are of its safe area, and in a column the bar's row,
-            // which is laid over its top.
-            .tellsClearRoom(over: columnLead.map { sizes.columnTop + $0 - sizes.gap } ?? 0)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if barred, columnLead == nil {
                     bar { toTop(proxy) }

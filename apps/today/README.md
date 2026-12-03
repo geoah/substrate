@@ -250,9 +250,6 @@ that draws one: a project's page and a person's, the page of every open
 task, the suggested tasks' page, what looks done and what is not with the
 owner
 ([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
-On an iPhone and an iPad the menu is offered while the whole row is in view:
-a row that the field at the bottom cuts is scrolled into view first, since
-the system lifts a row where it stands and drew a cut one under the field.
 
 A screen reader goes through a row as the row, then its first step, then
 its tick: the three are one group, in that order, on every list.
