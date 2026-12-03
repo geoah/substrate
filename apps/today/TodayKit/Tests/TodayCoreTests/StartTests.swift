@@ -302,7 +302,7 @@ struct ReplyPlaceTests {
         let threaded = try #require(
             ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "d0lena", type: "im", parent: "m"), with: related))
         #expect(ReplyTarget(threaded, person: "Lena").thread == "1795114500.000100")
-        #expect(ReplyTarget(threaded, person: "Lena").words == "To Lena, in the thread of your direct messages")
+        #expect(ReplyTarget(threaded, person: "Lena").words == "To Lena, as a reply under their message")
         let group = try #require(ReplyPlaces.place(of: message("m", ts: "1795114500.000100", in: "g0leads", type: "mpim"), with: related))
         #expect(group.kind == .group && group.name == nil && ReplyTarget(group, person: "Lena").words == "In the group message")
         #expect(ReplyTarget(group).thread == nil)
@@ -341,7 +341,7 @@ struct ReplyPlaceTests {
         beside["\(messageKind)/dm-first"] = message("dm-first", ts: "1795110000.000100", in: "d0lena", type: "im", parent: "dm-first")
         let inDirect = message("m", ts: "1795114500.000100", in: "d0lena", type: "im", parent: "dm-first")
         to = ReplyTarget(try #require(ReplyPlaces.place(of: inDirect, with: beside)), person: "Lena")
-        #expect(to.channel == "D0LENA" && to.thread == "1795110000.000100" && to.words == "To Lena, in the thread of your direct messages")
+        #expect(to.channel == "D0LENA" && to.thread == "1795110000.000100" && to.words == "To Lena, as a reply under their message")
         #expect(to.message == nil)
         // What a receipt keeps of where it went names no message: a look for it reads the conversation it went into.
         #expect(
@@ -357,7 +357,7 @@ struct ReplyPlaceTests {
         let loose = message(
             "m", ts: "1795114500.000100", in: "d0lena", type: "im",
             permalink: "https://example.slack.com/archives/D0LENA/p1795114500000100?thread_ts=1795110000.000100")
-        #expect(target(loose)?.thread == "1795110000.000100" && target(loose)?.words == "To Lena, in the thread of your direct messages")
+        #expect(target(loose)?.thread == "1795110000.000100" && target(loose)?.words == "To Lena, as a reply under their message")
         let looseInChannel = message(
             "m", ts: "1795106400.000100", in: "c0launch", type: "channel",
             permalink: "https://example.slack.com/archives/C0LAUNCH/p1795106400000100?thread_ts=1795100000.000100")

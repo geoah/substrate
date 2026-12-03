@@ -555,7 +555,10 @@ then the mark of what the line is, its words, and what ends it.
   task is then in Next ("Moved to today"). One with no day says "No day
   yet", and its page says when it is due as a date, once, in the words a
   row of Next says it in ("Due Wed 25 Nov", "Due today at 12:00"), as its
-  line on its project's page does.
+  line on its project's page does. The plan and the close name a later day
+  the same way, never without its date: "Tomorrow, Fri 20 Nov", "Next week,
+  Mon 23 Nov". The plan's bar says whether a message goes only where the
+  plan holds one that could.
 - **The assistant is one line on a page.** On a task, a project, a person
   and a meeting, "Ask Moss about this task" is one line that opens the
   thing's conversation; a page holds no box to type in.

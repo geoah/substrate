@@ -488,8 +488,8 @@ struct AnswerNameTests {
         }
         // The plan's and the close's list for a task that is not done say the same word.
         guard case let .plan(plan) = day.page(.plan) else { return #expect(Bool(false)) }
-        #expect(plan.left.first?.options.rows.map(\.name) == ["Today", "Tomorrow", "Won't do"])
-        #expect(engine("21:30").wrapCard.carry.first?.options.rows.map(\.name) == ["Tomorrow", "Next week", "Won't do"])
+        #expect(plan.left.first?.options.rows.map(\.name) == ["Today", "Tomorrow, Fri 20 Nov", "Won't do"])
+        #expect(engine("21:30").wrapCard.carry.first?.options.rows.map(\.name) == ["Tomorrow, Fri 20 Nov", "Next week, Mon 23 Nov", "Won't do"])
         // No screen says an old name for any of them.
         for scene in [day, engine("08:20") { $0.drafts.suggested = ["p-kenji": .dismiss, "p-tomas": .other] }, engine("21:30")] {
             let all = try everyWord(scene)
@@ -1262,5 +1262,78 @@ struct EarlierCountTests {
             edit: only([task("done", name: "Send Tim the list", status: "done", ["completedAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00")))])]))
         #expect(one.wrapCard.others == "1 task done today")
         #expect(engine("22:15", edit: only([task("open")])).wrapCard.others == nil)
+    }
+}
+
+@Suite("Said once, continued", .timeLimit(.minutes(10)))
+struct SaidOnceMoreTests {
+    @Test func aReplyUnderAMessageOfAConversationOfTwoSaysSo() {
+        let place = ReplyPlace(
+            provider: "providers.substrate.reamde.dev/slack", conversation: "D0LENA", ts: "1795110000.000200", thread: "1795110000.000100", kind: .direct)
+        // Into a thread under the message it answers: said as that, and never as "the thread of your direct messages".
+        #expect(ReplyTarget.words(place, person: "Nathan") == "To Nathan, as a reply under their message")
+        #expect(ReplyTarget.words(place) == "In the direct message, as a reply under the message")
+        var group = place
+        group.kind = .group
+        #expect(ReplyTarget.words(group) == "In the group message, as a reply under the message")
+        // Beside the message, and in a channel's thread, as before.
+        var beside = place
+        beside.thread = nil
+        #expect(ReplyTarget.words(beside, person: "Nathan") == "To Nathan, direct message")
+        var channel = place
+        channel.kind = .channel
+        channel.name = "#launch"
+        #expect(ReplyTarget.words(channel) == "In the thread in #launch")
+    }
+
+    @Test func thePlanSaysNoMessageGoesOnlyWhereOneCouldGo() throws {
+        func bar(_ clock: String = "08:40", _ edit: @escaping (inout TodayApp.State) -> Void = { _ in }) throws -> String {
+            guard case let .plan(page) = engine(clock, edit: edit).page(.plan) else { throw CancellationError() }
+            return page.barLine
+        }
+        // The morning's plan has no message Moss could send: the bar says what Save keeps, and nothing of a message.
+        let plain = try bar()
+        #expect(plain.hasPrefix("Save ") && plain.contains("for today") && !plain.contains("message"), "\(plain)")
+        // With a message it could send, the bar says whether one goes: none until one is ticked.
+        let offered: (inout TodayApp.State) -> Void = { state in
+            // The plan as the assistant prepared it, not saved yet, with one message it may send.
+            state.linked.records[RecordFold.key(TodayKinds.plan, "d20261119")] = Record(
+                id: "d20261119", kind: TodayKinds.plan,
+                properties: ["day": "2026-11-19", "sends": [["id": "s1", "toName": "Tomas", "text": "Can we move the 1:1 to 15:00?"]]], version: 1)
+        }
+        #expect(try bar("08:40", offered).contains(" No message goes."))
+        let ticked = try bar("08:40") { state in
+            offered(&state)
+            var draft = state.drafts.plan ?? PlanDraft()
+            draft.sends["s1"] = true
+            state.drafts.plan = draft
+        }
+        #expect(ticked.contains(" 1 message goes.") && !ticked.contains("No message"))
+    }
+
+    @Test func theCloseAndThePlanNameTomorrowAndNextWeekWithTheirDays() throws {
+        // As a task's "When" names them: never a day without its date.
+        let day = engine("21:30")
+        let when = day.whenOptions
+        #expect(when.contains { $0.name == "Tomorrow, Fri 20 Nov" } && when.contains { $0.id == "nextweek" && $0.name == "Mon 23 Nov" })
+        let carry = try #require(day.wrapCard.carry.first)
+        #expect(carry.options.rows.map(\.name) == ["Tomorrow, Fri 20 Nov", "Next week, Mon 23 Nov", "Won't do"])
+        #expect(carry.options.rows.map(\.id) == ["tomorrow", "nextweek", "drop"])
+        guard case let .plan(plan) = engine("08:40").page(.plan) else { return #expect(Bool(false)) }
+        #expect(plan.left.first?.options.rows.map(\.name) == ["Today", "Tomorrow, Fri 20 Nov", "Won't do"])
+    }
+
+    @Test func anOptionHasNoLineThatRepeatsItsName() throws {
+        // On every suggested task of the morning, opened: no option's line is its name said again.
+        let day = engine("08:20")
+        for task in day.day.tasks where task.isProposed {
+            let item = day.suggestedItem(task, own: true, whole: true)
+            for row in item.options.rows {
+                let line = (row.line ?? "").lowercased()
+                #expect(line != row.name.lowercased() + "." && line != "a task.", "\(task.id) \(row.name): \(row.line ?? "")")
+            }
+            // "Bad suggestion" has no line over its field: the field's own words say what to type.
+            #expect(item.options.rows.first { $0.id == "other" }?.line == nil, "\(task.id)")
+        }
     }
 }
