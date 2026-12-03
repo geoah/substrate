@@ -103,10 +103,10 @@ final class PaneViewState {
         picked += 1
     }
 
-    /// The button of a first step that is taken in its row was pressed:
-    /// Answer, Start a session. The row opens in place, as its own tap
-    /// opens it. Where a tap selects the row instead, the step selects it
-    /// too, and its page brings the part the step is taken in into view.
+    /// A first step that is taken in its row was chosen from the row's
+    /// menu: Answer, Start a session. The row opens in place, as its own
+    /// tap opens it. Where a tap selects the row instead, the step selects
+    /// it too, and its page brings the part the step is taken in into view.
     func take(_ part: StartPart?, in row: String) {
         guard selects.contains(row) else { return toggle(row) }
         select(row)

@@ -274,13 +274,14 @@ public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable
 
 /// One row of the day. Closed it is its glyph and its title, cut at two
 /// lines of its own, one line under it, and what ends it (`trailing`). A
-/// thing of Next says its project before that line (`project`) and has
-/// its first step as a button at the line's end (`step`). A suggested task
-/// is a task's row with the assistant's mark for its glyph. Its people and
-/// its state words are in its card. Open, the same head with `body` under
-/// it. A row whose `state` is `.now` is drawn open and larger, with no
-/// close button. A task's row, a suggested one's too, has a menu behind a
-/// long press (`menu`).
+/// thing of Next says its project before that line (`project`). Its first
+/// step (`step`) is no button on the closed row: a tap opens the row,
+/// where the step is taken, and the row's menu offers it first. A
+/// suggested task is a task's row with the assistant's mark for its glyph.
+/// Its people and its state words are in its card. Open, the same head
+/// with `body` under it. A row whose `state` is `.now` is drawn open and
+/// larger, with no close button. A task's row, a suggested one's too, has
+/// a menu behind a long press (`menu`).
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// Drawn in full without being asked: what cannot wait.
@@ -336,22 +337,26 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// it is a step of after the name: "Security hardening, in Triage the
     /// Vigil findings".
     public var project: ProjectChip?
-    /// The first step of a thing of Next, as a button with a word at the
-    /// trailing edge of its reason's line. It is there beside what ends the
-    /// row and never in its place: a task's row keeps its tick on its
-    /// first line, so it can always be marked done.
+    /// The first step of a thing of Next: where it starts. A closed row
+    /// draws no button for it (a tap opens the row, and the button and the
+    /// project's name cost every row a line): the opened row holds the
+    /// step as its own worded button, and `menu` offers it first. It is
+    /// never what ends the row: a task's row keeps its tick on its first
+    /// line, so it can always be marked done.
     public var step: FirstStep?
-    /// What a long press on the closed row offers, as the system's own
-    /// menu (a right click on a Mac, a screen reader's actions): each
-    /// entry's word and the command it sends, in the order drawn. A task's
-    /// is Done and Won't do; a suggested task's is Keep as a task, Done,
-    /// Won't do, Bad suggestion, and Not mine where the repository keeps
-    /// that word. Empty on a row that is no task's.
+    /// What a long press on the row offers, as the system's own menu (a
+    /// right click on a Mac, a screen reader's actions): each entry's word
+    /// and what it does, in the order drawn. First the row's first step,
+    /// where it has one, in the step's own words ("Answer Lena", "Start a
+    /// session", "Open in Slack": `stepEntry`). Then a task's Done and
+    /// Won't do; a suggested task's Keep as a task, Done, Won't do, Bad
+    /// suggestion, and Not mine where the repository keeps that word. A
+    /// session's row offers its step alone. Empty on every other row that
+    /// is no task's: a routine's, the plan's, the wrap's.
     public var menu: [ButtonPresentation]
     /// What stands where a task's project stands on a row that is on no
     /// project and is somewhere all the same: a session's row says what
-    /// runs it and where, "Claude Code on studio". Its first step's button
-    /// ends that line, as it ends a project's. Nil on every task's row.
+    /// runs it and where, "Claude Code on studio". Nil on every task's row.
     public var place: String?
 
     public init(
@@ -385,6 +390,16 @@ public extension Row {
     /// A task's steps, which a closed row unfolds under its head.
     var steps: Steps? {
         if case let .task(card) = body { card.steps } else { nil }
+    }
+
+    /// The entry of the row's menu that takes its first step, where the
+    /// menu has one: the entry a screen reader is told as the step is
+    /// (`FirstStep.label`). A view acts on every entry as on any button,
+    /// and on this one as the step's own button did: a step that is taken
+    /// in the row (`FirstStep.opensRow`) opens the row.
+    var stepEntry: ButtonPresentation? {
+        guard let step else { return nil }
+        return menu.first { $0.spoken == step.label }
     }
 }
 

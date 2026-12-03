@@ -159,14 +159,18 @@ struct PaneButton: View {
 /// The menu behind a long press on a task's row, wherever it is drawn (a
 /// row of the day, a line of the page of every open task, a line of a
 /// project's page): the system's own menu, which a right click opens on a
-/// Mac, with each entry the core gives, in its order. An entry does what
-/// its button says; one that closes the row is a finish, so it waits in
-/// the row's tick's place where the same control takes it back, and
-/// nothing asks to confirm. A row with no entries has no menu: a menu with
-/// nothing in it is not shown. The view is one shape whatever the entries
-/// are, so a row whose entries come and go (it is opened, its records are
-/// read) stays the same view, and is seen to change and not to be put in
-/// another's place.
+/// Mac, with each entry the core gives, in its order. A row of Next offers
+/// its first step first, in the step's own words ("Answer Lena", "Start a
+/// session", "Open in Slack"): a closed row has no button for it. An entry
+/// does what its button says; one that closes the row is a finish, so it
+/// waits in the row's tick's place where the same control takes it back,
+/// and nothing asks to confirm. Where the row has more to do for an entry
+/// than the entry says (a first step that is taken in the row opens the
+/// row), the row says what (`perform`). A row with no entries has no menu:
+/// a menu with nothing in it is not shown. The view is one shape whatever
+/// the entries are, so a row whose entries come and go (it is opened, its
+/// records are read) stays the same view, and is seen to change and not to
+/// be put in another's place.
 ///
 /// A row with entries is offered them wherever it stands, also where the
 /// field at the bottom cuts it. The system then lifts it where it stands,
@@ -179,12 +183,15 @@ struct PaneButton: View {
 /// built and proved on a device.
 private struct RowMenu: ViewModifier {
     var entries: [ButtonPresentation]
+    /// What acting on an entry does, where the row says so. Nil does what
+    /// the entry says (`PaneActions.perform`).
+    var perform: (@MainActor (ButtonPresentation) -> Void)?
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
         // One shape whatever the entries: none is a menu that produces nothing, and the system offers none for that.
         content.contextMenu {
-            RowMenuEntries(entries: entries, pane: pane)
+            RowMenuEntries(entries: entries, perform: perform ?? { pane.perform($0) })
         }
     }
 }
@@ -194,12 +201,13 @@ private struct RowMenu: ViewModifier {
 /// own (the layer behind an opened row's head).
 private struct RowMenuLifting<Lifted: View>: ViewModifier {
     var entries: [ButtonPresentation]
+    var perform: (@MainActor (ButtonPresentation) -> Void)?
     @ViewBuilder var lifted: () -> Lifted
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
         content.contextMenu {
-            RowMenuEntries(entries: entries, pane: pane)
+            RowMenuEntries(entries: entries, perform: perform ?? { pane.perform($0) })
         } preview: {
             lifted()
         }
@@ -209,13 +217,13 @@ private struct RowMenuLifting<Lifted: View>: ViewModifier {
 /// The entries of a row's menu, in the order given.
 private struct RowMenuEntries: View {
     var entries: [ButtonPresentation]
-    var pane: PaneActions
+    var perform: @MainActor (ButtonPresentation) -> Void
 
     var body: some View {
         ForEach(entries, id: \.title) { entry in
             // The word drawn is the entry's; a screen reader is told whose it is. What takes something away is
             // drawn as the system draws such an entry.
-            Button(entry.title, role: entry.role == .destructive ? .destructive : nil) { pane.perform(entry) }.said(entry.said)
+            Button(entry.title, role: entry.role == .destructive ? .destructive : nil) { perform(entry) }.said(entry.said)
         }
     }
 }
@@ -227,12 +235,13 @@ private struct RowMenuEntries: View {
 /// the menu is.
 private struct RowActions: ViewModifier {
     var entries: [ButtonPresentation]
+    var perform: (@MainActor (ButtonPresentation) -> Void)?
     @Environment(\.pane) private var pane
 
     func body(content: Content) -> some View {
         content.accessibilityActions {
             ForEach(entries, id: \.title) { entry in
-                Button(entry.spoken) { pane.perform(entry) }
+                Button(entry.spoken) { (perform ?? { pane.perform($0) })(entry) }
             }
         }
     }
@@ -248,13 +257,22 @@ extension View {
     }
 
     /// Gives a task's row its menu behind a long press (`RowMenu`).
-    func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
+    /// - Parameter perform: what acting on an entry does, where the row
+    ///   has more to do for one than the entry says; nil does what each
+    ///   entry says.
+    func rowMenu(_ entries: [ButtonPresentation], perform: (@MainActor (ButtonPresentation) -> Void)? = nil) -> some View {
+        modifier(RowMenu(entries: entries, perform: perform))
+    }
     /// The same, with what the system lifts over the menu drawn by the row (`RowMenuLifting`).
-    func rowMenu(_ entries: [ButtonPresentation], @ViewBuilder lifted: @escaping () -> some View) -> some View {
-        modifier(RowMenuLifting(entries: entries, lifted: lifted))
+    func rowMenu(
+        _ entries: [ButtonPresentation], perform: (@MainActor (ButtonPresentation) -> Void)? = nil, @ViewBuilder lifted: @escaping () -> some View
+    ) -> some View {
+        modifier(RowMenuLifting(entries: entries, perform: perform, lifted: lifted))
     }
     /// Gives the row's own element the menu's entries as actions (`RowActions`).
-    func rowActions(_ entries: [ButtonPresentation]) -> some View { modifier(RowActions(entries: entries)) }
+    func rowActions(_ entries: [ButtonPresentation], perform: (@MainActor (ButtonPresentation) -> Void)? = nil) -> some View {
+        modifier(RowActions(entries: entries, perform: perform))
+    }
 }
 
 extension ButtonPresentation {
@@ -279,11 +297,14 @@ struct SourceLinksView: View {
     var quiet = false
 
     @Environment(\.pane) private var pane
+    @Environment(\.rowStep) private var step
 
     var body: some View {
         HStack(spacing: sizes.betweenChips) {
             ForEach(links) { link in
                 Button {
+                    // In an opened row, the link to the place of the row's first step is that step.
+                    if let step, step.leaves, step.url == link.url, let command = step.command { pane.send(command) }
                     pane.openURL(link.url)
                 } label: {
                     HStack(spacing: 5) {
@@ -297,6 +318,17 @@ struct SourceLinksView: View {
             }
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The first step of the row a card is opened in, where the row has
+    /// one. A closed row has no button for its step, so the opened row is
+    /// where a step is taken: Answer in the reply, Start a session in the
+    /// brief, and Open by the card's own link to the step's place, which
+    /// then does what the step does: it opens the place and tells the core
+    /// the owner went, so the row stands opened when they are back
+    /// (`SourceLinksView`, `TaskCardView`). Nil outside an opened row.
+    @Entry var rowStep: FirstStep?
 }
 
 /// A card's one action with what it was made from beside it: "Done" and

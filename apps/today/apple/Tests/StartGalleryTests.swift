@@ -12,7 +12,7 @@ import TodayCore
 
 /// Where each thing starts (proposal 111), drawn by the views the app
 /// draws it with, from the core's own invented day: a row of Next with its
-/// project, its tick and its first step; the reply in every state its send
+/// project and its tick, and no button for its first step; the reply in every state its send
 /// can stand in; the brief; the mark of having gone to a thing's place;
 /// "Waiting on…"; what is not with the owner; a session; what looks done;
 /// the close; and the two fields of Settings. Each at an iPhone's size, an
@@ -60,12 +60,13 @@ extension GalleryTests {
     // MARK: A row of Next
 
     /// The day with each way a thing starts in Next. A task's row ends
-    /// with its tick on its first line, and its first step is a button at
-    /// the end of its reason's line; a session's row has no tick. Each row
-    /// says its project before its reason, on one line where both fit and
-    /// on two where they do not. "Earlier today" is the day's first line
-    /// under the bar, after the night's where there is one.
-    @Test func aRowOfNextSaysItsProjectAndEndsWithItsTickAndItsFirstStep() async throws {
+    /// with its tick on its first line, and has no button for its first
+    /// step: a tap opens the row, where the step is taken. A session's
+    /// row has no tick. Each row says its project before its reason, on
+    /// one line where both fit and on two where they do not. "Earlier
+    /// today" is the day's first line under the bar, after the night's
+    /// where there is one.
+    @Test func aRowOfNextSaysItsProjectAndEndsWithItsTick() async throws {
         let day = Self.startDay()
         try await everySize("start-day", height: 1700, wide: 500) { DayScreen(app: day) }
         try await gallery.write("start-day-narrow", DayScreen(app: day), size: CGSize(width: 320, height: 1700))
@@ -83,8 +84,8 @@ extension GalleryTests {
     /// A suggested task's row (the owner, 2 December: "why can I not
     /// complete this? what is this", then "on the row just have a sparkles
     /// icon and consider this a task"). In Next it is a task's row with
-    /// the assistant's mark where a task's glyph stands: its tick on the
-    /// tick's column, its first step's button under it. The tick while it
+    /// the assistant's mark where a task's glyph stands, and its tick on the
+    /// tick's column. The tick while it
     /// counts and once it has; a choice of its menu waiting in the tick's
     /// place, as "Won't do" does; the row opened in place to its five
     /// answers; and the same task as a row of what is done, once its tick
@@ -94,7 +95,8 @@ extension GalleryTests {
     @Test func aSuggestedTasksRowIsATasksRowWithTheAssistantsMark() async throws {
         let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
         let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-stefan" })
-        #expect(row.row.glyph == .moss && row.row.menu.count == 5)
+        // Its menu: its first step, then the five things done with a suggested task.
+        #expect(row.row.glyph == .moss && row.row.stepEntry == row.row.menu.first && row.row.menu.count == 6)
         try await everySize("start-suggested-row", height: 1500, wide: 300) { DayScreen(app: morning, showsDone: false) }
         try await gallery.write("start-suggested-row-narrow", DayScreen(app: morning, showsDone: false), size: CGSize(width: 320, height: 1600))
         try await gallery.write(
@@ -401,8 +403,8 @@ extension GalleryTests {
     }
 
     /// A session that asked the owner something, and one that finished
-    /// with nobody looking: rows of Next with no tick, whose button opens
-    /// the session; closed, and each opened in place.
+    /// with nobody looking: rows of Next with no tick, each opened in place
+    /// to what it asked or said last and the button that opens the session.
     @Test func aSessionIsARowOfNext() async throws {
         let day = Self.startDay()
         try await everySize("start-session-asked-open", height: 1900, wide: 700) { DayScreen(app: day, opened: ["row:session:studio-b2"]) }

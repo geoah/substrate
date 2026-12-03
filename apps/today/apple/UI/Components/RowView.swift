@@ -419,15 +419,11 @@ struct RowView: View {
         }
     }
 
-    /// The first step's button stands on a closed row of the day and never
-    /// on one that is done.
-    private var step: FirstStep? { isCard || row.state == .done ? nil : row.step }
-
-    /// A row with a first step, a project or a place ends its title's line
-    /// with its mark laid over the room the title keeps, a chevron as a
-    /// tick is: what stands under the title then has the row's whole
-    /// width, and the button ends where a tick's box does.
-    private var endsOverTitle: Bool { step != nil || row.project != nil || row.place != nil }
+    /// A row that says where it is (its project, a session's place) ends
+    /// its title's line with its mark laid over the room the title keeps,
+    /// a chevron as a tick is: what stands under the title then has the
+    /// row's whole width.
+    private var endsOverTitle: Bool { row.project != nil || row.place != nil }
 
     /// The tick that ends the title's first line: a closed row's, and an
     /// opened task's and suggested task's too, so opening a row never
@@ -460,13 +456,8 @@ struct RowView: View {
             // under the title have the row's whole width.
             head
                 .overlay(alignment: .topTrailing) { ending(seen: true) }
-                // The first step is a button of its own, laid over the room the first line under the title keeps
-                // for it at its end and not inside the head's button: the two are told apart by a screen reader,
-                // and by a tap. The head says where that room is.
-                .overRoom {
-                    if let step { stepControl(step).heardSecond().transition(.face) }
-                }
-                // The row, then its first step, then its tick: one group, in that order (`heardFirst`).
+                // The row, then its tick: one group, in that order (`heardFirst`). The row's first step is no
+                // button here: a tap opens the row, where the step is taken, and the row's menu offers it first.
                 .rowGroup()
             if isCard {
                 RowBodyView(row: row)
@@ -484,9 +475,9 @@ struct RowView: View {
         .fixedSize(horizontal: false, vertical: true)
         .rowLine(!isCard && joins.above)
         .panel(isCard ? .card(urgent: isUrgent) : .line(joins))
-        // A long press on a task's closed row, a suggested one's too: the system's menu, with what else can be
-        // done with it. Opened, the same menu is its head's.
-        .rowMenu(isCard || waits ? [] : row.menu)
+        // A long press on a closed row of Next: the system's menu, with its first step and what else can be done
+        // with it. Opened, the same menu is its head's.
+        .rowMenu(isCard || waits ? [] : row.menu, perform: perform)
         // Back from its place: the row stands opened, once for each time the owner went. It is seen to open
         // where the mark arrives while the row is on the screen; a day first drawn with the mark has it open.
         .onChange(of: returned, initial: true) { before, mark in
@@ -530,8 +521,7 @@ struct RowView: View {
                         stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, titleLimit: isCard ? nil : 2,
                         lineLimit: lineLimit, end: isCard && !ends ? nil : AnyView(ending(seen: false)),
                         // The opened row's chip names the project, and opens it: the closed row's mark steps aside.
-                        project: isCard ? nil : row.project, place: isCard ? nil : row.place,
-                        stepRoom: step.map { AnyView(stepControl($0)) }
+                        project: isCard ? nil : row.project, place: isCard ? nil : row.place
                     )
                     if !isCard, let status {
                         status.padding(.leading, sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10)).transition(.face)
@@ -553,7 +543,7 @@ struct RowView: View {
         // The assistant's mark says a suggested task to the eye: a screen reader is told in words.
         .accessibilityValue(row.state == .done ? "Finished" : isSuggested ? Row.suggestedTask : "")
         // What a long press offers is the row's own actions to a screen reader, on a row that is opened too.
-        .rowActions(waits ? [] : row.menu)
+        .rowActions(waits ? [] : row.menu, perform: perform)
         .accessibilityAddTraits(selectedRow == openID ? .isSelected : [])
         .heardFirst()
         // Opened, the head is no button and takes no touch: a long press on it is taken by what lies behind it,
@@ -561,9 +551,25 @@ struct RowView: View {
         // the row is open, so a closed row has one menu, its own.
         .background {
             if isCard, !waits, !row.menu.isEmpty {
-                Color.clear.contentShape(Rectangle()).rowMenu(row.menu) { lifted }
+                Color.clear.contentShape(Rectangle()).rowMenu(row.menu, perform: perform) { lifted }
             }
         }
+    }
+
+    /// Does what an entry of the row's menu says, as any button does
+    /// (`PaneActions.perform`). The entry of the row's first step
+    /// (`Row.stepEntry`) does what the step's own button did while a
+    /// closed row had one. A step that leaves the app (Open) is all in its
+    /// entry: its command, and its address. A step that is taken in the
+    /// row (Answer, Start a session) opens the row, or, beside the page
+    /// column, selects it and has its page show where the step is taken
+    /// (`PaneViewState.take`). On a row that stands open already the row
+    /// stays open, and the part the step is taken in is brought into view.
+    private func perform(_ entry: ButtonPresentation) {
+        guard let step = row.step, step.opensRow, entry == row.stepEntry else { return pane.perform(entry) }
+        if let command = step.command { pane.send(command) }
+        let part = row.part(of: step)
+        if state.isOpen(openID) { state.seek(part) } else { state.take(part, in: openID) }
     }
 
     /// The row as the system lifts it over an opened row's menu: its
@@ -612,26 +618,9 @@ struct RowView: View {
         FirstLineMark(width: sizes.row.chevron) { RowChevron(turn: turn) }.padding(.trailing, sizes.row.chevronInset)
     }
 
-    /// The button of a row's first step, at the middle of the first line
-    /// under the title and no taller than it: the row is as tall with it
-    /// as without. Under a tick its target hangs below it, so a touch on
-    /// the tick's box is never the button's. A step that is taken in the
-    /// row opens it, or, beside the page column, selects it and has its
-    /// page show where the step is taken (`PaneViewState.take`).
-    private func stepControl(_ step: FirstStep) -> some View {
-        FirstLineControl(font: sizes.text.second) {
-            StepButton(step: step, below: ticks, beside: selects) { state.take(row.part(of: step), in: openID) }
-        }
-    }
-
     /// A tap selects the row and opens nothing in place: its page stands
     /// in the page column beside the day.
     private var selects: Bool { state.selects.contains(openID) }
-
-    /// The row ends with a tick: a task's, and a suggested task's.
-    private var ticks: Bool {
-        if case .tick = row.trailing { true } else { false }
-    }
 
     /// The arrow a closed row ends with: down where it opens in place,
     /// right where it opens a page. A row that ends with a tick has none,
@@ -787,7 +776,7 @@ struct TaskRowLine: View {
     /// tick's box is never the button's.
     private var control: AnyView? {
         if let button { return AnyView(LineEndButton(button: button, below: tick != nil)) }
-        if let step { return AnyView(FirstLineControl(font: sizes.text.second) { StepButton(step: step, below: tick != nil) {} }) }
+        if let step { return AnyView(FirstLineControl(font: sizes.text.second) { StepButton(step: step) {} }) }
         return nil
     }
 
@@ -844,8 +833,9 @@ struct RowBodyView: View {
         case let .urgent(card): UrgentCardView(card: card, line: row.line)
         case let .task(card):
             // A card is inset further than a closed row: its steps' ticks stand out by the difference, in the
-            // column the row's own tick has while it is closed.
+            // column the row's own tick has while it is closed. The row's first step is taken here, in its card.
             TaskCardView(card: card, chips: row.chips, scope: row.id).environment(\.tickOutset, sizes.inset - sizes.row.trailing)
+                .environment(\.rowStep, row.step)
         case let .wrap(card): WrapCardView(card: card)
         case let .session(card): SessionCardView(card: card)
         }

@@ -383,7 +383,8 @@ enum HandScenes {
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
-    /// the project it is on and its first step.
+    /// the project it is on and its first step, which a closed row draws
+    /// no button for.
     static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil, project: ProjectChip? = nil) -> NextRow {
         var row = row
         if let step { row.step = step }

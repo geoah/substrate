@@ -461,17 +461,19 @@ struct AnswerNameTests {
         let pane = day.pane
         // A suggested task's row of Next: its menu behind a long press, in the order drawn, and its tick's name.
         let row = try #require(pane.next.rows.first { $0.id.hasPrefix("heard:") }?.row)
-        #expect(row.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        // After its first step, where it has one, which a row of Next offers first.
+        let menu = row.menu.filter { $0 != row.stepEntry }
+        #expect(menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
         guard case let .tick(tick) = row.trailing, case let .heard(item) = row.body else { return #expect(Bool(false)) }
-        #expect(tick.title == "Done" && tick.command == row.menu[1].command)
+        #expect(tick.title == "Done" && tick.command == menu[1].command)
         // Opened, its list: the same five names. What each writes is as it was.
         #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
         #expect(item.options.rows.map(\.id) == ["task", "done", "dismiss", "notmine", "other"])
-        #expect(Set(item.options.rows.map(\.name)) == Set(row.menu.map(\.title)))
+        #expect(Set(item.options.rows.map(\.name)) == Set(menu.map(\.title)))
         // The page of every open task draws the same row: the same menu, the same tick.
         guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
         let listed = try #require(open.groups.flatMap(\.rows).first { $0.suggested })
-        #expect(listed.menu.map(\.title) == row.menu.map(\.title) && listed.tick.title == "Done")
+        #expect(listed.menu.map(\.title) == menu.map(\.title) && listed.tick.title == "Done")
         // The suggested tasks' page: what Moss would do, in the same words, and every row's list.
         let page = day.suggestedPage
         let advised = Set(page.items.compactMap(\.advised))

@@ -25,8 +25,7 @@ extension GalleryTests {
     static let longProject = "Customer onboarding and partner integrations"
     static let longTask = "Agree with the three regional leads which of the onboarding steps can be dropped before the partner integrations go live in January"
 
-    /// The day where each thing starts, with Lantern under a long name:
-    /// its rows end their project's line with Answer and Open.
+    /// The day where each thing starts, with Lantern under a long name.
     static func longNames(_ clock: String = "11:30", _ more: @escaping (inout TodayApp.State) -> Void = { _ in }) -> TodayPresentation {
         startDay(clock) { state in
             TodayFixtures.starts(&state)
@@ -36,15 +35,14 @@ extension GalleryTests {
         }
     }
 
-    /// A project's name too long for its line is cut at its end where a
-    /// button ends that line, and never wrapped beside the button: on a
-    /// phone, at the narrowest phone, and in a column of a phone's width.
-    /// On a row wide enough the project, the reason and the button share
-    /// one line where they fit, and are the same two lines where they do
-    /// not.
-    @Test func aLongProjectNameIsCutBeforeItWrapsBesideAButton() async throws {
+    /// A project's name too long for its line under a task's title: it
+    /// runs on to a second line on a phone, at the narrowest phone, and in
+    /// a column of a phone's width, where no button ends that line. On a
+    /// row wide enough the project and the reason share one line where
+    /// they fit, and are the same two lines where they do not.
+    @Test func aLongProjectNameRunsOnUnderATasksTitle() async throws {
         let day = Self.longNames()
-        #expect(day.pane.next.rows.contains { $0.row.project?.name == Self.longProject && $0.row.step != nil })
+        #expect(day.pane.next.rows.contains { $0.row.project?.name == Self.longProject })
         try await everySize("rows-long-project", height: 1700, wide: 500) { DayScreen(app: day, showsDone: false) }
         try await gallery.write("rows-long-project-narrow", DayScreen(app: day, showsDone: false), size: CGSize(width: 320, height: 1900))
         try await gallery.write(
