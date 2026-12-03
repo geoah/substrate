@@ -1810,8 +1810,8 @@ struct SendTests {
         }
     }
 
-    @Test func theTaskClosesOnSentAloneAndASuggestionAsAlreadyDone() async throws {
-        // A suggestion, with a step still open under it: answered, it is "Already done" and its step goes with it.
+    @Test func theTaskClosesOnSentAloneAndASuggestionAsATickOfItsRowClosesIt() async throws {
+        // A suggestion, with a step still open under it: answered, it is done and its step goes with it.
         let suggestion: (inout TodayApp.State) -> Void = { state in
             state.linked.records[RecordFold.key(TodayKinds.task, pilot)]?.properties["status"] = "proposed"
             let step = TodayFixtures.task(
@@ -1826,9 +1826,16 @@ struct SendTests {
         #expect(after[1].entries.allSatisfy { $0.properties == ["status": "done"] && $0.batch == LocalWrite.batch(TodayKinds.task, pilot) })
         #expect(await sender.record(TodayKinds.task, pilot)?["status"]?.text == "done")
         #expect((await sender.record(TodayKinds.task, "s-pilot-step"))?["status"]?.text == "done")
-        // Finished, and not something done today: as "Already done" is counted.
-        #expect(await sender.harness.state.notes?.suggestedDone?.contains(pilot) == true)
-        #expect((await sender.harness.state.notes?.doneAt?[pilot]) == nil)
+        // Answered here and now: a row of what is done today on this device, as on every other, which lists it by
+        // its record alone. It was never a task of the owner's, so a widget's count leaves it out, as it leaves
+        // out a suggestion ticked from its row.
+        let noted = await sender.harness.state.notes
+        #expect(noted?.suggestedDone?.contains(pilot) != true && noted?.suggestedTicked == [pilot])
+        #expect(noted?.doneAt?[pilot] != nil)
+        let listed = await sender.harness.state
+        let rows = DayEngine(TodayPresenter.day(listed, now: (noted?.doneAt?[pilot] ?? .distantPast).addingTimeInterval(60), calendar: TodayFixtures.calendar))
+            .finishedToday.map(\.task.id)
+        #expect(rows.contains(pilot) && !rows.contains("s-pilot-step"), "listed once, by its task: \(rows)")
         // An open task with a step: both are rows of what is done from this moment.
         var open = await Sender.make { state in
             suggestion(&state)

@@ -1277,8 +1277,10 @@ When the ten seconds end the app does these in order, each only once the one bef
      of the output is one); the function failed without saying that Slack refused (it may have posted
      first); or an earlier attempt under the key ran to its end and kept no answer.
 5. **On `sent` alone, finishes the task** in the same write a tick makes: `status: done` with its open
-   steps, and for a suggested task the same, which is its answer "Done". The day's notes say it at once, and
-   the usual way back opens it again. A task someone finished meanwhile is not written a second time.
+   steps, and for a suggested task the same, which is its answer "Done". The day's notes say it at once,
+   so the task is a row of what is done today from that moment, a suggestion's too (as one ticked from its
+   row is, and as every other device lists it by its record), and the usual way back opens it again. A
+   task someone finished meanwhile is not written a second time.
 
 **What takes a send back.** Until the post has started, each of these withdraws the send: the field is the
 owner's again with its words, and the row says why.

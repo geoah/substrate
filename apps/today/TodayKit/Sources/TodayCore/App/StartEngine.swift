@@ -502,18 +502,18 @@ extension TodayApp {
 
     /// A reply went: its task is finished, as a tick finishes one. The
     /// record's write is the effect's; the day's notes say it at once, so
-    /// the task is a row of what is done from this moment, and a
-    /// suggestion is one answered "Done".
+    /// the task is a row of what is done from this moment. A suggestion is
+    /// one too, as a suggestion ticked from its row is: the owner answered
+    /// it here and now, and every other device lists it by its record. It
+    /// was never a task of theirs, so a widget's count leaves it out
+    /// (`suggestedTicked`).
     private func finished(_ task: String, at: Date, in next: inout State, from previous: State) {
         next.starts.replies[task] = nil
         let closing = Self.closing(previous, task: task, at: at)
         // With no instant to say it at, the record's own stamp says when, once its write has landed.
         guard var notes = next.notes, !closing.writes.isEmpty, at != .distantPast else { return }
-        if closing.suggestion {
-            notes.suggestedDone = (notes.suggestedDone ?? []).union([task])
-        } else {
-            for id in closing.done { notes.doneAt = (notes.doneAt ?? [:]).merging([id: at]) { _, new in new } }
-        }
+        for id in closing.done { notes.doneAt = (notes.doneAt ?? [:]).merging([id: at]) { _, new in new } }
+        if closing.suggestion { notes.suggestedTicked = (notes.suggestedTicked ?? []).union([task]) }
         next.notes = notes
     }
 
