@@ -5698,7 +5698,8 @@ FOUND = []
 # transcript, each turn under who spoke. Three of its speakers are rooms: two
 # say where they are with a number, one with a site and a dash, and the notes
 # name all three after "someone in". Juniper is a room by the invitation
-# alone. Dana Reyes writes her company after her name, and is a person.
+# alone, which books it by its whole name after building and floor. Dana Reyes
+# writes her company after her name, and is a person.
 STANDUP = "\n\n".join([
     "## **Cutover standup**",
     "Nov 18, 2026  \n[Ada Park](mailto:ada@example.com) [Ben Ortiz](mailto:ben@example.com) [Cleo Vance](mailto:cleo@example.com) "
@@ -5812,27 +5813,24 @@ def _():
 def _():
     # (label, the people the meeting lists, the rooms its invitation books, the names its notes put after "someone in")
     for label, listed, booked, placed, room in [
-        # A number in the brackets: a room number, a floor, a seat count, a site's code.
-        (LANTERN, [], [], set(), True), (QUAY, [], [], set(), True), ("Mesa (4th floor)", [], [], set(), True), ("Kiln (lis-eu-0412)", [], [], set(), True),
-        # A site and a room with a dash between them; a word for a place.
-        (TERN, [], [], set(), True), ("Mesa (HQ)", [], [], set(), True), ("Mesa (Lisbon office)", [], [], set(), True),
+        # A number alone beside another part: a site and its floor, a room number and its site. A site's code. A word for a place.
+        (LANTERN, [], [], set(), True), (QUAY, [], [], set(), True), ("Kiln (lis-eu-0412)", [], [], set(), True),
+        ("Mesa (4th floor)", [], [], set(), True), ("Mesa (HQ)", [], [], set(), True), ("Mesa (Lisbon office)", [], [], set(), True),
         # No brackets at all: a room only where the invitation books one of that name, or the notes say someone sat in it.
         ("Juniper", [], ["Lisbon-2-Juniper (4)"], set(), True), ("Juniper", [], [], set(), False), ("Juniper", [], [], {"juniper"}, True),
         # A PERSON WITH BRACKETS AFTER THEIR NAME IS A PERSON: a company, a pronoun, a word that they are a guest.
         ("Dana Reyes (Orchard Ltd)", [], [], set(), False), ("Dana Reyes (Orchard)", [], [], set(), False), ("Sam Lee (she/her)", [], [], set(), False),
         ("Sam Lee (Guest)", [], [], set(), False),
-        # And so is one who writes where they sit after it, where the meeting lists them by name or by address.
+        # And so is one who writes where they sit after it, listed by name or by address, or not listed at all.
         ("Ben Ortiz (Porto, 3)", ["Ben Ortiz"], [], set(), False), ("Ben Ortiz (Porto, 3)", ["ben ortiz"], [], set(), False),
-        ("Dana Reyes (Orchard - Sales)", ["Dana Reyes"], [], set(), False),
-        # Where nobody of that name is listed, brackets that read as a place make it one: it cannot be told otherwise.
-        ("Ben Ortiz (Porto, 3)", ["Cleo Vance"], [], set(), True),
+        ("Dana Reyes (Orchard - Sales)", ["Dana Reyes"], [], set(), False), ("Ben Ortiz (Porto, 3)", ["Cleo Vance"], [], set(), False),
         ("Cleo Vance", ["Cleo Vance"], [], set(), False), ("Cleo Vance", [], [], set(), False),
     ]:
         assert evidence.a_room(label, listed, booked, placed) is room, (label, listed, booked, placed)
-    # Read off a record: the same label is a person where the notes list them, and a room where they do not.
+    # Read off a record: a label shaped like a person's name is a person, listed or not (todayRoomsReviewCheck has both sides).
     talk = "[Ben Ortiz](mailto:ben@example.com)\n\n**Ben Ortiz (Porto, 3):** I will send it.\n\n**Ben Ortiz (Porto, 3):** Today."
     assert evidence.speakers(talk, "Ada Park", None) == ([{"label": "Ben Ortiz (Porto, 3)"}], [])
-    assert evidence.speakers(talk.replace("[Ben Ortiz](mailto:ben@example.com)", ""), "Ada Park", None) == ([{"label": "Ben Ortiz (Porto, 3)", "room": True}], ["Ben Ortiz (Porto, 3)"])
+    assert evidence.speakers(talk.replace("[Ben Ortiz](mailto:ben@example.com)", ""), "Ada Park", None) == ([{"label": "Ben Ortiz (Porto, 3)"}], [])
     # By the address alone, where the invitation gives no name.
     by_address = {"properties": {"attendees": [{"value": "ben.ortiz@example.com"}]}}
     assert evidence.speakers(talk.replace("[Ben Ortiz](mailto:ben@example.com)", ""), "Ada Park", by_address)[1] == []
@@ -6307,6 +6305,91 @@ def _():
     # Still nobody who says nothing there, and the line says why.
     out, host = advised_("rt4", accented, **dict(own, waiting="Nia Okafor, since Wednesday 18 November"))
     assert written(host, "rt4")["waiting"] is None and "it names someone who does not speak in the meeting" in out["dropped"][0]["why"], out
+
+
+@case("B2 a booked room is matched by the whole of its name, and someone the meeting lists is a person whatever a room is called")
+def _():
+    # As the review probed it: Maya Lind is invited, the invitation books the room "Lisbon-2-Maya (6)", and the transcript labels her "Maya".
+    invited = [WITH_ADA, {"value": "maya@example.com", "displayName": "Maya Lind"}, {"value": "maya-room@resource.calendar.example.com", "displayName": "Lisbon-2-Maya (6)", "resource": True}]
+    talk = "**Maya:** Ada, can you send us the vendor list after this?\n\n**Ada Park:** I will send it today.\n\n**Maya:** Thank you."
+    assert evidence.speakers(talk, "Ada Park", {"properties": {"attendees": invited}}) == ([{"label": "Maya"}, {"label": "Ada Park", "mine": True}], [])
+    # A room named after a person, and a speaker nobody lists who shares one word of it: no room called Clara.
+    named = {"properties": {"attendees": [WITH_ADA, {"value": "voss@resource.calendar.example.com", "displayName": "Clara Voss (8)", "resource": True}]}}
+    assert evidence.speakers(talk.replace("Maya", "Clara"), "Ada Park", named) == ([{"label": "Clara"}, {"label": "Ada Park", "mine": True}], [])
+    for label, listed, booked, placed, room in [
+        # By the whole name: the room's own, as the invitation writes it or after building and floor.
+        ("Juniper", [], ["Lisbon-2-Juniper (4)"], set(), True), ("Lisbon-2-Juniper", [], ["Lisbon-2-Juniper (4)"], set(), True), ("Clara Voss", [], ["Clara Voss (8)"], set(), True),
+        ("Blue Heron (lis-eu-0412)", [], ["Faro-1-Blue Heron (6)"], set(), True), ("Maya", ["Cleo Vance"], ["Lisbon-2-Maya (6)"], set(), True),
+        # Never by a word of it.
+        ("Clara", [], ["Clara Voss (8)"], set(), False), ("Maya", [], ["Lisbon-2-Maya Room (6)"], set(), False), ("Lisbon", [], ["Lisbon-2-Juniper (4)"], set(), False),
+        # SOMEONE THE MEETING LISTS IS A PERSON, by their name or a word of it: before the booking, before "someone in", before the brackets.
+        ("Maya", ["Maya Lind"], ["Lisbon-2-Maya (6)"], set(), False), ("Maya", ["maya lind"], ["Lisbon-2-Maya (6)"], {"maya"}, False),
+        ("Maya (Lisbon, 2)", ["Maya Lind"], [], set(), False),
+    ]:
+        assert evidence.a_room(label, listed, booked, placed) is room, (label, listed, booked, placed)
+    assert evidence.rooms_names("Lisbon-2-Juniper (4)") == [["lisbon", "2", "juniper"], ["juniper"]] and evidence.rooms_names("Clara Voss (8)") == [["clara", "voss"]]
+    # So she may be who waits: advise takes no person for a room either.
+    held = copy.deepcopy(meet)
+    held[EVENT]["standup18"]["properties"]["attendees"] = invited
+    held[TRANSCRIPT]["r1"]["properties"]["text"] = talk
+    out, host = advised_("rt5", held, verdict="show", quoteFrom=R1, quote="Ada, can you send us the vendor list after this?",
+                         reason="Maya asked you for the vendor list on Wednesday 18 November.", waiting="Maya Lind, since Wednesday 18 November")
+    assert out == {"written": "show"} and written(host, "rt5")["waiting"] == "Maya Lind, since Wednesday 18 November", out
+
+
+@case("M1 the owner's own name is the owner's, first and always: whatever stands in brackets after it, with a meeting matched or without")
+def _():
+    # As the review probed it: no meeting matched, nobody listed, and the owner's label says where they sit.
+    talk = "**Ada Park (Faro office):** I will send the deck by Friday.\n\n**Ben Ortiz:** Thanks.\n\n**Ben Ortiz:** Fine.\n\n**Ada Park (Faro office):** Sure."
+    assert evidence.speakers(talk, "Ada Park", None) == ([{"label": "Ada Park (Faro office)", "mine": True}, {"label": "Ben Ortiz"}], [])
+    # Whatever the brackets hold; and where a room of that name is booked, or the notes say someone sat in one.
+    booked = {"properties": {"attendees": [{"value": "ada-room@resource.calendar.example.com", "displayName": "Lisbon-2-Ada (4)", "resource": True}]}}
+    for label in ("Ada Park (Home - Faro)", "Ada Park (Floor 3)", "Ada Park (411 - Porto)", "Ada (Lisbon, 2)", "Ada"):
+        for held, notes in ((None, ""), (booked, ""), (None, "\n\n- [ ] [Someone in Ada] Send the list")):
+            got = evidence.speakers(talk.replace("Ada Park (Faro office)", label) + notes, "Ada Park", held)[0]
+            assert got[0] == {"label": label, "mine": True}, (label, held, notes, got)
+    # THE OWNER'S OWN PROMISE STAYS THEIRS: a suggestion made from it is shown, with the person they said it to.
+    own = copy.deepcopy(meet)
+    del own[TRANSCRIPT]["r1"]["properties"]["meeting"]
+    own[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace("[Ada Park](mailto:ada@example.com) ", "").replace("**Ada Park:**", "**Ada Park (Faro office):**")
+    assert packet_of("rt4", own)[0]["task"]["quoted"] == [{"words": "I will book the dry run on Monday.", "under": ["Ada Park (Faro office)"], "mine": True}]
+    out, host = advised_("rt4", own, verdict="show", quoteFrom=R1, quote="I will book the dry run on Monday.", reason="You told Cleo Vance you would book the dry run.",
+                         waiting="Cleo Vance, since Wednesday 18 November")
+    props = written(host, "rt4")
+    assert out == {"written": "show"} and (props["verdict"], props["quote"], props["waiting"]) == ("show", "I will book the dry run on Monday.", "Cleo Vance, since Wednesday 18 November"), out
+
+
+@case("M3 brackets alone make no room of a label shaped like a person's name, with a meeting matched or without")
+def _():
+    for label, room in [
+        # PEOPLE, with nobody listed: a company and a team with a dash between, a company and a region, where they sit, a device, a count.
+        ("Dana Reyes (Acme - Sales)", False), ("Dana Reyes (Orchard, EMEA 2)", False), ("Ben Ortiz (Porto, 3)", False), ("Ana de Lima (411 - Porto)", False),
+        ("Priya (iPhone 15)", False), ("Priya (Acme - Sales)", False), ("Priya (2)", False),
+        # ROOMS: a name not shaped like a person's, and brackets that read as a place.
+        (LANTERN, True), (QUAY, True), ("Kiln (lis-eu-0412)", True), ("Mesa (4th floor)", True), ("Mesa (HQ)", True), ("the Annex (Faro, 1)", True),
+        ("Meeting Room (Lisbon, 2)", True),
+        # A dash alone is no place, and a name of two capitalised words is no room by its brackets ...
+        (TERN, False), ("Blue Heron (lis-eu-0412)", False),
+    ]:
+        assert evidence.a_room(label, [], [], set()) is room, label
+    # ... each is one where the notes say someone sat in it.
+    assert evidence.a_room(TERN, [], [], {"tern"}) and evidence.a_room("Blue Heron (lis-eu-0412)", [], [], {"blue heron"})
+    for tail, place in (("Lisbon, 2", True), ("411 - Porto", True), ("Porto - 411", True), ("Northside - Porto, 1", True), ("lis-eu-0412", True), ("4th floor", True),
+                        ("iPhone 15", False), ("Orchard, EMEA 2", False), ("Acme - Sales", False), ("2", False), ("Orchard Ltd", False), ("she/her", False)):
+        assert evidence.reads_as_place(tail) is place, tail
+    for name, shaped in (("Ben Ortiz", True), ("Ana de Lima", True), ("Quay", False), ("the Annex", False), ("Meeting Room", False), ("Priya", False)):
+        assert evidence.person_shaped(name) is shaped, name
+    # Read off a record, with no meeting matched and with one whose invitation names a group and nobody by name.
+    talk = "**Dana Reyes (Acme - Sales):** Ada, can you send us the vendor list after this?\n\n**Dana Reyes (Acme - Sales):** Thanks.\n\n**Priya (iPhone 15):** I can hear you.\n\n**Priya (iPhone 15):** Go on."
+    for held in (None, {"properties": {"attendees": [{"value": "everyone@example.com"}]}}):
+        assert evidence.speakers(talk, "Ada Park", held) == ([{"label": "Dana Reyes (Acme - Sales)"}, {"label": "Priya (iPhone 15)"}], []), held
+    # So her ask is hers, and she waits: as first built she was a room, and nobody could be named.
+    asked = copy.deepcopy(meet)
+    del asked[TRANSCRIPT]["r1"]["properties"]["meeting"]
+    asked[TRANSCRIPT]["r1"]["properties"]["text"] = talk
+    out, host = advised_("rt5", asked, verdict="show", quoteFrom=R1, quote="Ada, can you send us the vendor list after this?", reason="Dana Reyes asked you for the vendor list.",
+                         waiting="Dana Reyes, since Wednesday 18 November")
+    assert out == {"written": "show"} and written(host, "rt5")["waiting"] == "Dana Reyes, since Wednesday 18 November", out
 
 
 assert not FOUND, "\n".join(["%d of the cases of the review of version 9 failed:" % len(FOUND)] + FOUND)

@@ -134,10 +134,14 @@ NOT_A_NAME = frozenset("mr mrs ms dr prof from at the of and".split())
 QUOTED_TEXT = 1200       # characters of what one chat message quotes
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-# In round brackets after a speaker's name, what reads as a place: a digit (a room number, a floor,
-# a seat count, a site's code), two parts with a dash between them (a site and a room), or a word
-# for a place. A company ("Orchard Ltd") is none of those.
-PLACE = re.compile(r"(?i)\d|\s[-\u2013]\s|(?<![\w'])(?:room|office|floor|building|campus|hq|studio|lab|suite)(?![\w'])")
+# A word for a place, in round brackets after a room's name ("Mesa (4th floor)") or in the name itself.
+PLACE_WORD = re.compile(r"(?i)(?<![\w'])(?:room|office|floor|building|campus|hq|studio|lab|suite)(?![\w'])")
+# A site's code in those brackets: letters, then parts joined by hyphens, the last of them three
+# digits or more ("lis-eu-0412").
+SITE_CODE = re.compile(r"(?i)^[a-z]+(?:-[a-z0-9]+)*-\d{3,}$")
+# A calendar writes a room it books as building, floor and name with hyphens between them, and the
+# seats in brackets ("Lisbon-2-Juniper (4)"): the name is what follows the floor.
+BUILT = re.compile(r"^.+?-(?:[A-Za-z]?\d{1,3}[A-Za-z]?|[A-Za-z]{1,2})-(?=\S)(.+)$")
 # A person a meeting's notes list with their address: "[Ada Park](mailto:ada@example.com)".
 LISTED = re.compile(r"\[([^\[\]\n]{2,80})\]\(mailto:[^)\s]+\)")
 SPEAKERS = 40            # the speakers of one meeting that are listed, and its rooms
@@ -802,24 +806,68 @@ def meeting_people(text, held):
     return people, rooms
 
 
+def reads_as_place(tail):
+    """Whether what stands in a label's round brackets reads as a place: a word for one ("4th
+    floor", "Lisbon office"); a number standing alone beside another part, with a comma or a dash
+    between them, as a site has with its floor and a room number with its site ("Lisbon, 2", "411
+    - Porto"); or a site's code ("lis-eu-0412"). A digit inside a part is none ("iPhone 15",
+    "Orchard, EMEA 2"), and neither is a dash alone ("Acme - Sales") or a number alone ("2")."""
+    text = tail.strip()
+    if PLACE_WORD.search(text) or SITE_CODE.match(text):
+        return True
+    parts = [part.strip() for part in re.split(r",|\s[-\u2013]\s", text) if part.strip()]
+    return len(parts) > 1 and any(part.isdigit() for part in parts)
+
+
+def person_shaped(name):
+    """Whether a label's name, before its brackets, is shaped like a person's: two words or more
+    that begin with a capital (or with a letter of a script that has none), and no word for a
+    place among them. "Ben Ortiz" and "Ana de Lima" are; "Quay", "the Annex" and "Meeting Room"
+    are not."""
+    capitals = [word for word in name.split() if word[0].isalpha() and not word[0].islower()]
+    return len(capitals) >= 2 and not PLACE_WORD.search(name)
+
+
+def rooms_names(room):
+    """The names a booked room goes by, each as its words: its whole name before its brackets,
+    and, where a calendar wrote it as building, floor and name ("Lisbon-2-Juniper (4)"), that
+    name alone. Never one word out of several: "Clara Voss (8)" is no room called Clara."""
+    whole = bare(room)
+    built = BUILT.match(whole)
+    return [parts for parts in (_name_parts(whole), _name_parts(built.group(1)) if built else []) if parts]
+
+
 def a_room(label, people, booked, placed):
-    """Whether a speaker's label names a room, a site or a device, and no person. It does where:
+    """Whether a speaker's label names a room, a site or a device, and no person. WHEN IN DOUBT IT
+    IS A PERSON: a room that is missed costs a line the checker's own rule usually catches, and a
+    person taken for a room is silenced, with every ask of theirs. So a person is looked for
+    first (and the owner's own name before any of this, in `speakers`), in this order:
 
-      - the notes say "someone in" it (`placed`): they name it as a place people sat in;
-      - the meeting's invitation books a room of that name (`booked`, the calendar's resources);
-      - or it ends in round brackets that read as a place (a digit, as a room number, a floor or a
-        seat count has; two parts with a dash between, as a site and a room have; or a word for a
-        place), and its name is nobody's whom the meeting lists.
+      1. it is the name of someone the meeting lists (`people`), or a word of it: a person,
+         whatever a room is called and whatever stands in brackets after the name. "Maya" where
+         Maya Lind is invited and the room "Lisbon-2-Maya (6)" is booked; "Ben Ortiz (Porto, 3)",
+         who writes where they sit;
+      2. the notes say "someone in" it (`placed`): a room, by the notes' own word for a place
+         people sat in;
+      3. the invitation books a room of that name (`booked`, the calendar's resources), by the
+         WHOLE of the room's name (`rooms_names`) and never by a word of it;
+      4. it ends in round brackets that read as a place (`reads_as_place`), and its name is not
+         shaped like a person's (`person_shaped`). Brackets alone make no room of "Dana Reyes
+         (Acme - Sales)", nor of "Priya (iPhone 15)".
 
-    "Dana Reyes (Orchard Ltd)" is a person: a company in brackets is no place. So is "Ben Ortiz
-    (Porto, 3)" where Ben Ortiz is invited: a person who writes where they sit after their name."""
+    What this misses, knowingly: a room whose name is two capitalised words ("Blue Heron
+    (lis-eu-0412)") is one by 2 or 3 alone; a room that carries the name of someone invited reads
+    as that person; and a room labelled by a bare word that neither the notes nor the invitation
+    place ("Room 4", a device's name) is not told at all, as before version 9."""
     name = _name_parts(bare(label))
     if not name:
         return False
-    if " ".join(name) in placed or any(set(name) <= set(_name_parts(room)) for room in booked):
+    if any(_one_name(bare(label), person) for person in people):
+        return False
+    if " ".join(name) in placed or any(name == own for room in booked for own in rooms_names(room)):
         return True
     tail = re.search(r"\(([^()]*)\)\s*$", label)
-    return bool(tail) and PLACE.search(tail.group(1)) is not None and not any(_one_name(bare(label), person) for person in people)
+    return bool(tail) and not person_shaped(bare(label)) and reads_as_place(tail.group(1))
 
 
 def speakers(text, owner_name, held):
@@ -850,11 +898,13 @@ def speakers(text, owner_name, held):
                if re.search(r"(?<![\w'])%s(?![\w'])" % re.escape(SOMEONE_IN + bare(label).lower()), low)}
     out, rooms = [], []
     for label, spoke in turns.items():
-        if a_room(label, people, booked, placed):
+        # THE OWNER'S OWN NAME FIRST, ALWAYS: whatever stands in brackets after it ("Ada Park (Faro
+        # office)") and whatever a room is called, the owner's own words are never a room's.
+        if owner_name and _one_name(bare(label), owner_name):
+            out.append({"label": label, "mine": True})
+        elif a_room(label, people, booked, placed):
             out.append({"label": label, "room": True})
             rooms.append(label)
-        elif owner_name and _one_name(bare(label), owner_name):
-            out.append({"label": label, "mine": True})
         elif _a_name(label) and (spoke > 1 or any(_one_name(bare(label), person) for person in people)):
             out.append({"label": label})
     for label in given:

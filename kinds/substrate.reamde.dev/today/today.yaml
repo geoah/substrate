@@ -232,6 +232,14 @@ data:
   # task the owner took on is theirs by their own word and is shown as
   # before. For a suggestion that is not shown no step, question or fact
   # is kept. A room is never who waits or who has a task.
+  # When in doubt a label is a person, since a person taken for a room is
+  # silenced: the owner's own name is the owner's, first and always; then
+  # anyone the meeting lists is a person; and only then is a label a room,
+  # by the notes' "someone in" it, by the whole name of a room the
+  # invitation books, or by brackets that read as a place after a name
+  # not shaped like a person's. A room labelled by a bare word that none
+  # of these places ("Room 4", a device such as "Meeting Owl") is not
+  # told, as in version 8.
   # In a meeting nobody is written as waiting who did not speak there: for
   # a task made from a meeting everyone a `waiting` line names speaks in it
   # under their own name, and a name only the task's own words give is left

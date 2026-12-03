@@ -524,12 +524,22 @@ person waiting, who was a guess: the task's maker heard a room agree and wrote '
   no person), `source.rooms` (every room the record names, also one its notes only give a step to),
   `source.day` (the day the meeting was held, in the owner's zone) and `task.quoted` (under whose label the
   words the task itself quotes stand in the record).
-- **How a room is told.** A label is a room where the notes say "someone in" it; where the meeting's
-  invitation books a room of that name (a calendar's resource); or where it ends in round brackets that
-  read as a place (a digit, as a room number, a floor or a seat count has; two parts with a dash between;
-  a word for a place) and its name is nobody's whom the meeting lists. "Dana Reyes (Orchard Ltd)" is a
-  person: a company is no place. So is "Ben Ortiz (Porto, 3)" where Ben Ortiz is invited. Where brackets
-  read as a place and nobody of that name is listed, it is taken for a room.
+- **How a room is told, and when in doubt a label is a person.** A room that is missed costs a line the
+  checker's own rule usually catches; a person taken for a room is silenced. So a person is looked for
+  first. The owner's own name is the owner's, first and always, whatever stands in brackets after it. The
+  name of someone the meeting lists, or a word of it, is a person ("Maya" where Maya Lind is invited and
+  the room "Lisbon-2-Maya (6)" is booked; "Ben Ortiz (Porto, 3)", who writes where they sit). Then a label
+  is a room where the notes say "someone in" it; where the meeting's invitation books a room of that name
+  (a calendar's resource), by the whole of the room's name and never by a word of it, the name being what
+  follows building and floor in "Lisbon-2-Juniper (4)"; or where it ends in round brackets that read as a
+  place and its name is not shaped like a person's. A place is a word for one ("4th floor"), a number
+  standing alone beside another part ("Lisbon, 2", "411 - Porto"), or a site's code ("lis-eu-0412"). A
+  person's name is two words or more that begin with a capital. So "Dana Reyes (Acme - Sales)", "Ben Ortiz
+  (Porto, 3)" and "Priya (iPhone 15)" are people, with a meeting matched or without.
+- **What is missed, knowingly.** A room whose name is two capitalised words is one only by the notes or
+  the invitation. A room that carries the name of someone invited reads as that person. A room labelled by
+  a bare word that neither places ("Room 4", a device's name such as "Meeting Owl") is not told at all,
+  as before version 9.
 - **What `advise` does with it, for a suggestion.** A `show` or a `drop` whose quote stands only under a
   room's label, or only in steps given to someone in a room, is not refused but written as `unsure`, with
   one sentence of who the record gives it to ('The notes of Wednesday 18 November give this step to
