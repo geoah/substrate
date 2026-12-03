@@ -123,13 +123,29 @@ extension DayEngine {
         )
     }
 
-    /// The item a project's row leads with, which its closed row shows and
-    /// "Take it" makes a task of: its newest new one, and its newest since
-    /// the owner stopped where none is new.
+    /// The item a project's row leads with, which its closed row shows:
+    /// its newest new one, and its newest since the owner stopped where
+    /// none is new.
     func leading(_ digest: Digest) -> Digest.Item? {
         let items = updateItems(digest)
         return items.first { isNew($0, in: digest) } ?? items.first
     }
+
+    /// The item a digest's question is about, where the reason it gives is
+    /// one of the project's items in that item's own words (the same
+    /// words, whatever their case and marks): the newest such item that
+    /// has happened, new or read, since the owner stopped or before. Nil
+    /// where the reason is a sentence of its own, a question or a
+    /// statement that is no item's words, and where the digest asks
+    /// nothing.
+    func asked(_ digest: Digest) -> Digest.Item? {
+        guard digest.needsOwner, let reason = digest.needsOwnerReason else { return nil }
+        return digest.items.first { $0.at <= now && DayEngine.sameWords(reason, $0.text) }
+    }
+
+    /// The item "Take it" makes a task of: the one the digest's reason
+    /// names, and the one the row leads with where it names none.
+    func takes(_ digest: Digest) -> Digest.Item? { asked(digest) ?? leading(digest) }
 
     /// The item a "Take it" made a task of today, where it did: the task
     /// is among what was added today, on the digest's project, and named
@@ -153,7 +169,9 @@ extension DayEngine {
 
     /// One project's updates as a row. It opens to what is marked urgent
     /// on the project and waits, and then to the project's new items and
-    /// nothing else.
+    /// nothing else, but for the one item a decision is about (`asked`):
+    /// that is listed with its options though it is read, or older than
+    /// what the row holds, last and read.
     /// - Parameter whole: on the page, where a row with nothing new is
     ///   listed too: it opens to all that came in on it since the owner
     ///   stopped, read. The day draws no such row, and one that stands
@@ -175,19 +193,34 @@ extension DayEngine {
         }
         // An item is named by when it happened, so one that arrives moves the others and none changes its name.
         var named: Set<String> = []
-        var first: String?
-        for item in shown {
+        func entry(_ item: Digest.Item, read: Bool) -> (at: Date, item: UpdateItem) {
             var id = "\(project.key)-\(Int(item.at.timeIntervalSince1970))"
             while !named.insert(id).inserted { id += "+" }
-            first = first ?? id
-            entries.append(
-                (
-                    item.at,
-                    UpdateItem(
-                        id: id, time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
-                        // The button under it is named for where it goes, as every link is.
-                        read: project.fresh.isEmpty, links: day.links(for: origin(item)))
-                ))
+            return (
+                item.at,
+                UpdateItem(
+                    id: id, time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
+                    // The button under it is named for where it goes, as every link is.
+                    read: read, links: day.links(for: origin(item)))
+            )
+        }
+        // Whose they are is asked where the row lists something that came in, and of the item the digest's reason names.
+        let asks = project.digest.flatMap { $0.needsOwner && !shown.isEmpty ? $0 : nil }
+        let about = asks.flatMap(asked)
+        var first: String?
+        var under: String?
+        for item in shown {
+            let made = entry(item, read: project.fresh.isEmpty)
+            first = first ?? made.item.id
+            if item == about { under = under ?? made.item.id }
+            entries.append(made)
+        }
+        // That item is listed with its options though it is read, or older than what the row holds: last and
+        // dimmed, so the options have their item over them.
+        if let about, under == nil {
+            let made = entry(about, read: true)
+            under = made.item.id
+            entries.append(made)
         }
         // The day is said wherever it changes down the list, which starts at today.
         var last = day.startOfToday
@@ -199,15 +232,14 @@ extension DayEngine {
             return item
         }
         var decision: UpdateDecision?
-        if let digest = project.digest, digest.needsOwner, let lead = shown.first, let under = first {
+        if let digest = asks, let lead = shown.first, let first {
             let chosen = day.notes.night[project.key]
-            let asked = digest.needsOwnerReason ?? "This may be yours."
-            // The task is, or was, made of one item: its line names that one.
-            let subject = taken(digest) ?? lead
+            // The task is, or was, made of one item: the option's line names that one.
+            let subject = taken(digest) ?? about ?? lead
             decision = UpdateDecision(
-                under: under,
-                // Where the question is the item's own sentence it is not said a second time.
-                question: DayEngine.sameWords(asked, lead.text) ? nil : asked,
+                // Where the reason is an item's own sentence the decision is that item's: its options stand
+                // under it, wherever it stands in the list, and the sentence is not said a second time.
+                under: under ?? first, question: about == nil ? digest.needsOwnerReason ?? "This may be yours." : nil,
                 options: OptionList(
                     .round,
                     [

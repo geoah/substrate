@@ -360,14 +360,23 @@ find it in. They are one part now, under one name, and a row of it is one projec
   dimmed where `read`); `decision` directly under the item it names (`under`); then `gotIt` and `open`.
   "Got it" sends its command and closes the row, which then leaves the day. Something marked urgent that
   the assistant holds back is an item too, the first, with `pill` and `marked`.
-- **What a row holds.** In the day, the project's new items and nothing else. On the page a row with
-  nothing new is listed too (`read`), and opens to all that came in on it since the owner stopped, each
-  `read`.
-- **The decision** (`UpdateDecision`) is the project's, since the digest's `needsOwner` is: its `question`
-  (nil where it is the sentence of the item it stands under) and one round list of two options, "Take
-  it" and "Not mine", each sending `answerNight(project:option:)` at once. "Take it" makes a task named as
-  the row's first item reads (`DayEngine.leading`), and its line goes on naming the item the task was made
-  of when a newer one leads the row (`DayEngine.taken`).
+- **What a row holds.** In the day, the project's new items and nothing else, but for the one item a
+  decision is about: where that item is read, or older than what the row holds, it is listed all the
+  same, last and `read`, so the options have their item over them. On the page a row with nothing new is
+  listed too (`read`), and opens to all that came in on it since the owner stopped, each `read`.
+- **The decision** (`UpdateDecision`) is one round list of two options, "Take it" and "Not mine", each
+  sending `answerNight(project:option:)` at once. A digest's reason for asking (`needsOwnerReason`) is
+  written in two ways, and the words tell them apart (`DayEngine.asked`, which compares the words alone,
+  whatever their case and marks):
+  - **It is one of the project's items, in that item's own sentence.** The decision is that item's: its
+    options stand directly under that item (`under`), wherever it stands in the list, and no `question` is
+    said. "Take it" makes its task of that item (`DayEngine.takes`), not of the one that leads the row.
+  - **It is a sentence of its own**, a question or a statement that is no item's words. The decision
+    stands under the row's first item with that sentence as its `question`, and "Take it" makes its task
+    of that first item (`DayEngine.leading`).
+
+  The chosen option's line goes on naming the item the task was made of when a newer one leads the row
+  (`DayEngine.taken`). The closed row is the same in both: the "Yours?" pill, and the item that leads.
 - **Which rows, in which order** (`DayEngine.projectUpdates`, `order`): a project with something marked
   urgent that waits; the ones that may be the owner's, are not answered and hold something new; what holds
   something new before what is read; then the flagged projects in flag order, then the rest, the newest

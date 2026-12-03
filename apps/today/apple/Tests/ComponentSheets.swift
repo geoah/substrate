@@ -12,7 +12,7 @@ enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
         ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
-        ("card", 2500), ("priorities", 1250), ("updates", 2900), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("card", 2500), ("priorities", 1250), ("updates", 3500), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -499,6 +499,9 @@ enum ComponentSheets {
             }
             Case(caption: "Answered: the choice stays, filled, and the row says how many are new", carded: false) {
                 UpdateRowView(row: h.securityUpdates(chosen: "no")).environment(opened("update:security"))
+            }
+            Case(caption: "Where the question is one of its items: the options under that item, listed last and dimmed though it is read", carded: false) {
+                UpdateRowView(row: h.northfieldUpdates()).environment(opened("update:northfield"))
             }
             Case(caption: "Something marked urgent that waits: the first item of its project's row, closed and opened", carded: false) {
                 VStack(spacing: 8) {

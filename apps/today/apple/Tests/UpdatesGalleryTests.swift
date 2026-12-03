@@ -67,6 +67,15 @@ extension GalleryTests {
         var answered = HandScenes.updates()
         answered.rows[0] = HandScenes.securityUpdates(chosen: "no")
         try await gallery.write("updates-row-open-answered", DayScreen(app: Self.day(answered), opened: ["update:security"], showsDone: false), size: tall)
+        // Where the question is one of the project's items, in that item's own sentence: the options under that
+        // item and no question said. Here it is read, and listed last all the same, dimmed, under a new one.
+        var asked = HandScenes.updates()
+        asked.rows = [HandScenes.securityUpdates(), HandScenes.northfieldUpdates(), HandScenes.apiUpdates]
+        try await gallery.both("updates-row-open-its-item", size: tall) { DayScreen(app: Self.day(asked), opened: ["update:northfield"], showsDone: false) }
+        var chosen = asked
+        chosen.rows[1] = HandScenes.northfieldUpdates(chosen: "take")
+        try await gallery.write(
+            "updates-row-open-its-item-taken", DayScreen(app: Self.day(chosen), opened: ["update:northfield"], showsDone: false), size: tall)
         // Something marked urgent that the assistant holds back: the first item of its project's row.
         try await gallery.both("updates-row-open-urgent", size: tall) {
             DayScreen(app: Self.day(nil, marked: true), opened: ["update:lantern"], showsDone: false)
@@ -81,16 +90,16 @@ extension GalleryTests {
 
     /// The page behind the part's door: since when it holds and a source
     /// that has not synced, the three groups, a project that is read drawn
-    /// quiet, the projects that had nothing and "Got it, all read"; a row
-    /// opened, and a read row opened to its items, dimmed; and the page
-    /// once all of it is read.
+    /// quiet, the projects that had nothing and "Got it, all read"; rows
+    /// opened, one whose question is one of its items, and a read row
+    /// opened to its items, dimmed; and the page once all of it is read.
     @Test func thePageOfEveryUpdateDraws() async throws {
         let app = Self.day(HandScenes.updates())
         let tall = CGSize(width: 393, height: 1500)
         try await gallery.both("updates-page") { DayScreen(app: app, path: [.updates]) }
         try await gallery.both("updates-page-long", size: tall) { DayScreen(app: app, path: [.updates]) }
-        let open: Set<String> = [UpdatesGroupView.openID("security"), UpdatesGroupView.openID("hiring")]
-        try await gallery.both("updates-page-open", size: CGSize(width: 393, height: 2300)) { DayScreen(app: app, path: [.updates], opened: open) }
+        let open = Set(["security", "northfield", "hiring"].map(UpdatesGroupView.openID))
+        try await gallery.both("updates-page-open", size: CGSize(width: 393, height: 2900)) { DayScreen(app: app, path: [.updates], opened: open) }
         try await gallery.write(
             "updates-page-open-urgent", DayScreen(app: app, path: [.updates], opened: [UpdatesGroupView.openID("lantern")]),
             size: CGSize(width: 393, height: 2100))
@@ -102,8 +111,8 @@ extension GalleryTests {
         read.pane.updates = HandScenes.updatesRead
         try await gallery.both("updates-page-read") { DayScreen(app: read, path: [.updates], opened: [UpdatesGroupView.openID("hiring")]) }
         try await gallery.write(
-            "updates-page-narrow", DayScreen(app: app, path: [.updates], opened: open), size: CGSize(width: Self.narrow, height: 2700))
-        try await gallery.both("updates-page-large-text", size: CGSize(width: 393, height: 5200)) {
+            "updates-page-narrow", DayScreen(app: app, path: [.updates], opened: open), size: CGSize(width: Self.narrow, height: 3400))
+        try await gallery.both("updates-page-large-text", size: CGSize(width: 393, height: 6600)) {
             DayScreen(app: app, path: [.updates], opened: open).environment(\.dynamicTypeSize, .accessibility2)
         }
     }

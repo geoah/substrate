@@ -263,6 +263,67 @@ struct UpdatesTests {
         #expect(page(day).groups.map(\.label) == ["Yours to decide"] && page(answered).groups.map(\.label) == ["The rest"])
     }
 
+    /// Three things on one project. The second is what may be the owner's, and the digest's reason is that
+    /// item's own sentence.
+    static let findings = [
+        (at("06:00"), "Ninety findings were filed."), (at("08:00"), "Nobody has taken the findings."), (at("09:00"), "A scanner was added."),
+    ]
+
+    @Test func whereTheReasonIsOneOfTheItemsTheDecisionIsThatItems() throws {
+        let named = digest("tally", needsOwner: "nobody has taken the findings", Self.findings)
+        let row = try #require(engine("11:30", only([named])).updates?.rows.first)
+        // The closed row is as before: the pill, and the thing that leads.
+        #expect(row.end == .pill(Pill(.caution, "Yours?")) && row.when == "09:00")
+        #expect(row.items.map(\.text) == ["A scanner was added.", "Nobody has taken the findings.", "Ninety findings were filed."])
+        // The options stand directly under the item the reason names, where it stands in the list, with no
+        // question said: the item's own words are it.
+        let decision = try #require(row.decision)
+        #expect(decision.under == row.items[1].id && decision.question == nil && decision.options.rows.map(\.name) == ["Take it", "Not mine"])
+        // "Take it" makes its task of that item, not of the one that leads the row.
+        #expect(decision.options.rows[0].line == "A task on Tally: Nobody has taken the findings.")
+        // Read with its project's mark while something newer is new: it is listed all the same, last and
+        // dimmed, so the options have their item over them.
+        let marked = engine("11:30", only([named], marks: ["tally": at("08:00")]))
+        let after = try #require(marked.updates?.rows.first)
+        #expect(after.items.map(\.text) == ["A scanner was added.", "Nobody has taken the findings."] && after.items.map(\.read) == [false, true])
+        #expect(after.decision?.under == after.items[1].id && after.decision?.question == nil && after.end == .pill(Pill(.caution, "Yours?")))
+        // It is no new item: the door does not count it, and "Got it" is the new one's.
+        #expect(marked.updates?.door.title == "All updates, 1" && after.gotIt != nil && !after.read)
+        // Answered, the row says how many are new, and that is one.
+        let answered = engine("11:30", only([named], marks: ["tally": at("08:00")]) { $0.notes?.night["tally"] = "no" })
+        #expect(answered.updates?.rows.first?.end == nil && answered.updates?.rows.first?.items.count == 2)
+        // Older than what the row holds, from before the owner stopped: listed last all the same, under its day.
+        let old = digest(
+            "tally", needsOwner: "Nobody has taken the findings.",
+            [(at("20:00", day: -1), "Nobody has taken the findings."), (at("09:00"), "A scanner was added.")])
+        let older = try #require(engine("11:30", only([old])).updates?.rows.first)
+        #expect(older.items.map(\.text) == ["A scanner was added.", "Nobody has taken the findings."] && older.items.map(\.day) == [nil, "Wed 18 Nov"])
+        #expect(older.items[1].read && older.items[1].time == "20:00" && older.decision?.under == older.items[1].id)
+        // On the page a read row holds it among its items, once, with the options under it.
+        let read = engine("11:30", only([named], marks: ["tally": at("09:00")]))
+        let quiet = try #require(page(read).rows.first)
+        #expect(quiet.items.map(\.text) == ["A scanner was added.", "Nobody has taken the findings.", "Ninety findings were filed."])
+        #expect(quiet.decision?.under == quiet.items[1].id && quiet.items.allSatisfy(\.read))
+        // With nothing new the day draws no row, and none for the options alone.
+        #expect(read.updates?.rows.isEmpty == true)
+        // An item that is not there yet is no item's words: the reason is then a sentence of its own.
+        let early = try #require(engine("07:30", only([named])).updates?.rows.first)
+        #expect(early.items.map(\.text) == ["Ninety findings were filed."] && early.decision?.question == "nobody has taken the findings")
+    }
+
+    @Test func takeItOnAnItemsDecisionMakesItsTaskOfThatItem() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30", edit: only([digest("tally", needsOwner: "Nobody has taken the findings.", Self.findings)]))
+        let row = try #require(await harness.presentation.pane.updates?.rows.first)
+        #expect(row.items.first?.text == "A scanner was added.", "another thing leads the row")
+        await harness.send(try #require(row.decision?.options.rows.first?.command))
+        let made = try #require(writes(harness).flatMap(\.entries).first { $0.kind == TodayKinds.task })
+        #expect(made.properties?["name"] == "Nobody has taken the findings." && made.properties?["list"] == TodayWrites.reference("\(TodayKinds.list)/tally"))
+        // Chosen, its line names the item the task was made of, and it still stands under that item.
+        let after = try #require(await harness.presentation.pane.updates?.rows.first)
+        #expect(after.decision?.options.selected?.line == "A task on Tally: Nobody has taken the findings." && after.decision?.under == after.items[1].id)
+    }
+
     @Test func takeItMakesATaskOfTheItemItsLineNamesAndGoesOnNamingIt() async throws {
         let items = [(at("06:00"), "Ninety findings were filed."), (at("09:00"), "Nobody has taken the findings.")]
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
@@ -443,10 +504,14 @@ struct UpdatesTests {
             let new = page.rows.filter { !$0.read }.flatMap(\.items).filter { !$0.read && $0.pill == nil }.count
             #expect(part.door.title == (new > 0 ? "All updates, \(new)" : "All updates"), "\(fixture.name)")
             for row in part.rows {
-                // A row of the day is a row of the page, and holds only what is not read.
-                #expect(page.rows.contains { $0.id == row.id } && !row.read && row.items.allSatisfy { !$0.read }, "\(fixture.name) \(row.id)")
-                // The one small thing: never a count of one, and the count is the items'.
-                if case let .count(words)? = row.end { #expect(words == "\(row.items.count) new" && row.items.count > 1, "\(fixture.name) \(row.id)") }
+                // A row of the day is a row of the page, and holds only what is not read, but for the one item a
+                // decision stands under, which is then the last.
+                let read = row.items.filter(\.read)
+                #expect(page.rows.contains { $0.id == row.id } && !row.read, "\(fixture.name) \(row.id)")
+                #expect(read.isEmpty || (read.map(\.id) == [row.items.last?.id] && row.decision?.under == read[0].id), "\(fixture.name) \(row.id)")
+                // The one small thing: never a count of one, and the count is of the new items.
+                let new = row.items.count - read.count
+                if case let .count(words)? = row.end { #expect(words == "\(new) new" && new > 1, "\(fixture.name) \(row.id)") }
                 // A decision stands under an item of the row.
                 if let decision = row.decision { #expect(row.items.contains { $0.id == decision.under }, "\(fixture.name) \(row.id)") }
                 #expect(Set(row.items.map(\.id)).count == row.items.count, "\(fixture.name) \(row.id)")

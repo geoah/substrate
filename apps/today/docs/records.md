@@ -233,8 +233,11 @@ project's `today/reviewmark.through`, and, where it came in at or before the day
 `today/preference.nightReadAt` is not of today either. "Got it" on a project's row writes its review mark
 at the digest's `until`; "Got it, all read" writes `nightReadAt` and the mark of every project that holds
 something new. The day draws a row only for a project that holds something new; the page of every update
-lists the read ones too. A digest's `needsOwner` is the project's: the app asks it under the newest item
-its row shows. Whatever writes digests keeps the items newer than the mark and may drop the rest.
+lists the read ones too. A digest's `needsOwnerReason` is read in two ways. Where it is one of the digest's
+`items` in that item's own sentence (the same words, whatever their case and marks), the app asks under
+that item, lists it for that though it is read, and "Take it" makes a task of it. Where it is a sentence
+of its own, the app asks it under the newest item the project's row shows, and "Take it" makes a task of
+that one. Whatever writes digests keeps the items newer than the mark and may drop the rest.
 
 An item's `sources` are the records it was written from, its thread's opener first: a Slack message, a
 Gmail message or thread, a calendar event, a tracker's issue. The app links a line to the first of them and
