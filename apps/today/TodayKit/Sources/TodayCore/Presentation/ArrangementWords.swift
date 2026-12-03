@@ -8,11 +8,11 @@ import Foundation
 public struct ArrangementWords: Codable, Equatable, Hashable, Sendable {
     /// The heading over the two options.
     public var title = "Columns"
-    /// Next with the priorities and its lines, the page of what is selected,
-    /// and the clock.
-    public var next = "Next, a page, the clock"
+    /// Next with what stands above it and Updates, the page of what is
+    /// selected, and Today: the parts as the day itself names them.
+    public var next = "Next, a page, Today"
     public var nextLine =
-        "The page of the row selected in Next stands beside it, and the clock has a column of its own where there is room for three. The conversation opens over the last column."
+        "The page of the row selected in Next stands beside it, and Today has a column of its own where there is room for three. The conversation opens over the last column."
     /// The day whole, a page or the projects, and the conversation with the
     /// assistant.
     public var day = "The day, a page, the conversation"

@@ -8,7 +8,9 @@ import Foundation
 /// is on the suggested tasks' page alone. Narrowed as every page is: a
 /// filter that opens in place as one list, and a field that narrows the
 /// tasks as it is typed in. What is typed is the view's, and
-/// `shown(typed:)` answers it.
+/// `shown(typed:)` answers it. Over its field stand the ways to the two
+/// lists the day does not draw (`lines`): what is not with the owner now,
+/// and the suggested tasks.
 public struct OpenTasksPage: Codable, Equatable, Sendable {
     /// One open task, or one suggested: its tick, its name, and one line
     /// of why or when, where there is either. A tap on its words opens its
@@ -82,6 +84,14 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
 
     /// "All open tasks".
     public var title: String
+    /// The page's first lines, over its field, each a line that stands
+    /// for a page of its own and opens it: "Not with you now, 2" (what
+    /// the owner waits on someone for, and what a session has) and
+    /// "Suggested tasks, 4" (the ones to answer; "Moss would drop 3
+    /// suggestions" where only such wait). In that order, each only where
+    /// it has something. They stood under Next in the day: the day draws
+    /// neither, and the door on Next's head leads here.
+    public var lines: [DayLine]
     /// "Show": All, Someone is waiting, Suggested, Flagged projects, No
     /// project, Closed projects, each with how many it lists. It opens in
     /// place, and a choice takes effect at once.
@@ -98,11 +108,12 @@ public struct OpenTasksPage: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        title: String = "All open tasks", filter: Door,
+        title: String = "All open tasks", lines: [DayLine] = [], filter: Door,
         search: SearchField = SearchField(placeholder: "Search open tasks", none: "No open task matches."), groups: [Group],
         everything: [Group]? = nil, empty: String? = nil
     ) {
         self.title = title
+        self.lines = lines
         self.filter = filter
         self.search = search
         self.groups = groups

@@ -1,27 +1,44 @@
 import Foundation
 import SubstrateCore
 
-// The night and what is happening: both read the digests. The night is the
-// items between the owner's last look of the day before and the first look
-// today; what is happening is the items after that, new while they are past
-// the project's review mark.
+// Updates: everything that came in since the owner stopped the day before,
+// by project, read from the digests. One rule says what of it is new
+// (`isNew`); the day draws at most three projects that hold something new,
+// and the page behind the part's door holds them all.
 
 extension DayEngine {
+    /// The first look of the day.
     var wokeAt: Date { day.notes.wokeAt ?? now }
-    var nightFrom: Date { day.notes.nightFrom ?? day.startOfToday.addingTimeInterval(-8 * 3600) }
+    /// When the owner stopped the day before, by their last look of it:
+    /// what came in after it is what Updates holds.
+    var stoppedAt: Date { day.notes.nightFrom ?? day.startOfToday.addingTimeInterval(-8 * 3600) }
 
     func name(of key: String) -> String { day.list(key)?.name ?? "On no project" }
 
-    func nightItems(_ digest: Digest) -> [Digest.Item] { digest.items.filter { $0.at > nightFrom && $0.at <= wokeAt } }
-
-    func dayItems(_ digest: Digest) -> [Digest.Item] { digest.items.filter { $0.at > wokeAt && $0.at <= now } }
-
-    func isNew(_ item: Digest.Item, in digest: Digest) -> Bool { item.at > (day.marks[digest.key] ?? wokeAt) }
+    /// What came in on a project since the owner stopped, the newest first.
+    func updateItems(_ digest: Digest) -> [Digest.Item] { digest.items.filter { $0.at > stoppedAt && $0.at <= now } }
 
     /// When the night was read today.
     var nightReadAt: Date? {
         guard let read = day.preference.nightReadAt, read >= day.startOfToday else { return nil }
         return read
+    }
+
+    /// The one rule for what is new. An item is new while it is later than
+    /// its project's mark (`today/reviewmark`, which "Got it" moves). What
+    /// came in before today's first look, or at that very moment, is new
+    /// only while the night is not read either (`nightReadAt`, which "Got
+    /// it, all read" sets, with every project's mark). Opening a row marks
+    /// nothing.
+    func isNew(_ item: Digest.Item, in digest: Digest) -> Bool {
+        if let mark = day.marks[digest.key], item.at <= mark { return false }
+        return item.at > wokeAt || nightReadAt == nil
+    }
+
+    /// Whether something from before today's first look is unread, by the
+    /// one rule: the ground is the planning one while it is.
+    var nightWaits: Bool {
+        day.digests.contains { digest in updateItems(digest).contains { $0.at <= wokeAt && isNew($0, in: digest) } }
     }
 
     /// What a digest's item was written from: the first record it names,
@@ -33,149 +50,277 @@ extension DayEngine {
         TimelineLine(id: id, time: clock(item.at), text: item.text, links: day.links(for: origin(item)))
     }
 
-    func nightItem(_ digest: Digest) -> NightItem? {
-        let items = nightItems(digest)
-        guard !items.isEmpty else { return nil }
-        let list = day.list(digest.key)
-        let seen = (day.marks[digest.key] ?? .distantPast) >= (items.first?.at ?? .distantFuture) || nightReadAt != nil
-        let mine = digest.needsOwner && day.notes.night[digest.key] == nil
-        var decision: NightDecision?
-        if digest.needsOwner {
-            let chosen = day.notes.night[digest.key]
-            decision = NightDecision(
-                question: digest.needsOwnerReason ?? "This may be yours.",
+    // MARK: A project's updates
+
+    /// One project's updates as the rules read them, before they are a row.
+    struct ProjectUpdates {
+        /// The project's id, or `TodayKinds.unfiled`.
+        var key: String
+        /// Nil where the project holds only something marked urgent.
+        var digest: Digest?
+        /// Everything that came in since the owner stopped, the newest first.
+        var items: [Digest.Item] = []
+        /// The new ones of them (`isNew`), the newest first.
+        var fresh: [Digest.Item] = []
+        /// What is marked urgent on the project and waits.
+        var urgent: [TaskItem] = []
+        /// It may be the owner's to take, and that is not answered.
+        var mine = false
+        /// The project's place among the priorities; unflagged last.
+        var flagged = Int.max
+        /// When what its row leads with happened.
+        var newest = Date.distantPast
+
+        /// Whether the day draws its row: it holds something new, or
+        /// something marked urgent that waits.
+        var stands: Bool { !fresh.isEmpty || !urgent.isEmpty }
+    }
+
+    /// When something marked urgent that waits is said to have happened:
+    /// when the assistant held it back, else when it was marked.
+    func heldSince(_ task: TaskItem) -> Date { task.heldAt ?? task.updatedAt }
+
+    /// Every project that holds something since the owner stopped, or
+    /// something marked urgent that waits, in the one order they are drawn
+    /// in: a project with something urgent that waits; the ones that may
+    /// be the owner's, are not answered and hold something new; then what
+    /// holds something new before what is read; and within each the
+    /// flagged projects in flag order, then the rest, the newest first.
+    var projectUpdates: [ProjectUpdates] {
+        var byKey: [String: ProjectUpdates] = [:]
+        var keys: [String] = []
+        for digest in day.digests {
+            let items = updateItems(digest)
+            guard !items.isEmpty else { continue }
+            let fresh = items.filter { isNew($0, in: digest) }
+            byKey[digest.key] = ProjectUpdates(
+                key: digest.key, digest: digest, items: items, fresh: fresh, mine: digest.needsOwner && day.notes.night[digest.key] == nil,
+                newest: (fresh.first ?? items[0]).at)
+            keys.append(digest.key)
+        }
+        // What is marked urgent and waits stands in its project's row, whether or not anything came in on it.
+        for task in waitingUrgent.sorted(by: { (heldSince($0), $0.id) > (heldSince($1), $1.id) }) {
+            let key = day.list(task.list)?.id ?? TodayKinds.unfiled
+            if byKey[key] == nil { keys.append(key) }
+            var project = byKey[key] ?? ProjectUpdates(key: key)
+            project.urgent.append(task)
+            project.newest = max(project.newest, heldSince(task))
+            byKey[key] = project
+        }
+        let places = Dictionary(priorities.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return keys.compactMap { key -> ProjectUpdates? in
+            guard var project = byKey[key] else { return nil }
+            project.flagged = places[key] ?? Int.max
+            return project
+        }.sorted { DayEngine.order($0) < DayEngine.order($1) }
+    }
+
+    /// Where a project's updates stand among the others (`projectUpdates`).
+    static func order(_ project: ProjectUpdates) -> (Int, Int, Int, Int, TimeInterval, String) {
+        (
+            project.urgent.isEmpty ? 1 : 0, project.mine && !project.fresh.isEmpty ? 0 : 1, project.fresh.isEmpty ? 1 : 0, project.flagged,
+            -project.newest.timeIntervalSince1970, project.key
+        )
+    }
+
+    /// The item of its digest a project's row leads with: its newest new
+    /// one, and its newest since the owner stopped where none is new. The
+    /// closed row shows it, except where something marked urgent waits in
+    /// the row and is shown first.
+    func leading(_ digest: Digest) -> Digest.Item? {
+        let items = updateItems(digest)
+        return items.first { isNew($0, in: digest) } ?? items.first
+    }
+
+    /// The item a digest's question is about, where the reason it gives is
+    /// one of the project's items in that item's own words (the same
+    /// words, whatever their case and marks): the newest such item that
+    /// has happened, new or read, since the owner stopped or before. Nil
+    /// where the reason is a sentence of its own, a question or a
+    /// statement that is no item's words, and where the digest asks
+    /// nothing.
+    func asked(_ digest: Digest) -> Digest.Item? {
+        guard digest.needsOwner, let reason = digest.needsOwnerReason else { return nil }
+        return digest.items.first { $0.at <= now && DayEngine.sameWords(reason, $0.text) }
+    }
+
+    /// The item "Take it" makes a task of: the one the digest's reason
+    /// names, and the one the row leads with where it names none and the
+    /// decision is the project's.
+    func takes(_ digest: Digest) -> Digest.Item? { asked(digest) ?? leading(digest) }
+
+    /// The item a "Take it" made a task of today, where it did: the task
+    /// is among what was added today, on the digest's project, and named
+    /// as the item reads. The option's line goes on naming that item when
+    /// a newer one leads the row.
+    func taken(_ digest: Digest) -> Digest.Item? {
+        guard day.notes.night[digest.key] == "take" else { return nil }
+        let added = Set(day.notes.added)
+        let names = Set(day.tasks.filter { added.contains($0.id) && (day.list($0.list)?.id ?? TodayKinds.unfiled) == digest.key }.map(\.name))
+        return digest.items.first { names.contains(DayEngine.taskName(of: $0)) }
+    }
+
+    /// What a task made of an item is named: the item's words, to a length
+    /// a name holds.
+    static func taskName(of item: Digest.Item) -> String { String(item.text.prefix(140)) }
+
+    /// When a row's first item happened, as its closed row says it before
+    /// the item's words: its clock time, after its date where it is of an
+    /// earlier day.
+    func when(_ at: Date) -> String { isToday(at) ? clock(at) : dateTime(at) }
+
+    /// One project's updates as a row. It opens to what is marked urgent
+    /// on the project and waits, and then to the project's new items and
+    /// nothing else, but for the one item a decision is about (`asked`):
+    /// that is listed with its options though it is read, or older than
+    /// what the row holds, last and read.
+    /// - Parameter whole: on the page, where a row with nothing new is
+    ///   listed too: it opens to all that came in on it since the owner
+    ///   stopped, read. The day draws no such row, and one that stands
+    ///   there for something urgent alone opens to that alone.
+    func updateRow(_ project: ProjectUpdates, whole: Bool = false) -> UpdateRow {
+        let list = day.list(project.key)
+        let shown = project.fresh.isEmpty && whole ? project.items : project.fresh
+        var entries: [(at: Date, item: UpdateItem)] = []
+        // What is marked urgent and waits is first in its project's row.
+        for task in project.urgent {
+            entries.append(
+                (
+                    heldSince(task),
+                    UpdateItem(
+                        id: "urgent-" + task.id, time: clock(heldSince(task)), text: task.name + ".",
+                        source: task.heldReason.map { "Moss thinks it can wait. \($0)" } ?? "Nobody has checked it yet.", pill: .urgent,
+                        marked: markedBlock(task, reasonSaid: task.heldReason != nil))
+                ))
+        }
+        // An item is named by when it happened, so one that arrives moves the others and none changes its name.
+        var named: Set<String> = []
+        func entry(_ item: Digest.Item, read: Bool) -> (at: Date, item: UpdateItem) {
+            var id = "\(project.key)-\(Int(item.at.timeIntervalSince1970))"
+            while !named.insert(id).inserted { id += "+" }
+            return (
+                item.at,
+                UpdateItem(
+                    id: id, time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
+                    // The button under it is named for where it goes, as every link is.
+                    read: read, links: day.links(for: origin(item)))
+            )
+        }
+        // Whose they are is asked where the row lists something that came in, and of the item the digest's reason names.
+        let asks = project.digest.flatMap { $0.needsOwner && !shown.isEmpty ? $0 : nil }
+        let about = asks.flatMap(asked)
+        var under: String?
+        for item in shown {
+            let made = entry(item, read: project.fresh.isEmpty)
+            if item == about { under = under ?? made.item.id }
+            entries.append(made)
+        }
+        // That item is listed with its options though it is read, or older than what the row holds: last and
+        // dimmed, so the options have their item over them.
+        if let about, under == nil {
+            let made = entry(about, read: true)
+            under = made.item.id
+            entries.append(made)
+        }
+        // The day is said wherever it changes down the list, which starts at today.
+        var last = day.startOfToday
+        let items = entries.map { entry -> UpdateItem in
+            var item = entry.item
+            let start = calendar.startOfDay(for: entry.at)
+            if start != last { item.day = dated(entry.at) }
+            last = start
+            return item
+        }
+        var decision: UpdateDecision?
+        if let digest = asks, let lead = shown.first {
+            let chosen = day.notes.night[project.key]
+            // The task is, or was, made of one item: the option's line names that one.
+            let subject = taken(digest) ?? about ?? lead
+            decision = UpdateDecision(
+                // Where the reason is an item's own sentence the decision is that item's: its options stand
+                // under it, wherever it stands in the list, and the sentence is not said a second time. Where
+                // it is a sentence of its own the decision is the project's: under no item, after them all,
+                // with the reason said over its options.
+                under: under, question: about == nil ? digest.needsOwnerReason ?? "This may be yours." : nil,
                 options: OptionList(
                     .round,
                     [
                         OptionRow(
-                            id: "take", name: "Take it", line: "A task on \(list?.name ?? "no project"): \(items[0].text)",
-                            selected: chosen == "take", command: .answerNight(project: digest.key, option: "take")),
+                            id: "take", name: "Take it", line: "A task on \(list?.name ?? "no project"): \(subject.text)",
+                            selected: chosen == "take", command: .answerNight(project: project.key, option: "take")),
                         OptionRow(
                             id: "no", name: "Not mine", line: "Nothing is made. It stays in the timeline as what happened.", selected: chosen == "no",
-                            command: .answerNight(project: digest.key, option: "no")),
+                            command: .answerNight(project: project.key, option: "no")),
                     ]), chosen: chosen == nil ? nil : "Chosen.")
         }
-        return NightItem(
-            id: digest.key, tile: list.map { tile($0) }, name: name(of: digest.key), stripe: Stripe(list?.flag),
-            count: seen ? "read" : "\(items.count) new", pill: mine ? Pill(.caution, "Yours?") : nil, text: digest.line ?? items[0].text,
-            lines: items.enumerated().map { line($1, id: "\(digest.key)-\($0)") }, decision: decision,
-            open: list.map { ButtonPresentation("Open the project", role: .quiet, opens: .project($0.id)) },
-            gotIt: seen ? nil : ButtonPresentation("Got it", role: .secondary, command: .gotIt(project: digest.key)), seen: seen)
+        // The one small thing its name's line ends with.
+        let end: UpdateRow.End? =
+            if !project.urgent.isEmpty {
+                .pill(.urgent)
+            } else if project.mine {
+                .pill(Pill(.caution, "Yours?"))
+            } else if project.fresh.count > 1 {
+                .count("\(project.fresh.count) new")
+            } else {
+                nil
+            }
+        return UpdateRow(
+            id: project.key, tile: list.map { tile($0) }, name: name(of: project.key), stripe: Stripe(list?.flag), end: end,
+            when: when(entries.first?.at ?? now), read: !project.stands, items: items, decision: decision,
+            gotIt: project.fresh.isEmpty ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: project.key)),
+            open: list.map { ButtonPresentation("Open the project", role: .quiet, opens: .project($0.id)) })
     }
 
-    /// - Parameter leads: the night is the current item.
-    func night(leads: Bool) -> NightPresentation {
-        let items = day.digests.compactMap(nightItem)
-        let mine = items.filter { $0.pill != nil }
-        let flagged = items.filter { $0.pill == nil && $0.stripe.flag != nil }.sorted { priorityOrder($0.id) < priorityOrder($1.id) }
-        let rest = items.filter { $0.pill == nil && $0.stripe.flag == nil }
-        let read = nightReadAt
-        let count = day.digests.map { nightItems($0).count }.reduce(0, +)
-        var line: String
-        if let read {
-            line = "The night, read at \(clock(read))."
-        } else if count == 0 {
-            line = "Nothing came in overnight."
-        } else {
-            line = "\(nightName): \(Words.low(Words.things(count, "thing"))) on \(Words.low(Words.things(items.count, "project")))."
-            line += mine.isEmpty ? " Nothing needs you." : " \(Words.num(mine.count)) may be yours."
+    // MARK: The part of the day, and its page
+
+    /// How many rows of updates the day draws: the rest are on the page.
+    static let updatesShown = 3
+
+    /// How many items are new, on every project: what the part's door counts.
+    func newCount(_ projects: [ProjectUpdates]) -> Int { projects.map(\.fresh.count).reduce(0, +) }
+
+    /// Updates as a part of the day: its head, whose door counts the new
+    /// items and opens the page of every update, over at most three rows,
+    /// only projects that hold something new or something marked urgent
+    /// that waits. With nothing new it is its head alone. Nil where
+    /// nothing came in since the owner stopped and nothing marked urgent
+    /// waits.
+    var updates: UpdatesPresentation? {
+        let projects = projectUpdates
+        guard !projects.isEmpty else { return nil }
+        let new = newCount(projects)
+        return UpdatesPresentation(
+            door: ButtonPresentation(new > 0 ? Words.counted(DayEngine.allUpdates, new) : DayEngine.allUpdates, role: .quiet, opens: .updates),
+            rows: projects.filter(\.stands).prefix(DayEngine.updatesShown).map { updateRow($0) })
+    }
+
+    /// The door of the part's head, before its count.
+    static let allUpdates = "All updates"
+
+    /// The page behind the part's door: everything since the owner
+    /// stopped, one row a project, in three groups. A row with nothing new
+    /// opens to its items, read.
+    var updatesPage: UpdatesPage {
+        let projects = projectUpdates
+        let mine = projects.filter(\.mine)
+        let flagged = projects.filter { !$0.mine && $0.flagged != Int.max }
+        let rest = projects.filter { !$0.mine && $0.flagged == Int.max }
+        var groups: [UpdatesPage.Group] = []
+        for (id, label, held) in [("mine", "Yours to decide", mine), ("priorities", "On your priorities", flagged), ("rest", "The rest", rest)]
+        where !held.isEmpty {
+            groups.append(UpdatesPage.Group(id: id, label: label, rows: held.map { updateRow($0, whole: true) }))
         }
-        var groups: [NightPresentation.Group] = []
-        if !mine.isEmpty { groups.append(.init(id: "mine", label: "Yours to decide", items: mine)) }
-        if !flagged.isEmpty { groups.append(.init(id: "priorities", label: "On your priorities", items: flagged)) }
-        if !rest.isEmpty { groups.append(.init(id: "rest", label: "The rest", items: rest)) }
-        let quiet = priorities.filter { list in !items.contains { $0.id == list.id } }
+        let count = projects.map(\.items.count).reduce(0, +)
+        let new = newCount(projects)
+        let quiet = priorities.filter { list in !projects.contains { $0.key == list.id } }
         let stale = day.stale.first.map { source in
             StaleNote("\(source.name) has not synced" + (source.since.map { " since \(dated($0))" } ?? "") + ".")
         }
-        return NightPresentation(
-            line: line, unread: read == nil && count > 0, leads: leads, title: leads ? "Read the night" : "The night",
-            headline: count == 0 ? nil : mine.isEmpty ? "Nothing needs you." : "\(Words.num(mine.count)) may be yours.",
-            coverage: "Since \(dateTime(nightFrom)).", stale: stale, groups: groups,
+        return UpdatesPage(
+            coverage: "Since \(dateTime(stoppedAt)).", stale: stale, groups: groups,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
-            gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readNight) : nil,
-            read: read.map { "Read at \(clock($0))." }, empty: count == 0 ? "Nothing came in since you stopped." : nil)
-    }
-
-    /// The hour from which what came in before the first look is no longer
-    /// called the night.
-    static let middayHour = 12
-
-    /// What the stretch before the first look of the day is called. It
-    /// runs from the last look of the day before to the first one today,
-    /// so on a day first looked at in the afternoon it holds the morning
-    /// too: "Overnight" over a line from 15:00 was wrong.
-    var nightName: String {
-        let midday = calendar.date(bySettingHour: DayEngine.middayHour, minute: 0, second: 0, of: now) ?? now
-        return now < midday ? "Overnight" : "While you were away"
-    }
-
-    /// Whether the night would lead: unread, with something in it.
-    var nightWaits: Bool { nightReadAt == nil && day.digests.contains { !nightItems($0).isEmpty } }
-
-    // MARK: What is happening
-
-    func happeningGroup(_ key: String, items: [HappeningItem]) -> HappeningGroup {
-        let list = day.list(key)
-        return HappeningGroup(
-            id: key, tile: list.map { tile($0) }, name: name(of: key), stripe: Stripe(list?.flag), opens: list.map { .project($0.id) }, items: items)
-    }
-
-    /// Nil when nothing has come in today and nothing marked urgent waits.
-    var happening: HappeningPresentation? {
-        var byKey: [String: [HappeningItem]] = [:]
-        var fresh: [(at: Date, key: String, text: String)] = []
-        for digest in day.digests {
-            for (index, item) in dayItems(digest).enumerated() {
-                let new = isNew(item, in: digest)
-                byKey[digest.key, default: []].append(
-                    HappeningItem(
-                        id: "\(digest.key)-\(index)", time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
-                        // The button under it is named for where it goes, as every link is.
-                        isNew: new, links: day.links(for: origin(item))))
-                if new { fresh.append((item.at, digest.key, item.text)) }
-            }
-        }
-        // What is marked urgent and waits is first in its project's group.
-        let waiting = waitingUrgent
-        for task in waiting {
-            let key = task.list ?? TodayKinds.unfiled
-            let item = HappeningItem(
-                id: "urgent-" + task.id, time: clock(task.heldAt ?? task.updatedAt), text: task.name + ".",
-                source: task.heldReason.map { "Moss thinks it can wait. \($0)" } ?? "Nobody has checked it yet.", pill: .urgent,
-                marked: markedBlock(task, reasonSaid: task.heldReason != nil))
-            byKey[key, default: []].insert(item, at: 0)
-        }
-        guard !byKey.isEmpty else { return nil }
-        // Every project with something in it is listed whole, with nothing
-        // folded inside: the flagged ones in flag order, then the others by
-        // name, then what is on no project.
-        let flaggedKeys = priorities.map(\.id).filter { byKey[$0] != nil }
-        let restKeys = byKey.keys.filter { !flaggedKeys.contains($0) }.sorted {
-            (day.list($0) == nil ? 1 : 0, name(of: $0), $0) < (day.list($1) == nil ? 1 : 0, name(of: $1), $1)
-        }
-        let groups = (flaggedKeys + restKeys).map { happeningGroup($0, items: byKey[$0] ?? []) }
-        // The latest new thing leads the closed line, a flagged project's first.
-        fresh.sort { (priorityOrder($0.key), $1.at) < (priorityOrder($1.key), $0.at) }
-        let lead = fresh.first
-        let others = max(0, fresh.count - 1)
-        let otherProjects = Set(fresh.dropFirst().map(\.key)).count
-        var line =
-            waiting.isEmpty
-            ? "" : (waiting.count == 1 ? "One thing is marked urgent and waits here. " : "\(Words.num(waiting.count)) things are marked urgent and wait here. ")
-        if let lead {
-            line += lead.text
-            if others > 0 { line += " And \(Words.low(Words.num(others))) more on \(Words.low(Words.things(otherProjects, "project")))." }
-        } else {
-            line += waiting.isEmpty ? "Nothing new since you last looked." : ""
-        }
-        return HappeningPresentation(
-            line: line.trimmingCharacters(in: .whitespaces), time: waiting.isEmpty ? lead.map { clock($0.at) } : nil,
-            tile: waiting.isEmpty ? lead.flatMap { day.list($0.key) }.map { tile($0) } : nil, pill: waiting.isEmpty ? nil : .urgent, quiet: fresh.isEmpty,
-            groups: groups,
-            gotIt: fresh.isEmpty ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)),
-            // Said once: the closed line already says it when nothing urgent waits there.
-            nothingNew: fresh.isEmpty && !waiting.isEmpty ? "Nothing new since you last looked." : nil)
+            gotIt: new > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readUpdates) : nil,
+            read: new > 0 ? nil : nightReadAt.map { "Read at \(clock($0))." }, empty: projects.isEmpty ? "Nothing came in since you stopped." : nil)
     }
 
     // MARK: Earlier today

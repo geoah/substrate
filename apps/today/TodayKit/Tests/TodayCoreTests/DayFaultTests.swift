@@ -84,6 +84,8 @@ struct DayFaultTests {
         let morning = try #require(cold.todaysRoutines.first { $0.title == "Morning medication" })
         let row = cold.row(morning, state: .next)
         #expect(row.line == "Reading\u{2026}" && row.trailing == .waits, "no tick to press before its logs are read")
+        // When it is due is known before its logs are: the row stands in the day's time column while it waits.
+        #expect(row.time == cold.clock(morning.slot))
         guard case let .routine(card) = row.body else { return #expect(Bool(false)) }
         #expect(card.items.isEmpty && card.done == nil && card.skip == nil)
         // Nothing of yesterday is asked after before its logs are read either.
@@ -156,21 +158,37 @@ struct DayFaultTests {
         #expect(seen > 2000)
     }
 
-    // MARK: The night's name
+    // MARK: One name for what came in
 
-    @Test func theNightIsCalledOvernightOnlyUntilMidday() {
-        // The night is unread all day in this day: nothing marks it read.
-        func night(_ clock: String) -> NightPresentation {
+    @Test func whatCameInIsCalledUpdatesAtEveryHour() throws {
+        // Nothing is read all day in this day: no mark, and the night is not read. What came in before the first
+        // look was called the night until midday and "While you were away" after, over a line from 15:00 too.
+        func unread(_ clock: String) -> DayEngine {
             engine(clock) { state in
                 let key = RecordFold.key(TodayKinds.preference, TodayKinds.preferenceID)
                 state.linked.records[key]?.properties["nightReadAt"] = nil
-            }.night(leads: false)
+                for (key, record) in state.linked.records where record.kind == TodayKinds.reviewmark { state.linked.records[key] = nil }
+            }
         }
-        #expect(night("07:05").line.hasPrefix("Overnight: twelve things on seven projects."))
-        #expect(night("11:59").line.hasPrefix("Overnight: "))
-        #expect(night("12:00").line.hasPrefix("While you were away: twelve things on seven projects."))
-        #expect(night("19:47").line.hasPrefix("While you were away: "))
-        // The name changes at an instant of its own, which what draws the day ahead is made at.
-        #expect(engine("11:00").turns.contains(TodayFixtures.at("12:00")))
+        let encoder = JSONEncoder()
+        for clock in ["07:05", "11:59", "12:00", "19:47"] {
+            let day = unread(clock)
+            let part = try #require(day.pane.updates, "\(clock)")
+            #expect(part.title == "Updates" && part.door.title.hasPrefix("All updates, ") && day.updatesPage.title == "Updates", "\(clock)")
+            // No word on the day or on the page calls it anything else.
+            let words =
+                String(decoding: try encoder.encode(day.pane), as: UTF8.self) + String(decoding: try encoder.encode(day.updatesPage), as: UTF8.self)
+            for old in ["Overnight", "While you were away", "The night", "Read the night", "what is happening"] {
+                #expect(!words.contains(old), "\(clock): \(old)")
+            }
+        }
+        // The same things are counted a minute before midday and at it.
+        #expect(unread("11:59").pane.updates?.door.title == unread("12:00").pane.updates?.door.title)
+        // Nothing is renamed at midday, so what draws the day ahead needs no instant there: on a day with no
+        // task, whose own times are turns of the day, midday is none.
+        let bare = engine("11:00") { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.task { state.linked.records[key] = nil }
+        }
+        #expect(!bare.turns.contains(TodayFixtures.at("12:00")) && bare.turns.contains(TodayFixtures.at("14:20")))
     }
 }

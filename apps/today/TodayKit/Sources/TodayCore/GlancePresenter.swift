@@ -37,8 +37,9 @@ public enum GlancePresenter {
         var meetings: [GlanceMeeting] = []
 
         func take(_ row: Row, leads: Bool) {
-            // What is done, and the saved plan's row, which is the way back into the plan, are not things ahead.
-            guard row.state != .done, !(row.id == "plan" && engine.planSaved) else { return }
+            // What is done is no thing ahead. The plan's row is one only while the plan is not saved: saved, the
+            // way back into it is a door on Today's head, and no row.
+            guard row.state != .done else { return }
             let item = item(row, engine)
             if leads { out.now = item } else { out.upcoming.append(item) }
             for prefix in ["task:", "urgent:"] where row.id.hasPrefix(prefix) {
@@ -47,7 +48,7 @@ public enum GlancePresenter {
             }
         }
 
-        // The day in the one order it is drawn in: what is above Next, its rows, what is below it, the clock.
+        // The day in the one order it is drawn in: what stands above the named parts, Updates, Next's rows, Today.
         for item in pane.items {
             let leads = item.id == pane.lead
             switch item {
@@ -69,9 +70,10 @@ public enum GlancePresenter {
                     if out.next == nil, !row.live { out.next = glance }
                     out.upcoming.append(self.item(row, meeting))
                 }
-            // The night's line, the priorities, what is happening, what the assistant asks, the lines that stand
-            // for more and what is still being read are the app's to say: none is a thing of the day's order.
-            case .night, .priorities, .happening, .unfinished, .line, .note:
+            // A row of updates, what the assistant asks, the lines that stand for more, what is still being read
+            // and the line that says now are the app's to say: none is a thing of the day's order, and a widget
+            // says the time itself.
+            case .update, .unfinished, .line, .note, .now:
                 continue
             }
         }
@@ -100,7 +102,8 @@ public enum GlancePresenter {
     /// and what was not logged yesterday says no more than that.
     static func item(_ row: Row, _ engine: DayEngine) -> GlanceItem {
         var title = row.title
-        var line = row.line
+        // A widget draws no time column: a routine with nothing else to say says when it is due, as it did.
+        var line = row.lineWithTime
         var route: TodayRoute?
         // A row of the day is two lines: its project is its card's.
         var project = row.chips.project

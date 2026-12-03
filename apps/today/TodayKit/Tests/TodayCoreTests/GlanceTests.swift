@@ -64,7 +64,8 @@ struct GlanceTests {
             next.title == "Tomas" && next.time == "14:20" && !next.counts && next.start == TodayFixtures.at("14:20") && next.end == TodayFixtures.at("14:40"))
         // The tasks ahead are today's, every one of them, and the meetings the four the owner chose not to go to less.
         #expect(day.left == "11 tasks and 11 meetings left")
-        // The tasks are the pane's task rows, which stand in Next, in its order, and the saved plan's row is no thing ahead.
+        // The tasks are the pane's task rows, which stand in Next, in its order. The saved plan is no thing ahead:
+        // it is no row of the day, and the way back into it is a door on Today's head.
         let rows = pane.items.compactMap { item -> String? in
             if case let .row(row) = item, row.id.hasPrefix("task:") { "row:" + row.id } else { nil }
         }
@@ -74,12 +75,12 @@ struct GlanceTests {
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
         // A row of the day is two lines, and a widget still says each task's project.
         #expect(day.tasks.items.map(\.project).prefix(3) == ["Security hardening", "External API reliability", "Lantern"])
-        #expect(!day.upcoming.contains { $0.title == "Today's plan" } && !day.upcoming.contains { $0.id == now.id })
+        #expect(!day.upcoming.contains { $0.id == "row:plan" } && pane.today.door?.opens == .plan && !day.upcoming.contains { $0.id == now.id })
         #expect(GlanceWords.more(7) == "and 7 more" && GlanceWords.more(0) == nil)
         // What follows is rows and meetings as the pane orders them, the next fixed point in its own place with its start and its end.
         let order = pane.items.compactMap { item -> String? in
             switch item {
-            case let .row(row): row.id == "plan" ? nil : item.id
+            case .row: item.id
             case let .meeting(meeting): meeting.off ? nil : item.id
             default: nil
             }
@@ -271,7 +272,7 @@ struct GlanceTests {
             state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["completedAt"] = TodayFixtures.ts("11:20")
         }
         #expect(one.left == "16 tasks and 11 meetings left" && one.tasks.standing == "4 of 20 tasks done")
-        // What cannot wait is a task of today, once, whether it interrupts or waits in what is happening.
+        // What cannot wait is a task of today, once, whether it interrupts or waits in Updates.
         let urgent = glance("11:40")
         #expect(urgent.tasks.items.first?.id == "row:urgent:inc-2" && urgent.left?.hasPrefix("12 tasks") == true)
 
@@ -308,7 +309,7 @@ struct GlanceTests {
             let state = await harness.state
             let day = GlancePresenter.day(state, now: TodayFixtures.at("08:20"), calendar: TodayFixtures.calendar)
             var done: [String] = []
-            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
+            for item in await harness.presentation.pane.today.items { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
             return (day.left, day.tasks.standing, done)
         }
         let harness = root(app(), at: "08:20")

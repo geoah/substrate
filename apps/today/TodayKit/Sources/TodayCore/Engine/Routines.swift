@@ -125,21 +125,28 @@ extension DayEngine {
     /// Said in place of a routine's line while its logs are not read.
     static let reading = "Reading\u{2026}"
 
+    /// A routine still to log, as a row of Today. When it is due is
+    /// the row's `time`, which a closed row draws in the column the
+    /// meetings' times stand in. Its line is what it holds: how many items
+    /// and how many of them are logged, or what one thing alone is (its
+    /// dose); one thing with nothing to say of it has no line, and says
+    /// when it is due where its time is not drawn (`Row.lineWithTime`).
     func row(_ routine: RoutineRow, state: Row.State) -> Row {
+        let time = clock(routine.slot)
         // A cold open has the day's routines from what the device kept before it has their logs: one logged this
         // morning would stand unticked, and could be logged a second time. Until the logs are read it waits.
         guard day.read else {
             return Row(
                 id: routine.id, glyph: .routine, title: routine.title, line: DayEngine.reading, state: state, trailing: .waits,
-                body: .routine(RoutineCard(items: [], done: nil, skip: nil)))
+                body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: time)
         }
         let left = open(routine).count
         let count = routine.occurrences.count
-        let line: String
+        let line: String?
         if count > 1 {
             line = left < count ? "\(count - left) of \(count) logged" : "\(count) items"
         } else {
-            line = day.series[routine.occurrences[0].series].flatMap(detail).map(Words.fragment) ?? "At \(clock(routine.slot))"
+            line = day.series[routine.occurrences[0].series].flatMap(detail).map(Words.fragment)
         }
         // Some of it is logged: its tick says how much, as its line does.
         let part = left > 0 && left < count ? Double(count - left) / Double(count) : nil
@@ -148,7 +155,7 @@ extension DayEngine {
             trailing: .tick(
                 ButtonPresentation(
                     allWord(routine), glyph: .done, iconOnly: true, role: .secondary, command: .log(row: routine.id, done: true), part: part)),
-            body: .routine(routineCard(routine)))
+            body: .routine(routineCard(routine)), time: time)
     }
 
     /// A routine row finished today, as a row of what is done: crossed out,

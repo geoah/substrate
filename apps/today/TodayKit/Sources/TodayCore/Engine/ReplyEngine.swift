@@ -195,8 +195,10 @@ public extension DayEngine {
     /// has the reply's field, whatever its first step.
     func madeFromChat(_ task: TaskItem) -> Bool { task.origin.map { ReplyPlaces.takesReply($0) } ?? false }
 
-    /// A task's first real step, as the button its row ends with, by the
-    /// design's table, from its advice and where a reply to it goes:
+    /// A task's first real step, by the design's table, from its advice
+    /// and where a reply to it goes. A closed row draws no button for it:
+    /// the opened row holds it and the row's menu offers it first
+    /// (`stepEntry`):
     /// - **Answer** where it was made from a chat message whose provider
     ///   posts and reads live, unless the checker judged otherwise; and
     ///   where the checker judged it an answer and it has a place to copy

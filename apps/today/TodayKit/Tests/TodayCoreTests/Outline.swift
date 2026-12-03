@@ -2,22 +2,28 @@ import Foundation
 
 @testable import TodayCore
 
+/// Today's timeline alone, as the tests of what is still ahead read it:
+/// what is open in time order, with what is said while the calendar is
+/// read, and the wrap. Without Today's first lines, what yesterday left
+/// and what is done today.
+func timeline(_ pane: PanePresentation) -> [PaneItem] {
+    pane.today.items.filter { $0.id != "row:yesterday" && $0.id != "earlier" }
+}
+
 /// A pane as indented text: what a reader checks a moment's order by. Its
-/// four parts, each under its name, in the order drawn.
+/// parts, each under its name, in the order drawn.
 func outline(_ pane: PanePresentation) -> String {
     var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
     func item(_ item: PaneItem) -> String {
         switch item {
-        case let .night(night):
-            return
-                "night\(night.leads ? "*" : ""): \(night.line) [\(night.groups.map { "\($0.label): \($0.items.map(\.name).joined(separator: ","))" }.joined(separator: "; "))]"
-        case let .priorities(priorities):
-            func line(_ line: PriorityLine) -> String {
-                "\(line.name)[\(line.stripe.flag?.rawValue ?? "-")\(line.stripe.suggested ? "?" : "")] \(line.suggestion ?? line.standing ?? "")"
-            }
-            // The lines drawn, then the ones behind the fold after its words.
-            let folded = priorities.more.map { " || \($0): " + priorities.rest.map(line).joined(separator: " | ") } ?? ""
-            return "priorities: " + (priorities.empty ?? priorities.lines.map(line).joined(separator: " | ") + folded)
+        case let .update(row):
+            let end =
+                switch row.end {
+                case let .pill(pill)?: " [\(pill.word)]"
+                case let .count(count)?: " \(count)"
+                case nil: ""
+                }
+            return "update \(row.name)\(end): \(row.when) \(row.items.first?.text ?? "") {\(row.items.count)}"
         case let .earlier(earlier):
             return "earlier: \(earlier.count) - "
                 + earlier.entries.map { entry in
@@ -27,8 +33,6 @@ func outline(_ pane: PanePresentation) -> String {
                     case let .line(line): "\(line.time) \(line.text)"
                     }
                 }.joined(separator: " / ")
-        case let .happening(h):
-            return "happening: \(h.time ?? "") \(h.line) {\(h.groups.map { "\($0.name):\($0.items.count)" }.joined(separator: ","))}"
         case let .row(row):
             let ends =
                 switch row.trailing {
@@ -53,16 +57,18 @@ func outline(_ pane: PanePresentation) -> String {
             case let .looksDone(rows): return "line: \(line.title) v [\(rows.map(\.title).joined(separator: " / "))]"
             }
         case let .note(n): return "note: \(n.text)"
+        case let .now(now): return "now: \(now.time)"
         }
     }
     out.append("above:")
     out += pane.above.map { "  " + item($0) }
-    out.append("next: \(pane.next.empty ?? "")")
+    out.append("updates: \(pane.updates?.door.title ?? "-")")
+    out += (pane.updates?.items ?? []).map { "  " + item($0) }
+    out.append("next: \(pane.next.empty ?? "")\(pane.next.door.map { " [\($0.title)]" } ?? "")")
+    if let plan = pane.next.plan { out.append("  (plan) " + item(.row(plan))) }
     for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }
     out += pane.next.lines.map { "  " + item(.line($0)) }
-    out.append("below:")
-    out += pane.below.map { "  " + item($0) }
-    out.append("clock:")
-    out += pane.clock.map { "  " + item($0) }
+    out.append("today:\(pane.today.door.map { " [\($0.title)]" } ?? "")")
+    out += pane.today.items.map { "  " + item($0) }
     return out.joined(separator: "\n")
 }

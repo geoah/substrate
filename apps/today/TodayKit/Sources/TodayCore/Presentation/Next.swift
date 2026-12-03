@@ -1,10 +1,11 @@
 import Foundation
 
-// Next: what to work on, and where each thing starts (proposal 111). At
-// most seven open things, each with the reason it is there and its first
-// step as a button; under them, where more things have a reason to be
-// there, one line that opens in place to them; and then one line for each
-// thing that stands for more: what looks done, and every open task.
+// Next: what to work on, and where each thing starts (proposal 111). Its
+// head, with the door to every open task. "Plan the day" first, while the
+// plan is not saved. At most seven open things, each with the reason it is
+// there and its first step; under them, where more things have a reason to
+// be there, one line that opens in place to them; and then the line of
+// what looks done, which opens in place too.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -39,11 +40,13 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     public static func < (lhs: NextRule, rhs: NextRule) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// The first real step of a thing, as the one button its closed line ends
-/// with, by the design's table (proposal 111). `open` and `join` leave the
-/// app for the place the thing lives; `answer` and `session` open the row,
-/// where the step is taken. A thing with none has no such button: its row
-/// ends with its tick, and opens to the task as it always did.
+/// The first real step of a thing, by the design's table (proposal 111).
+/// `open` and `join` leave the app for the place the thing lives; `answer`
+/// and `session` are taken in the opened row. A meeting's line ends with
+/// its Join as a button. A row of Next draws no button for its step: a tap
+/// opens the row, where the step is taken, and the row's menu offers the
+/// step first (`Row.menu`). A thing with none opens to the task as it
+/// always did.
 public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         /// The owner's own line, sent on an explicit Send: it opens the row
@@ -101,14 +104,25 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     /// a link that opens elsewhere.
     public var leaves: Bool { kind == .open }
 
-    /// Whether a tap opens the row it ends, in place.
+    /// Whether it is taken in the opened row: taking it opens the row.
     public var opensRow: Bool { kind == .answer || kind == .session }
 }
 
-/// Next: its rows in their order, and the lines under them.
+/// Next: its head, its rows in their order, and the lines under them.
 public struct NextPresentation: Codable, Equatable, Sendable {
-    /// "Next": said over the rows, and not at all where there is none.
+    /// "Next": the part's name, on its head.
     public var title: String
+    /// The door at the end of the name's line: "All tasks, 80", which
+    /// opens the page of every open task and says how many there are, so
+    /// the seven rows are never read as all of them. Nil where no task is
+    /// open and no suggested one waits.
+    public var door: ButtonPresentation?
+    /// "Plan the day": Next's first row while today's plan is not saved,
+    /// since planning is the next thing to do. It opens the plan's page.
+    /// It stands on the rows' surface and is none of the seven (`rows`),
+    /// nor of what is behind the line (`more`). Nil once the plan is
+    /// saved, and where there is nothing to plan.
+    public var plan: Row?
     /// At most seven. What is owed at a meeting that is on or about to
     /// start is not among them while it stands above that meeting
     /// (`PanePresentation.above`): a thing is listed once, and the seven
@@ -116,28 +130,48 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     public var rows: [NextRow]
     /// Said in place of the rows: "Nothing needs you now", or "Reading…"
     /// while the records are not read. Not said while something stands
-    /// above a meeting for the owner.
+    /// above a meeting for the owner, nor that nothing needs the owner
+    /// while the plan's row leads: planning does.
     public var empty: String?
-    /// One line each, only where it has something: what looks done, what
-    /// is not with the owner now, and every open task.
+    /// The lines under the rows, each only where it has something. One
+    /// today: what looks done, which opens in place. A line that opens a
+    /// page of its own is no line of Next: what is not with the owner and
+    /// the suggested tasks are reached from the page of every open task
+    /// (`OpenTasksPage.lines`).
     public var lines: [DayLine]
     /// What else has a reason to be in Next and no row among `rows`:
     /// behind one line directly under the rows, which opens in place to
     /// them. Nil where Next holds everything that has a reason to be in it.
     public var more: NextMore?
 
-    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], more: NextMore? = nil) {
+    public init(
+        title: String = "Next", door: ButtonPresentation? = nil, plan: Row? = nil, rows: [NextRow] = [], empty: String? = nil,
+        lines: [DayLine] = [], more: NextMore? = nil
+    ) {
         self.title = title
+        self.door = door
+        self.plan = plan
         self.rows = rows
         self.empty = empty
         self.lines = lines
         self.more = more
     }
 
+    /// The part's head: its name, with its door. A view draws it wherever
+    /// the part has a door or rows, also over what Next says in their
+    /// place (`empty`): "Nothing needs you now" is said of what has a
+    /// reason to be in Next, and the door still leads to every task that
+    /// is open.
+    public var head: PartHead { PartHead(title, door: door) }
+
+    /// Next's own rows in the order drawn: the plan's while it leads, then
+    /// the seven.
+    public var listed: [Row] { (plan.map { [$0] } ?? []) + rows.map(\.row) }
+
     /// The rows and the lines as things of the day, in the order drawn.
     /// What `more` opens to is not among them: it is drawn only while its
     /// line is open, which is the view's to know.
-    public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+    public var items: [PaneItem] { listed.map(PaneItem.row) + lines.map(PaneItem.line) }
 }
 
 /// What else needs the owner: the things that have a reason to be in Next
@@ -145,7 +179,7 @@ public struct NextPresentation: Codable, Equatable, Sendable {
 /// line says what they are and then how many, as every line that stands
 /// for items does ("More that needs you, 3"), and opens in place to them:
 /// each is the row Next would hold, in Next's own order, with its project,
-/// its reason, its first step and what ends it. Twenty at most, and the
+/// its reason and what ends it. Twenty at most, and the
 /// line counts the ones it lists. What is owed at a meeting that is on or
 /// about to start stands above that meeting and is not among them.
 public struct NextMore: Codable, Equatable, Sendable {
@@ -161,17 +195,18 @@ public struct NextMore: Codable, Equatable, Sendable {
 
 /// One thing in Next: an open task, a suggested one, or an agent session
 /// that needs the owner. Its row is a row of the day: its title, its
-/// project and the reason it is here, its first step as a button on that
-/// line, and what ends it: a task's tick, always, so it can be marked
-/// done; the arrow of what opens in place on a suggestion and a session.
-/// A suggestion is led by the assistant's mark and its stripe is hollow.
+/// project and the reason it is here as one paragraph under it, and what
+/// ends it: a task's tick, and a suggested task's, always, so it can be
+/// marked done; the arrow of what opens in place on a session. Its first
+/// step is the opened row's, and the first entry of the row's menu. A
+/// suggestion is led by the assistant's mark and its stripe is hollow.
 public struct NextRow: Codable, Equatable, Sendable, Identifiable {
     /// The rule that put it here.
     public var rule: NextRule
     public var row: Row
 
     public var id: String { row.id }
-    /// Its first step, where it has one: a button on its reason's line.
+    /// Its first step, where it has one.
     public var step: FirstStep? { row.step }
 
     public init(rule: NextRule, row: Row) {
@@ -180,12 +215,12 @@ public struct NextRow: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One line of the day that stands for more than it shows: it opens a
-/// page, or opens in place to what it holds. Its mark stands where a row's
-/// does, and its words say what and then how many, once, in digits
-/// (`Words.counted`): "Tasks that look done, 3", "Not with you now, 2",
-/// "All open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss
-/// would drop 3 suggestions" where only such wait).
+/// One line that stands for more than it shows, in the day or at the head
+/// of a page: it opens a page, or opens in place to what it holds. Its
+/// mark stands where a row's does, and its words say what and then how
+/// many, once, in digits (`Words.counted`): "Tasks that look done, 3",
+/// "Not with you now, 2", "Suggested tasks, 4" (the ones to answer; "Moss
+/// would drop 3 suggestions" where only such wait), "Priorities, 4".
 public struct DayLine: Codable, Equatable, Sendable, Identifiable {
     public enum Opens: Codable, Equatable, Sendable {
         /// A page: the line ends with an arrow right.

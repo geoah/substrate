@@ -195,8 +195,19 @@ extension DayEngine {
             save: ButtonPresentation(
                 "Save the plan", role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
             reset: day.drafts.plan == nil ? nil : ButtonPresentation("Reset", role: .quiet, command: .planReset),
-            saved: day.plan?.savedAt.map { "Plan saved at \(clock($0))." },
+            saved: planSavedLine,
             empty: all.isEmpty && left.isEmpty ? "Nothing is on the table today." : nil)
+    }
+
+    /// "Plan saved at 08:44, thirteen tasks.": said on the plan's page once
+    /// the plan is saved. It says when, and how much the plan was saved
+    /// with, which the plan's row in the day said until that row gave way
+    /// to the door on Today's head; the bar under it says what is still
+    /// open of it. Nil until the plan is saved.
+    var planSavedLine: String? {
+        guard let saved = day.plan?.savedAt else { return nil }
+        let count = day.plan?.picked.count ?? 0
+        return "Plan saved at \(clock(saved)), \(count == 0 ? "no task" : Words.low(Words.things(count, "task")))."
     }
 
     /// "one left from yesterday", for the plan's row in the day, whose
@@ -207,8 +218,11 @@ extension DayEngine {
         return left == 0 ? nil : "\(Words.low(Words.num(left))) left from yesterday"
     }
 
-    /// "Plan the day", in the day before the plan is saved: one row that
-    /// opens the page.
+    /// "Plan the day", in the day before the plan is saved: Next's first
+    /// row, which opens the plan's page. It says what there is to plan
+    /// under its name: the overlaps still to choose, and what yesterday
+    /// left. Nil once the plan is saved, when the way back is the door on
+    /// Today's head (`planDoor`), and where there is nothing to plan.
     func planRow(state: Row.State) -> Row? {
         guard !planSaved, !candidates.isEmpty || !overlaps.isEmpty || !leftTasks.isEmpty else { return nil }
         let open = overlaps.filter { $0.chosen == nil }.count
@@ -221,23 +235,21 @@ extension DayEngine {
                     open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))
     }
 
-    /// "Today's plan", in the day once the plan is saved: it stays, says
-    /// when it was saved and how many tasks it holds, and opens the page,
-    /// so the plan can be changed. It stands below Next, after the
-    /// priorities and what yesterday left, and never leads: "Plan the
-    /// day" stood above Next until it was saved, since planning comes
-    /// before working.
-    var savedPlanRow: Row? {
-        guard let saved = day.plan?.savedAt else { return nil }
-        let count = day.plan?.picked.count ?? 0
-        let parts = ["Saved at \(clock(saved))", count == 0 ? "no task" : Words.low(Words.things(count, "task")), leftLine]
-        return Row(
-            id: "plan", glyph: .plan, title: "Today's plan", line: parts.compactMap { $0 }.joined(separator: ", "), state: .next, trailing: .page(.plan),
-            body: .plan(
-                PageRowCard(
-                    line: "It opens as a page, and nothing changes until you save.",
-                    open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan), saved: "Plan saved at \(clock(saved)).")))
+    /// "Plan", the door on Today's head once today's plan is saved: the
+    /// way back into the plan. It opens the plan's page, which says when
+    /// the plan was saved and what it holds, so the plan can be changed.
+    /// Nil until the plan is saved: "Plan the day" leads Next until then,
+    /// since planning comes before working.
+    var planDoor: ButtonPresentation? {
+        guard planSaved else { return nil }
+        return ButtonPresentation(DayEngine.planDoorTitle, role: .quiet, opens: .plan, said: DayEngine.planDoorSaid)
     }
+
+    /// The door's word: the part's name already says whose plan it is.
+    static let planDoorTitle = "Plan"
+    /// What a screen reader is told in its place, which is heard without
+    /// the head beside it: the name of the page it opens.
+    static let planDoorSaid = "Today's plan"
 
     // MARK: The end of the day
 
@@ -269,8 +281,8 @@ extension DayEngine {
                             command: .carry(task: task.id, option: option.id))
                     }))
         }
-        // The suggested tasks are answered on their own page, and the day's own line, under what is done, says
-        // how many wait and opens it: the wrap does not say the count a second time on the same screen.
+        // The suggested tasks are answered on their own page, which the page of every open task has the way to
+        // and counts them on: the wrap lists none of them and says no count of them.
         let first = day.tasks.filter {
             $0.isOpen
                 && ($0.dueDay == day.today.adding(days: 1, in: calendar)

@@ -1,9 +1,10 @@
 import Foundation
 import TodayCore
 
-/// Hand-made values for what leads the day (proposal 111): the lines under
+/// Hand-made values for what leads the day (proposal 111): the line under
 /// Next, a row for each way a row ends, meetings that overlap in a chain,
-/// and the page of every open task. Every name is made up.
+/// and the page of every open task with the lines at its head. Every name
+/// is made up.
 extension HandScenes {
     // MARK: The lines that stand for more
 
@@ -51,18 +52,19 @@ extension HandScenes {
             step: .open(session: "https://agents.example.com/s/audit"), place: "Claude Code on studio"))
 
     static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "Tasks that look done, 3", opens: .looksDone(looksDone))
-    static let openTasksLine = DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 80", opens: .page(.openTasks))
+    /// The two lines at the head of the page of every open task: each stands for a page of its own.
+    static let notWithYouLine = DayLine(id: "notwithyou", glyph: .away, title: "Not with you now, 2", opens: .page(.notWithYou))
     static let suggestedLine = DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 4", opens: .page(.suggested))
 
     // MARK: Next
 
     static let reliability = project("api", "External API reliability", "EA")
 
-    /// Seven rows, one for each way a row ends, in Next's order: its tick,
-    /// Answer, a suggestion someone waits for (after the open task someone
-    /// waits for), Open on a task on no project, Start a session beside a
-    /// long project name, a long name cut at two lines, and a plain task
-    /// with no flag and no project.
+    /// Seven rows, one for each kind of row, in Next's order: a task with
+    /// no first step, one to answer, a suggestion someone waits for (after
+    /// the open task someone waits for), one on no project whose step is
+    /// Open, one for a session on a project with a long name, a long name
+    /// cut at two lines, and a plain task with no flag and no project.
     static let nextRows: [NextRow] = [
         next(
             .due,
@@ -120,33 +122,34 @@ extension HandScenes {
         return rows.map(PaneItem.meeting)
     }
 
-    /// A day with a full Next: seven rows, the lines under them, and a
-    /// clock with a chain still to choose.
+    /// A day with a full Next: seven rows, the line under them, and a
+    /// Today with what is done and a chain still to choose.
     static let full = pane(
         .working,
-        above: [.earlier(earlier), .happening(happening())],
-        next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
-        below: [.priorities(priorities(suggesting: false)), .row(planRow)],
-        clock: [
+        updates: updates(),
+        next: nextRows, lines: [looksDoneLine],
+        today: [
+            .earlier(earlier),
             .meeting(
                 meeting(
                     "tomas", "14:20", "14:40", "Tomas", people: ["TV"],
-                    line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings."))
+                    line: "Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings.")),
         ] + chain(toChoose: true) + [
             .row(
                 Row(
                     id: "r-evening", glyph: .routine, title: "Evening medication", line: "4 items", state: .next,
-                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
+                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: "21:00"))
         ])
 
-    /// A day where nothing needs the owner: no name over an empty Next, and
-    /// one line for the three tasks that are open.
+    /// A day where nothing needs the owner: Next says so under its head,
+    /// whose door leads to the three tasks that are open.
     static let quiet = pane(
         .working,
-        above: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))], empty: "Nothing needs you now",
-        lines: [DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 3", opens: .page(.openTasks))],
-        below: [.priorities(prioritiesAtRest)],
-        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))])
+        empty: "Nothing needs you now",
+        today: [
+            .earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: [])),
+            .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
+        ], open: 3)
 
     // MARK: Every open task
 
@@ -169,7 +172,7 @@ extension HandScenes {
     }
 
     static let openTasksPage = OpenTasksPage(
-        filter: openFilter(.all),
+        lines: [notWithYouLine, suggestedLine], filter: openFilter(.all),
         groups: [
             OpenTasksPage.Group(
                 id: "api", tile: tile("EA"), name: "External API reliability", stripe: Stripe(.high), opens: .project("api"),

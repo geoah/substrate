@@ -152,13 +152,17 @@ struct MeetingRowView: View {
     /// one baseline; the glyph, the badges and the chevron stand at the
     /// middle of the title's first line (`FirstLineMark`), however far the
     /// title runs. A line of one row of words stands in the middle of the
-    /// least height, with the same room above it as below.
+    /// least height, with the same room above it as below. A line of more
+    /// stands as a row's does (`RowHead`): its first line as tall as its
+    /// words and as far under the line's top, and what it says under that
+    /// as far under it, so a routine between two meetings stands in its
+    /// line as they do in theirs.
     private var lineBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if textSize.isAccessibilitySize {
                 // At the largest text sizes the time is the first line, and the title has the whole column under it.
                 header(font: sizes.text.time) { startText }
-                indented { nameText }
+                indented(gap: sizes.row.textGap) { nameText }
                 below
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -244,7 +248,9 @@ struct MeetingRowView: View {
     private func header<Content: View>(font: Font? = nil, @ViewBuilder content: () -> Content) -> some View {
         let font = font ?? sizes.text.rowTitle
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            FirstLineMark(width: sizes.leadBox, minHeight: sizes.leadBox, font: font) {
+            // As tall as the words beside it, as a row's glyph is: the glyph's box reaches into the room above
+            // and below the first line, and a line of two stands as a row of two does.
+            FirstLineMark(width: sizes.leadBox, font: font) {
                 GlyphView(glyph: .meeting, size: .row)
             }
             .padding(.trailing, sizes.lead)
@@ -272,8 +278,14 @@ struct MeetingRowView: View {
         content()
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, sizes.leadBox + sizes.lead)
-            .padding(.top, gap ?? sizes.row.textGap)
+            .padding(.top, gap ?? underTitle)
     }
+
+    /// Between the first line and what the line says under it: what a
+    /// row keeps under its title where something ends its first line (a
+    /// tick there, the arrow here), so the two kinds of line are spaced
+    /// alike down one list.
+    private var underTitle: CGFloat { sizes(3) }
 
     /// Who is in it and how long until it, where they do not fit beside the title.
     @ViewBuilder private var below: some View {
@@ -584,6 +596,50 @@ struct QuotationView: View {
                     .frame(width: 3)
             }
             .accessibilityLabel("Quote: \(words)")
+    }
+}
+
+/// The line that says now (`NowLine`), in Today's timeline: one thin rule
+/// across the column with the time on it, on the ground between two
+/// surfaces. Above it stands what was due before now and is still open,
+/// under it what comes after now. Its time stands in the column the
+/// meetings' times stand in, in the same digits, and in ink: of the times
+/// down the list it is the one that is the present. The rule starts and
+/// ends where a list's hairlines do. Nothing in it acts, and a screen
+/// reader hears it as one thing, "Now, 13:04". As the minute changes the
+/// same line counts on where it stands.
+struct NowLineView: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var now: NowLine
+
+    /// Where a list's hairline starts and ends, from its surface's edges (`RowLine`).
+    static let inset: CGFloat = 8
+    /// How much of the ink the rule is: a thin line that is plainly a
+    /// line on the ground, and quieter than the time on it.
+    static func strength(dark: Bool) -> Double { dark ? 0.55 : 0.5 }
+
+    var body: some View {
+        let gap = sizes(6)
+        HStack(alignment: .center, spacing: gap) {
+            // As far as the column of times, where a meeting's time starts.
+            rule.frame(width: max(0, sizes.row.leading + sizes.leadBox + sizes.lead - Self.inset - gap))
+            Text(now.time)
+                .font(sizes.text.time)
+                .foregroundStyle(.ink)
+                .fixedSize()
+                // The same line counting on, not one time over another.
+                .contentTransition(.numericText())
+            rule
+        }
+        .padding(.horizontal, Self.inset)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(now.said)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Color.ink.opacity(Self.strength(dark: scheme == .dark))).frame(height: 1)
     }
 }
 

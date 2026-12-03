@@ -271,7 +271,7 @@ extension DayEngine {
     /// answer that the assistant would keep.
     func nextCandidate(_ task: TaskItem) -> Bool {
         if task.isProposed { return correction(of: task) == nil && !drops(task) }
-        // What cannot wait interrupts above Next, or waits in what is happening: it is listed once, there. What
+        // What cannot wait interrupts above Next, or waits in Updates: it is listed once, there. What
         // looks done is offered as done under Next, not as something to work on.
         guard task.isOpen, !task.urgent, !looksDone(task), !heldElsewhere(task) else { return false }
         // Hidden until its time, later today or on another day, it is not for now.
@@ -526,9 +526,8 @@ extension DayEngine {
     /// and is no row of Next. It may hold fewer, and may be empty.
     var nextThings: [NextThing] { nextParts(above: meetingLines.above).things }
 
-    /// The tasks among them, in the same order: what a project's "needs
-    /// you" and the assistant's question about something flagged High
-    /// read.
+    /// The tasks among them, in the same order: what the assistant's
+    /// question about something flagged High reads.
     var nextEntries: [NextEntry] { DayEngine.tasks(of: nextThings) }
 
     static func tasks(of things: [NextThing]) -> [NextEntry] {
@@ -544,12 +543,13 @@ extension DayEngine {
     func rowProject(_ task: TaskItem) -> ProjectChip? { chip(task.list) }
 
     /// A thing of Next as its row: its title, its project and the reason
-    /// it is here, its first step as a button on that line, and what ends
-    /// it: its tick, always. An open task's finishes the task. A suggested
-    /// task is a task's row in every way but its glyph, the assistant's
-    /// mark: its tick answers it "Done". It opens to the task as a
-    /// row of the day does, and a suggestion to its quotation and its five
-    /// answers; a long press offers the rest (`rowMenu`).
+    /// it is here, and what ends it: its tick, always. An open task's
+    /// finishes the task. A suggested task is a task's row in every way
+    /// but its glyph, the assistant's mark: its tick answers it "Done". It
+    /// opens to the task as a row of the day does, and a suggestion to its
+    /// quotation and its five answers. Its first step is no button on the
+    /// closed row: the opened row holds it, and a long press offers it
+    /// first, before the rest (`stepEntry`, `rowMenu`).
     func nextRow(_ entry: NextEntry) -> NextRow {
         let task = entry.task
         var row: Row
@@ -591,30 +591,33 @@ extension DayEngine {
         row.line = entry.reason
         row.lineInCard = said && entry.reason != nil
         row.project = rowProject(task)
-        // A step that stands as itself says the task it is a step of after its project, on the project's line:
+        // A step that stands as itself says the task it is a step of after its project, in the row's paragraph:
         // "Security hardening, in Triage the Vigil findings". It is not a line of its own on the closed row, where
         // it was cut. With no project, and on the opened row, it is the row's `context`.
         if let above = parent(of: task), let project = row.project {
             row.project = ProjectChip(id: project.id, name: "\(project.name), in \(above.name)", tile: project.tile, suggested: project.suggested)
         }
         row.step = firstStep(task)
+        // The closed row draws no button for its step: a long press offers it first, in the step's own words.
+        if let step = row.step { row.menu.insert(DayEngine.stepEntry(step, of: task.name), at: 0) }
         return NextRow(rule: entry.rule, row: row)
     }
 
     /// A session that needs the owner, as a row of Next, on the grid a
     /// task's row stands on: its name; what runs it and where, once, where
-    /// a task's project stands ("Claude Code on studio"), with the button
-    /// that opens its own page at its host at that line's end; and why it
-    /// is here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
+    /// a task's project stands ("Claude Code on studio"); and why it is
+    /// here ("Asked you something Tue 1 Dec 12:29", "Finished Tue 1 Dec
     /// 23:08"). It is no task and has no tick: it opens in place to what
-    /// it asked, the end of its last answer and the tasks it has.
+    /// it asked, the end of its last answer, the tasks it has and the
+    /// button that opens its own page at its host. A long press offers
+    /// that step alone ("Open the session"): a session has no other entry.
     func nextRow(_ session: AgentSession) -> NextRow {
         let card = sessionRow(session)
         return NextRow(
             rule: .session,
             row: Row(
                 id: "session:" + session.id, glyph: .session, title: session.name, line: card.line, state: .next, trailing: .opens,
-                body: .session(card), step: card.step, place: card.place))
+                body: .session(card), step: card.step, menu: card.step.map { [DayEngine.stepEntry($0)] } ?? [], place: card.place))
     }
 
     func nextRow(_ thing: NextThing) -> NextRow {
@@ -675,8 +678,8 @@ extension DayEngine {
     }
 
     /// "Tasks that look done, 3": one line under Next, which opens in
-    /// place to them. It names its noun, as "All open tasks, 80" does.
-    /// Nil where none does.
+    /// place to them. It names its noun, as every line that stands for
+    /// items does. Nil where none does.
     var looksDoneLine: DayLine? {
         let tasks = lookDone
         guard !tasks.isEmpty else { return nil }

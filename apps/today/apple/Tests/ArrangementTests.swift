@@ -54,6 +54,9 @@ import TodayCore
         #expect(Arrangement.chosen(by: .settings(.choose(row: .app(Arrangement.key), option: "neither"))) == nil)
         #expect(Arrangement.chosen(by: .refresh) == nil)
         #expect(!words.title.isEmpty && !words.footer.isEmpty && words.next != words.day)
+        // It names the parts as the day's own heads do: Today, and no clock.
+        #expect(words.next == "Next, a page, Today" && words.nextLine.contains("Today has a column of its own"))
+        #expect(!(words.next + words.nextLine + words.day + words.dayLine).contains("clock"))
     }
 
     /// "Columns" is drawn only where the window can have two columns, held
@@ -151,7 +154,7 @@ import TodayCore
 
     /// The columns fill the window between them, none is narrower than a
     /// small iPhone, the day is never the narrower of two, and of three
-    /// Next and the page are as wide as each other and the clock no wider.
+    /// Next and the page are as wide as each other and Today no wider.
     @Test(arguments: [402.0, 660, 669, 744, 834, 951, 1032, 1099, 1100, 1133, 1180, 1210, 1376, 1600, 1728, 1740])
     func theColumnsShareTheWindow(width: Double) {
         let width = CGFloat(width)
@@ -163,12 +166,12 @@ import TodayCore
         case .one:
             #expect(widths == NextColumns.Widths(first: width) && widths.last == 0)
         case .two:
-            #expect(widths.clock == 0 && widths.page >= 320 && widths.first >= 340 && widths.first >= widths.page && widths.last == widths.page)
+            #expect(widths.today == 0 && widths.page >= 320 && widths.first >= 340 && widths.first >= widths.page && widths.last == widths.page)
             // The page has what the conversation has in the other arrangement.
             #expect(widths.page == DayColumns.chat.chatWidth(in: width, sizes: sizes))
         case .three:
-            #expect(widths.clock >= 320 && widths.page >= 340 && widths.first == widths.page && widths.clock <= widths.page)
-            #expect(widths.last == widths.clock)
+            #expect(widths.today >= 320 && widths.page >= 340 && widths.first == widths.page && widths.today <= widths.page)
+            #expect(widths.last == widths.today)
         }
     }
 
@@ -177,10 +180,10 @@ import TodayCore
     @Test func aVeryWideWindowKeepsTheColumnsReadable() {
         let sizes = PaneSizes()
         let widths = NextColumns.three.widths(in: 2560, sizes: sizes)
-        #expect(widths == NextColumns.Widths(first: 640, page: 640, clock: 460) && widths.total == 1740)
+        #expect(widths == NextColumns.Widths(first: 640, page: 640, today: 460) && widths.total == 1740)
         // At a smaller text size the columns are narrower with everything in them.
         let smaller = PaneSizes(scale: TextSize.smallest.scale)
-        #expect(NextColumns.three.widths(in: 2560, sizes: smaller) == NextColumns.Widths(first: 512, page: 512, clock: 368))
+        #expect(NextColumns.three.widths(in: 2560, sizes: smaller) == NextColumns.Widths(first: 512, page: 512, today: 368))
         #expect(abs(NextColumns.three.widths(in: 900, sizes: smaller).total - 900) < 0.001)
     }
 
@@ -231,7 +234,7 @@ import TodayCore
         let mixed = PageColumn.entries(of: NextPresentation(rows: [waiting, plan]))
         #expect(mixed == [PageColumn.Entry(id: "row:" + plan.id, route: .plan)])
         // A routine is no thing with a page.
-        #expect(h.morningRoutine.page == nil && h.planRow.page == .plan)
+        #expect(h.morningRoutine.page == nil && h.planTheDay.page == .plan)
         // The core's own day: every row of a full Next has its task's page.
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: full.pane.next)
@@ -538,27 +541,37 @@ import TodayCore
         #expect(plain == selected)
     }
 
-    /// Every column's first card stands at one height, in both arrangements:
-    /// the day's first card under its bar, a page's card, the clock's first
-    /// line and a conversation's card, whether the page has a way back, a
-    /// control of its own in its bar (a project's flag) or neither, and
-    /// whether Next holds anything. On an iPad on its side and upright, and
-    /// in a Mac's window. Measured in the picture itself, so a page that
-    /// changes what stands above its card is found here.
-    @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
+    /// Under the bar's row every column begins at one height, in both
+    /// arrangements, whatever begins it: a card (what cannot wait, a
+    /// page's card, a conversation's), or a named part's head, which has
+    /// no surface, with its first line one head lower. So the head that
+    /// leads the first column (Updates', or Next's where nothing came in)
+    /// and Today's head in the last of three stand on one line, and so do
+    /// their first lines; a page's card begins on the heads' line. Whether
+    /// the page has a way back, a control of its own in its bar (a
+    /// project's flag) or neither, and whether Next holds anything. On an
+    /// iPad on its side and upright, and in a Mac's window. Measured in
+    /// the picture itself, so a page or a part that changes what stands
+    /// above its first line is found here.
+    @Test func underTheBarsRowEveryColumnBeginsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
+        // Something cannot wait: a card begins the first column, and no head.
+        let urgent = try #require(TodayFixtures.all.first { $0.name == "today-interrupt" }).app
         let door = try #require(full.pane.composer.chat)
         let sizes = PaneSizes()
-        // Under a bar of one line: the column's top, the bar's row, and the gap to the first card.
+        // Under a bar of one line: the column's top, the bar's row, and the gap under it. Every column begins here.
         let line = sizes.columnTop + sizes.target + sizes.gap
+        // A part's head, and the gap between it and the part's first line.
+        let head = sizes(28) + sizes.gap
         let stand = ChatScreen { _, _, _, _, _ in AnyView(Color.white) }
         let scenes: [(name: String, app: TodayPresentation, path: [TodayRoute], asking: ChatDoor?)] = [
             ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil),
             ("a page with a control in its bar", full, [.project("extapi")], nil), ("a conversation", full, [], door),
-            ("the projects", quiet, [], nil),
+            ("the projects", quiet, [], nil), ("something that cannot wait", urgent, [], nil),
         ]
         var measured = 0
+        var heads = (first: 0, today: 0, cards: 0)
         for arrangement in Arrangement.allCases {
             for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180), OffscreenDrawing.mac] {
                 for scene in scenes {
@@ -571,35 +584,56 @@ import TodayCore
                         .environment(\.arrangement, arrangement)
                     let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
                     let said = "\(arrangement), \(Int(window.width)) by \(Int(window.height)), \(scene.name)"
-                    // The day's first card, under the bar's row; a page over the day, and each column beside it,
-                    // from the window's top.
+                    // The first column: the day under its bar's row, or a page over the day, from the window's top.
                     let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
-                    #expect(abs(first - line) <= 0.5, "\(said): the first column's first card at \(first)")
+                    let leads = Self.headLeads(arrangement, in: window, scene.app.pane, covered: columns.dayCovered, sizes: sizes)
+                    #expect(abs(first - line - (leads ? head : 0)) <= 0.5, "\(said): the first column's first surface at \(first)")
+                    if leads { heads.first += 1 } else { heads.cards += 1 }
                     for centre in columns.others {
                         let top = try #require(picture.edge(at: centre, from: 0))
-                        #expect(abs(top - first) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        // Today's column begins with Today's head, unless a conversation's card stands over it.
+                        let today =
+                            centre == columns.today && scene.asking == nil
+                            && !PanePlace.places(of: scene.app.pane, in: [.today], open: [], showsDone: false).isEmpty
+                        #expect(abs(top - line - (today ? head : 0)) <= 0.5, "\(said): a column's first surface at \(top), the first column's at \(first)")
+                        if today { heads.today += 1 }
                         measured += 1
                     }
                 }
             }
         }
-        // Every scene has a column beside its first, at every size.
+        // Every scene has a column beside its first, at every size; and each way a column begins was measured.
         #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+        #expect(heads.first > 0 && heads.today > 0 && heads.cards > 0, "\(heads)")
+    }
+
+    /// Whether the first column's first place is a named part's head, and
+    /// no surface: wherever nothing stands above the named parts, so
+    /// Updates, or Next where nothing came in, begins the day.
+    static func headLeads(_ arrangement: Arrangement, in window: CGSize, _ pane: PanePresentation, covered: Bool, sizes: PaneSizes) -> Bool {
+        guard !covered else { return false }
+        let three = arrangement == .next && NextColumns.fit(width: window.width, height: window.height, sizes: sizes) == .three
+        let places = PanePlace.places(of: pane, in: three ? PaneSection.besideToday : PaneSection.allCases, open: [], showsDone: false)
+        return places.first?.isHead == true
     }
 
     /// Where to measure each column of a window: a line down the first
     /// column that crosses its first card and nothing of its bar, and one
-    /// down the middle of each column beside it.
+    /// down the middle of each column beside it; and which of those is
+    /// Today's, the last of three where the day leads with Next.
     /// - Parameter paged: a page is open, which in the other arrangement
     ///   covers the day where the day has only the conversation beside it.
-    static func columns(_ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat]) {
+    static func columns(
+        _ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes
+    ) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat], today: CGFloat?) {
         switch arrangement {
         case .next:
             let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
             let widths = columns.widths(in: window.width, sizes: sizes)
             var others = [widths.first + widths.page / 2]
-            if columns == .three { others.append(widths.first + widths.page + widths.clock / 2) }
-            return (widths.first * 0.3, false, others)
+            let today = columns == .three ? widths.first + widths.page + widths.today / 2 : nil
+            if let today { others.append(today) }
+            return (widths.first * 0.3, false, others, today)
         case .day:
             let columns = DayColumns.fit(width: window.width, height: window.height, chat: true, sizes: sizes)
             let chat = columns.chatWidth(in: window.width, sizes: sizes)
@@ -609,7 +643,7 @@ import TodayCore
             if columns == .all { others.insert(day + side / 2, at: 0) }
             // Beside the conversation alone a page covers the day, and its own card is the first column's.
             let covered = paged && columns == .chat
-            return (covered ? day * 0.5 : day * 0.3, covered, others)
+            return (covered ? day * 0.5 : day * 0.3, covered, others, nil)
         }
     }
 
@@ -771,7 +805,7 @@ import TodayCore
         seen.pane?.chat?(door, nil)
         try await settle(hosting) { seen.conversations == 3 }
 
-        // Three columns: the conversation that is open stays as it is, now over the clock.
+        // Three columns: the conversation that is open stays as it is, now over Today.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
         try await settle(hosting) { state.selects == selectable }
@@ -869,10 +903,10 @@ import TodayCore
         #expect(state.opened.isEmpty)
     }
 
-    /// The first step's button of a row beside the page column: Answer and
-    /// Start a session select the row and ask its page for where the step
-    /// is taken; Open is taken outside the app and asks for nothing. In one
-    /// column the same button opens the row in place, as before.
+    /// A row's first step, from its menu, beside the page column: Answer
+    /// and Start a session select the row and ask its page for where the
+    /// step is taken; Open is taken outside the app and asks for nothing.
+    /// In one column the same entry opens the row in place.
     @Test func aStepTakenInARowSelectsItAndAsksItsPageForWhereItIsTaken() throws {
         let app = GalleryTests.startDay()
         func row(_ task: String) throws -> Row { try #require(app.pane.next.rows.first { $0.row.id == "task:" + task }).row }
@@ -899,13 +933,52 @@ import TodayCore
         #expect(state.selected == "row:task:s-export" && state.sought == nil)
         state.take(.brief("s-export"), in: "row:task:s-export")
         #expect(state.sought == .brief("s-export"))
-        // In one column the button opens its row in place, and nothing is asked of a page.
+        // In one column the step opens its row in place, and nothing is asked of a page.
         state.selecting([])
         state.take(.reply("s-pilot"), in: "row:task:s-pilot")
         #expect(state.isOpen("row:task:s-pilot") && state.selected == "row:task:s-export" && state.picked == 4)
         let phone = PaneViewState(showsDone: false, folded: [])
         phone.take(.reply("s-pilot"), in: "row:task:s-pilot")
         #expect(phone.opened == ["row:task:s-pilot"] && phone.sought == nil && phone.selected == nil)
+    }
+
+    /// The joined day beside the page column, on a morning of the core's
+    /// own day: nothing of what came in is read, and the plan is not
+    /// saved. A row of updates stands over Next and selects nothing: it
+    /// opens in place. "Plan the day" leads Next and is the first row a
+    /// tap selects, so the plan stands in the column while nothing is
+    /// selected. And a row's first step, which is no button of the closed
+    /// row, is the first entry of its menu: taken there, it selects the
+    /// row and asks its page for where the step is taken.
+    @Test func besideThePageColumnThePlanLeadsWhatATapSelectsAndARowOfUpdatesSelectsNothing() throws {
+        let pane = TodayFixtures.present(TodayFixtures.state(at: "08:20") { TodayFixtures.starts(&$0) }, at: "08:20").pane
+        let updates = try #require(pane.updates?.items.map(\.id))
+        #expect(!updates.isEmpty && updates.allSatisfy { $0.hasPrefix("update:") } && pane.next.plan?.id == "plan")
+        // The rows of the things to work on: the plan's first, then Next's own. No row of updates is one.
+        #expect(pane.nextRows.first?.id == "plan" && Array(pane.nextRows.dropFirst().prefix(pane.next.rows.count).map(\.id)) == pane.next.rows.map(\.id))
+        let entries = PageColumn.entries(of: pane)
+        #expect(entries.first == PageColumn.Entry(id: "row:plan", route: .plan) && !entries.contains { $0.id.hasPrefix("update") })
+        #expect(PageColumn.of(path: [], selected: nil, entries: entries) == PageColumn(route: .plan, row: "row:plan"))
+        // A tap on a row of updates opens it in place and selects nothing: the plan keeps the column.
+        let state = PaneViewState(showsDone: false, folded: [])
+        state.selecting(entries.map(\.id))
+        state.toggle(updates[0])
+        #expect(state.isOpen(updates[0]) && state.selected == nil && state.picked == 0)
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries).route == .plan)
+        // A tap on a task's row selects it, and the row of updates stays open where it is.
+        let task = try #require(entries.dropFirst().first)
+        state.toggle(task.id)
+        #expect(state.selected == task.id && !state.isOpen(task.id) && state.isOpen(updates[0]) && state.picked == 1)
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries) == PageColumn(route: task.route, row: task.id))
+        // A step that is taken in its row: the menu's first entry, in the step's words, with nothing of its own
+        // to send or to open. A view opens the row for it, which beside the page column selects it.
+        let stepped = try #require(pane.next.rows.map(\.row).first { row in row.step.map { row.part(of: $0) != nil } ?? false })
+        let step = try #require(stepped.step)
+        let part = try #require(stepped.part(of: step))
+        #expect(stepped.stepEntry == stepped.menu.first && stepped.stepEntry?.spoken == step.label && stepped.stepEntry?.url == nil)
+        state.take(part, in: "row:" + stepped.id)
+        #expect(state.selected == "row:" + stepped.id && state.sought == part && state.isOpen(updates[0]))
+        #expect(PageColumn.of(path: state.path, selected: state.selected, entries: entries).row == "row:" + stepped.id)
     }
 
     /// The row the owner came back to stands opened: beside the page
@@ -934,55 +1007,71 @@ import TodayCore
         #expect(early.selected == "row:task:c" && !early.isOpen("row:task:c"))
     }
 
-    /// What is done today is the day's first line where the day has one
-    /// column, and beside a page. Where the clock has a column, it heads
-    /// that column, and the first column draws the day without it: the
-    /// same order without the clock's part, so what stands below Next
-    /// (the priorities, the saved plan) stays under Next. The two columns
-    /// hold every place of the day once. "Reading the calendar…" is the
-    /// clock's first line wherever the clock stands.
-    @Test func whatIsDoneHeadsTheClocksColumnWhereTheClockHasOne() throws {
-        func ids(_ pane: PanePresentation, _ sections: [PaneSection], _ earlier: EarlierPlace = .day) -> [String] {
-            PanePlace.places(of: pane, in: sections, earlier: earlier, open: [], showsDone: false).map(\.id)
+    /// What is done today is Today's own line: under Today's head in one
+    /// column and beside a page, and in Today's own column where it has
+    /// one. Nothing has to say where it stands: the first column is the
+    /// day's order without Today and ends with Next, the way back into the
+    /// saved plan is on Today's head wherever Today stands, and the two
+    /// columns hold every place of the day once. "Reading the calendar…"
+    /// follows what is done wherever Today stands.
+    @Test func whatIsDoneIsTodaysOwnLineWhereverTodayStands() throws {
+        func ids(_ pane: PanePresentation, _ sections: [PaneSection]) -> [String] {
+            PanePlace.places(of: pane, in: sections, open: [], showsDone: false).map(\.id)
         }
         let pane = GalleryTests.startDay().pane
         let day = ids(pane, PaneSection.allCases)
-        #expect(day.first == "earlier" && day.filter { $0 == "earlier" }.count == 1)
-        let first = ids(pane, PaneSection.besideTheClock, .elsewhere)
-        let clock = ids(pane, [.clock], .heads)
-        #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
-        // The first column ends with what stands below Next, and the clock's holds nothing of it.
-        #expect(first.contains("priorities") && !clock.contains("priorities") && first.last == pane.below.last?.id)
-        #expect(try #require(first.firstIndex(of: "priorities")) > (try #require(first.lastIndex { $0.hasPrefix("line:") })))
-        #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
-        // The rest of each column is in the day's own order.
-        #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })
-        // At its head it is a part of its own: nothing joins it, opened or closed.
-        for shown in [false, true] {
-            let places = PanePlace.places(of: pane, in: [.clock], earlier: .heads, open: [], showsDone: shown)
-            #expect(places.first?.id == "earlier" && places.first?.joined == false && places.dropFirst().first?.joined == false)
+        let earlier = try #require(day.firstIndex(of: "earlier"))
+        #expect(day.filter { $0 == "earlier" }.count == 1 && day[earlier - 1] == "today:head")
+        let first = ids(pane, PaneSection.besideToday)
+        let today = ids(pane, [.today])
+        #expect(!first.contains("earlier") && Array(today.prefix(2)) == ["today:head", "earlier"] && today.filter { $0 == "earlier" }.count == 1)
+        // The first column ends with the last place of Next, and the saved plan is no place of either: the way
+        // back into it is the door on the head of Today's column.
+        #expect(first.last == ids(pane, [.next]).last && !day.contains("row:plan") && pane.today.door?.opens == .plan)
+        guard case let .head(head)? = PanePlace.places(of: pane, in: [.today], open: [], showsDone: false).first?.kind else {
+            return #expect(Bool(false), "Today's column begins with its head")
         }
-        // With the night's line: the night stays in the first column, and what is done heads the clock's.
+        #expect(head == PartHead("Today", door: pane.today.door))
+        // The two columns are the day's places, each once and in the day's own order.
+        #expect(first + today == day && Set(day).count == day.count)
+        // The head of Today's column is the part's own, and what is done follows it, opened or closed.
+        for shown in [false, true] {
+            let places = PanePlace.places(of: pane, in: [.today], open: [], showsDone: shown)
+            #expect(places.first?.isHead == true && places.dropFirst().first?.id == "earlier" && places.dropFirst().first?.joined == false)
+        }
+        // With something unread from before the first look: Updates stays in the first column, under its head,
+        // and what is done is Today's, in Today's column.
         let waking = GalleryTests.startDay("08:00").pane
-        #expect(Array(ids(waking, PaneSection.allCases).prefix(2)) == ["night", "earlier"])
-        #expect(ids(waking, PaneSection.besideTheClock, .elsewhere).first == "night" && ids(waking, [.clock], .heads).first == "earlier")
-        // While the calendar is read the clock says so first: under what is done in its own column, and where the
-        // clock begins in one column.
+        let beside = ids(waking, PaneSection.besideToday)
+        // Under what stands above the named parts (a meeting that is on, at 08:00) and over Next.
+        let updates = try #require(beside.firstIndex(of: "updates:head"))
+        #expect(
+            beside.prefix(updates).allSatisfy { $0.hasPrefix("meeting:") || $0.hasPrefix("row:") } && ids(waking, PaneSection.allCases).contains("updates:head")
+        )
+        #expect(beside.filter { $0.hasPrefix("update:") }.count == waking.updates?.rows.count && !beside.contains("earlier"))
+        #expect(try #require(beside.firstIndex(of: "next:head")) == updates + 1 + (waking.updates?.rows.count ?? 0))
+        #expect(Array(ids(waking, [.today]).prefix(2)) == ["today:head", "earlier"] && !ids(waking, [.today]).contains { $0.hasPrefix("update") })
+        // While the calendar is read Today says so under what is done, in its own column and in the day's.
         let reading = GalleryTests.startDay { state in
             TodayFixtures.starts(&state)
             state.windows.meetings = []
             state.windows.readAt = nil
         }.pane
         let note = "note:calendar"
-        #expect(reading.clock.first?.id == note)
-        #expect(Array(ids(reading, [.clock], .heads).prefix(2)) == ["earlier", note])
+        #expect(Array(reading.today.items.map(\.id).prefix(2)) == ["earlier", note])
+        #expect(Array(ids(reading, [.today]).prefix(3)) == ["today:head", "earlier", note])
         let whole = ids(reading, PaneSection.allCases)
-        #expect(whole.first == "earlier" && whole.firstIndex(of: note) == whole.count - reading.clock.count, "the clock is the day's last part")
-        // A day with nothing done yet: the clock's column begins with the clock.
+        #expect(whole.firstIndex(of: "today:head") == whole.count - reading.today.items.count - 1, "Today is the day's last part")
+        // A day with nothing done yet: Today begins with what it says of the calendar.
         var none = reading
-        none.above.removeAll { $0.id == "earlier" }
-        #expect(ids(none, [.clock], .heads).first == note)
-        #expect(ids(none, PaneSection.besideTheClock, .elsewhere) == ids(none, PaneSection.besideTheClock))
+        none.today.items.removeAll { $0.id == "earlier" }
+        #expect(Array(ids(none, [.today]).prefix(2)) == ["today:head", note])
+        // A Today that holds nothing is its head alone while the plan is saved, since the door is the way back
+        // into the plan; with no door either its column draws nothing.
+        none.today.items = []
+        #expect(ids(none, [.today]) == (none.today.door == nil ? [] : ["today:head"]))
+        none.today.door = nil
+        #expect(ids(none, [.today]).isEmpty && !ids(none, PaneSection.allCases).contains("today:head"))
     }
 
     // MARK: The screen, with where each thing starts
@@ -1016,8 +1105,8 @@ import TodayCore
         scrollViews(in: hosting, of: hosting).first { $0.frame.minX <= x && x <= $0.frame.maxX }.map { $0.view.contentView.bounds.origin.y }
     }
 
-    /// Answer, pressed in a row beside the page column, in a window too
-    /// low for the page: the row is selected and its page stands scrolled
+    /// Answer, chosen from the menu of a row beside the page column, in a
+    /// window too low for the page: the row is selected and its page stands scrolled
     /// to where the reply is written, with the request spent. A tap on the
     /// row's words shows the same page from its top.
     @Test func answerBringsTheRepliesFieldIntoViewOnItsPage() async throws {

@@ -43,14 +43,15 @@ extension GalleryTests {
     }
 
     /// The morning that had the most above Next before the day led with
-    /// it: the night unread, something done, what yesterday left still
-    /// to answer, the plan not saved. At an iPhone's size Next's rows are
-    /// on the first screen, under the two closed lines and "Plan the
-    /// day"; the priorities and what yesterday left are below Next.
+    /// it: nothing of what came in read, something done, what yesterday
+    /// left still to answer, the plan not saved. At an iPhone's size
+    /// Updates stands over Next with its three rows, and "Plan the day"
+    /// leads Next's rows; what yesterday left and what is done are Today's
+    /// first lines.
     @Test func theHeaviestMorningLeadsWithNextOnAPhone() async throws {
         let app = Self.heaviestMorning()
-        #expect(app.pane.above.map(\.id) == ["night", "earlier", "row:plan"])
-        #expect(app.pane.below.map(\.id) == ["priorities", "row:yesterday"] && app.pane.next.rows.count == 7)
+        #expect(app.pane.above.isEmpty && app.pane.updates?.rows.count == 3 && app.pane.next.plan?.title == "Plan the day")
+        #expect(Array(app.pane.today.items.map(\.id).prefix(2)) == ["row:yesterday", "earlier"] && app.pane.next.rows.count == 7)
         try await gallery.both("next-heaviest-morning-phone", size: OffscreenDrawing.phone) { DayScreen(app: app) }
         try await gallery.write("next-long-heaviest-morning", DayScreen(app: app), size: CGSize(width: 393, height: 2900))
     }
@@ -153,7 +154,7 @@ extension GalleryTests {
         try await gallery.both("next-hand-quiet") { DayScreen(app: h.app(h.quiet)) }
         try await gallery.both("next-hand-tasks", size: CGSize(width: 393, height: 1900)) { DayScreen(app: h.app(h.full), path: [.openTasks]) }
         // The sheet of its parts, each alone under a caption, in a picture as tall as what the sheet holds.
-        let sheet = CGSize(width: 393, height: 3000)
+        let sheet = CGSize(width: 393, height: 3200)
         let holds = NSHostingView(rootView: NextSheet().fixedSize(horizontal: false, vertical: true).frame(width: sheet.width)).fittingSize.height
         #expect(holds > 2000 && holds <= sheet.height, "the sheet holds \(holds) points, its picture \(sheet.height)")
         try await gallery.both("guide-next", size: sheet) { NextSheet() }
@@ -164,7 +165,7 @@ extension GalleryTests {
             button: ButtonPresentation("Close", role: .quiet, command: .closeAnswer("a1")))
         // The day has a conversation, and the app the chat's own screen: the card offers the way to it, and the
         // button before the field opens it.
-        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, below: h.full.below, answer: asked)
+        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, answer: asked)
         answered.composer.chat = ChatDoor(scope: "day:2026-11-19", agent: TodayKinds.assistant, name: "Thursday 19 November", sends: true)
         try await gallery.both("next-hand-answer") {
             DayScreen(app: h.app(answered))
@@ -197,7 +198,7 @@ extension GalleryTests {
         var body: some View {
             ComponentSheets.Sheet {
                 ComponentSheets.Case(
-                    caption: "A row of Next: its title and its tick, where it is with its first step at that line's end, and why it is here",
+                    caption: "A row of Next: its title and its tick, where it is, and why it is here. No button for its first step",
                     carded: false
                 ) {
                     PaneItemsView(items: h.nextRows.map { .row($0.row) })
@@ -205,15 +206,21 @@ extension GalleryTests {
                 ComponentSheets.Case(caption: "A session's row stands on a task's grid, and has no tick", carded: false) {
                     PaneItemsView(items: [.row(h.nextRows[1].row), .row(h.sessionRow.row)])
                 }
-                ComponentSheets.Case(caption: "The lines under Next, closed: what a tap does is the arrow at their end", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)])
+                ComponentSheets.Case(caption: "Next's head: its name, and the door to every open task, which says how many", carded: false) {
+                    PartHeadView(head: PartHead("Next", door: h.door(80)))
+                }
+                ComponentSheets.Case(caption: "The line under Next's rows, closed: what a tap does is the arrow at its end", carded: false) {
+                    PaneItemsView(items: [.line(h.looksDoneLine)])
                 }
                 ComponentSheets.Case(caption: "What looks done, open: each a task's row, with \"Still open\" on its project's line", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)]).environment(ComponentSheets.opened("line:looksdone"))
+                    PaneItemsView(items: [.line(h.looksDoneLine)]).environment(ComponentSheets.opened("line:looksdone"))
                 }
                 ComponentSheets.Case(caption: "One of them opened in place: the line quoted and what it rests on, with its tick kept", carded: false) {
                     PaneItemsView(items: [.line(h.looksDoneLine)])
                         .environment(ComponentSheets.opened("line:looksdone", LooksDoneRowView.openID("d-quota")))
+                }
+                ComponentSheets.Case(caption: "The first lines of the page of every open task: each opens a page of its own") {
+                    PageLines(lines: [h.notWithYouLine, h.suggestedLine])
                 }
                 ComponentSheets.Case(caption: "A meeting about to start ends with Join", carded: false) {
                     PaneItemsView(items: [.meeting(joining)])

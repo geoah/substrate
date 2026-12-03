@@ -7,30 +7,29 @@ import TodayCore
 
 // MARK: Projects
 
-/// The projects: a field that narrows the list as it is typed in, the
-/// filter that says which are listed, and the list, a tree whose folded
-/// branches are not drawn. While something is typed the list is every
-/// project that matches, whatever the filter, so the filter steps aside.
+/// The projects: the line that opens the priorities, a field that narrows
+/// the list as it is typed in, the filter that says which are listed, and
+/// the list, a tree whose folded branches are not drawn. While something
+/// is typed the list is every project that matches, whatever the filter,
+/// so the filter steps aside.
 struct ProjectsPageView: View {
     var page: ProjectsPage
-    /// Beside the day on a wide screen, where the priorities' edit button
-    /// is already in view.
-    var titled = true
 
     /// What is typed is the view's: the page says which lines it matches.
     @State private var typed: String
 
     /// - Parameter typed: what the field holds at first, for a gallery.
-    init(page: ProjectsPage, titled: Bool = true, typed: String = "") {
+    init(page: ProjectsPage, typed: String = "") {
         self.page = page
-        self.titled = titled
         _typed = State(initialValue: typed)
     }
 
     private var searching: Bool { !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        if titled { PageTitle(title: page.title) }
+        PageTitle(title: page.title)
+        // The way to the priorities, which the day does not draw: the page's first line, over its field.
+        if let priorities = page.priorities { PageLines(lines: [priorities]) }
         SearchFieldView(field: page.search, text: $typed)
         if !searching { FilterDoor(door: page.filter, id: Self.filterID) }
         let shown = page.shown(typed: typed)
@@ -376,6 +375,68 @@ struct PageFold<Content: View>: View {
             }
         }
         .overlay(alignment: .top) { PageHairline() }
+    }
+}
+
+/// The lines at a page's head that stand for another page: the way to the
+/// priorities over the list of projects, and what is not with the owner
+/// and the suggested tasks over every open task. Each is a line that stands for
+/// more (`DayLine`: its mark, its words, which say what and then how many,
+/// and the arrow right), drawn on the page's own card with no surface of
+/// its own, on the grid of a list on a card (`PaneSizes.CardList`): its
+/// mark in the box a project's tile has, its words where a project's name
+/// starts, and its arrow in the column a task's tick is in. A hairline
+/// parts two of them.
+struct PageLines: View {
+    var lines: [DayLine]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                PageLineView(line: line).rowLine(index > 0)
+            }
+        }
+    }
+}
+
+/// One line at a page's head that opens another page (`PageLines`). The
+/// whole line is its button, a whole target tall. A line that opens in
+/// place is none of a page's head, and draws nothing here.
+struct PageLineView: View {
+    var line: DayLine
+
+    @Environment(\.pane) private var pane
+    @Environment(\.sizes) private var sizes
+
+    var body: some View {
+        if case let .page(route) = line.opens {
+            let font = sizes.text.bodyStrong
+            Button {
+                pane.open(route)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    FirstLineMark(width: sizes.leadBox, font: font) { GlyphView(glyph: line.glyph, size: .row) }
+                        .padding(.trailing, sizes.list.gap)
+                    Text(line.title)
+                        .font(font)
+                        .foregroundStyle(.ink)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        // A count that changes is the same line counting, not one line over another.
+                        .contentTransition(.numericText())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    FirstLineMark(width: sizes.target, font: font) { RowChevron(turn: .page) }
+                }
+                .padding(.leading, sizes.list.stripeRoom)
+                .padding(.vertical, sizes.gap)
+                .frame(minHeight: sizes.target)
+                // Never lower than its words, whatever room it is offered.
+                .fixedSize(horizontal: false, vertical: true)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(line.hint ?? "Opens its page")
+        }
     }
 }
 

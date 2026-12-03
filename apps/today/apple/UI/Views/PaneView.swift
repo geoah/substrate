@@ -2,35 +2,33 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// The pane: the day, from top to bottom. The bar, then the day's four
-/// parts (`PaneSection`): what stands above Next, Next with its lines,
-/// what stands below it, and the clock. On one column they follow each
-/// other in one list of places (`PaneSectionsView`), so a thing that moves
-/// from one part to another is seen to move: the plan's row from above
-/// Next to below it as the plan is saved, what is owed at a meeting from
-/// Next to above that meeting as it comes near. The field is fixed at the
-/// bottom by whoever holds the pane.
+/// The pane: the day, from top to bottom. The bar, then the day's parts
+/// (`PaneSection`): what stands above the named parts, Updates, Next with
+/// its lines, and Today. On one column they follow each other in one list
+/// of places (`PaneSectionsView`), so a thing that moves from one part to
+/// another is seen to move: what is owed at a meeting from Next to above
+/// that meeting as it comes near, a meeting from Today to above Next. The
+/// field is fixed at the bottom by whoever holds the pane.
 ///
-/// A window that gives Next and the clock a column each draws the pane
-/// twice, each with the parts its column holds (`sections`), and each
-/// scrolls by itself: the first with the bar and every part but the
-/// clock, the clock's without the bar. What is done today then heads the
-/// clock's column (`earlier`).
+/// A window that gives Next and Today a column each draws the pane twice,
+/// each with the parts its column holds (`sections`), and each scrolls by
+/// itself: the first with the bar and every part but Today, Today's
+/// without the bar.
 struct PaneView<Header: View>: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     /// The parts of the day this column holds, in the order drawn.
     var sections: [PaneSection] = PaneSection.allCases
-    /// Where "Earlier today" stands among them.
-    var earlier = EarlierPlace.day
     /// Whether the bar stands on top, with what is said above it and what
-    /// is said of a repository with nothing in it. False for the clock in
-    /// a column of its own: the day has one bar, in its first column.
+    /// is said of a repository with nothing in it. False for Today in a
+    /// column of its own: the day has one bar, in its first column.
     var bar = true
-    /// Without the bar: the room the first column's bar takes with what
-    /// stands above it, left at the top, so this column's first line stands
-    /// beside the first card under that bar. It scrolls away with the
-    /// column, as the bar does with its own.
+    /// Without the bar: the room the first column's bar takes, with what
+    /// stands above it and the gap under it. This column leaves that room
+    /// over its first place, so it begins where the first column's parts
+    /// begin under the bar: its head stands level with the head that leads
+    /// the first column, and its first line level with that part's. The
+    /// room scrolls away with the column, as the bar does with its own.
     var lead: CGFloat = 0
     /// Opens Settings, where the system gives the app no menu for it: a
     /// button at the end of the bar.
@@ -65,10 +63,11 @@ struct PaneView<Header: View>: View {
                             barRoom?($0)
                         }
                     }
-                    PaneSectionsView(pane: pane, sections: sections, earlier: earlier)
+                    // Without the bar, the column leaves the bar's room over its first place.
+                    PaneSectionsView(pane: pane, sections: sections, lead: bar ? 0 : lead)
                 }
                 .padding(.horizontal, sizes.side)
-                .padding(.top, sizes.columnTop + (bar ? 0 : lead))
+                .padding(.top, sizes.columnTop)
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -86,49 +85,34 @@ struct PaneView<Header: View>: View {
 }
 
 extension PaneView where Header == EmptyView {
-    init(
-        pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, bar: Bool = true, lead: CGFloat = 0
-    ) {
-        self.init(pane: pane, sections: sections, earlier: earlier, bar: bar, lead: lead) { EmptyView() }
+    init(pane: PanePresentation, sections: [PaneSection] = PaneSection.allCases, bar: Bool = true, lead: CGFloat = 0) {
+        self.init(pane: pane, sections: sections, bar: bar, lead: lead) { EmptyView() }
     }
 }
 
-/// A named part of the day. One column draws all four in this order: the
-/// day leads with Next, so little stands above it. A window with the room
-/// may give Next and the clock a column each: it draws `PaneSectionsView`
-/// twice, with the parts each column holds, and nothing is made again for
-/// it.
+/// A part of the day. One column draws all of them in this order: little
+/// stands above the three that have a name. A window with the room may
+/// give Next and Today a column each: it draws `PaneSectionsView` twice,
+/// with the parts each column holds, and nothing is made again for it.
 enum PaneSection: String, CaseIterable, Sendable {
-    /// What stands above Next: the night and what is done today ("Earlier
-    /// today"), one closed line each; what cannot wait; a meeting that is
-    /// on or about to start, with what is owed at it directly above it;
-    /// "Plan the day" while the plan is not saved; what is happening.
+    /// What stands above the named parts, and has no name: what cannot
+    /// wait; and a meeting that is on or about to start, with what is owed
+    /// at it directly above it.
     case above
-    /// Next, under its name, and the lines under it.
+    /// Updates, under its head: one row a project, three at most.
+    case updates
+    /// Next, under its head: "Plan the day" while the plan is not saved,
+    /// its rows, and the lines under them.
     case next
-    /// What stands below Next: the priorities, what yesterday left, and
-    /// "Today's plan" once it is saved.
-    case below
-    /// The clock: meetings, routines, the wrap. The day's last part.
-    case clock
+    /// Today, under its head, which has the way back into the plan once
+    /// it is saved: what yesterday left, what is done today ("Earlier
+    /// today"), then the timeline, the routines still to log and the
+    /// meetings in time order, and the wrap. The day's last part.
+    case today
 
-    /// The parts the first column holds where the clock has a column of
-    /// its own: the same order without the clock's part.
-    static let besideTheClock: [PaneSection] = allCases.filter { $0 != .clock }
-}
-
-/// Where what is done today ("Earlier today") stands among the parts a
-/// column draws. It is the day's first line under the bar, after the
-/// night's, and the day has it there, in what stands above Next. Where the
-/// clock has a column of its own, what is done belongs with the clock: it
-/// heads that column, and the first column draws the day without it.
-enum EarlierPlace: Sendable {
-    /// Where the day has it: one column, and the day whole beside a page.
-    case day
-    /// At the head of this column, before its first part: the clock's.
-    case heads
-    /// In another column, which it heads: not drawn in this one.
-    case elsewhere
+    /// The parts the first column holds where Today has a column of its
+    /// own: the same order without Today.
+    static let besideToday: [PaneSection] = allCases.filter { $0 != .today }
 }
 
 extension PanePresentation {
@@ -136,22 +120,38 @@ extension PanePresentation {
     func items(in section: PaneSection) -> [PaneItem] {
         switch section {
         case .above: above
+        case .updates: updates?.items ?? []
         case .next: next.items
-        case .below: below
-        case .clock: clock
+        case .today: today.items
         }
     }
 }
 
 /// The run of closed lines a thing of the day belongs to: lines of one run
 /// that follow each other share a surface and a hairline, as a list does.
+///
+/// Under the head of a named part every closed line is of the part's one
+/// list (`list`), whatever it is a line of: in Updates a row a project;
+/// in Next the rows, the line
+/// that says it holds more and the line of what looks done; in Today what
+/// yesterday left, what is done, the routines, the meetings and the close
+/// of the day, so a routine's line that follows a meeting's shares its
+/// surface and its hairline. The list is broken only by what is a card of
+/// its own: a row or a meeting opened in place, what is done while it is
+/// shown, a card that asks where something goes, and the line that says
+/// now, which stands on the ground between what is before it and what is
+/// after. Where no head names a part (what stands above Next, what is
+/// done once it is shown) the lines of one kind are a list and two kinds
+/// are two.
 enum PaneRun: Equatable {
+    /// A named part's one list.
+    case list
     case rows
     case meetings
     /// The small lines of what is done.
     case lines
-    /// The lines that stand for more: what looks done, every open task,
-    /// what is done, the suggested tasks.
+    /// The lines that stand for more, where no head names their part:
+    /// what looks done, what is done.
     case stands
 
     /// Each thing's place in its run, from what each is: nil for a thing
@@ -164,16 +164,25 @@ enum PaneRun: Equatable {
     }
 
     /// The run an item is drawn in while it is closed.
-    /// - Parameter showsDone: what is done is shown under its line, which
-    ///   then stands by itself.
-    static func of(_ item: PaneItem, open: Set<String>, showsDone: Bool = false) -> PaneRun? {
-        switch item {
-        case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
-        case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
-        case .line: .stands
-        case .earlier where !showsDone: .stands
-        default: nil
-        }
+    /// - Parameters:
+    ///   - showsDone: what is done is shown under its line, which then
+    ///     stands by itself.
+    ///   - named: the item stands under the head of a named part, where
+    ///     every closed line is of the part's one list.
+    static func of(_ item: PaneItem, open: Set<String>, showsDone: Bool = false, named: Bool = false) -> PaneRun? {
+        let run: PaneRun? =
+            switch item {
+            case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
+            // A project's updates, closed: opened in place the row is its own card.
+            case .update where !open.contains(item.id): .rows
+            case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
+            case .line: .stands
+            case .earlier where !showsDone: .stands
+            // One quiet line ("Reading the calendar…") is a line of its part's list, and words on the ground elsewhere.
+            case .note where named: .list
+            default: nil
+            }
+        return named && run != nil ? .list : run
     }
 }
 
@@ -186,12 +195,16 @@ enum PaneRun: Equatable {
 struct PaneSlot: Identifiable {
     var item: PaneItem
     var joins = Joins()
+    /// The run it is drawn in; nil for a thing drawn by itself.
+    var run: PaneRun?
 
     var id: String { item.id }
 
-    static func slots(of items: [PaneItem], open: Set<String>, showsDone: Bool = false) -> [PaneSlot] {
-        let joins = PaneRun.joins(items.map { PaneRun.of($0, open: open, showsDone: showsDone) })
-        return zip(items, joins).map { PaneSlot(item: $0, joins: $1) }
+    /// - Parameter named: the items are a named part's, under its head:
+    ///   its closed lines are one list (`PaneRun.list`).
+    static func slots(of items: [PaneItem], open: Set<String>, showsDone: Bool = false, named: Bool = false) -> [PaneSlot] {
+        let runs = items.map { PaneRun.of($0, open: open, showsDone: showsDone, named: named) }
+        return zip(items, zip(PaneRun.joins(runs), runs)).map { PaneSlot(item: $0, joins: $1.0, run: $1.1) }
     }
 }
 
@@ -200,11 +213,13 @@ struct PaneSlot: Identifiable {
 struct PaneItemsView: View {
     @Environment(\.sizes) private var sizes
     var items: [PaneItem]
+    /// They are drawn as a named part draws its own under its head: one list.
+    var named = false
 
     @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        let slots = PaneSlot.slots(of: items, open: state.inPlace, showsDone: state.showsDone)
+        let slots = PaneSlot.slots(of: items, open: state.inPlace, showsDone: state.showsDone, named: named)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(slots) { slot in
                 PaneSlotView(slot: slot)
@@ -216,14 +231,17 @@ struct PaneItemsView: View {
     }
 }
 
-/// One place down a column of the day: a thing of the day, the name over
-/// Next's rows, what Next says in their place, or the line under its rows
-/// that says it holds more.
+/// One place down a column of the day: a thing of the day, the head of a
+/// named part, what Next says in its rows' place, or the line under its
+/// rows that says it holds more.
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
-        /// A part's name over its rows: "Next". Not drawn over none.
-        case label(String)
+        /// A part's head: its name and its door. "Updates" and "All
+        /// updates, 12"; "Next" and "All tasks, 80"; "Today", and "Plan"
+        /// once the plan is saved. Drawn wherever the part has a door or
+        /// holds anything.
+        case head(PartHead)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
         /// The line under Next's rows that says what else needs the owner
@@ -240,63 +258,88 @@ struct PanePlace: Identifiable {
     static let moreID = "next:more"
 
     /// The places of the parts named, in their order. The lines of one run
-    /// join within a part and never across two.
-    /// - Parameter earlier: where what is done today stands among them.
-    static func places(
-        of pane: PanePresentation, in sections: [PaneSection], earlier: EarlierPlace = .day, open: Set<String>, showsDone: Bool
-    ) -> [PanePlace] {
+    /// join within a part and never across two. Under the head of a named
+    /// part the closed lines are one list; above the named parts, where
+    /// nothing is named, a task's row and a meeting's line are lines of
+    /// two kinds.
+    static func places(of pane: PanePresentation, in sections: [PaneSection], open: Set<String>, showsDone: Bool) -> [PanePlace] {
         var out: [PanePlace] = []
-        // At the head of a column it is a part of its own: it joins nothing under it.
-        if earlier == .heads {
-            for slot in PaneSlot.slots(of: pane.above.filter(\.isEarlier), open: open, showsDone: showsDone) {
-                out.append(PanePlace(id: slot.id, kind: .slot(slot)))
-            }
-        }
-        for section in sections {
-            if section == .next {
-                // No empty part draws a name: over rows the name, over none what it says in their place.
-                if let empty = pane.next.empty {
-                    out.append(PanePlace(id: "next:empty", kind: .quiet(empty)))
-                } else if !pane.next.rows.isEmpty || pane.next.more != nil {
-                    out.append(PanePlace(id: "next:label", kind: .label(pane.next.title)))
-                }
-                if let more = pane.next.more {
-                    out += next(pane.next, more: more, open: open, showsDone: showsDone)
-                    continue
-                }
-            }
-            // Only the day itself has what is done among what stands above Next.
-            let items = earlier == .day ? pane.items(in: section) : pane.items(in: section).filter { !$0.isEarlier }
-            for slot in PaneSlot.slots(of: items, open: open, showsDone: showsDone) {
+        /// A named part's own places under its head: its closed lines are one list.
+        func listed(_ items: [PaneItem]) {
+            for slot in PaneSlot.slots(of: items, open: open, showsDone: showsDone, named: true) {
                 out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
             }
         }
+        for section in sections {
+            switch section {
+            case .above:
+                for slot in PaneSlot.slots(of: pane.above, open: open, showsDone: showsDone) {
+                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+                }
+            case .updates:
+                // Updates is headed while it is drawn at all, over its rows and over none: its door is the way to
+                // everything that came in, new or read.
+                guard let updates = pane.updates else { continue }
+                out.append(PanePlace(id: "updates:head", kind: .head(updates.head)))
+                listed(updates.items)
+            case .next:
+                out += next(pane.next, open: open, showsDone: showsDone)
+            case .today:
+                // A named part is headed wherever it has a door or holds anything: the way back into the plan
+                // stands over a Today that holds nothing too, and no name is drawn over nothing.
+                if pane.today.door != nil || !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
+                listed(pane.today.items)
+            }
+        }
         return out
     }
 
-    /// Next's places where more things have a reason to be in it than it
-    /// has rows: its rows, the line that says so, the rows that line opens
-    /// to while it is open, and then the lines that stand for more. The
-    /// line is one of Next's own list. It joins the row over it, and what
-    /// it opens to follows it on the same surface, in Next's order: Next
-    /// reads on. So the runs are worked out over all of them at once.
-    private static func next(_ next: NextPresentation, more: NextMore, open: Set<String>, showsDone: Bool) -> [PanePlace] {
-        let rows = next.rows.map { PaneItem.row($0.row) }
-        let opened = open.contains(moreID) ? more.rows.map { PaneItem.row($0.row) } : []
-        let after = opened + next.lines.map(PaneItem.line)
-        func run(_ item: PaneItem) -> PaneRun? { PaneRun.of(item, open: open, showsDone: showsDone) }
-        let joins = PaneRun.joins(rows.map(run) + [.rows] + after.map(run))
-        var out = zip(rows, joins).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
-        out.append(PanePlace(id: moreID, kind: .more(more, joins[rows.count]), joined: joins[rows.count].above))
-        out += zip(after, joins.dropFirst(rows.count + 1)).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
+    /// Next's places: its head; its rows, the plan's first while it leads;
+    /// where more things have a reason to be in Next than it has rows, the
+    /// line that says so, with the rows that line opens to while it is
+    /// open; what Next says in its rows' place; and then the lines under
+    /// them.
+    ///
+    /// The head is there wherever Next has a door or rows: the door to
+    /// every open task stands over what Next says in its rows' place too,
+    /// and a part with neither draws no name over nothing. Everything
+    /// under the head is Next's one list, on one surface: the line that
+    /// says Next holds more joins the row over it, what it opens to
+    /// follows it in Next's order, and the line of what looks done ends
+    /// the list. So the runs are worked out over all of them at once.
+    /// What Next says in its rows' place is words on the ground, and joins
+    /// nothing; a row opened in place is a card of its own.
+    private static func next(_ next: NextPresentation, open: Set<String>, showsDone: Bool) -> [PanePlace] {
+        /// One place of Next's list, before it is known which of them join.
+        enum Piece {
+            case item(PaneItem)
+            case more(NextMore)
+            case quiet(String)
+        }
+        var pieces = next.listed.map { Piece.item(.row($0)) }
+        if let more = next.more {
+            pieces.append(.more(more))
+            if open.contains(moreID) { pieces += more.rows.map { .item(.row($0.row)) } }
+        }
+        if let empty = next.empty { pieces.append(.quiet(empty)) }
+        pieces += next.lines.map { .item(.line($0)) }
+        let runs: [PaneRun?] = pieces.map { piece in
+            switch piece {
+            case let .item(item): PaneRun.of(item, open: open, showsDone: showsDone, named: true)
+            case .more: .list
+            case .quiet: nil
+            }
+        }
+        var out: [PanePlace] = []
+        if next.door != nil || !next.listed.isEmpty || next.more != nil { out.append(PanePlace(id: "next:head", kind: .head(next.head))) }
+        for (piece, (joins, run)) in zip(pieces, zip(PaneRun.joins(runs), runs)) {
+            switch piece {
+            case let .item(item): out.append(PanePlace(id: item.id, kind: .slot(PaneSlot(item: item, joins: joins, run: run)), joined: joins.above))
+            case let .more(more): out.append(PanePlace(id: moreID, kind: .more(more, joins), joined: joins.above))
+            case let .quiet(words): out.append(PanePlace(id: "next:empty", kind: .quiet(words)))
+            }
+        }
         return out
-    }
-}
-
-extension PaneItem {
-    /// What is done today: "Earlier today".
-    var isEarlier: Bool {
-        if case .earlier = self { true } else { false }
     }
 }
 
@@ -307,8 +350,13 @@ struct PaneSectionsView: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     var sections: [PaneSection] = PaneSection.allCases
-    /// Where "Earlier today" stands among them.
-    var earlier = EarlierPlace.day
+    /// The room over the column's first place: none where the bar stands
+    /// over the parts, and the room the day's bar takes in the first
+    /// column where this column has no bar of its own (Today's, the last
+    /// of three). So under the bar's row every column begins at one
+    /// height, whatever begins it: a card, or a named part's head with
+    /// its first line one head lower.
+    var lead: CGFloat = 0
 
     @Environment(PaneViewState.self) private var state
     /// The fill of the selected row is one thing down the column: it moves
@@ -316,23 +364,33 @@ struct PaneSectionsView: View {
     @Namespace private var selection
 
     var body: some View {
-        let places = PanePlace.places(of: pane, in: sections, earlier: earlier, open: state.inPlace, showsDone: state.showsDone)
+        let places = PanePlace.places(of: pane, in: sections, open: state.inPlace, showsDone: state.showsDone)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(places) { place in
+                let first = place.id == places.first?.id
                 PanePlaceView(place: place, selection: selection)
-                    .padding(.top, top(place, first: place.id == places.first?.id))
+                    .padding(.top, top(place, first: first))
                     .id(place.id)
                     .transition(.arrive)
             }
         }
     }
 
-    /// The room above a place: none on the first and between two lines of
-    /// one surface, a little more above a part's name.
+    /// The room above a place: the column's lead over its first, none
+    /// between two lines of one surface, and a little more above a part's
+    /// name.
     private func top(_ place: PanePlace, first: Bool) -> CGFloat {
-        if first || place.joined { return 0 }
-        if case .label = place.kind { return sizes.gap + sizes(6) }
+        if first { return lead }
+        if place.joined { return 0 }
+        if place.isHead { return sizes.gap + sizes(6) }
         return sizes.gap
+    }
+}
+
+extension PanePlace {
+    /// It is the head of a named part.
+    var isHead: Bool {
+        if case .head = kind { true } else { false }
     }
 }
 
@@ -345,13 +403,7 @@ struct PanePlaceView: View {
     var body: some View {
         switch place.kind {
         case let .slot(slot): PaneSlotView(slot: slot, selection: selection)
-        case let .label(text):
-            Text(text)
-                .font(sizes.font(.headline, weight: .bold))
-                .foregroundStyle(.ink)
-                .padding(.leading, sizes.row.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
+        case let .head(head): PartHeadView(head: head)
         case let .quiet(text):
             Text(text)
                 .font(sizes.text.body)
@@ -363,6 +415,35 @@ struct PanePlaceView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .more(more, joins): MoreLineView(more: more, joins: joins)
         }
+    }
+}
+
+/// The head of a named part of the day (`PartHead`), on the ground itself
+/// with no surface of its own: the part's name where the words of the bar's
+/// date start, and at the line's end the part's one door, where the bar's
+/// own button ends. Every named part of the day is headed by this view, so
+/// a name with a door and one without stand on one line down the day: the
+/// head is as tall as its door's face either way.
+struct PartHeadView: View {
+    @Environment(\.sizes) private var sizes
+    var head: PartHead
+
+    var body: some View {
+        HStack(alignment: .center, spacing: sizes.gap) {
+            Text(head.title)
+                .font(sizes.font(.headline, weight: .bold))
+                .foregroundStyle(.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // The door keeps its words whole: a name is short, and gives way first.
+            if let door = head.door { PaneButton(door, small: true).fixedSize() }
+        }
+        .padding(.leading, sizes.row.leading)
+        // The door ends where a row's tick does, as the bar's last word does.
+        .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2)
+        .frame(minHeight: sizes(28))
     }
 }
 
@@ -415,6 +496,7 @@ struct MoreLineView: View {
 }
 
 struct PaneSlotView: View {
+    @Environment(\.sizes) private var sizes
     var slot: PaneSlot
     /// Where the fill of the selected row is one thing, down a column.
     var selection: Namespace.ID?
@@ -427,17 +509,27 @@ struct PaneSlotView: View {
 
     var body: some View {
         switch slot.item {
-        case let .night(night): NightView(night: night)
-        case let .priorities(priorities): PrioritiesView(priorities: priorities)
+        case let .update(row): UpdateRowView(row: row, joins: slot.joins)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
-        case let .happening(happening): HappeningView(happening: happening)
         // A row that stands open in place is a card, which is what is being read: only a closed line is drawn
         // as selected.
         case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow && !state.isOpen(slot.id), in: selection)
         case let .meeting(meeting): MeetingRowView(meeting: meeting, joins: slot.joins)
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
-        case let .note(note): NoteLineView(note: note)
+        case let .note(note):
+            if slot.run == .list {
+                // A line of its part's list: on the list's surface, as tall as a line, its words where a line's
+                // title starts.
+                NoteLineView(note: note)
+                    .padding(.leading, sizes.leadBox + sizes.lead)
+                    .frame(minHeight: sizes.target)
+                    .rowLine(slot.joins.above)
+                    .panel(.line(slot.joins))
+            } else {
+                NoteLineView(note: note)
+            }
+        case let .now(now): NowLineView(now: now)
         }
     }
 }

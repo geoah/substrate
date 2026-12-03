@@ -589,6 +589,12 @@ struct MarkedBlockView: View {
 /// starts, its Flag and When lines, the ways to what it was made from, and
 /// the assistant's line. It has no button that finishes the task: the tick
 /// that ends its title, on its opened row and on its page, is what does.
+///
+/// An opened row is where its first step is taken, since a closed row has
+/// no button for it (`rowStep`): Answer in the reply, Start a session in
+/// the brief, and Open by the card's link to the step's place, which does
+/// what the step does. Where none of its links goes there (a pull request
+/// the task's description names), the step is a button before them.
 struct TaskCardView: View {
     @Environment(\.sizes) private var sizes
     var card: TaskCard
@@ -600,8 +606,17 @@ struct TaskCardView: View {
     @Environment(PaneViewState.self) private var state
     @Environment(\.colorScheme) private var scheme
     @Environment(\.pane) private var pane
+    @Environment(\.rowStep) private var step
 
     private var flagDoor: String { "door:\(scope):flag" }
+
+    /// The row's first step, where it leaves the app for a place that no
+    /// link of the card goes to: it is then drawn as itself.
+    private var place: FirstStep? {
+        guard let step, step.leaves, let url = step.url else { return nil }
+        let links = card.links + (card.reply?.ask.links ?? [])
+        return links.contains { $0.url == url } ? nil : step
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -645,7 +660,14 @@ struct TaskCardView: View {
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
             }
-            if !card.links.isEmpty { SourceLinksView(links: card.links) }
+            if let place {
+                HStack(spacing: sizes.betweenChips) {
+                    StepButton(step: place) {}
+                    if !card.links.isEmpty { SourceLinksView(links: card.links) }
+                }
+            } else if !card.links.isEmpty {
+                SourceLinksView(links: card.links)
+            }
             if let said = card.said { SavedLine(said) }
             if let moss = card.moss { MossBoxView(box: moss) }
         }

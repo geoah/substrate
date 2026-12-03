@@ -65,7 +65,7 @@ refuses the new properties. A dossier's links are to messages and documents
 no provider here holds (the chat stand-in below has its own conversations),
 so a link names its own page (`url`) and not a record the app could read.
 News later than now
-is left out, so "what is happening" fills as the day goes; `--day` writes a
+is left out, so Updates fills as the day goes; `--day` writes a
 named day whole.
 
 ### Where each thing starts (version 8 of the `today` package)

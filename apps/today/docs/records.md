@@ -49,8 +49,8 @@ Rules:
 - A task whose `priority` is `urgent` is in one of three states:
   - **checked**: `prioritySetBy` is `assistant`, or `urgentCheckedAt` is set, or `prioritySetBy` is `owner`
     or absent (set in another app by the owner's hand). It interrupts.
-  - **held**: `urgentHeldAt` is set and `urgentCheckedAt` is not. It waits in what is happening, with the
-    urgent pill and `urgentHeldReason`.
+  - **held**: `urgentHeldAt` is set and `urgentCheckedAt` is not. It waits in Updates, the first item of
+    its project's row, with the urgent pill and `urgentHeldReason`.
   - **not checked**: `prioritySetBy` is `automation` or `api` and neither stamp is set. It waits for
     `today/preference.urgentWait` (two minutes) from the write that set it, then interrupts, and its card
     says nobody has checked it.
@@ -104,8 +104,8 @@ What the pane draws of it ([the seam](seam.md#projects-inside-projects-and-a-tas
   with its steps under it. A task of its list that is a step of another task stands under that task. A step says only
   what dates it or flags it.
 - Where a project stands alone (the priorities page, the suggested tasks' filter, the plan's groups, the groups
-  of every open task, choosing a task's project) it is named with its path. Among the day's priorities and
-  on a row of the day it is its own name alone: the path is on its own page and in the list of projects.
+  of every open task, choosing a task's project) it is named with its path. On a row of the day it is its
+  own name alone: the path is on its own page and in the list of projects.
 - A step is in the day as itself, when it is due, picked or moved to today and its task is not in Next, and
   says its task after its project ("Security hardening, in <its task>"). Where its task is in Next too they are
   one row, the task's. It is planned with its task: the plan does not offer it on its own. A step finished with its task is in that task's row
@@ -226,11 +226,18 @@ and `sessionStart` to the preference: what the package holds is
 [after that](#where-each-thing-starts-version-8). Everything in it is additive: a reader of version 7 reads
 on, and on a repository that holds version 7 the app draws the day as before.
 
-What the digest means: for one project, what came in after `since` and up to `until`. The app shows the
-items newer than that project's `today/reviewmark.through` as "what is happening", and the items between
-`today/preference.lastActiveAt` of the day before and waking as the night. "Got it" writes the review mark
-at the digest's `until`. A digest whose items are all at or before the mark is not drawn. Whatever writes
-digests keeps the items newer than the mark and may drop the rest.
+What the digest means: for one project, what came in after `since` and up to `until`. The app draws the
+items since the owner stopped the day before (`today/preference.lastActiveAt` of that day) as Updates, one
+row a project, and one rule says which of them are new: an item is new while it is later than that
+project's `today/reviewmark.through`, and, where it came in at or before the day's first look, while
+`today/preference.nightReadAt` is not of today either. "Got it" on a project's row writes its review mark
+at the digest's `until`; "Got it, all read" writes `nightReadAt` and the mark of every project that holds
+something new. The day draws a row only for a project that holds something new; the page of every update
+lists the read ones too. A digest's `needsOwnerReason` is read in two ways. Where it is one of the digest's
+`items` in that item's own sentence (the same words, whatever their case and marks), the app asks under
+that item, lists it for that though it is read, and "Take it" makes a task of it. Where it is a sentence
+of its own, the app asks it of the project, after the items its row shows, and "Take it" makes a task of
+the newest of them. Whatever writes digests keeps the items newer than the mark and may drop the rest.
 
 An item's `sources` are the records it was written from, its thread's opener first: a Slack message, a
 Gmail message or thread, a calendar event, a tracker's issue. The app links a line to the first of them and
@@ -514,7 +521,7 @@ What the app draws of an advice:
   and no endorsement: no option is marked as the assistant's.
 - A suggestion whose `verdict` is `merge`, `settled` or `drop` (or whose advice has no `verdict` and
   answers `done` or `dismiss`) is in the page's last group, "Moss would drop", which is closed and opens
-  in place, and is not counted in the day's line. Each keeps its reason, its quote, its evidence link and
+  in place, and is not counted in the suggested tasks' line. Each keeps its reason, its quote, its evidence link and
   every option. Nothing is hidden and nothing is answered for the owner: it is never preselected, and the
   button that takes the assistant's answer for a whole group is not offered on this one until the owner
   has opened it ([what the app must do](relevance.md#what-the-app-must-do)).
@@ -1627,13 +1634,12 @@ order:
    `url` of its own and is not a task's, and what the advice on a suggested task rests on (`evidence`);
 3. where a project's page is on the screen, what its timeline was written from: the first of `sources` of
    every item of that project's digest, the newest first;
-4. what the day draws of every digest, the newest first: the first of `sources` of each item newer than its
-   project's review mark, and of each item since the night began, which is what "what is happening" and the
-   night show;
+4. what Updates draws of every digest, the newest first: the first of `sources` of each item newer than its
+   project's review mark, and of each item since the owner stopped the day before;
 5. the timelines of the project pages opened earlier since the app opened.
 
-The items of a project nobody opened that are older than both its mark and the night are not read: a
-repository holds dozens of digests of up to thirty items.
+The items of a project nobody opened that are older than both its mark and the owner's last look of the
+day before are not read: a repository holds dozens of digests of up to thirty items.
 
 What is found is kept on the device (`today-sources.json` in the repository's folder), so the links are
 there offline and are not read again. A record that is gone or that the app may not read names no page and
@@ -1772,7 +1778,8 @@ says so), from their page or from a suggested task's own row, whose menu has "Ba
 open steps with it ([above](#projects-inside-projects-and-a-tasks-steps-parent)). Set a flag (the rule above). Take urgent off. Set or remove a project's
 `priority`. Move a task (`notBefore` or `dueDay`, with `deferrals`). Mark a task done. Accept or reject a
 patch request. Save the plan and the wrap (`today/plan`, and the task writes its ticks imply). "Got it"
-(`today/reviewmark`). Mark the night read and the last look (`today/preference`). Keep a return point
+(`today/reviewmark`). Mark all that came in as read (`nightReadAt`) and the last look
+(`today/preference`). Keep a return point
 that says the owner looked (`mark: viewed`, never over a note). Keep and settle a receipt, each update on
 the version seen, and finish the task it answered (`today/receipt`). Say of an ask, in place of a reply,
 that it is not for now, not the owner's, or wrong
@@ -1807,9 +1814,9 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   make a task", one whose `verdict` is `unsure` under "Moss is not sure" with the reason and no option
   marked, one with no advice under "Not checked yet". One the assistant would drop (`verdict`
   `merge`, `settled` or `drop`; or, with no verdict, `answer` `done` or `dismiss`) is in the last group,
-  closed. The day's line ("Suggested tasks, 10") and the plan's page count the others; the plan's page says
-  how many it would drop, and the day's line says so where nothing else waits ("Moss would drop 3
-  suggestions") ([what belongs](relevance.md)). Its `quote` is drawn as a
+  closed. Their line at the head of the page of every open task ("Suggested tasks, 10") and the plan's page
+  count the others; the plan's page says how many it would drop, and that line says so where nothing else
+  waits ("Moss would drop 3 suggestions") ([what belongs](relevance.md)). Its `quote` is drawn as a
   quotation where the description does not hold those words already, `waiting` as one line, `mergeInto` as
   the task it repeats, and `evidence` as links to the record that settles it.
 - **`asker`** (string) and **`askedAt`** (datetime) of that advice, where it has them (today 8; either may
@@ -1873,7 +1880,7 @@ which the same control takes it back and two more drawn finished, and leaving th
 - **The page of every open task lists the suggested tasks that wait for an answer** with the open ones:
   each task in `proposed` that the owner has not answered in words and that its `today/advice` would not
   drop (a `verdict` of `show` or `unsure`, or no advice yet). It stands after its `list`'s open tasks, its
-  line says who asked or who waits, and the page's count and the day's line ("All open tasks, 86") count
+  line says who asked or who waits, and the page's count and the door on Next's head ("All tasks, 86") count
   it. The page's filter has "Suggested" for them alone. One its advice would drop (`merge`, `settled`,
   `drop`) is on the suggested tasks' page alone. A project's own count of what is open ("9 open") is of
   open tasks, as before.
@@ -1943,7 +1950,7 @@ someone for once something is said in its thread after their word, and the reaso
   answer with them ([above](#a-tasks-row-what-its-tick-and-its-menu-write)).
 
 While the day's meetings have not been read (the repository holds calendars and no window read covers
-today), the clock says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
+today), Today says "Reading the calendar…", and rule 3 holds for nothing yet: a row that rests on a
 meeting may appear once they arrive.
 
 ## The plan: what yesterday left, and what is on today

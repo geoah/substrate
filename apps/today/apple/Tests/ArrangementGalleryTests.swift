@@ -57,13 +57,13 @@ extension GalleryTests {
     }
 
     /// Where each thing starts, beside the page column: the day whose rows
-    /// say their project, end with their tick and have their first step as
-    /// a button, at each size the arrangements are looked at, in light and
-    /// in dark. A task's row selected by its Answer, with the reply on its
+    /// say their project and end with their tick, at each size the
+    /// arrangements are looked at, in light and in dark. A task's row
+    /// selected by its Answer, from its menu, with the reply on its
     /// page brought to where it is written; the same reply three seconds
     /// into its ten; the day's conversation over the last column; "Earlier
-    /// today" opened, at the head of the clock's column where the clock
-    /// has one and as the day's first line where it has not; and the other
+    /// today" opened, under Today's head in Today's column where Today
+    /// has one and in the day where it has not; and the other
     /// arrangement once, with the same row opened in place.
     @Test func whereEachThingStartsDrawsBesideThePageColumn() async throws {
         let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
@@ -138,7 +138,7 @@ extension GalleryTests {
         try await write("arrangement-start-low-tapped", arranged(.next, typed, selected: "row:task:s-pilot"), size: low)
         try await write(
             "arrangement-start-low-brief", arranged(.next, day, selected: "row:task:s-export", seeking: .brief("s-export")), size: low)
-        // The calendar is still being read: the clock says so first, in its own column and in the day's.
+        // The calendar is still being read: Today says so under what is done, in its own column and in the day's.
         let reading = Self.startDay { state in
             TodayFixtures.starts(&state)
             state.windows.meetings = []
@@ -153,11 +153,11 @@ extension GalleryTests {
             "arrangement-start-long-two", arranged(.next, day, selected: "row:task:s-pilot", showsDone: true), size: CGSize(width: 820, height: 3200))
     }
 
-    /// Next, a page, the clock: a full Next over a heavy day. With nothing
+    /// Next, a page, Today: a full Next over a heavy day. With nothing
     /// selected the page of Next's first row stands in the page column;
     /// with its second row selected, that row's; and with the day's
     /// conversation asked for, its card over the last column.
-    @Test func nextAPageAndTheClockDrawAtEverySize() async throws {
+    @Test func nextAPageAndTodayDrawAtEverySize() async throws {
         let app = try Self.fixture("today-next-full")
         let rows = PageColumn.entries(of: app.pane.next)
         let second = try #require(rows.dropFirst().first)
@@ -177,7 +177,7 @@ extension GalleryTests {
     /// columns drawn long, so what is below the fold of each is seen; the
     /// windows between the four sizes; and one column, where a row opens
     /// in place as on a phone.
-    @Test func nextAPageAndTheClockInTheirOtherStates() async throws {
+    @Test func nextAPageAndTodayInTheirOtherStates() async throws {
         let app = try Self.fixture("today-next-full")
         let rows = PageColumn.entries(of: app.pane.next)
         let second = try #require(rows.dropFirst().first)
@@ -187,8 +187,8 @@ extension GalleryTests {
         try await both("arrangement-next-ipad-side-opened", size: side) { arranged(.next, app, path: [.openTasks], selected: second.id) }
         try await write("arrangement-next-ipad-side-project", arranged(.next, app, path: [.project("extapi")]), size: side)
         try await write("arrangement-next-duo-opened", arranged(.next, app, path: [.openTasks], selected: second.id), size: duo)
-        // What opens in place still does, in its own column: a meeting on the clock, what looks done under Next.
-        let meeting = app.pane.clock.compactMap { item -> String? in
+        // What opens in place still does, in its own column: a meeting of Today, what looks done under Next.
+        let meeting = app.pane.today.items.compactMap { item -> String? in
             if case let .meeting(row) = item, !row.off, row.tie == nil { "meeting:" + row.id } else { nil }
         }.first
         try await write(
@@ -198,10 +198,10 @@ extension GalleryTests {
         let quiet = try Self.fixture("today-next-empty")
         try await both("arrangement-next-ipad-side-empty", size: side) { arranged(.next, quiet) }
         try await write("arrangement-next-duo-empty", arranged(.next, quiet), size: duo)
-        // A meeting about to start stands above Next with Join, in the first column, and one that is near on
-        // the evening's clock. And the close of the day, on the closing ground, where every card is dark
+        // A meeting about to start stands above Next with Join, in the first column, and one that is near in
+        // the evening. And the close of the day, on the closing ground, where every card is dark
         // whatever the system's mode: the columns, a row selected, a page with its way back, and a conversation
-        // over the clock.
+        // over Today.
         let premeet = try Self.fixture("today-premeet")
         try await write("arrangement-next-ipad-side-premeet", arranged(.next, premeet), size: side)
         try await write("arrangement-next-duo-premeet", arranged(.next, premeet), size: duo)

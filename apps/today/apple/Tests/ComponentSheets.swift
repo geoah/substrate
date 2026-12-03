@@ -11,8 +11,8 @@ import TodayCore
 enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
-        ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
-        ("card", 2500), ("priorities", 1250), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
+        ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2600),
+        ("card", 2500), ("priorities", 560), ("updates", 3500), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
 
@@ -29,7 +29,7 @@ enum ComponentSheets {
             case "row": row
             case "card": card
             case "priorities": priorities
-            case "happening": happening
+            case "updates": updates
             case "urgent": urgent
             case "save": save
             case "bar": bar
@@ -360,6 +360,26 @@ enum ComponentSheets {
                     .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: h.lantern)),
                 ])
             }
+            Case(caption: "The line that says now: above it what was due and is still open, under it what comes after", carded: false) {
+                PaneItemsView(
+                    items: [
+                        .row(
+                            Row(
+                                id: "r-late", glyph: .routine, title: "Meditate", state: .next,
+                                trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true)),
+                                body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: "07:45")),
+                        .now(NowLine(time: "13:04", said: "Now, 13:04")),
+                        .meeting(h.meeting("m3", "14:20", "14:40", "Tomas", people: ["TV"], line: nil)),
+                        .meeting(h.meeting("m4", "14:40", "15:00", "Viktor", people: ["VL"], line: nil)),
+                    ], named: true)
+            }
+            Case(caption: "A routine among meetings: its time stands in their column, and what it holds under it", carded: false) {
+                PaneItemsView(
+                    items: [
+                        .row(h.morningRoutine),
+                        .meeting(h.meeting("m3", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda")),
+                    ], named: true)
+            }
             Case(caption: "Two meetings that share time: two lines, tied, and marked while no choice is made", carded: false) {
                 PaneItemsView(items: [.meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: nil))] + h.tied(toChoose: true))
             }
@@ -372,19 +392,10 @@ enum ComponentSheets {
             Case(caption: "Page: a row that opens a page") {
                 TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today", stripe: Stripe(.medium), opens: .task("t"))])
             }
-            Case(caption: "Page, in the day: the saved plan, and the suggested tasks as the day's last line", carded: false) {
-                PaneItemsView(items: [
-                    .row(
-                        Row(
-                            id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44, thirteen tasks, one left from yesterday",
-                            state: .next, trailing: .page(.plan),
-                            body: .plan(PageRowCard(line: "", open: ButtonPresentation("Open the plan", opens: .plan))))),
-                    .line(h.suggestedLine),
-                ])
-            }
-            Case(caption: "Closed, then open in place", carded: false) {
+            Case(caption: "Page, in the day: the plan, while it is not saved", carded: false) { PaneItemsView(items: [.row(h.planTheDay)]) }
+            Case(caption: "Lines that open in place: a project's updates, and what is done today", carded: false) {
                 VStack(spacing: 8) {
-                    NightView(night: h.nightRead)
+                    UpdateRowView(row: h.apiUpdates)
                     EarlierView(earlier: h.earlier)
                 }
             }
@@ -470,39 +481,60 @@ enum ComponentSheets {
             Case(caption: "The bar: the date, Projects, and Settings where the system has no menu for it", carded: false) {
                 BarView(bar: h.bar, openSettings: {})
             }
-            Case(caption: "Standing: four lines, the ones that need you first, and the rest behind the last line", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: false))
+            Case(caption: "The priorities are no card of the day: one line at the head of the list of projects opens their page") {
+                PageLines(lines: [h.prioritiesLine(4)])
             }
-            Case(caption: "The rest, opened in place", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: false)).environment(opened(PrioritiesView.moreID))
+            Case(caption: "Moss suggests a change of flag: its mark leads the line") {
+                PageLines(lines: [h.prioritiesLine(4, suggests: true)])
             }
-            Case(caption: "Suggested: what Moss would change is said on the line, in its hue, and is not folded away", carded: false) {
-                PrioritiesView(priorities: h.priorities(suggesting: true))
-            }
-            Case(caption: "Empty", carded: false) {
-                PrioritiesView(priorities: PrioritiesPresentation(lines: [], empty: "No project is flagged. Flag the ones that matter."))
+            Case(caption: "No project is flagged") {
+                PageLines(lines: [h.prioritiesLine(0)])
             }
         }
     }
 
-    static var happening: some View {
+    /// Updates: the part's head over its rows, a row closed with each thing
+    /// that may end its name's line, and a row opened in place.
+    static var updates: some View {
         Group {
-            Case(caption: "Closed", carded: false) { HappeningView(happening: h.happening()) }
-            Case(caption: "Open, with something marked urgent and held back", carded: false) {
-                OpenHappening(happening: h.happening(marked: true))
+            Case(caption: "The part: its head, whose door counts what is new, over three rows at most", carded: false) { part(h.updates()) }
+            Case(caption: "A long name is cut at its end; what is on no project keeps the tile's room", carded: false) {
+                part(h.updates(long: true))
+            }
+            Case(caption: "Nothing new: its head alone", carded: false) { part(h.updatesRead) }
+            Case(
+                caption: "Opened in place: the row's own card, its new items, the question that is about them all after them, then what is done with them",
+                carded: false
+            ) {
+                UpdateRowView(row: h.securityUpdates()).environment(opened("update:security"))
+            }
+            Case(caption: "Answered: the choice stays, filled, and the row says how many are new", carded: false) {
+                UpdateRowView(row: h.securityUpdates(chosen: "no")).environment(opened("update:security"))
+            }
+            Case(caption: "Where the question is one of its items: the options under that item, listed last and dimmed though it is read", carded: false) {
+                UpdateRowView(row: h.northfieldUpdates()).environment(opened("update:northfield"))
+            }
+            Case(caption: "Something marked urgent that waits: the first item of its project's row, closed and opened", carded: false) {
+                VStack(spacing: 8) {
+                    UpdateRowView(row: h.lanternUrgent)
+                    UpdateRowView(row: h.lanternUrgent).environment(opened("update:lantern"))
+                }
+            }
+            Case(caption: "Read, as the page lists it: quiet, and opened to its items, dimmed", carded: false) {
+                VStack(spacing: 8) {
+                    UpdateRowView(row: h.hiringRead)
+                    UpdateRowView(row: h.hiringRead).environment(opened("update:hiring"))
+                }
             }
         }
     }
 
-    struct OpenHappening: View {
-        var happening: HappeningPresentation
-        @State private var state: PaneViewState = {
-            let state = PaneViewState()
-            state.opened = ["happening"]
-            return state
-        }()
-
-        var body: some View { HappeningView(happening: happening).environment(state) }
+    /// The part as the day draws it: its head, then its rows on one surface.
+    static func part(_ updates: UpdatesPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PartHeadView(head: updates.head)
+            if !updates.rows.isEmpty { PaneItemsView(items: updates.items) }
+        }
     }
 
     static func urgentRow(_ card: UrgentCard) -> some View {

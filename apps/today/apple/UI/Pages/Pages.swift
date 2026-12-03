@@ -28,8 +28,15 @@ struct PageView<Bottom: View>: View {
                 // page, so a bar there would hold one button that cannot be pressed.
                 if !suggested.groups.isEmpty || suggested.save.save.enabled { SaveBarView(bar: suggested.save) }
             }
+        case let .updates(updates):
+            // A title card, then one row a project on the ground, as the day's own rows of updates are.
+            PageScaffold(back: back, carded: false) {
+                UpdatesPageView(page: updates)
+            } bottom: {
+                field()
+            }
         case let .projects(projects):
-            PageScaffold(trailing: projects.edit, back: back) {
+            PageScaffold(back: back) {
                 ProjectsPageView(page: projects)
             } bottom: {
                 field()
@@ -53,7 +60,7 @@ struct PageView<Bottom: View>: View {
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .project, .suggested: EmptyView()
+                case .plan, .projects, .project, .suggested, .updates: EmptyView()
                 }
             } bottom: {
                 field()
@@ -315,9 +322,9 @@ struct NotWithYouPageView: View {
     }
 }
 
-/// A button with a word that ends a line of a list, as the first step
-/// ends a row of Next: low, at the trailing edge of the line under the
-/// title, its edge where a tick's box ends.
+/// A button with a word that a list gives its rows ("Still open", "Give it
+/// to me"): low, at the trailing edge of the first line under the title,
+/// its edge where a tick's box ends.
 struct LineEndButton: View {
     @Environment(\.sizes) private var sizes
     var button: ButtonPresentation

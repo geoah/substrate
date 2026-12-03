@@ -1430,10 +1430,11 @@ struct HolderTests {
         #expect(session.open == ButtonPresentation("Open the session", glyph: .link, role: .secondary, url: "https://agents.example.com/s/a1"))
         let renamed = engine { set(&$0, TodayKinds.task, "s-upload", ["name": "Stop the upload test failing"]) }.notWithYou.sessions[0]
         #expect(renamed.tasks == [SessionRow.Held(id: "s-upload", title: "Stop the upload test failing")])
-        // The one line under Next says how many, and opens the page.
+        // Its one line, at the head of the page of every open task, says how many, and opens the page. The day
+        // draws no line of it.
         let line = try #require(engine().notWithYouLine)
         #expect(page.count == 2 && line.title == "Not with you now, 2" && line.opens == .page(.notWithYou) && line.glyph == .away)
-        #expect(engine().pane.next.lines.map(\.id) == ["notwithyou", "opentasks"])
+        #expect(engine().openTasksPage.lines == [line] && !engine().pane.items.contains { $0.id == "line:notwithyou" })
         // The page of every open task says who has a task on its row.
         guard case let .openTasks(open) = engine().page(.openTasks) else { return #expect(Bool(false)) }
         let rows = Dictionary(open.everything.flatMap(\.rows).map { ($0.id, $0.line) }, uniquingKeysWith: { first, _ in first })

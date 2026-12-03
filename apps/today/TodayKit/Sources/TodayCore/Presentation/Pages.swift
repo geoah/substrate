@@ -17,6 +17,8 @@ public enum PagePresentation: Codable, Equatable, Sendable {
     case missing(MissingPage)
     /// "Not with you now" (Presentation/StartCards.swift).
     case notWithYou(NotWithYouPage)
+    /// Everything that came in since the owner stopped, by project.
+    case updates(UpdatesPage)
 }
 
 public struct MissingPage: Codable, Equatable, Hashable, Sendable {
@@ -27,6 +29,63 @@ public struct MissingPage: Codable, Equatable, Hashable, Sendable {
         self.title = title
         self.line = line
     }
+}
+
+// MARK: Updates
+
+/// Updates, as a page: everything that came in since the owner stopped the
+/// day before, one row a project, in three groups, behind the door of the
+/// day's part ("All updates, 12"). A row is the day's own row of updates
+/// (`UpdateRow`) and opens in place the same way; one with nothing new is
+/// drawn quiet, and opens to its items, read.
+public struct UpdatesPage: Codable, Equatable, Sendable {
+    public struct Group: Codable, Equatable, Sendable, Identifiable {
+        public var id: String
+        /// "Yours to decide", "On your priorities", "The rest".
+        public var label: String
+        /// What holds something new first, as the day orders its rows;
+        /// then what is read.
+        public var rows: [UpdateRow]
+
+        public init(id: String, label: String, rows: [UpdateRow]) {
+            self.id = id
+            self.label = label
+            self.rows = rows
+        }
+    }
+
+    /// "Updates".
+    public var title: String
+    /// Since when, in one sentence: "Since Tue 1 Dec 18:40."
+    public var coverage: String?
+    /// A source that has not synced.
+    public var stale: StaleNote?
+    public var groups: [Group]
+    /// "Three had nothing: Hiring, Tally and Home."
+    public var quiet: String?
+    /// "Got it, all read", while something is new.
+    public var gotIt: ButtonPresentation?
+    /// "Read at 08:27.", once all of it was read today and nothing is new.
+    public var read: String?
+    /// Nothing came in: said in place of the groups.
+    public var empty: String?
+
+    public init(
+        title: String = "Updates", coverage: String? = nil, stale: StaleNote? = nil, groups: [Group] = [], quiet: String? = nil,
+        gotIt: ButtonPresentation? = nil, read: String? = nil, empty: String? = nil
+    ) {
+        self.title = title
+        self.coverage = coverage
+        self.stale = stale
+        self.groups = groups
+        self.quiet = quiet
+        self.gotIt = gotIt
+        self.read = read
+        self.empty = empty
+    }
+
+    /// Every row of the page, in the order drawn.
+    public var rows: [UpdateRow] { groups.flatMap(\.rows) }
 }
 
 // MARK: Priorities
@@ -112,12 +171,18 @@ public struct PriorityEntry: Codable, Equatable, Hashable, Sendable, Identifiabl
 /// work); what it lists is a tree, a project inside another under it as
 /// one compact row. A project stands once, in its place. One whose project
 /// above it is not listed stands at the top, named with its path. Personal
-/// or work, with no areas.
+/// or work, with no areas. Its first line is the way to the priorities:
+/// the day draws none of them, and they are set on a page of their own.
 public struct ProjectsPage: Codable, Equatable, Sendable {
     /// "Projects".
     public var title: String
-    /// The edit icon button at the right of the bar: the priorities page.
-    public var edit: ButtonPresentation
+    /// "Priorities, 4": the page's first line, over its field, which
+    /// opens the page where the priorities are set. It names them and
+    /// then says how many projects are flagged, and "Priorities" alone
+    /// where none is. Where the assistant suggests a change of flag it is
+    /// led by the assistant's mark (`Glyph.moss`), and its `hint` says so
+    /// to a screen reader. Nil in a repository with no project to flag.
+    public var priorities: DayLine?
     /// "Show": Needs you, With open tasks, Flagged, All, Closed with open
     /// work, each with how many it lists. It opens in place.
     public var filter: Door
@@ -136,13 +201,12 @@ public struct ProjectsPage: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        title: String = "Projects",
-        edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
-        filter: Door, search: SearchField = SearchField(placeholder: "Search projects", none: "No project is called that."),
-        lines: [ProjectLine], everything: [ProjectLine] = [], empty: String? = nil
+        title: String = "Projects", priorities: DayLine? = nil, filter: Door,
+        search: SearchField = SearchField(placeholder: "Search projects", none: "No project is called that."), lines: [ProjectLine],
+        everything: [ProjectLine] = [], empty: String? = nil
     ) {
         self.title = title
-        self.edit = edit
+        self.priorities = priorities
         self.filter = filter
         self.search = search
         self.lines = lines
@@ -635,7 +699,8 @@ public struct PlanPage: Codable, Equatable, Sendable {
     public var save: ButtonPresentation
     /// "Reset", while the draft differs from what the assistant suggests.
     public var reset: ButtonPresentation?
-    /// "Plan saved at 08:44."
+    /// "Plan saved at 08:44, thirteen tasks.": when, and how much it was
+    /// saved with.
     public var saved: String?
     /// Nothing is on the table.
     public var empty: String?
