@@ -195,7 +195,8 @@ data:
 # Its maker may have stamped it with when the meeting's notes were made,
 # which is not when anything was said, and a guard cannot read the origin
 # to tell: it is a filter over the task alone. So it passes every change to
-# a task whose origin is a transcript (a kind named `transcript`), and the
+# a task whose origin is a transcript (a kind named `transcript`), written
+# as a reference or as a bare path, since the body reads both, and the
 # body rewrites the stamp only where it is the document's own time. The
 # write that corrects one is a change too: it is delivered once more, and
 # the body, finding the stamp right, writes nothing.
@@ -216,5 +217,6 @@ data:
         when: >-
           record != null && "origin" in record.properties && (!("originAt"
           in record.properties) || (type(record.properties.origin) == map
-          && "ref" in record.properties.origin && string(record.properties.origin.ref).contains("/transcript/")))
+          && "ref" in record.properties.origin && string(record.properties.origin.ref).contains("/transcript/"))
+          || (type(record.properties.origin) == string && string(record.properties.origin).contains("/transcript/")))
     callable: substrate.reamde.dev/core/function/substrate.reamde.dev/today/stamporigin

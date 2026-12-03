@@ -175,8 +175,10 @@ func TestAPreparationRunsOneTodayAgentByItsReason(t *testing.T) {
 // suggestions made from a meeting's transcript arrive with one: their maker
 // copies the transcript's own time, which is when its notes were made. A
 // guard is a filter over the task alone and cannot read the origin, so the
-// shipped one passes every change to a task whose origin is a transcript and
-// leaves the judging to the body. This compiles the guard as the engine does
+// shipped one passes every change to a task whose origin is a transcript,
+// written as a reference or as a bare path (the body reads both, and its
+// review found the bare path left to the run by hand), and leaves the
+// judging to the body. This compiles the guard as the engine does
 // and runs it over the shapes a task comes in: a guard that raised on one of
 // them would park its delivery instead of skipping it.
 func TestTheOriginStampIsAskedForATaskMadeFromAMeeting(t *testing.T) {
@@ -230,8 +232,10 @@ func TestTheOriginStampIsAskedForATaskMadeFromAMeeting(t *testing.T) {
 		"one made from a meeting with no time":             {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": transcript}}}, true},
 		"a task typed in, from nothing":                    {map[string]any{"properties": map[string]any{"name": "Typed"}}, false},
 		"a typed task that carries a time all the same":    {map[string]any{"properties": map[string]any{"originAt": stamped}}, false},
-		"an origin written as a bare path, with its time":  {map[string]any{"properties": map[string]any{"origin": transcript, "originAt": stamped}}, false},
+		"an origin written as a bare path, with its time":  {map[string]any{"properties": map[string]any{"origin": transcript, "originAt": stamped}}, true},
 		"an origin written as a bare path, with no time":   {map[string]any{"properties": map[string]any{"origin": transcript}}, true},
+		"a message as a bare path, with its time":          {map[string]any{"properties": map[string]any{"origin": message, "originAt": stamped}}, false},
+		"an origin that is neither, with its time":         {map[string]any{"properties": map[string]any{"origin": 7, "originAt": stamped}}, false},
 		"an origin that holds no reference, with its time": {map[string]any{"properties": map[string]any{"origin": map[string]any{}, "originAt": stamped}}, false},
 		"a reference that is no text, with its time":       {map[string]any{"properties": map[string]any{"origin": map[string]any{"ref": 7}, "originAt": stamped}}, false},
 		"a task that was deleted":                          {nil, false},
