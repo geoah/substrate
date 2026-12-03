@@ -138,7 +138,7 @@ extension GalleryTests {
         try await write("arrangement-start-low-tapped", arranged(.next, typed, selected: "row:task:s-pilot"), size: low)
         try await write(
             "arrangement-start-low-brief", arranged(.next, day, selected: "row:task:s-export", seeking: .brief("s-export")), size: low)
-        // The calendar is still being read: the clock says so first, in its own column and in the day's.
+        // The calendar is still being read: Today says so under what is done, in its own column and in the day's.
         let reading = Self.startDay { state in
             TodayFixtures.starts(&state)
             state.windows.meetings = []

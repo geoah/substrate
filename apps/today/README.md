@@ -85,6 +85,18 @@ The priorities are no part of the day: they are looked up and not worked
 from, and the list of projects has the way to them as its first line
 ([The pages](#the-pages)).
 
+**A named part is one list under its head.** Its closed lines stand on one
+surface, parted by hairlines, whatever each is a line of. In Next that is
+"Plan the day", the rows, the line that says Next holds more and the line
+of what looks done. In Today it is what yesterday left, "Earlier today",
+the routines, the meetings and the close of the day: a routine's line that
+follows a meeting's shares its surface. A list is broken only by what is a
+card of its own: a row or a meeting opened in place, what is done while it
+is shown, what the assistant asks about something a meeting cuts short, and
+the line that says now, which stands on the ground between what is before
+it and what is after. Above Next, where nothing is named, a task's row and
+a meeting's line are each a surface.
+
 Those are three parts (what stands above Next, 2 to 5; Next with its lines, 6
 and 7; and Today, 8), and a view draws
 them by name: one column draws them in this order, and a window with the room

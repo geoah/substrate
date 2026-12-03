@@ -99,7 +99,7 @@ own against the kit.
   the rows' own surface (`PanePlace.Kind.more`, drawn by `MoreLineView`): the line's words where a row's
   title starts, and the arrow of what opens in place where a row's tick ends. Whether it is open is view
   state under `PanePlace.moreID`. Open, the rows it holds follow it as places of the same list, each a
-  `RowView` as Next's own are, and the lines that stand for more come after them, apart as before. What it
+  `RowView` as Next's own are, and the line of what looks done ends that list, on the same surface. What it
   holds is on the screen only while it is open: a row opened in place behind it is closed with it
   (`PaneViewState.toggle(_:holding:)`), so it is a closed line where it is drawn next, and a card on such a
   row counts as drawn only while the line is open (`ScreenPlaces.behind`). They are
@@ -333,7 +333,10 @@ dossier ties to it (`DayEngine.owed(of:at:)`, from `NextFacts.owed`), whatever r
 under, in Next's order. Each is the row Next would hold, a `.row` of `above`, and is not among
 `next.rows` as well, so it is listed once; `next.empty` is not said while one stands there. What is
 owed at one of several lines tied to each other stands above the first of them, so no row parts the
-lines. A task's row and a meeting's line are two runs (`PaneRun`): each keeps its own surface.
+lines. Above Next, where no head names a part, a task's row and a meeting's line are two runs
+(`PaneRun`): each keeps its own surface. Under the head of a named part every closed line is of the
+part's one list (`PaneRun.list`), so in Today a routine's line that follows a meeting's shares its
+surface and its hairline.
 
 `MeetingRow.until` is set on the next fixed point only within the hour before it: hours ahead, its time says
 enough.

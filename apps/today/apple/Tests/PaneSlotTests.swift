@@ -35,6 +35,20 @@ import TodayCore
         #expect(opened.map(\.joins) == [Joins(), Joins(), Joins(), Joins(), Joins(), Joins()])
     }
 
+    @Test func underAPartsHeadARowThatFollowsAMeetingSharesItsSurface() {
+        let items = [Self.meeting("m1"), Self.row("a"), Self.meeting("m2"), Self.row("b", .now), Self.row("c")]
+        // Where nothing names the part, a row and a meeting are lines of two kinds, each a surface of its own.
+        #expect(PaneSlot.slots(of: items, open: []).map(\.joins) == [Joins(), Joins(), Joins(), Joins(), Joins()])
+        // Under a named part's head they are one list: the row shares the surface of the meeting over it and of
+        // the meeting under it. What is drawn in full still stands alone, and the list goes on after it.
+        let named = PaneSlot.slots(of: items, open: [], named: true)
+        #expect(named.map(\.joins) == [Joins(below: true), Joins(above: true, below: true), Joins(above: true), Joins(), Joins()])
+        #expect(named.map(\.run) == [.list, .list, .list, nil, .list])
+        // Opened in place, a line of the list is a card of its own, and the list is two around it.
+        let opened = PaneSlot.slots(of: items, open: ["row:" + Self.id("a")], named: true)
+        #expect(opened.prefix(3).map(\.joins) == [Joins(), Joins(), Joins()])
+    }
+
     /// The row's id as the day names it.
     static func id(_ task: String) -> String {
         guard case let .row(row) = row(task) else { return task }

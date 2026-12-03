@@ -138,6 +138,12 @@ The rules the guide gives hold in the views, not in each screen:
 - Every line of the day stands on one grid: the bar's date, the name over Next, a row's glyph, a line's
   mark and what is happening's tile start on one edge, their words on another, and what ends them (a tick, a
   button, an arrow, the bar's buttons) ends on a third.
+- A named part of the day is one list under its head (`PaneRun.list`): its closed lines share one surface and
+  a hairline, whatever each is a line of (a task's row, the line that says Next holds more, what looks done;
+  what yesterday left, "Earlier today", a routine, a meeting, "Reading the calendar…", the close of the day).
+  The list is broken only by what is a card of its own: a row or a meeting opened in place, what is done while
+  it is shown, a card that asks where something goes, and the line that says now. Above Next, where no head
+  names a part, a row and a meeting are lines of two kinds, each on its own surface.
 - A list on a card has no surface of its own: a project's tasks, a person's, a meeting's, the projects and
   the open tasks stand on the card they are drawn on, parted by hairlines, and on one grid
   (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a

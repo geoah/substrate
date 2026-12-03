@@ -134,21 +134,59 @@ import TodayCore
         #expect(places.filter { $0.id == "now" }.count == 1 && Self.places(pane).filter { $0.id == "now" }.count == 1)
     }
 
-    @Test func theLinesThatStandForMoreShareASurface() {
+    @Test func aNamedPartsClosedLinesAreOneList() throws {
         let pane = Self.h.full
-        let slots = PaneSlot.slots(of: pane.next.items, open: [])
-        // Next's rows are one list, and the line under them another.
-        #expect(slots.prefix(7).allSatisfy { PaneRun.of($0.item, open: []) == .rows })
-        #expect(slots.suffix(1).map(\.joins) == [Joins()])
-        #expect(slots[6].joins == Joins(above: true), "the last row does not join the line under it")
-        // What is done, closed, is such a line, and joins a line that stands for more where one follows it; shown,
-        // it stands alone over what it holds.
-        let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.looksDoneLine)]
-        #expect(PaneSlot.slots(of: lines, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
-        #expect(PaneSlot.slots(of: lines, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
-        // A row of Next that is opened stands alone, as every row does.
-        let opened = PaneSlot.slots(of: pane.next.items, open: ["row:n-lena"])
-        #expect(opened[1].joins == Joins() && opened[0].joins == Joins() && opened[2].joins == Joins(below: true))
+        // Next: its rows and the line of what looks done under them are one list, on one surface.
+        let next = Self.places(pane, in: [.next])
+        #expect(next.map(\.id) == ["next:head"] + pane.next.rows.map { "row:" + $0.id } + ["line:looksdone"])
+        #expect(!next[0].joined && !next[1].joined && next.dropFirst(2).allSatisfy(\.joined), "the head is on the ground, and every line after the first joins")
+        guard case let .slot(line)? = next.last?.kind else { return #expect(Bool(false)) }
+        #expect(line.joins == Joins(above: true) && line.run == .list && PaneRun.of(line.item, open: [], named: true) == .list)
+        // Today: what is done, the meetings, the routine that follows them: one list from its first line to its
+        // last, so a routine's line that follows a meeting's shares its surface and its hairline.
+        let today = Self.places(pane, in: [.today])
+        #expect(today.first?.id == "today:head" && !today[1].joined && today.dropFirst(2).allSatisfy(\.joined))
+        let kinds: [String] = today.dropFirst().compactMap { place in
+            guard case let .slot(slot) = place.kind else { return nil }
+            switch slot.item {
+            case .earlier: return "earlier"
+            case .meeting: return "meeting"
+            case .row: return "row"
+            default: return "other"
+            }
+        }
+        #expect(kinds.first == "earlier" && kinds.contains("meeting") && kinds.last == "row", "\(kinds)")
+        // It is broken only by what is a card of its own. What is done, while it is shown, stands alone over what
+        // it holds; a row or a meeting opened in place is a card; and the list goes on after each.
+        let shown = Self.places(pane, in: [.today], showsDone: true)
+        #expect(!shown[1].joined && !shown[2].joined && shown.dropFirst(3).allSatisfy(\.joined))
+        let meeting = try #require(today.first { $0.id.hasPrefix("meeting:") }?.id)
+        let opened = PanePlace.places(of: pane, in: [.today], open: [meeting], showsDone: false)
+        let at = try #require(opened.firstIndex { $0.id == meeting })
+        guard case let .slot(card) = opened[at].kind, case let .slot(before) = opened[at - 1].kind else { return #expect(Bool(false)) }
+        #expect(card.joins == Joins() && card.run == nil && !before.joins.below && !opened[at + 1].joined)
+        let row = PaneSlot.slots(of: pane.next.items, open: ["row:n-lena"], named: true)
+        #expect(row[1].joins == Joins() && row[0].joins == Joins() && row[2].joins == Joins(below: true))
+        // Where no head names a part, the lines of one kind are a list and two kinds are two: above Next a
+        // task's row does not join a meeting's line.
+        let unnamed: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.looksDoneLine)] + Array(pane.next.items.prefix(2))
+        #expect(PaneSlot.slots(of: unnamed, open: []).map(\.joins) == [Joins(below: true), Joins(above: true), Joins(below: true), Joins(above: true)])
+        let named = PaneSlot.slots(of: unnamed, open: [], named: true).map(\.joins)
+        #expect(named == [Joins(below: true), Joins(above: true, below: true), Joins(above: true, below: true), Joins(above: true)])
+        #expect(PaneSlot.slots(of: Array(unnamed.prefix(2)), open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
+    }
+
+    @Test func whatTodaySaysWhileTheCalendarIsReadIsALineOfItsList() {
+        // "Reading the calendar…" is one quiet line of Today's list, between what is done and what is still open:
+        // the surface is one while the calendar is read and when it arrives. Anywhere else it is words on the
+        // ground.
+        let note = PaneItem.note(NoteLine(id: "calendar", text: "Reading the calendar\u{2026}"))
+        var pane = Self.h.closing
+        pane.today.items.insert(note, at: 1)
+        let today = Self.places(pane, in: [.today])
+        guard case let .slot(slot) = today[2].kind else { return #expect(Bool(false)) }
+        #expect(today[2].id == "note:calendar" && slot.run == .list && slot.joins == Joins(above: true, below: true) && today[3].joined)
+        #expect(PaneRun.of(note, open: []) == nil && PaneSlot.slots(of: [note], open: []).first?.run == nil)
     }
 
     /// Next where more things have a reason to be in it than it has rows:
@@ -168,25 +206,31 @@ import TodayCore
         let pane = Self.more
         let rows = pane.next.rows.map { "row:" + $0.id }
         let lines = ["line:looksdone"]
-        // Closed: one place directly under the seventh row, on the rows' surface. The line of what looks done
-        // follows on a surface of its own.
+        // Closed: one place directly under the seventh row, on the rows' surface, and the line of what looks done
+        // follows it on the same surface: Next is one list.
         let closed = Self.places(pane, in: [.next])
         #expect(closed.map(\.id) == ["next:head"] + rows + [PanePlace.moreID] + lines)
         guard case let .more(more, joins) = closed[8].kind else { return #expect(Bool(false)) }
-        #expect(more.title == "More that needs you, 2" && joins == Joins(above: true) && closed[8].joined)
-        #expect(!closed[9].joined, "apart from Next's list")
+        #expect(more.title == "More that needs you, 2" && joins == Joins(above: true, below: true) && closed[8].joined)
+        #expect(closed[9].joined, "the line of what looks done ends Next's list")
         // Open: what it holds follows it on the same surface, in the order given, each a row of the day; then the
-        // line, apart as before.
+        // line of what looks done, which ends the list as before.
         let opened = PanePlace.places(of: pane, in: [.next], open: [PanePlace.moreID], showsDone: false)
         #expect(opened.map(\.id) == ["next:head"] + rows + [PanePlace.moreID, "row:n-order", "row:n-dentist"] + lines)
         guard case let .more(_, open) = opened[8].kind else { return #expect(Bool(false)) }
-        #expect(open == Joins(above: true, below: true) && opened[9].joined && opened[10].joined && !opened[11].joined)
-        guard case let .slot(last) = opened[10].kind else { return #expect(Bool(false)) }
-        #expect(last.joins == Joins(above: true), "the last of them does not join the line under it")
-        // The row over the line opened in place stands alone as a card, and the line starts a surface of its own.
+        #expect(open == Joins(above: true, below: true) && opened[9].joined && opened[10].joined && opened[11].joined)
+        guard case let .slot(last) = opened[10].kind, case let .slot(end) = opened[11].kind else { return #expect(Bool(false)) }
+        #expect(last.joins == Joins(above: true, below: true) && end.joins == Joins(above: true))
+        // The row over the line opened in place stands alone as a card, and the line starts a surface that the
+        // line of what looks done shares.
         let card = PanePlace.places(of: pane, in: [.next], open: ["row:n-passport"], showsDone: false)
         guard case let .more(_, alone) = card[8].kind else { return #expect(Bool(false)) }
-        #expect(alone == Joins() && !card[8].joined)
+        #expect(alone == Joins(below: true) && !card[8].joined && card[9].joined)
+        // With no line of what looks done, the line that says Next holds more ends the list.
+        var bare = pane
+        bare.next.lines = []
+        guard case let .more(_, ends)? = Self.places(bare, in: [.next]).last?.kind else { return #expect(Bool(false)) }
+        #expect(ends == Joins(above: true))
         // One column draws it in its place among the day's parts, and where Today has a column the first column
         // has it.
         let all = Self.places(pane).map(\.id)

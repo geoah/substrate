@@ -127,13 +127,28 @@ extension PanePresentation {
 
 /// The run of closed lines a thing of the day belongs to: lines of one run
 /// that follow each other share a surface and a hairline, as a list does.
+///
+/// Under the head of a named part every closed line is of the part's one
+/// list (`list`), whatever it is a line of: in Next the rows, the line
+/// that says it holds more and the line of what looks done; in Today what
+/// yesterday left, what is done, the routines, the meetings and the close
+/// of the day, so a routine's line that follows a meeting's shares its
+/// surface and its hairline. The list is broken only by what is a card of
+/// its own: a row or a meeting opened in place, what is done while it is
+/// shown, a card that asks where something goes, and the line that says
+/// now, which stands on the ground between what is before it and what is
+/// after. Where no head names a part (what stands above Next, what is
+/// done once it is shown) the lines of one kind are a list and two kinds
+/// are two.
 enum PaneRun: Equatable {
+    /// A named part's one list.
+    case list
     case rows
     case meetings
     /// The small lines of what is done.
     case lines
-    /// The lines that stand for more: what looks done, every open task,
-    /// what is done, the suggested tasks.
+    /// The lines that stand for more, where no head names their part:
+    /// what looks done, what is done.
     case stands
 
     /// Each thing's place in its run, from what each is: nil for a thing
@@ -146,16 +161,23 @@ enum PaneRun: Equatable {
     }
 
     /// The run an item is drawn in while it is closed.
-    /// - Parameter showsDone: what is done is shown under its line, which
-    ///   then stands by itself.
-    static func of(_ item: PaneItem, open: Set<String>, showsDone: Bool = false) -> PaneRun? {
-        switch item {
-        case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
-        case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
-        case .line: .stands
-        case .earlier where !showsDone: .stands
-        default: nil
-        }
+    /// - Parameters:
+    ///   - showsDone: what is done is shown under its line, which then
+    ///     stands by itself.
+    ///   - named: the item stands under the head of a named part, where
+    ///     every closed line is of the part's one list.
+    static func of(_ item: PaneItem, open: Set<String>, showsDone: Bool = false, named: Bool = false) -> PaneRun? {
+        let run: PaneRun? =
+            switch item {
+            case let .row(row) where row.trailing == .waits || !(row.state == .now || open.contains("row:" + row.id)): .rows
+            case let .meeting(meeting) where meeting.off || !(meeting.leads || open.contains("meeting:" + meeting.id)): .meetings
+            case .line: .stands
+            case .earlier where !showsDone: .stands
+            // One quiet line ("Reading the calendar…") is a line of its part's list, and words on the ground elsewhere.
+            case .note where named: .list
+            default: nil
+            }
+        return named && run != nil ? .list : run
     }
 }
 
@@ -168,12 +190,16 @@ enum PaneRun: Equatable {
 struct PaneSlot: Identifiable {
     var item: PaneItem
     var joins = Joins()
+    /// The run it is drawn in; nil for a thing drawn by itself.
+    var run: PaneRun?
 
     var id: String { item.id }
 
-    static func slots(of items: [PaneItem], open: Set<String>, showsDone: Bool = false) -> [PaneSlot] {
-        let joins = PaneRun.joins(items.map { PaneRun.of($0, open: open, showsDone: showsDone) })
-        return zip(items, joins).map { PaneSlot(item: $0, joins: $1) }
+    /// - Parameter named: the items are a named part's, under its head:
+    ///   its closed lines are one list (`PaneRun.list`).
+    static func slots(of items: [PaneItem], open: Set<String>, showsDone: Bool = false, named: Bool = false) -> [PaneSlot] {
+        let runs = items.map { PaneRun.of($0, open: open, showsDone: showsDone, named: named) }
+        return zip(items, zip(PaneRun.joins(runs), runs)).map { PaneSlot(item: $0, joins: $1.0, run: $1.1) }
     }
 }
 
@@ -182,11 +208,13 @@ struct PaneSlot: Identifiable {
 struct PaneItemsView: View {
     @Environment(\.sizes) private var sizes
     var items: [PaneItem]
+    /// They are drawn as a named part draws its own under its head: one list.
+    var named = false
 
     @Environment(PaneViewState.self) private var state
 
     var body: some View {
-        let slots = PaneSlot.slots(of: items, open: state.inPlace, showsDone: state.showsDone)
+        let slots = PaneSlot.slots(of: items, open: state.inPlace, showsDone: state.showsDone, named: named)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(slots) { slot in
                 PaneSlotView(slot: slot)
@@ -224,7 +252,9 @@ struct PanePlace: Identifiable {
     static let moreID = "next:more"
 
     /// The places of the parts named, in their order. The lines of one run
-    /// join within a part and never across two.
+    /// join within a part and never across two. Under the head of a named
+    /// part the closed lines are one list; above Next, where nothing is
+    /// named, a task's row and a meeting's line are lines of two kinds.
     static func places(of pane: PanePresentation, in sections: [PaneSection], open: Set<String>, showsDone: Bool) -> [PanePlace] {
         var out: [PanePlace] = []
         for section in sections {
@@ -235,9 +265,11 @@ struct PanePlace: Identifiable {
                 // A named part is headed wherever it has a door or holds anything: the way back into the plan
                 // stands over a Today that holds nothing too, and no name is drawn over nothing.
                 if pane.today.door != nil || !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
-                fallthrough
+                for slot in PaneSlot.slots(of: pane.today.items, open: open, showsDone: showsDone, named: true) {
+                    out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
+                }
             case .above:
-                for slot in PaneSlot.slots(of: pane.items(in: section), open: open, showsDone: showsDone) {
+                for slot in PaneSlot.slots(of: pane.above, open: open, showsDone: showsDone) {
                     out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
                 }
             }
@@ -253,12 +285,13 @@ struct PanePlace: Identifiable {
     ///
     /// The head is there wherever Next has a door or rows: the door to
     /// every open task stands over what Next says in its rows' place too,
-    /// and a part with neither draws no name over nothing. The line that
-    /// says Next holds more is one of Next's own list. It joins the row
-    /// over it, and what it opens to follows it on the same surface, in
-    /// Next's order: Next reads on. So the runs are worked out over all of
-    /// them at once. What Next says in its rows' place is words on the
-    /// ground, and joins nothing.
+    /// and a part with neither draws no name over nothing. Everything
+    /// under the head is Next's one list, on one surface: the line that
+    /// says Next holds more joins the row over it, what it opens to
+    /// follows it in Next's order, and the line of what looks done ends
+    /// the list. So the runs are worked out over all of them at once.
+    /// What Next says in its rows' place is words on the ground, and joins
+    /// nothing; a row opened in place is a card of its own.
     private static func next(_ next: NextPresentation, open: Set<String>, showsDone: Bool) -> [PanePlace] {
         /// One place of Next's list, before it is known which of them join.
         enum Piece {
@@ -273,19 +306,18 @@ struct PanePlace: Identifiable {
         }
         if let empty = next.empty { pieces.append(.quiet(empty)) }
         pieces += next.lines.map { .item(.line($0)) }
-        let joins = PaneRun.joins(
-            pieces.map { piece in
-                switch piece {
-                case let .item(item): PaneRun.of(item, open: open, showsDone: showsDone)
-                case .more: .rows
-                case .quiet: nil
-                }
-            })
+        let runs: [PaneRun?] = pieces.map { piece in
+            switch piece {
+            case let .item(item): PaneRun.of(item, open: open, showsDone: showsDone, named: true)
+            case .more: .list
+            case .quiet: nil
+            }
+        }
         var out: [PanePlace] = []
         if next.door != nil || !next.listed.isEmpty || next.more != nil { out.append(PanePlace(id: "next:head", kind: .head(next.head))) }
-        for (piece, joins) in zip(pieces, joins) {
+        for (piece, (joins, run)) in zip(pieces, zip(PaneRun.joins(runs), runs)) {
             switch piece {
-            case let .item(item): out.append(PanePlace(id: item.id, kind: .slot(PaneSlot(item: item, joins: joins)), joined: joins.above))
+            case let .item(item): out.append(PanePlace(id: item.id, kind: .slot(PaneSlot(item: item, joins: joins, run: run)), joined: joins.above))
             case let .more(more): out.append(PanePlace(id: moreID, kind: .more(more, joins), joined: joins.above))
             case let .quiet(words): out.append(PanePlace(id: "next:empty", kind: .quiet(words)))
             }
@@ -452,6 +484,7 @@ struct MoreLineView: View {
 }
 
 struct PaneSlotView: View {
+    @Environment(\.sizes) private var sizes
     var slot: PaneSlot
     /// Where the fill of the selected row is one thing, down a column.
     var selection: Namespace.ID?
@@ -473,7 +506,18 @@ struct PaneSlotView: View {
         case let .meeting(meeting): MeetingRowView(meeting: meeting, joins: slot.joins)
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
-        case let .note(note): NoteLineView(note: note)
+        case let .note(note):
+            if slot.run == .list {
+                // A line of its part's list: on the list's surface, as tall as a line, its words where a line's
+                // title starts.
+                NoteLineView(note: note)
+                    .padding(.leading, sizes.leadBox + sizes.lead)
+                    .frame(minHeight: sizes.target)
+                    .rowLine(slot.joins.above)
+                    .panel(.line(slot.joins))
+            } else {
+                NoteLineView(note: note)
+            }
         case let .now(now): NowLineView(now: now)
         }
     }

@@ -172,10 +172,10 @@ extension GalleryTests {
         }
     }
 
-    /// While the day's meetings have not been read, the clock says so in
-    /// one quiet line; once they are, the line is gone and they stand
-    /// where it stood.
-    @Test func theClockSaysTheCalendarIsBeingRead() async throws {
+    /// While the day's meetings have not been read, Today says so in one
+    /// quiet line of its list, under what is done; once they are, the line
+    /// is gone and they stand where it stood, on the same surface.
+    @Test func todaySaysTheCalendarIsBeingRead() async throws {
         let reading = Self.startDay { state in
             TodayFixtures.starts(&state)
             state.windows.meetings = []
