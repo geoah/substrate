@@ -54,6 +54,7 @@ func outline(_ pane: PanePresentation) -> String {
             case let .looksDone(rows): return "line: \(line.title) v [\(rows.map(\.title).joined(separator: " / "))]"
             }
         case let .note(n): return "note: \(n.text)"
+        case let .now(now): return "now: \(now.time)"
         }
     }
     out.append("above:")

@@ -119,6 +119,9 @@ public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
     case line(DayLine)
     /// One quiet line.
     case note(NoteLine)
+    /// The line that says now, in Today's timeline: between what is still
+    /// open and was due before now and what comes after now.
+    case now(NowLine)
 
     public var id: String {
         switch self {
@@ -130,7 +133,29 @@ public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
         case let .unfinished(card): "unfinished:" + card.id
         case let .line(line): "line:" + line.id
         case let .note(note): "note:" + note.id
+        case .now: "now"
         }
+    }
+}
+
+/// The line that says now, in Today's timeline: one thin line across the
+/// list, with the time on it. It stands between the last thing that is
+/// still open and was due before now (a routine of the morning that was
+/// never logged) and the first thing that comes after now, and so says why
+/// what stands above it is there: it is before now, and open. It is drawn
+/// only where something open is before it and something is after it. It
+/// is one thing of the day under one id: as the minute changes its time
+/// counts on where it stands, and as a routine's time passes it moves down
+/// the list.
+public struct NowLine: Codable, Equatable, Hashable, Sendable {
+    /// The time as it is said everywhere: "13:04".
+    public var time: String
+    /// What a screen reader hears: "Now, 13:04".
+    public var said: String
+
+    public init(time: String, said: String) {
+        self.time = time
+        self.said = said
     }
 }
 
@@ -156,7 +181,9 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
 /// still open in time order, the routines not logged at the time each is
 /// due and the rest of today's meetings, each its own line, with what the
 /// assistant asks about something a meeting cuts short directly above
-/// that meeting; and "Close the day", the day's last line.
+/// that meeting, and the line that says now between what was due before
+/// now and what comes after it (`NowLine`); and "Close the day", the
+/// day's last line.
 public struct TodayPart: Codable, Equatable, Sendable {
     /// "Today": the part's name, on its head.
     public var title: String

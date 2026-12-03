@@ -217,7 +217,8 @@ every project again, as the day counts them, unless a project's page asked for t
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `TodayPresentation`                                          | The root: `pane`, `page(_:)`, the kit's notices, problem, settings, storage and about, and `writing`    |
 | `PanePresentation`                                           | The day: `bar`, then its three parts, each in the order drawn (`above`, `next`, `today`; `items` is all of them as one column has them, and `nextRows` the rows of the things to work on wherever each stands), `ground`, `composer`, `answer`, and `lead`, what a widget says first: what cannot wait, a meeting that is on or about to start, a routine that is due, else the first thing to act on in the order drawn (the plan while it is not saved, the first of Next, what yesterday left) |
-| `PaneItem`                                                   | One thing of the day: night, earlier, happening, row, meeting, unfinished, line, note. A `note` is one quiet line: Today's "Reading the calendar…" while the day's meetings are not read |
+| `PaneItem`                                                   | One thing of the day: night, earlier, happening, row, meeting, unfinished, line, note, now. A `note` is one quiet line: Today's "Reading the calendar…" while the day's meetings are not read |
+| `NowLine`                                                    | The line that says now, in Today's timeline (`PaneItem.now`, id `now`): its `time` as it is said everywhere ("13:04") and what a screen reader hears (`said`, "Now, 13:04"). It stands between the last routine that was due before now and is not logged and the first thing after now, and only where there is one of each (`DayEngine.nowLine`); a view draws one thin rule with the time on it (`NowLineView`), and nothing in it acts |
 | `TodayPart`                                                  | Today, the day's last part: its `title` ("Today"), its `door` ("Plan", once today's plan is saved: it opens the plan's page, and a screen reader hears "Today's plan"; `head` is the two as a `PartHead`) and its `items` in the order drawn: what yesterday left, what is done today, then the timeline, which ends with the wrap |
 | `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
 | `PartHead`                                                   | The head of a named part of the day: its `title` ("Next", "Today") and its one `door`, a button that opens a page ("All tasks, 80"; "Plan"), nil where the part has no page elsewhere |
@@ -1234,8 +1235,8 @@ What `GlancePresenter` keeps to:
   Next says in its rows' place. **`next`** is the first meeting in the pane that is not on, not `off` and
   does not lead, so a meeting that leads is never said twice. **`upcoming`** is every row and every meeting
   the owner goes to, in the pane's order, without what leads; `next` is among them, in its own place. The
-  night's line, what is happening and the lines that stand for more are not things ahead, and nor is the
-  saved plan, which is no row of the day.
+  night's line, what is happening, the lines that stand for more and the line that says now are not things
+  ahead, and nor is the saved plan, which is no row of the day.
 - **`tasks.items`** are the pane's task rows, which are Next's, what is owed above a meeting about to start,
   and something urgent, in the order drawn.
   **`left`** and **`tasks.standing`** say how the day stands, and count over the day and never over those

@@ -11,7 +11,7 @@ import TodayCore
 enum ComponentSheets {
     /// Each component's id in the guide, and the height its sheet needs.
     static let all: [(String, CGFloat)] = [
-        ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2400),
+        ("tile", 420), ("badge", 380), ("glyph", 420), ("stripe", 520), ("pill", 420), ("button", 1060), ("options", 2100), ("row", 2600),
         ("card", 2500), ("priorities", 560), ("happening", 1700), ("urgent", 2100), ("save", 2500), ("bar", 760), ("moss", 760), ("page", 1500),
         ("ground", 900), ("finish", 2300), ("relevance", 4500),
     ]
@@ -358,6 +358,18 @@ enum ComponentSheets {
                     .meeting(
                         h.meeting("m1", "14:20", "14:40", "Tomas", people: ["TV"], line: "Weekly 1:1. Tomas asked for this slot to move.", until: "in 40 min")),
                     .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: h.lantern)),
+                ])
+            }
+            Case(caption: "The line that says now: above it what was due and is still open, under it what comes after", carded: false) {
+                PaneItemsView(items: [
+                    .row(
+                        Row(
+                            id: "r-late", glyph: .routine, title: "Meditate", line: "At 07:45", state: .next,
+                            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true)),
+                            body: .routine(RoutineCard(items: [], done: nil, skip: nil)))),
+                    .now(NowLine(time: "13:04", said: "Now, 13:04")),
+                    .meeting(h.meeting("m3", "14:20", "14:40", "Tomas", people: ["TV"], line: nil)),
+                    .meeting(h.meeting("m4", "14:40", "15:00", "Viktor", people: ["VL"], line: nil)),
                 ])
             }
             Case(caption: "Two meetings that share time: two lines, tied, and marked while no choice is made", carded: false) {

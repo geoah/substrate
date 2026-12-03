@@ -117,21 +117,25 @@ extension DayEngine {
     }
 
     /// The timeline of Today: the rest of today's meetings and the
-    /// routines still to log, each at its time, in one order; directly
-    /// above the next meeting what the assistant asks about something
-    /// flagged High that the meeting cuts short; and the wrap at the
-    /// close. While the day's meetings are not read it says so first.
+    /// routines still to log, each at its time, in one order; the line
+    /// that says now, where something open is before it and something
+    /// comes after it; directly above the next meeting what the assistant
+    /// asks about something flagged High that the meeting cuts short; and
+    /// the wrap at the close. While the day's meetings are not read it
+    /// says so first.
     func clock(meetings: [(at: Date, row: MeetingRow)], next: [NextEntry], interrupted: Bool) -> [PaneItem] {
         var timed: [(at: Date, order: Int, item: PaneItem)] = meetings.enumerated().map { ($1.at, $0, .meeting($1.row)) }
         // Until the day's meetings are read the timeline says so, first: an empty one would say there are none.
         if !day.meetingsRead { timed.append((.distantPast, -2, .note(NoteLine(id: DayEngine.calendarNote, text: DayEngine.readingCalendar)))) }
         // A routine stands at the time it is due, until it is logged: none is out of reach before or after its time.
-        for routine in todaysRoutines where doneAt(routine) == nil {
-            timed.append((routine.slot, -1, .row(row(routine, state: .next))))
-        }
+        let open = todaysRoutines.filter { doneAt($0) == nil }
+        for routine in open { timed.append((routine.slot, -1, .row(row(routine, state: .next)))) }
         // In time order; at one instant a routine before a meeting, and meetings as they were given, so the
         // lines of an overlap stay together.
-        var out = timed.enumerated().sorted { ($0.element.at, $0.element.order, $0.offset) < ($1.element.at, $1.element.order, $1.offset) }.map(\.element.item)
+        let sorted = timed.enumerated().sorted { ($0.element.at, $0.element.order, $0.offset) < ($1.element.at, $1.element.order, $1.offset) }
+        var out = sorted.map(\.element.item)
+        // The line that says now, before the first thing that comes after it.
+        if let line = nowLine(open: open), let at = sorted.firstIndex(where: { $0.element.at >= minute }) { out.insert(.now(line), at: at) }
         if !interrupted, let asked = unfinished(of: next) {
             // What it asks stands with the meeting it names, wherever the routines before that meeting stand.
             let at = out.firstIndex { $0.id == "meeting:" + asked.before } ?? 0
@@ -140,6 +144,30 @@ extension DayEngine {
         if let wrap = wrapRow(after: !out.isEmpty) { out.append(.row(wrap)) }
         return out
     }
+
+    /// The minute that is running, from its first second: a thing is
+    /// before now once the minute it was due in is over, and not while
+    /// that minute runs, when a line that says the same time would stand
+    /// under it.
+    var minute: Date { calendar.dateInterval(of: .minute, for: now)?.start ?? now }
+
+    /// The line that says now, where Today's timeline has one: something
+    /// that is still open was due before now, so the line says why it
+    /// stands there. A routine not logged is such a thing, once its logs
+    /// are read; a meeting never is, since one that is on stands above
+    /// Next, and one the owner does not go to is not open. Nil where
+    /// nothing open is before now. Where nothing in the timeline comes
+    /// after now, whoever places the line draws none: the close of the day
+    /// has no time of its own, and no line parts what is late from it.
+    /// - Parameter open: today's routines that are not logged.
+    func nowLine(open: [RoutineRow]) -> NowLine? {
+        guard day.read, open.contains(where: { $0.slot < minute }) else { return nil }
+        let time = clock(now)
+        return NowLine(time: time, said: "\(DayEngine.nowWord), \(time)")
+    }
+
+    /// What a screen reader hears before the time of the line that says now.
+    static let nowWord = "Now"
 
     /// The day is closing: the evening is over and no meeting is left.
     var closing: Bool {

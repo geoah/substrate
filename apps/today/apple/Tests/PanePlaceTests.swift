@@ -116,6 +116,24 @@ import TodayCore
         #expect(Self.places(unheaded, in: [.today]).map(\.id) == ["today:head", "earlier"])
     }
 
+    @Test func theLineThatSaysNowIsOnePlaceOnTheGroundBetweenTwoSurfaces() throws {
+        // The line is drawn by itself: it is of no run, so what stands before it ends its surface and what stands
+        // after it begins another, with no hairline of a list under the line's own rule.
+        let now = PaneItem.now(NowLine(time: "10:40", said: "Now, 10:40"))
+        var pane = Self.h.focus()
+        let meeting = try #require(pane.today.items.firstIndex { if case .meeting = $0 { true } else { false } })
+        pane.today.items.insert(now, at: meeting)
+        #expect(now.id == "now" && PaneRun.of(now, open: []) == nil)
+        let places = Self.places(pane, in: [.today])
+        let at = try #require(places.firstIndex { $0.id == "now" })
+        guard case let .slot(slot) = places[at].kind, case let .slot(before) = places[at - 1].kind, case let .slot(after) = places[at + 1].kind else {
+            return #expect(Bool(false))
+        }
+        #expect(!places[at].joined && slot.joins == Joins() && !places[at + 1].joined && !before.joins.below && !after.joins.above)
+        // It is one place with one id wherever it stands, so a view sees it move and does not swap it.
+        #expect(places.filter { $0.id == "now" }.count == 1 && Self.places(pane).filter { $0.id == "now" }.count == 1)
+    }
+
     @Test func theLinesThatStandForMoreShareASurface() {
         let pane = Self.h.full
         let slots = PaneSlot.slots(of: pane.next.items, open: [])

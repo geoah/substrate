@@ -35,6 +35,7 @@ private func kinds(_ items: [PaneItem]) -> [String] {
         case .unfinished: "unfinished"
         case .line: "line"
         case .note: "note"
+        case .now: "now"
         case let .row(row):
             switch row.body {
             case .urgent: "urgent"
@@ -55,8 +56,8 @@ struct PaneOrderTests {
     /// Where each kind of thing stands among what is above Next, least first.
     static let aboveRank = ["night": 0, "urgent": 2, "owed": 3, "meeting": 3, "happening": 5]
     /// Where each kind of thing stands in Today, least first: what yesterday left, what is done, what is said while
-    /// the calendar is read, the timeline, and the wrap.
-    static let todayRank = ["yesterday": 0, "earlier": 1, "note": 2, "meeting": 3, "routine": 3, "unfinished": 3, "wrap": 4]
+    /// the calendar is read, the timeline with the line that says now in it, and the wrap.
+    static let todayRank = ["yesterday": 0, "earlier": 1, "note": 2, "meeting": 3, "routine": 3, "unfinished": 3, "now": 3, "wrap": 4]
 
     @Test func everyMomentOfTheInventedDayKeepsTheOrder() {
         var seen: Set<String> = []
@@ -79,7 +80,11 @@ struct PaneOrderTests {
             let today = kinds(pane.today.items)
             let order = today.map { Self.todayRank[$0] ?? -1 }
             #expect(!order.contains(-1) && order == order.sorted(), "\(fixture.name): \(today)")
-            for kind in ["yesterday", "earlier", "note", "wrap"] { #expect(today.filter { $0 == kind }.count <= 1, "\(fixture.name): \(today)") }
+            for kind in ["yesterday", "earlier", "note", "now", "wrap"] { #expect(today.filter { $0 == kind }.count <= 1, "\(fixture.name): \(today)") }
+            // The line that says now has a routine still open before it, and a meeting or a routine after it.
+            if let at = today.firstIndex(of: "now") {
+                #expect(today[..<at].contains("routine") && today[(at + 1)...].contains { ["meeting", "routine"].contains($0) }, "\(fixture.name): \(today)")
+            }
             #expect(pane.today.title == "Today" && pane.today.head == PartHead("Today", door: pane.today.door), "\(fixture.name)")
             // The plan is one row, Next's first and none of its seven, until it is saved. From then on it is no
             // row of the day: the way back into it is the door on Today's head. Never both.

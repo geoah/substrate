@@ -75,7 +75,9 @@ closed line and what interrupts. From top to bottom, on one column:
      not been read yet;
    - everything still open, in time order: the rest of today's meetings,
      each its own line, and the routines still to log at the time each is
-     due;
+     due; and among them, where something open was due before now and
+     something comes after now, one thin line that says now, with the time
+     on it ("13:04");
    - the wrap, "Close the day", as its last line.
 9. "Add or ask", fixed at the bottom.
 
@@ -537,6 +539,18 @@ The rules are the engine's, and a test pins each:
   more where each overlaps the next, are lines tied to each other with one
   list of options: every way through them, and for two where one starts
   after the other, both. The ones not gone to are struck through.
+- **A line says now.** A routine that was due in the morning and is not
+  logged stands in Today at its time, before the meetings: one thin line
+  with the time stands under it, between what was due before now and is
+  still open and the first thing after now, and so says why it stands
+  there. It is drawn only where there is one of each: nothing open before
+  now, or nothing after it but the close of the day, and there is no
+  line. A routine is before now from the minute after the one it is due
+  in. A meeting that is on stands above Next and is never before the
+  line. It is one line of the day: as the minute changes its time counts
+  on where it stands, and as a routine's time passes it moves below that
+  routine. A screen reader hears "Now, 13:04". A widget says nothing of
+  it.
 - **A cold open says so.** Until the first read of the records is in, a
   routine is a line that says "Reading…" and offers nothing to tick, and Next
   says the same: nothing is drawn as open that is not known to be.

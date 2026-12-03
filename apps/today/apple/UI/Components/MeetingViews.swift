@@ -587,6 +587,50 @@ struct QuotationView: View {
     }
 }
 
+/// The line that says now (`NowLine`), in Today's timeline: one thin rule
+/// across the column with the time on it, on the ground between two
+/// surfaces. Above it stands what was due before now and is still open,
+/// under it what comes after now. Its time stands in the column the
+/// meetings' times stand in, in the same digits, and in ink: of the times
+/// down the list it is the one that is the present. The rule starts and
+/// ends where a list's hairlines do. Nothing in it acts, and a screen
+/// reader hears it as one thing, "Now, 13:04". As the minute changes the
+/// same line counts on where it stands.
+struct NowLineView: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var now: NowLine
+
+    /// Where a list's hairline starts and ends, from its surface's edges (`RowLine`).
+    static let inset: CGFloat = 8
+    /// How much of the ink the rule is: a thin line that is plainly a
+    /// line on the ground, and quieter than the time on it.
+    static func strength(dark: Bool) -> Double { dark ? 0.55 : 0.5 }
+
+    var body: some View {
+        let gap = sizes(6)
+        HStack(alignment: .center, spacing: gap) {
+            // As far as the column of times, where a meeting's time starts.
+            rule.frame(width: max(0, sizes.row.leading + sizes.leadBox + sizes.lead - Self.inset - gap))
+            Text(now.time)
+                .font(sizes.text.time)
+                .foregroundStyle(.ink)
+                .fixedSize()
+                // The same line counting on, not one time over another.
+                .contentTransition(.numericText())
+            rule
+        }
+        .padding(.horizontal, Self.inset)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(now.said)
+    }
+
+    private var rule: some View {
+        Rectangle().fill(Color.ink.opacity(Self.strength(dark: scheme == .dark))).frame(height: 1)
+    }
+}
+
 /// The hairline between two parts of a card, from edge to edge of its words.
 struct Hairline: View {
     @Environment(\.colorScheme) private var scheme

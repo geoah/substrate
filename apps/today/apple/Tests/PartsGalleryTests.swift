@@ -84,7 +84,7 @@ extension GalleryTests {
 
     /// 10:40 on the invented day, with the morning's meditation never
     /// logged: a routine that was due is still open, and meetings are
-    /// ahead.
+    /// ahead, so the line that says now is drawn between them.
     static func midMorning() -> TodayPresentation {
         TodayFixtures.present(
             TodayFixtures.state(at: "10:40") { state in
@@ -121,6 +121,9 @@ extension GalleryTests {
             #expect(app.pane.today.title == "Today" && !app.pane.today.items.isEmpty)
             // The plan is Next's first row until it is saved, and the door on Today's head from then on.
             #expect((app.pane.next.plan != nil) == (name == "waking") && (app.pane.today.door?.title == "Plan") == (name != "waking"))
+            // The line that says now is drawn mid morning, between the routine that was due and the first meeting:
+            // at no other of the four is something open before now with something after it.
+            #expect(app.pane.today.items.contains { $0.id == "now" } == (name == "morning"))
             try await gallery.both("parts-day-\(name)-phone") { DayScreen(app: app) }
             try await gallery.both("parts-day-\(name)-long", size: long) { DayScreen(app: app) }
             try await gallery.write("parts-day-\(name)-large-text", DayScreen(app: app).environment(\.dynamicTypeSize, .accessibility2), size: long)

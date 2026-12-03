@@ -474,6 +474,7 @@ struct PaneSlotView: View {
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
         case let .note(note): NoteLineView(note: note)
+        case let .now(now): NowLineView(now: now)
         }
     }
 }
