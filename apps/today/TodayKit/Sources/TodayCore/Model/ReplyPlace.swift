@@ -67,7 +67,8 @@ public struct ReplyTarget: Codable, Equatable, Hashable, Sendable {
     /// into the conversation, and a look that named an ask since deleted
     /// would fail for ever.
     public var message: String?
-    /// "To Lena, direct message", "In the thread in #launch".
+    /// "To Lena, direct message", "To Lena, as a reply under their
+    /// message", "In the thread in #launch".
     public var words: String
 
     public init(provider: String, channel: String, thread: String? = nil, message: String? = nil, words: String) {
@@ -93,10 +94,12 @@ public struct ReplyTarget: Codable, Equatable, Hashable, Sendable {
         case .channel:
             return "In the thread in \(place.name ?? "its channel")"
         case .direct:
-            if let person { return threaded ? "To \(person), in the thread of your direct messages" : "To \(person), direct message" }
-            return threaded ? "In the thread of a direct message" : "In the direct message"
+            // A reply inside a conversation of two goes under the message it answers: said so, and not as a
+            // thread of direct messages. Nobody's pronoun is known: "their message".
+            if let person { return threaded ? "To \(person), as a reply under their message" : "To \(person), direct message" }
+            return threaded ? "In the direct message, as a reply under the message" : "In the direct message"
         case .group:
-            return threaded ? "In the thread of the group message" : "In the group message"
+            return threaded ? "In the group message, as a reply under the message" : "In the group message"
         }
     }
 

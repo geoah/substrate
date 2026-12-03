@@ -588,8 +588,9 @@ message would be answered in a thread under it.
 - **Nothing is addressed** where the conversation cannot be read, what it is cannot be told, the message
   has no `ts`, or it names a `parent` whose first message is known by neither route.
 
-In words, as the row says it before Send: "To Lena, direct message", "To Lena, in the thread of your
-direct messages", "In the thread in #launch", "In the group message". The name is the advice's `asker`,
+In words, as the row says it before Send: "To Lena, direct message", "To Lena, as a reply under their
+message" where it goes into a thread of a conversation of two, "In the thread in #launch", "In the group
+message". The name is the advice's `asker`,
 else the first person the task names.
 
 Where a reply goes into the conversation and not into a thread, where it goes also keeps the asked

@@ -59,6 +59,18 @@ extension DayEngine {
     /// that the owner chose to do today.
     var pickedForToday: [TaskItem] { candidates.filter(ticked) + leftTasks.filter { leftChoice($0) == "today" } }
 
+    /// An option that puts a task on a later day, named with that day as
+    /// a task's "When" names it: "Tomorrow, Fri 20 Nov", "Next week, Mon 23
+    /// Nov". Next week is the day the close writes for it: the Monday
+    /// after, or tomorrow where that is the same day.
+    func dayNamed(_ option: (id: String, name: String, line: String)) -> String {
+        switch option.id {
+        case "tomorrow": "\(option.name), \(dated(day.startOfTomorrow))"
+        case "nextweek": "\(option.name), \(dated(whenOptions.first { $0.id == "nextweek" }?.notBefore ?? day.startOfTomorrow))"
+        default: option.name
+        }
+    }
+
     static let leftOptions: [(id: String, name: String, line: String)] = [
         ("today", "Today", "It goes into today's order."), ("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."),
         ("drop", DayEngine.wontDoWords, "Closed as not done."),
@@ -84,7 +96,7 @@ extension DayEngine {
                 .round,
                 DayEngine.leftOptions.map { option in
                     OptionRow(
-                        id: option.id, name: option.name, line: option.line, selected: chosen == option.id,
+                        id: option.id, name: dayNamed(option), line: option.line, selected: chosen == option.id,
                         command: .planLeft(task.id, option: option.id))
                 }))
     }
@@ -158,9 +170,14 @@ extension DayEngine {
         let moved = left.filter { ["tomorrow", "drop"].contains(leftChoice($0) ?? "") }.count
         var bar =
             picked.isEmpty
-            ? "Nothing is ticked for today." : "\(unchanged ? "\(picked.count)" : "Save \(picked.count)") for today, \(high) of them High. "
+            ? "Nothing is ticked for today." : "\(unchanged ? "\(picked.count)" : "Save \(picked.count)") for today, \(high) of them High."
         if !picked.isEmpty {
-            bar += going > 0 ? "\(going) \(going == 1 ? "message goes" : "messages go")." : "No message goes."
+            // What goes out is said where something could: with no message to send, none is said not to go.
+            if going > 0 {
+                bar += " \(going) \(going == 1 ? "message goes" : "messages go")."
+            } else if !sendRows.isEmpty {
+                bar += " No message goes."
+            }
             if openOverlaps > 0 { bar += " \(openOverlaps) \(openOverlaps == 1 ? "overlap is" : "overlaps are") left to choose later." }
         }
         if moved > 0 { bar += " \(Words.num(moved)) from yesterday \(moved == 1 ? "leaves" : "leave") today." }
@@ -246,7 +263,7 @@ extension DayEngine {
                     .round,
                     DayEngine.carryOptions.map { option in
                         OptionRow(
-                            id: option.id, name: option.name, line: option.line, selected: pick == option.id, suggested: option.id == "tomorrow",
+                            id: option.id, name: dayNamed(option), line: option.line, selected: pick == option.id, suggested: option.id == "tomorrow",
                             command: .carry(task: task.id, option: option.id))
                     }))
         }

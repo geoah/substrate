@@ -1062,12 +1062,13 @@ struct SaveCardTests {
         let left = try #require(plan.left.first)
         #expect(left.title == "Verify the safety vendor endpoint claims" && left.chips.project?.name == "External API reliability")
         #expect(left.line == "Was due Wed 18 Nov. A day late, and the vendors saw last night's errors." && left.chips.pills.isEmpty)
-        #expect(left.options.rows.map(\.name) == ["Today", "Tomorrow", "Won't do"] && left.options.selected == nil)
+        #expect(left.options.rows.map(\.name) == ["Today", "Tomorrow, Fri 20 Nov", "Won't do"] && left.options.selected == nil)
         #expect(plan.barLine.hasSuffix("One from yesterday has no answer yet."))
         #expect(plan.overlaps.count == 3 && plan.overlaps.allSatisfy { $0.options.selected == nil })
         #expect(plan.sends.rows.allSatisfy { !$0.selected })
         #expect(plan.save.title == "Save the plan" && plan.save.enabled)
-        #expect(plan.barLine.hasPrefix("Save ") && plan.barLine.contains("No message goes."))
+        // The plan offers no message to send here, so the bar says nothing of one.
+        #expect(plan.sends.rows.isEmpty && plan.barLine.hasPrefix("Save ") && !plan.barLine.contains("message"))
         #expect(plan.opening == "Free until Tomas at 14:20, then meetings until 21:30, with gaps at 16:30, 18:15 and 20:30.")
     }
 
