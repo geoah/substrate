@@ -267,7 +267,18 @@ drawn as a quotation with who said it and when, a description that says
 only that ask (the quotation's words, or the sentence the task was made
 with around them, "Lena asked you on Tuesday: “…”") is not drawn beside
 it, and one that says more stays; where no check quoted the ask, the
-description stays and who and when are not said under it again; an opened
+description stays and who and when are not said under it again. The line
+over a quotation names a person only where a record says that person said
+it: who the task's advice says asked ("Lena, Wed 18 Nov 18:55"), else who
+wrote the message quoted, where its record names a person who is not the
+owner (a bot's post names nobody). The owner's own words say so, "You said
+Wed 18 Nov 21:37", and never stand under another person's name. Where no
+record says who, the line is the time alone. It is never the first person
+the task names: a task about Kenji is not Kenji's words. The label of a
+brief's quotation follows the same rule, and where a reply goes names who it
+is to by the same records: who the advice says asked, else who wrote the
+message it goes under ("To Lena, direct message"), and nobody where that is
+the owner or no record says ("In the direct message"); an opened
 row's head does not say a reason its card says; who waits is said once on
 an opened suggested task; and a passage the thread already shows under
 "Since then" is not listed again as something the assistant found. The

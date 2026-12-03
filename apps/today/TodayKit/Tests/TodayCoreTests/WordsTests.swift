@@ -1474,3 +1474,292 @@ struct QuotationMarksTests {
         #expect(!all.contains("](substrate:") && !all.contains("<@U") && all.firstMatch(of: /\]\(substrate\.reamde\.dev/) == nil)
     }
 }
+
+@Suite("Who a quotation's line names", .timeLimit(.minutes(10)))
+struct SpeakerTests {
+    private let origin = TodayFixtures.said("m-case")
+    private let quote = "I will catch Kenji in the morning, we are in the same office"
+    private let slack = "https://example.slack.com/archives/D0KENJI/p1795123456000100"
+
+    /// A task that names Kenji, made from a direct message, whose check quoted that message: the one thing that
+    /// differs from case to case is what the records say of who said it.
+    /// - Parameters:
+    ///   - asker: who the task's advice says asked.
+    ///   - page: the message's page as it was read, with who wrote it where its record says.
+    ///   - from: another record the check quoted from, and its page: a later message of the thread.
+    ///   - origin: what the task was made from, where that is not the direct message: a mail.
+    private func scene(
+        asker: String? = nil, page: SourcePage?, description: String? = nil, quoted: Bool = true, verdict: String = "show",
+        from: (path: String, page: SourcePage)? = nil, origin made: String? = nil
+    ) -> DayEngine {
+        let origin = made ?? origin
+        var check: [String: JSONValue] = ["verdict": .string(verdict)]
+        if quoted {
+            check["quote"] = .string(quote)
+            check["quoteFrom"] = .string(from?.path ?? origin)
+        }
+        if let asker { check["asker"] = .string(asker) }
+        var extra: [String: JSONValue] = [
+            "origin": .string(origin), "originAt": TodayFixtures.ts("21:37", day: -1), "people": [.string(TodayFixtures.person("kenji"))],
+        ]
+        if let description { extra["description"] = .string(description) }
+        let records = [
+            task("case", name: "Sync with Kenji about the stopped VMs", status: "open", extra),
+            TodayFixtures.advice("case", "task", "It was said.", check: check, open: true),
+        ]
+        return engine(
+            edit: only(records) { state in
+                state.sources[origin] = page
+                if let from { state.sources[from.path] = from.page }
+                // Only a chat's message has a place a reply can go to.
+                guard SourcePages.isChatMessage(origin) else { return }
+                state.starts.places[origin] = ReplyPlace(provider: ReplyPlaces.providers[0], conversation: "D0KENJI", ts: "1795123456.000100", kind: .direct)
+            })
+    }
+
+    private func page(author: String? = nil, mine: Bool? = nil) -> SourcePage {
+        SourcePage(name: "Slack", url: slack, group: "Direct message", author: author, mine: mine)
+    }
+
+    private func subject(_ day: DayEngine) throws -> TaskItem { try #require(day.day.task("case")) }
+
+    @Test func whoTheAdviceSaysAskedIsNamedAsToday() throws {
+        // The advice names who asked: that name, on the line, where the reply goes and over the brief's quotation.
+        let day = scene(asker: "Lena Fischer", page: page(author: "Lena Fischer", mine: false))
+        let task = try subject(day)
+        #expect(day.speaker(task) == .person(who: "Lena", contact: nil) && day.saidBy(task) == "Lena")
+        #expect(day.reply(task)?.ask.line == "Lena, Wed 18 Nov 21:37" && day.reply(task)?.ask.quote == quote)
+        #expect(day.replyTarget(task)?.words == "To Lena, direct message")
+        let brief = try #require(day.sessionBrief(task))
+        #expect(
+            brief.brief.hasPrefix(DayEngine.briefOpening(.asked)) && brief.brief.contains("Lena asked Wed 18 Nov 21:37, in Slack, direct message:\n> \(quote)"))
+        // It is the advice's word, and not the first person the task names, though the task names Kenji.
+        #expect(!brief.brief.contains("Kenji asked") && !brief.brief.contains("Kenji said"))
+    }
+
+    @Test func withNoAskerTheAuthorOfTheMessageIsNamedWhereItsRecordNamesOneWhoIsNotTheOwner() throws {
+        let day = scene(page: page(author: "Stefan Kovac", mine: false))
+        let task = try subject(day)
+        // The record says Stefan wrote it: the line says so, by the name a sentence gives a person.
+        #expect(day.saidBy(task) == "Stefan")
+        #expect(day.reply(task)?.ask.line == "Stefan, Wed 18 Nov 21:37")
+        #expect(day.replyTarget(task)?.words == "To Stefan, direct message")
+        // The brief says who said it, and does not say that anyone asked: no record says so.
+        let brief = try #require(day.sessionBrief(task))
+        #expect(brief.brief.hasPrefix(DayEngine.briefOpening(.task)))
+        #expect(brief.brief.contains("Stefan said Wed 18 Nov 21:37, in Slack, direct message:\n> \(quote)") && brief.prompt.contains("Stefan said"))
+        #expect(!brief.brief.contains("Someone asked me") && !brief.brief.contains("Kenji said"))
+        // A contact the task names is named as a row names them: the task's own Kenji, where Kenji wrote it.
+        let kenji = scene(page: page(author: "Kenji Mori", mine: false))
+        let his = try subject(kenji)
+        #expect(kenji.reply(his)?.ask.line == "Kenji, Wed 18 Nov 21:37")
+        // Whether the author is the owner is not known: the record still names who wrote it.
+        let unknown = scene(page: page(author: "Stefan Kovac", mine: nil))
+        let other = try subject(unknown)
+        #expect(unknown.reply(other)?.ask.line == "Stefan, Wed 18 Nov 21:37")
+    }
+
+    @Test func theOwnersOwnWordsSayYouSaidAndNeverAnotherPersonsName() throws {
+        // The owner wrote the message the check quoted: its record says so.
+        let day = scene(page: page(author: TodayFixtures.ownerName, mine: true))
+        let task = try subject(day)
+        #expect(day.speaker(task) == .owner && day.saidBy(task) == nil)
+        let reply = try #require(day.reply(task))
+        #expect(reply.ask.line == "You said Wed 18 Nov 21:37" && reply.ask.quote == quote)
+        // A reply to one's own words names its conversation, and no person: who it goes to is not on record.
+        #expect(day.replyTarget(task)?.words == "In the direct message" && reply.goes?.contains("Kenji") != true)
+        let brief = try #require(day.sessionBrief(task))
+        #expect(
+            brief.brief.hasPrefix(DayEngine.briefOpening(.mine)) && brief.brief.contains("What I said, Wed 18 Nov 21:37, in Slack, direct message:\n> \(quote)")
+        )
+        #expect(!brief.brief.contains("Kenji asked") && !brief.brief.contains(TodayFixtures.ownerName))
+        // The record names no author, and still says the owner wrote it.
+        let unnamed = scene(page: page(mine: true))
+        let nameless = try subject(unnamed)
+        #expect(unnamed.reply(nameless)?.ask.line == "You said Wed 18 Nov 21:37")
+        // The task's own record says they are the owner's: the sentence it was made with. With no page read at all.
+        let framed = scene(page: nil, description: "You said on Wednesday 18 November: \u{201C}\(quote)\u{201D}")
+        let sentence = try subject(framed)
+        #expect(framed.speaker(sentence) == .owner && framed.reply(sentence)?.ask.line == "You said Wed 18 Nov 21:37")
+        // Someone else is named as asking in the same thread: the owner's words are still the owner's, and the
+        // time kept is the ask's, so the line says no time.
+        let asked = scene(asker: "Lena Fischer", page: page(mine: true))
+        let theirs = try subject(asked)
+        #expect(asked.speaker(theirs) == .owner && asked.reply(theirs)?.ask.line == "You said this")
+        // The reply is still to who the advice says asked, as before: that is a record of who it answers.
+        #expect(asked.replyTarget(theirs)?.words == "To Lena, direct message")
+        // The owner wrote the message, and the check quoted nothing: the line says whose it is and when, over no words.
+        let bare = scene(page: page(mine: true), quoted: false)
+        let unquoted = try subject(bare)
+        let ask = bare.replyAsk(unquoted, bare.advice(unquoted))
+        #expect(bare.speaker(unquoted) == .owner && ask.line == "You said Wed 18 Nov 21:37" && ask.quote == nil)
+        // With someone named as asking and nothing quoted, the line is who asked and when, as before.
+        let named = scene(asker: "Lena Fischer", page: page(mine: true), quoted: false)
+        let hers = try subject(named)
+        #expect(named.replyAsk(hers, named.advice(hers)).line == "Lena, Wed 18 Nov 21:37")
+    }
+
+    @Test func aQuotationsLineIsOfTheRecordQuotedAndAReplyIsToWhoWroteWhatItGoesUnder() throws {
+        // Lena's message is what the task was made from, and the check quoted a later one of the thread, which Stefan
+        // wrote: the words are Stefan's, and a reply goes under Lena's message.
+        let later = TodayFixtures.said("m-later")
+        let stefan = SourcePage(name: "Slack", url: slack + "1", group: "Direct message", author: "Stefan Kovac", mine: false)
+        let day = scene(page: page(author: "Lena Fischer", mine: false), from: (later, stefan))
+        let task = try subject(day)
+        #expect(day.quotedPath(task) == later && day.saidBy(task) == "Stefan" && day.repliedTo(task) == "Lena")
+        #expect(day.reply(task)?.ask.line == "Stefan, Wed 18 Nov 21:37" && day.replyTarget(task)?.words == "To Lena, direct message")
+        // The later message is the owner's own: the line says so, and the reply is still to Lena, whose message it
+        // goes under.
+        let own = scene(page: page(author: "Lena Fischer", mine: false), from: (later, page(author: TodayFixtures.ownerName, mine: true)))
+        let mine = try subject(own)
+        #expect(own.reply(mine)?.ask.line == "You said Wed 18 Nov 21:37" && own.replyTarget(mine)?.words == "To Lena, direct message")
+        // A quote that settles a task is a later message and not the ask: who wrote it is not who the task's words
+        // are by. The line is of what the task was made from, and stands over no words.
+        let settled = scene(page: page(author: "Lena Fischer", mine: false), verdict: "settled", from: (later, stefan))
+        let done = try subject(settled)
+        let ask = settled.replyAsk(done, settled.advice(done))
+        #expect(settled.quotedPath(done) == origin && ask.quote == nil && ask.line == "Lena, Wed 18 Nov 21:37")
+    }
+
+    @Test func aMailsSenderIsNamedWholeUnlessTheTaskNamesThem() throws {
+        let mail = TodayFixtures.mail("g-case")
+        func line(_ author: String?, mine: Bool? = false) -> String? {
+            let page = SourcePage(name: "Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c30001", author: author, mine: mine)
+            let day = scene(page: page, origin: mail)
+            guard let task = day.day.task("case") else { return nil }
+            // A mail has no place a reply goes to from here.
+            #expect(day.replyTarget(task) == nil)
+            return day.replyAsk(task, day.advice(task)).line
+        }
+        // A header may name a company, which has no first name: nobody is "The" or "Google".
+        #expect(line("The Verge") == "The Verge, Wed 18 Nov 21:37")
+        #expect(line("Google Calendar") == "Google Calendar, Wed 18 Nov 21:37")
+        // A person the task does not name is named as the header has them, and an address as a name.
+        #expect(line("Maya Ortiz") == "Maya Ortiz, Wed 18 Nov 21:37")
+        #expect(line("maya.ortiz@example.com") == "Maya Ortiz, Wed 18 Nov 21:37")
+        // The contact the task names is named as every row names them.
+        #expect(line("Kenji Mori") == "Kenji, Wed 18 Nov 21:37")
+        // The owner's own mail, and one whose header names nobody.
+        #expect(line("Robin Vale", mine: true) == "You said Wed 18 Nov 21:37")
+        #expect(line(nil) == "Wed 18 Nov 21:37")
+    }
+
+    @Test func whereNoRecordSaysWhoTheLineIsTheTimeAlone() throws {
+        // No asker on the advice, and the message's page names nobody; or its page was never read.
+        for known in [page(), nil] {
+            let day = scene(page: known)
+            let task = try subject(day)
+            #expect(day.speaker(task) == .nobody && day.saidBy(task) == nil)
+            // The time alone: not Kenji, the first person the task names, who is not recorded as saying anything.
+            #expect(day.replyAsk(task, day.advice(task)).line == "Wed 18 Nov 21:37")
+            #expect(day.replyTarget(task)?.words == "In the direct message")
+            if let brief = day.sessionBrief(task) {
+                #expect(
+                    brief.brief.hasPrefix(DayEngine.briefOpening(.task)) && brief.brief.contains("From Slack, direct message, Wed 18 Nov 21:37:\n> \(quote)"))
+                // Kenji is in the words quoted and in the task's name, and is not said to have said or asked anything.
+                #expect(!brief.brief.contains("Kenji asked") && !brief.brief.contains("Kenji said") && !brief.brief.contains("Kenji,"), "\(brief.brief)")
+            }
+        }
+        // Of today, with nobody named, the line starts with when.
+        let today = engine(
+            edit: only([
+                task("now", name: "Tell Marco what you drink", status: "proposed", ["origin": .string(origin), "originAt": TodayFixtures.ts("00:36")]),
+                TodayFixtures.advice("now", "task", "No day was said.", check: ["verdict": "show", "quote": "What do you drink?"]),
+            ]))
+        let now = try #require(today.day.task("now"))
+        #expect(today.replyAsk(now, today.advice(now)).line == "Today 00:36")
+    }
+
+    @Test func noLineOfTheInventedDayNamesThePersonATaskOnlyNames() throws {
+        // The suggestion made from the owner's own promise to catch Kenji: its record says the owner wrote it.
+        let day = engine("08:30")
+        guard case let .task(kenji) = day.page(.task("p-kenji")) else { return #expect(Bool(false)) }
+        let reply = try #require(kenji.suggestion?.reply)
+        #expect(reply.ask.line == "You said Wed 18 Nov 21:37" && reply.ask.quote == "I will catch Kenji in the morning, we are in the same office")
+        // The moment is said once, by that line: no line under the title says it again.
+        #expect(kenji.suggestion?.origin == "")
+        // Its brief says they are the owner's words, and nobody is said to have asked.
+        let task = try #require(day.day.task("p-kenji"))
+        if let brief = day.sessionBrief(task) {
+            #expect(brief.brief.hasPrefix(DayEngine.briefOpening(.mine)) && !brief.brief.contains("Kenji asked") && !brief.brief.contains("Kenji said"))
+        }
+        // The other suggestions of the morning, each by what its record says.
+        func line(_ id: String) -> String? { day.day.task(id).flatMap { day.replyAsk($0, day.advice($0)).line } }
+        // A person's ask, whose message names its author.
+        #expect(line("t-stefan") == "Stefan, Tue 17 Nov 11:00" && line("t-wei") == "Wei, today 05:09")
+        // The owner's own answers and promises.
+        #expect(line("p-tomas") == "You said Wed 18 Nov 15:06" && line("p-marcus") == "You said Thu 22 Oct 17:00")
+        // A message whose page was never read, and a record that names no author: the time alone.
+        #expect(line("p-marco") == "Today 00:36" && line("p-ticket") == "Wed 18 Nov 20:54")
+        // Nowhere in the day or on a page is a quotation's line the first person a task names where no record says
+        // that person said it.
+        for task in day.day.tasks where task.isOpen || task.isProposed {
+            guard let first = task.people.first.flatMap(day.day.person)?.short else { continue }
+            let said = day.replyAsk(task, day.advice(task)).line ?? ""
+            guard said.hasPrefix(first + ",") else { continue }
+            let recorded = day.asking(task)?.who == first || day.quotedPage(task)?.author.map { DayEngine.sameName($0, first) || $0.hasPrefix(first) } == true
+            #expect(recorded, "\(task.id): \(said)")
+        }
+    }
+
+    @Test func aPageSaysWhoWroteItsRecordAndWhetherThatIsTheOwner() throws {
+        let provider = TodayFixtures.provider
+        func record(_ kind: String, _ id: String, _ properties: [String: JSONValue]) -> Record {
+            Record(id: id, kind: kind, properties: properties, version: 1)
+        }
+        let account = record("\(provider)/slack/account", "acme", ["user": .string("\(provider)/slack/user/u-me")])
+        let lena = record("\(provider)/slack/user", "u-lena", ["name": "lena.f", "profile": ["realName": "Lena Fischer", "displayName": "lena"]])
+        let me = record("\(provider)/slack/user", "u-me", ["realName": "Robin Vale"])
+        func message(by user: String?, _ more: [String: JSONValue] = [:]) -> Record {
+            var properties: [String: JSONValue] = [
+                "permalink": "https://example.slack.com/archives/D0LENA/p1", "channelType": "im", "account": .string("\(provider)/slack/account/acme"),
+            ]
+            if let user { properties["user"] = .string("\(provider)/slack/user/\(user)") }
+            return record(TodayFixtures.messageKind, "m1", properties.merging(more) { _, new in new })
+        }
+        let related = Dictionary(uniqueKeysWithValues: [account, lena, me].map { ("\($0.kind)/\($0.id)", $0) })
+        // What is read beside a message: who wrote it and the account it was mirrored through; a direct message
+        // says what it is itself, so its conversation is not read for a name.
+        #expect(Set(SourcePages.related(message(by: "u-lena"))) == ["\(provider)/slack/user/u-lena", "\(provider)/slack/account/acme"])
+        // Another person's message: their name as a person reads it, and not the owner's.
+        let hers = try #require(SourcePages.page(of: message(by: "u-lena"), with: related))
+        #expect(hers.author == "Lena Fischer" && hers.mine == false && hers.group == "Direct message")
+        // The owner's own: the account's person wrote it.
+        let own = try #require(SourcePages.page(of: message(by: "u-me"), with: related))
+        #expect(own.author == "Robin Vale" && own.mine == true)
+        // The person's record could not be read: nobody is named, and whose it is is still known.
+        let unread = try #require(SourcePages.page(of: message(by: "u-lena"), with: ["\(account.kind)/\(account.id)": account]))
+        #expect(unread.author == nil && unread.mine == false)
+        // The account could not be read: who wrote it is named, and whether that is the owner is not known.
+        let unowned = try #require(SourcePages.page(of: message(by: "u-lena"), with: ["\(lena.kind)/\(lena.id)": lena]))
+        #expect(unowned.author == "Lena Fischer" && unowned.mine == nil)
+        // Only a person is named. Slack says a bot's post is not one a person typed, whatever name the bot has.
+        let bot = record("\(provider)/slack/user", "u-bot", ["realName": "Google Calendar", "isBot": true])
+        let posted = try #require(SourcePages.page(of: message(by: "u-bot"), with: related.merging(["\(bot.kind)/\(bot.id)": bot]) { _, new in new }))
+        #expect(posted.author == nil && posted.mine == false)
+        // A webhook's post has no author at all, only the name it was posted under: no person, and not the owner.
+        let hook = try #require(SourcePages.page(of: message(by: nil, ["username": "Deploy bot"]), with: related))
+        #expect(hook.author == nil && hook.mine == false)
+        #expect(SourcePages.related(message(by: nil, ["username": "Deploy bot"])) == ["\(provider)/slack/account/acme"])
+        // A mail: its sender by the name its header gave, and the owner's where the account's address sent it.
+        let owner = record("\(provider)/google/account", "owner", ["email": "owner@example.com"])
+        func mail(from address: String, name: String? = nil) -> Record {
+            var from: JSONObject = ["value": .string(address)]
+            if let name { from["name"] = .string(name) }
+            return record(
+                TodayFixtures.mailKind, "g1",
+                ["messageId": "18c2f0a1b2c30001", "account": .string("\(provider)/google/account/owner"), "from": [.object(from)]])
+        }
+        let with = ["\(owner.kind)/\(owner.id)": owner]
+        let sent = try #require(SourcePages.page(of: mail(from: "Maya.Ortiz@example.com", name: "Maya Ortiz"), with: with))
+        #expect(sent.author == "Maya Ortiz" && sent.mine == false && sent.name == "Gmail")
+        #expect(SourcePages.page(of: mail(from: "Owner@Example.com"), with: with)?.mine == true)
+        // What an earlier build kept reads as it was: a page with no word of who wrote it.
+        let kept = try JSONDecoder().decode(SourcePage.self, from: Data(##"{"name":"Slack","url":"https://example.slack.com/x","group":"#launch"}"##.utf8))
+        #expect(kept.author == nil && kept.mine == nil && kept.group == "#launch")
+        // Such a message's page is read once more; an issue's, which names no author, is not.
+        #expect(
+            SourcePages.namesAuthor(TodayFixtures.said("m1")) && SourcePages.namesAuthor(TodayFixtures.mail("g1"))
+                && !SourcePages.namesAuthor(TodayFixtures.issue("i1")))
+    }
+}

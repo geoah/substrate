@@ -514,7 +514,7 @@ app reads them as they are:
 | `step`                      | enum `answer check open none`  | The first real step, with where a reply goes ([the first step](#the-first-step))       |
 | `question`                  | string                         | Drawn over the reply's field: the one question the owner is being asked                |
 | `facts`                     | json, at most 3                | `{record, quote}`: each a quotation with where it is from. One whose `record` is no record's path is left out |
-| `asker`, `askedAt`          | string, datetime               | Who asked and when: said under the quoted ask, in rule 2's reason, and in "To Lena, direct message" |
+| `asker`, `askedAt`          | string, datetime               | Who asked and when: said over the quoted ask, in rule 2's reason, and in "To Lena, direct message" ([who said it](#who-said-the-words-a-task-quotes)) |
 | `holder`                    | enum `owner person`            | A reading of the thread, and only a suggestion: with `person`, who the owner might be waiting on. It never moves a task ([who has a task](#who-has-a-task)) |
 | `holderName`, `holderSince` | string, datetime               | The person suggested, and when the line the reading rests on was written. With either missing nobody is suggested |
 | `holderWhy`                 | enum `asked taken`             | Which of two shapes that line is: the owner asked the person (`asked`: "You wrote Wed 18 Nov 10:12:"), or the person wrote that they are on it (`taken`: "Dana wrote Wed 18 Nov 14:20:") |
@@ -588,8 +588,40 @@ message would be answered in a thread under it.
 
 In words, as the row says it before Send: "To Lena, direct message", "To Lena, as a reply under their
 message" where it goes into a thread of a conversation of two, "In the thread in #launch", "In the group
-message". The name is the advice's `asker`,
-else the first person the task names.
+message". The name is who the reply is to, as far as the records say (`DayEngine.repliedTo`): the advice's
+`asker`, else the author of the message it goes under (the task's `origin`), where its record names a
+person who is not the owner ([who said it](#who-said-the-words-a-task-quotes)). A reply under the owner's
+own message, or under one nobody is recorded as writing, names its conversation and no person ("In the
+direct message"). It is never the first person the task names, who may not be in the conversation at all.
+
+### Who said the words a task quotes
+
+One rule, read by the line over a reply's quoted ask and by the label over a brief's quotation
+(`DayEngine.speaker`). In this order:
+
+1. **The owner's own words.** A line the advice quoted is the owner's where the owner wrote the record it
+   is from (`quoteFrom` where the `quote` is the ask, else the task's `origin`): a Slack message whose
+   `user` is the `user` of the `…/slack/account` it was mirrored through, a mail whose first `from` address
+   is its account's `email`. Or the task's own `description` is the sentence "You said …: “…”" that holds
+   the `quote`; or the check read that very line as the owner's own (`holderWhy` is `asked` and
+   `holderQuote` holds the `quote`). The line says "You said Wed 18 Nov 21:37", with no time where the
+   advice names someone else as asking, since the time kept is then theirs ("You said this"). The owner's
+   words are never under another person's name.
+2. **Who asked**: the advice's `asker`, named as a row names a person ("Lena, Wed 18 Nov 18:55").
+3. **Who wrote the message**, by its own record: the owner ("You said Wed 18 Nov 21:37", where the advice
+   quoted nothing), else the person the record names. That is a Slack message's `user`, read for its
+   `profile.realName`, else `realName`, `profile.displayName`, `name`; and a mail's first `from` (`name`,
+   else `value`). Only a person is named: a post whose `user` Slack marks `isBot` or `isAppUser`, and a
+   webhook's post, which has no `user`, name nobody. A person of a workspace is named as a row names a
+   person ("Stefan, Tue 17 Nov 11:00"). A mail's header may name a company, which has no first name, so its
+   sender is named whole ("The Verge, Sat 14 Nov 09:10"), unless it is a contact the task names. In a brief:
+   "Stefan said Tue 17 Nov 11:00, in Slack:", and nobody is said to have asked.
+4. **Nobody**: the line is the time alone ("Wed 18 Nov 20:54", "Today 00:36").
+
+A person the task only names (`people`) is never one of them. Who wrote a record is read beside its page
+and kept with it (`SourcePage.author`, `SourcePage.mine`); a message's page an earlier build kept, which
+does not say whether the owner wrote it, is read once more. The page of the record an advice quoted its ask
+from is read as a task's origin is.
 
 Where a reply goes into the conversation and not into a thread, where it goes also keeps the asked
 message's own `ts` (`ReplyTarget.message`). A read of the conversation alone does not see a thread
@@ -870,12 +902,16 @@ The brief is made by the app from records, and no model writes it. In order, eac
    ask, what the assistant found, a thread's lines, what shows a task is done, a dossier's link:
    - someone's ask: "Priya asked Wed 18 Nov 15:20, in Linear:" over the advice's `quote`, word for word;
    - the owner's own words: "What I said, Wed 18 Nov 17:10, in Slack, #launch:". The words are the owner's
-     where the task's own `description` is the sentence it was made with for a promise ("You said on
+     where the owner wrote the record the advice quoted from
+     ([who said it](#who-said-the-words-a-task-quotes)); where the task's own `description` is the
+     sentence it was made with for a promise ("You said on
      Tuesday: “I will go over these tomorrow.”") and holds the advice's `quote`, or quotes them itself where no
      check quoted a line; or where the check read that very line in the thread as the owner's own
      (`holderWhy` is `asked` and `holderQuote` holds the `quote`). When is left out where the advice names
      someone else as asking, since the time kept is then theirs;
-   - neither: where it is from and when over the advice's `quote` ("From Gmail, Sat 14 Nov 09:10:"; "What
+   - words nobody is recorded as asking with, whose message names its author who is not the owner: "Stefan
+     said Tue 17 Nov 11:00, in Slack:" over the advice's `quote`, under the opening that says nobody asked;
+   - none of them: where it is from and when over the advice's `quote` ("From Gmail, Sat 14 Nov 09:10:"; "What
      was said:" where neither is known), and nobody is said to have asked. Where no check quoted a line,
      the task's own words stand under "The task as it was written down:", after who asked or where it is
      from ("Maya asked Wed 18 Nov 08:05, in Gmail.", "From Gmail, Sat 14 Nov 09:10."): its `description` as
@@ -952,6 +988,13 @@ transcript. The app gives a task two ways out to it, and a suggested task the sa
   and the second a made-up one. A conversation with no name, or one the app may not read, leaves the page
   with no channel. A conversation is read once for a batch, however many of its messages the batch holds.
   No other kind has such a part.
+- **A message says who wrote it.** Beside a Slack message the app reads its `user` (a `…/slack/user`, for
+  the person's name and Slack's word of whether a person typed it) and its `account` (a `…/slack/account`,
+  whose `user` is the owner), and beside a mail its `account`, for the owner's address; each once for a
+  batch. What they say is kept with the page (`SourcePage.author`, `SourcePage.mine`) and decides whose
+  words a quotation holds ([who said it](#who-said-the-words-a-task-quotes)). A person's record the app may
+  not read leaves the page with no author. A page whose account's record did not say who the owner is does
+  not say whether the owner wrote it, and is read once more at the next launch.
 
 Reading: eight records at a time and one batch at once, each once, while signed in and online, in this
 order:

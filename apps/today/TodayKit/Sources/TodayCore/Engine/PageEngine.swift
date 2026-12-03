@@ -488,11 +488,11 @@ extension DayEngine: PageMaking {
         // What was said about the suggestion is drawn with its answer once: not again in the box under it.
         if let answered = told?.told?.answer { card.moss?.exchanges.removeAll { $0.id == answered.id } }
         var suggestion = task.isProposed ? told ?? start(suggestedItem(task, own: true, whole: true), task) : nil
-        // Where it came from is said once. The line over its quoted ask says who and when: where that is the
-        // moment its words were heard and the person they were heard with, no line under the title says so again.
-        if let ask = suggestion?.reply?.ask, ask.quote != nil, ask.line != nil, let who = asker(task), let at = askedAt(task),
-            task.originAt.map({ dateTime($0) == dateTime(at) }) ?? true,
-            task.people.first.flatMap(day.person).map({ DayEngine.sameName($0.short, who) }) ?? true
+        // When it was said is said once. The line over its quoted ask says who said it and when: where that is
+        // the moment its words were heard, no line under the title says the moment again. Who it is with is its
+        // chip's, and where it is from its links'.
+        if let ask = suggestion?.reply?.ask, ask.quote != nil, ask.line != nil, let at = askedAt(task),
+            task.originAt.map({ dateTime($0) == dateTime(at) }) ?? true
         {
             suggestion?.origin = ""
         }

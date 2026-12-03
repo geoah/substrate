@@ -71,9 +71,22 @@ public enum TodayFixtures {
         }
     }
 
+    /// The owner of the invented day, by the name their workspace has for
+    /// them: it is never drawn, since what they wrote is said to be theirs.
+    static let ownerName = "Robin Vale"
+
+    /// Who wrote the message each of these tasks was made from, as its
+    /// record says: the owner's own promises, and what a person asked.
+    /// The others' records name nobody.
+    static let authors: [String: (name: String, mine: Bool)] = [
+        "p-kenji": (ownerName, true), "p-tomas": (ownerName, true), "p-marcus": (ownerName, true), "p-dataplatform": (ownerName, true),
+        "o-ben": (ownerName, true), "t-stefan": ("Stefan Kovac", false), "t-wei": ("Wei Zhao", false),
+    ]
+
     /// Where the invented day's messages can be read at their source: most
     /// in a chat, one as a mail, one in an issue tracker, and one nowhere,
-    /// so its task has the record alone.
+    /// so its task has the record alone. A chat's message says who wrote
+    /// it where its record does (`authors`).
     public static func sources(_ tasks: some Sequence<String>) -> [String: SourcePage] {
         var out: [String: SourcePage] = [:]
         for task in tasks {
@@ -83,8 +96,9 @@ public enum TodayFixtures {
             case "p-casey": out[origin(task)] = SourcePage(name: "Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c3d4e5")
             default:
                 out[origin(task)] = SourcePage(
-                    name: "Slack", url: "https://example.slack.com/archives/C0EXAMPLE/p\(task.utf8.reduce(1_700_000) { ($0 &* 31 &+ Int($1)) % 1_000_000_000 })"
-                )
+                    name: "Slack",
+                    url: "https://example.slack.com/archives/C0EXAMPLE/p\(task.utf8.reduce(1_700_000) { ($0 &* 31 &+ Int($1)) % 1_000_000_000 })",
+                    author: authors[task]?.name, mine: authors[task]?.mine)
             }
         }
         return out
@@ -1090,7 +1104,9 @@ public enum TodayFixtures {
             fixture("today-precall", at: "07:52"),
             fixture("today-catchup", at: "08:20"),
             // Ten to answer, in the groups of what Moss found, and three it would drop in the last group, closed.
-            fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan")]),
+            // A suggested task's own page three ways: one the assistant would drop, one a person asked for, and one
+            // made from the owner's own words.
+            fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan"), .task("p-kenji")]),
             fixture("today-suggested-dismiss", at: "08:30", routes: [.suggested]) { $0.drafts.suggested["p-marcus"] = .dismiss },
             // "Other" is the pick on one, whose description is Markdown and names its source in brackets.
             fixture("today-suggested-other", at: "08:30", routes: [.suggested], edit: other),

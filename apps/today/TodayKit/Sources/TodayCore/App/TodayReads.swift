@@ -152,11 +152,13 @@ enum TodayReads {
 
     /// The page at its source of each record named: read, with what is
     /// read beside it (`SourcePages.related`): what a page is composed from
-    /// where the record names none, and a Slack message's conversation,
-    /// for the channel's name. A record that is gone, or that the app may
-    /// not read, names no page; a read that fails otherwise is asked again
-    /// later. A record beside it that the app may not read is left out, so
-    /// a message keeps its page where its channel's name cannot be read.
+    /// where the record names none, a Slack message's conversation, for
+    /// the channel's name, and who wrote a message and whose account it
+    /// came through, for whose words it holds. A record that is gone, or
+    /// that the app may not read, names no page; a read that fails
+    /// otherwise is asked again later. A record beside it that the app may
+    /// not read is left out, so a message keeps its page where its
+    /// channel's name, or its author's, cannot be read.
     static func sources(_ client: SubstrateClient, _ paths: [String]) async -> (found: [String: SourcePage], none: [String], failed: [String]) {
         enum Read: Sendable {
             case record(Record)
