@@ -346,8 +346,10 @@ struct DayScreen<Notices: View>: View {
     /// What of the screen is drawn now, where a reply's card may stand. A
     /// page under a conversation's card is not: the card covers it.
     private func places(one: Bool, pageCovered: Bool) -> ScreenPlaces {
+        // Every row a tap selects, as the screen's body has them: what is owed above a meeting, Next's own, and
+        // what the line under them opens to.
         var places = ScreenPlaces.of(
-            arrangement, one: one, path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane.next))
+            arrangement, one: one, path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane))
         if pageCovered { places.pages = [] }
         return places
     }
@@ -858,8 +860,9 @@ extension PanePresentation {
     /// What in the day can still be finished, as a finish names it
     /// (`TodayCommand.finishing`): every row that is not done, each item
     /// of a routine that is not logged, each step not done of a task, each
-    /// link a meeting's card still holds, and each task that looks done
-    /// and is offered under Next.
+    /// link a meeting's card still holds, each task that looks done and is
+    /// offered under Next, and each row behind the line that says Next
+    /// holds more.
     var unfinished: Set<String> {
         var out: Set<String> = []
         for line in next.lines {
@@ -868,7 +871,9 @@ extension PanePresentation {
         for case let .meeting(meeting) in items {
             out.formUnion(meeting.card.related.compactMap { $0.remove?.command?.finishing })
         }
-        for case let .row(row) in items where row.state != .done {
+        // The rows of the day, and the ones the line under Next opens to: each can be ticked where it is drawn.
+        let rows = items.compactMap { item -> Row? in if case let .row(row) = item { row } else { nil } } + (next.more?.rows.map(\.row) ?? [])
+        for row in rows where row.state != .done {
             out.insert(row.id)
             // A suggested task's tick finishes its task, which the row's own name does not say.
             if case let .tick(button) = row.trailing, let key = button.command?.finishing { out.insert(key) }

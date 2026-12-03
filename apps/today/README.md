@@ -56,7 +56,9 @@ top to bottom, on one column:
    before working.
 7. **What is happening** since the last look, directly above Next.
 8. **Next**: at most seven things to work on, each with why it is there and
-   where it starts.
+   where it starts. Where more things have a reason to be in Next than it
+   has rows, one line under the seventh says so, "More that needs you, 3",
+   and opens in place to them ([Next](#next)).
 9. One line for each thing that stands for more, only when it has something,
    as one group in one order: "Tasks that look done, 3", "Not with you now,
    2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
@@ -122,6 +124,23 @@ with a word carries a tick before it is pressed.
 A row of Next is an open task, a suggested one, or an agent session that
 waits on the owner. Nothing is in Next without a reason, so it may hold fewer
 than seven, and with none it says "Nothing needs you now".
+
+**Next says when it holds more.** Where more than seven things have a reason
+to be in it, the seven are its rows and one line stands directly under them
+on the rows' own surface: "More that needs you, 3". A tap opens it in place
+to the rest, in Next's own order, each the row Next would hold (its project,
+its reason, its first step, its tick and its long press), and a second tap
+closes it. It lists twenty at most and counts what it lists; a task past the
+twentieth is still on the page of every open task, and a session, which is
+in no other list, is never the one left out. Two things keep a row whatever
+else has a reason to be there. A session that asked the owner something
+always has one: a suggested task gives way to it, the last of them first,
+and where none is among the seven, the last thing with no such claim does.
+A task the saved plan picked for today takes a suggested task's row in the
+same way, and stops there: it takes no row from a task the owner took on,
+so a plan of thirteen does not put every task someone waits for behind the
+line. What is owed at a meeting that is on or about to start stands above
+that meeting: it is no row of Next and none of what is behind the line.
 
 Its first line is its name, cut at two lines of its own where it is long, and
 what ends it. A task's row always ends with its tick, in the column every

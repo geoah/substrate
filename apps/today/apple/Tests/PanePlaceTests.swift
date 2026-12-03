@@ -98,6 +98,66 @@ import TodayCore
         #expect(opened[1].joins == Joins() && opened[0].joins == Joins() && opened[2].joins == Joins(below: true))
     }
 
+    /// Next where more things have a reason to be in it than it has rows:
+    /// two that are behind the line, as the core hands them.
+    static var more: PanePresentation {
+        var pane = h.full
+        pane.next.more = NextMore(
+            title: "More that needs you, 2",
+            rows: [
+                h.next(.due, h.taskRow("n-order", "Send the signed order form back", "Was due Tue 17 Nov", flag: nil, state: .next)),
+                h.next(.putOff, h.taskRow("n-dentist", "Book the dentist", "Put off twice", flag: nil, state: .next)),
+            ])
+        return pane
+    }
+
+    @Test func theLineThatSaysNextHoldsMoreIsALineOfNextsOwnList() throws {
+        let pane = Self.more
+        let rows = pane.next.rows.map { "row:" + $0.id }
+        let lines = ["line:looksdone", "line:opentasks", "line:suggested"]
+        // Closed: one place directly under the seventh row, on the rows' surface. The lines that stand for more
+        // follow as a group of their own.
+        let closed = Self.places(pane, in: [.next])
+        #expect(closed.map(\.id) == ["next:label"] + rows + [PanePlace.moreID] + lines)
+        guard case let .more(more, joins) = closed[8].kind else { return #expect(Bool(false)) }
+        #expect(more.title == "More that needs you, 2" && joins == Joins(above: true) && closed[8].joined)
+        #expect(!closed[9].joined && closed[10].joined && closed[11].joined, "the three lines are one surface, apart from Next's list")
+        // Open: what it holds follows it on the same surface, in the order given, each a row of the day; then the
+        // lines, apart as before.
+        let opened = PanePlace.places(of: pane, in: [.next], open: [PanePlace.moreID], showsDone: false)
+        #expect(opened.map(\.id) == ["next:label"] + rows + [PanePlace.moreID, "row:n-order", "row:n-dentist"] + lines)
+        guard case let .more(_, open) = opened[8].kind else { return #expect(Bool(false)) }
+        #expect(open == Joins(above: true, below: true) && opened[9].joined && opened[10].joined && !opened[11].joined)
+        guard case let .slot(last) = opened[10].kind else { return #expect(Bool(false)) }
+        #expect(last.joins == Joins(above: true), "the last of them does not join the line under it")
+        // The row over the line opened in place stands alone as a card, and the line starts a surface of its own.
+        let card = PanePlace.places(of: pane, in: [.next], open: ["row:n-passport"], showsDone: false)
+        guard case let .more(_, alone) = card[8].kind else { return #expect(Bool(false)) }
+        #expect(alone == Joins() && !card[8].joined)
+        // One column draws it in its place among the day's parts, and where the clock has a column the first
+        // column has it.
+        let all = Self.places(pane).map(\.id)
+        #expect(all.filter { $0 == PanePlace.moreID }.count == 1 && all.count == pane.items.count + 2)
+        #expect(Self.places(pane, in: PaneSection.besideTheClock).map(\.id).contains(PanePlace.moreID))
+        #expect(!Self.places(pane, in: [.clock]).map(\.id).contains(PanePlace.moreID))
+        // With nothing behind a line there is no such place.
+        #expect(!Self.places(Self.h.full).map(\.id).contains(PanePlace.moreID))
+    }
+
+    @Test func whatIsBehindTheLineIsSelectedAndFinishedAsARowOfNext() {
+        let pane = Self.more
+        // Beside the page column a tap selects such a row as it selects Next's own, which come first.
+        let entries = PageColumn.entries(of: pane)
+        #expect(entries.map(\.id) == pane.next.rows.map { "row:" + $0.id } + ["row:n-order", "row:n-dentist"])
+        #expect(entries.last?.route == .task("n-dentist"))
+        #expect(PageColumn.of(path: [], selected: "row:n-order", entries: entries) == PageColumn(route: .task("n-order"), row: "row:n-order"))
+        // With nothing selected the page column still holds the page of Next's first row.
+        #expect(PageColumn.of(path: [], selected: nil, entries: entries).row == "row:" + pane.next.rows[0].id)
+        // Its tick counts down and is taken back as every tick is: the day says it can still be finished.
+        #expect(pane.unfinished.isSuperset(of: ["n-order", "task:n-order", "n-dentist", "task:n-dentist"]))
+        #expect(!Self.h.full.unfinished.contains("task:n-order"))
+    }
+
     @Test func earlierTodayStartsClosedUnderAKeyOfItsOwn() {
         #expect(PaneViewState.showsDoneKey == "today.earlierShown")
         let defaults = UserDefaults.standard

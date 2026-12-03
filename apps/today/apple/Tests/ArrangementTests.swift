@@ -417,6 +417,9 @@ import TodayCore
     @Test func whatIsSelectedSurvivesTheWindowAndTheArrangementChanging() async throws {
         let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: app.pane.next)
+        // Every row a tap selects beside the page column: Next's own, and what the line under them opens to.
+        let selectable = PageColumn.entries(of: app.pane).map(\.id)
+        #expect(selectable.count > rows.count && Array(selectable.prefix(rows.count)) == rows.map(\.id))
         let third = try #require(rows.dropFirst(2).first)
         let suite = "ArrangementTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -426,7 +429,7 @@ import TodayCore
         // Three columns, in the arrangement a device that never chose draws.
         let (window, hosting) = window(app, seen: seen, defaults: defaults, size: CGSize(width: 1180, height: 820))
         defer { window.contentView = nil }
-        try await settle(hosting) { seen.state?.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.state?.selects == selectable }
         let state = try #require(seen.state)
         // Nothing was selected: the first row's page stands in the page column, the row is drawn as selected, and
         // the core is told which page is on the screen. No conversation is drawn until one is asked for.
@@ -449,7 +452,7 @@ import TodayCore
         // Two columns (an iPad turned upright): the same row is selected.
         hosting.setFrameSize(CGSize(width: 820, height: 1180))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
         #expect(state.selected == third.id)
 
         // One column: nothing is drawn as selected, and a row opens in place.
@@ -463,7 +466,7 @@ import TodayCore
         // Three columns again: the row that was selected is.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
 
         // The other arrangement is chosen in Settings: a row opens in place there, nothing is drawn as selected,
         // and the day's conversation has its column.
@@ -475,7 +478,7 @@ import TodayCore
 
         // And back: what was selected is selected.
         defaults.set(Arrangement.next.rawValue, forKey: Arrangement.key)
-        try await settle(hosting) { seen.selected.last == third.id && state.selects == rows.map(\.id) }
+        try await settle(hosting) { seen.selected.last == third.id && state.selects == selectable }
         #expect(state.selected == third.id && state.opened.isEmpty)
     }
 
@@ -627,6 +630,7 @@ import TodayCore
     @Test func aConversationOpensOverTheLastColumnAndGivesItBack() async throws {
         let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: app.pane.next)
+        let selectable = PageColumn.entries(of: app.pane).map(\.id)
         let door = try #require(app.pane.composer.chat)
         let suite = "ArrangementTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -635,7 +639,7 @@ import TodayCore
         let seen = Seen()
         let (window, hosting) = window(app, seen: seen, defaults: defaults, size: CGSize(width: 820, height: 1180))
         defer { window.contentView = nil }
-        try await settle(hosting) { seen.state?.selects == rows.map(\.id) && seen.pane?.chat != nil }
+        try await settle(hosting) { seen.state?.selects == selectable && seen.pane?.chat != nil }
         let state = try #require(seen.state)
         #expect(seen.conversations == 0)
 
@@ -658,7 +662,7 @@ import TodayCore
         // Three columns: the conversation that is open stays as it is, now over the clock.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
-        try await settle(hosting) { state.selects == rows.map(\.id) }
+        try await settle(hosting) { state.selects == selectable }
         // A row is selected and a page opened beside it: neither closes it, so asking for nothing new, no
         // fourth conversation is put on the screen.
         state.toggle(rows[2].id)

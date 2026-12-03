@@ -217,7 +217,8 @@ struct PaneItemsView: View {
 }
 
 /// One place down a column of the day: a thing of the day, the name over
-/// Next's rows, or what Next says in their place.
+/// Next's rows, what Next says in their place, or the line under its rows
+/// that says it holds more.
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
@@ -225,12 +226,18 @@ struct PanePlace: Identifiable {
         case label(String)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
+        /// The line under Next's rows that says what else needs the owner
+        /// and opens in place to it: "More that needs you, 3".
+        case more(NextMore, Joins)
     }
 
     var id: String
     var kind: Kind
     /// It follows the line above it on one surface, so nothing parts them.
     var joined = false
+
+    /// What keeps the line of what else needs the owner open or closed.
+    static let moreID = "next:more"
 
     /// The places of the parts named, in their order. The lines of one run
     /// join within a part and never across two.
@@ -250,8 +257,12 @@ struct PanePlace: Identifiable {
                 // No empty part draws a name: over rows the name, over none what it says in their place.
                 if let empty = pane.next.empty {
                     out.append(PanePlace(id: "next:empty", kind: .quiet(empty)))
-                } else if !pane.next.rows.isEmpty {
+                } else if !pane.next.rows.isEmpty || pane.next.more != nil {
                     out.append(PanePlace(id: "next:label", kind: .label(pane.next.title)))
+                }
+                if let more = pane.next.more {
+                    out += next(pane.next, more: more, open: open, showsDone: showsDone)
+                    continue
                 }
             }
             // Only the day itself has what is done among what stands above Next.
@@ -260,6 +271,24 @@ struct PanePlace: Identifiable {
                 out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
             }
         }
+        return out
+    }
+
+    /// Next's places where more things have a reason to be in it than it
+    /// has rows: its rows, the line that says so, the rows that line opens
+    /// to while it is open, and then the lines that stand for more. The
+    /// line is one of Next's own list. It joins the row over it, and what
+    /// it opens to follows it on the same surface, in Next's order: Next
+    /// reads on. So the runs are worked out over all of them at once.
+    private static func next(_ next: NextPresentation, more: NextMore, open: Set<String>, showsDone: Bool) -> [PanePlace] {
+        let rows = next.rows.map { PaneItem.row($0.row) }
+        let opened = open.contains(moreID) ? more.rows.map { PaneItem.row($0.row) } : []
+        let after = opened + next.lines.map(PaneItem.line)
+        func run(_ item: PaneItem) -> PaneRun? { PaneRun.of(item, open: open, showsDone: showsDone) }
+        let joins = PaneRun.joins(rows.map(run) + [.rows] + after.map(run))
+        var out = zip(rows, joins).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
+        out.append(PanePlace(id: moreID, kind: .more(more, joins[rows.count]), joined: joins[rows.count].above))
+        out += zip(after, joins.dropFirst(rows.count + 1)).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
         return out
     }
 }
@@ -332,7 +361,54 @@ struct PanePlaceView: View {
                 .padding(.leading, sizes.row.leading)
                 .padding(.vertical, sizes.gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        case let .more(more, joins): MoreLineView(more: more, joins: joins)
         }
+    }
+}
+
+/// The line under Next's rows that says Next holds more: what else has a
+/// reason to be there, counted ("More that needs you, 3"). It is a line of
+/// Next's own list, on the rows' surface: its words start where a row's
+/// title does, and its arrow, of what opens in place, ends where a row's
+/// tick does. A tap opens it in place to those things, each the row Next
+/// would hold, which follow it on the same surface in Next's order, and
+/// closes it again (`PanePlace.moreID`).
+struct MoreLineView: View {
+    @Environment(\.sizes) private var sizes
+    var more: NextMore
+    var joins = Joins()
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        let open = state.isOpen(PanePlace.moreID)
+        let font = sizes.text.bodyStrong
+        Button {
+            state.toggle(PanePlace.moreID)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(more.title)
+                    .font(font)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // A count that changes is the same line counting, not one line over another.
+                    .contentTransition(.numericText())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                FirstLineMark(width: sizes.row.chevron, font: font) { RowChevron(turn: open ? .open : .closed) }
+                    .padding(.leading, sizes.row.controlGap)
+                    .padding(.trailing, sizes.row.chevronInset)
+            }
+            .padding(.leading, sizes.row.leading + sizes.leadBox + sizes.lead)
+            .padding(.trailing, sizes.row.trailing)
+            .padding(.vertical, sizes.gap)
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(open ? "Hides them" : "Shows them in place")
+        .rowLine(joins.above)
+        .panel(.line(joins))
     }
 }
 

@@ -205,7 +205,8 @@ extension DayEngine {
 
     public var pane: PanePresentation {
         let urgent = interrupting
-        let things = nextThings
+        let split = nextSplit
+        let things = split.rows
         let next = DayEngine.tasks(of: things)
         let lines = meetingLines
         var above: [PaneItem] = []
@@ -238,11 +239,14 @@ extension DayEngine {
         }.map(nextRow)
         // Nothing needs the owner only where nothing stands above a meeting for it either.
         let quiet = rows.isEmpty && moved.isEmpty
+        // What else has a reason to be in Next, behind one line under its rows, which counts what it lists. What
+        // stands above its meeting is of the seven, so it is none of these: a thing is listed once.
+        let more = split.more.isEmpty ? nil : NextMore(title: Words.counted(DayEngine.moreTitle, split.more.count), rows: split.more.map(nextRow))
         let nextPart = NextPresentation(
             rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
             // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
             // every open task, and the suggested tasks.
-            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 })
+            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 }, more: more)
 
         // 7 and 8. Below Next, what is looked up and not worked from: the priorities, one line a flagged project;
         // what yesterday left; and the plan's row once the plan is saved, the way back into it.
