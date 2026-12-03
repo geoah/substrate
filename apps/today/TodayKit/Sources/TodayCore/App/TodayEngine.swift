@@ -186,14 +186,17 @@ public extension TodayApp {
     /// - what the timeline of the project's page opened last was written
     ///   from, since that page is on the screen;
     /// - what Updates draws of every digest, the newest first: each item
-    ///   newer than its project's review mark, and each since the owner
-    ///   stopped the day before;
+    ///   newer than its project's review mark, each since the owner
+    ///   stopped the day before, and the item a digest's question is
+    ///   about however old it is, since a row of updates lists it with its
+    ///   options (`DayEngine.asked`);
     /// - the timelines of the project pages opened before.
     ///
     /// A digest's item is read for the first record it names, its thread's
-    /// opener. The items of a project nobody opened that are older than
-    /// both its mark and the owner's last look of the day before are not
-    /// read: a repository holds dozens of digests of up to thirty items.
+    /// opener. The other items of a project nobody opened that are older
+    /// than both its mark and the owner's last look of the day before are
+    /// not read: a repository holds dozens of digests of up to thirty
+    /// items.
     static func missingSources(_ state: State) -> [String] {
         var wanted: [String] = []
         var named: Set<String> = []
@@ -213,6 +216,8 @@ public extension TodayApp {
         // every change of the records.
         var unknown: [String: [(at: Date, path: String)]] = [:]
         var marks: [String: Date] = [:]
+        // What each digest's question is about, where its reason is one of its items in that item's own words.
+        var about: Set<String> = []
         for record in state.linked.records.values {
             switch record.kind {
             case TodayKinds.task:
@@ -242,12 +247,21 @@ public extension TodayApp {
                     quoted[task] = from
                 }
             case TodayKinds.digest:
-                let items = (record["items"]?.array ?? []).compactMap { item -> (at: Date, path: String)? in
+                let listed = record["items"]?.array ?? []
+                let items = listed.compactMap { item -> (at: Date, path: String)? in
                     guard let path = item["sources"]?.array?.lazy.compactMap(\.referencePath).first, !sourceKnown(path, in: state) else { return nil }
                     guard item["text"]?.text != nil, let at = item["at"]?.text.flatMap(Timestamp.parse) else { return nil }
                     return (at, path)
                 }
                 if !items.isEmpty { unknown[record["project"]?.referenceID ?? record.id] = items }
+                // The item the question is about is listed with its options whatever the mark and the owner's stop
+                // say (`DayEngine.asked`), so it is among what Updates draws whatever they say.
+                if record["needsOwner"]?.bool == true, let reason = record["needsOwnerReason"]?.text {
+                    for item in listed {
+                        guard let text = item["text"]?.text, DayEngine.sameWords(reason, text) else { continue }
+                        if let path = item["sources"]?.array?.lazy.compactMap(\.referencePath).first { about.insert(path) }
+                    }
+                }
             case TodayKinds.reviewmark:
                 if let through = record["through"]?.text.flatMap(Timestamp.parse) { marks[record["project"]?.referenceID ?? record.id] = through }
             default: break
@@ -263,11 +277,14 @@ public extension TodayApp {
         if let shown = state.projectsOpened.last { want(newestFirst(unknown[shown] ?? [])) }
         if wanted.count < sourceBatch {
             // When the owner stopped the day before, as the device's notes hold it: Updates draws every item since.
+            // Where the notes hold no stop this reads from eight hours before the first look, and the engine draws
+            // from eight hours before the day began (`DayEngine.stoppedAt`): the few items between the two are drawn
+            // without their pages.
             let stopped = state.notes.flatMap { $0.nightFrom ?? $0.wokeAt?.addingTimeInterval(-8 * 3600) }
             var drawn: [(at: Date, path: String)] = []
             for (project, items) in unknown {
-                guard let from = [marks[project], stopped].compactMap({ $0 }).min() else { continue }
-                drawn += items.filter { $0.at > from }
+                let from = [marks[project], stopped].compactMap({ $0 }).min()
+                drawn += items.filter { item in from.map { item.at > $0 } ?? false || about.contains(item.path) }
             }
             want(newestFirst(drawn))
         }

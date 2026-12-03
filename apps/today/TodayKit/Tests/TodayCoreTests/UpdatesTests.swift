@@ -491,6 +491,48 @@ struct UpdatesTests {
         #expect(page.gotIt == nil && page.read == "Read at 11:30.")
     }
 
+    @Test func gotItReadsNothingThatHasNotHappenedYet() async throws {
+        // An item stamped after this device's clock (a server a minute ahead of it) is not drawn yet, so "Got it"
+        // and "Got it, all read" leave it unread: the mark stops at now, and when its time comes it is new.
+        let items = [(at("11:00"), "On Lantern."), (at("11:31"), "On Lantern, a minute from now.")]
+        for command in [TodayCommand.gotIt(project: "lantern"), .readUpdates] {
+            let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+            await load(harness, "11:30", edit: only([digest("lantern", items)]))
+            #expect(await harness.presentation.pane.updates?.door.title == "All updates, 1")
+            await harness.send(command)
+            let mark = writes(harness).flatMap(\.entries).first { $0.kind == TodayKinds.reviewmark }
+            #expect(mark?.recordID == "lantern" && mark?.properties?["through"] == "2026-11-19T11:30:00Z", "\(command)")
+        }
+        #expect(new(engine("11:32", only([digest("lantern", items)], marks: ["lantern": at("11:30")])), "lantern") == ["On Lantern, a minute from now."])
+    }
+
+    @Test func theItemADigestsQuestionIsAboutIsReadForItsPageHoweverOldItIs() {
+        // A row lists that item with its options though it is older than the project's mark and than the owner's
+        // stop (`asked`). Its page is read too: without it the item stands there with no source and no way out,
+        // alone among the row's items.
+        let (old, fresh) = (TodayFixtures.said("m-terms-asked"), TodayFixtures.said("m-terms-signed"))
+        let words = "Ilse Brandt asked who signs the vendor's data terms."
+        func item(_ at: Date, _ text: String, _ source: String) -> JSONValue {
+            .object(["at": .string(TodayFixtures.stamp(at)), "text": .string(text), "sources": [.string(source)]])
+        }
+        var record = digest("northfield", needsOwner: words, [])
+        record.properties["items"] = .array([item(at("09:00"), "The terms came back signed.", fresh), item(at("16:00", day: -2), words, old)])
+        func wanted() -> [String] {
+            var state = TodayFixtures.state(at: "11:30", edit: only([record], marks: ["northfield": at("08:00")]))
+            // Every other page is read and settled: what is still wanted is this digest's.
+            state.sourcesChecked = Set(state.sources.keys)
+            return TodayApp.missingSources(state)
+        }
+        // The item after the mark is read as it was, and the one the question is about with it.
+        #expect(wanted().contains(fresh) && wanted().contains(old), "\(wanted())")
+        // Where the digest asks in a sentence of its own, or asks nothing, an item that old is not read.
+        record.properties["needsOwnerReason"] = "Someone has to sign for the vendor."
+        #expect(wanted().contains(fresh) && !wanted().contains(old), "\(wanted())")
+        record.properties["needsOwner"] = false
+        record.properties["needsOwnerReason"] = .string(words)
+        #expect(wanted().contains(fresh) && !wanted().contains(old), "\(wanted())")
+    }
+
     @Test func thePageHasARouteOfItsOwnAndNoLink() throws {
         #expect(try JSONDecoder().decode(TodayRoute.self, from: JSONEncoder().encode(TodayRoute.updates)) == .updates)
         // No widget's row opens it: its link is the day's.

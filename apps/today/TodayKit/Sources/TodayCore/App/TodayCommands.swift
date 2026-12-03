@@ -143,10 +143,13 @@ public extension TodayApp {
         }
 
         /// "Got it": a project's review mark moves through the latest of
-        /// these items, and through the digest's own reach where that is
-        /// later and not ahead of now. Never backwards.
+        /// these items that has happened, and through the digest's own
+        /// reach where that is later and not ahead of now. Never
+        /// backwards, and never ahead of now: an item stamped after this
+        /// device's clock is not drawn yet (`updateItems`), so it is not
+        /// read either.
         func mark(_ digest: Digest, through items: [Digest.Item]) {
-            guard let latest = items.map(\.at).max() else { return }
+            guard let latest = items.lazy.map(\.at).filter({ $0 <= now }).max() else { return }
             let through = max(latest, min(digest.until ?? latest, now))
             guard through > (day.marks[digest.key] ?? .distantPast) else { return }
             wrote(writes.mark(digest.key, through: through))
