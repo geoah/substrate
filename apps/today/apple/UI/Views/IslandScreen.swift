@@ -176,3 +176,172 @@ struct IslandSizes: View {
     }
 }
 #endif
+
+// MARK: - One pattern for the three tabs
+
+/// A tab's head, on the ground with no card: its name, one quiet line, and
+/// at most one small button. The same on Timeline, Tasks and Updates.
+struct IslandHeader<Trailing: View>: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    var line: String?
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(sizes.font(.title2, weight: .bold)).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
+                if let line { Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1) }
+            }
+            Spacer(minLength: 6)
+            trailing()
+        }
+        .padding(.leading, sizes.row.leading)
+        .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2)
+        .frame(minHeight: sizes.target)
+    }
+}
+
+extension IslandHeader where Trailing == EmptyView {
+    init(title: String, line: String?) { self.init(title: title, line: line) { EmptyView() } }
+}
+
+/// One small chip: a filter's choice, or a line that opens a page.
+struct IslandChip: View {
+    @Environment(\.sizes) private var sizes
+    var glyph: Glyph?
+    var title: String
+    var count: String?
+    var selected = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let glyph { Image(systemName: glyph.systemName).font(sizes.text.footnote) }
+                Text(title).font(sizes.text.footnote.weight(selected ? .semibold : .regular))
+                if let count { Text(count).font(sizes.text.footnote).foregroundStyle(.inkSecond) }
+            }
+            .foregroundStyle(.ink)
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(selected ? AnyShapeStyle(TodayLook.ink.color.opacity(0.16)) : AnyShapeStyle(.inkSecond.opacity(0.12)), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A row of chips under a tab's head, scrolled sideways where they do not fit.
+struct IslandChips<Content: View>: View {
+    @Environment(\.sizes) private var sizes
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) { content() }.padding(.horizontal, sizes.row.leading)
+        }
+        .padding(.horizontal, -sizes.row.leading + sizes.row.leading)
+    }
+}
+
+/// A group's head, folded or open: the project's tile where it is one, its
+/// name, how many it holds, and the arrow of what opens in place.
+struct IslandFoldHead: View {
+    @Environment(\.sizes) private var sizes
+    var tile: Tile?
+    var title: String
+    var count: Int
+    var folded: Bool
+    var toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .center, spacing: sizes.gap) {
+                if let tile { TileView(tile: tile, size: .row) }
+                Text(title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text("\(count)").font(sizes.font(.headline)).foregroundStyle(.inkSecond)
+                Spacer(minLength: 4)
+                RowChevron(turn: folded ? .closed : .open).frame(width: sizes.target)
+            }
+            .padding(.leading, sizes.row.leading)
+            .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2 - (sizes.target - sizes.tick) / 2)
+            .frame(minHeight: sizes.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(folded ? "Shows what it holds" : "Hides what it holds")
+    }
+}
+
+/// Every open task as the island's tab: the head, the filter and the two
+/// pages it leads to as chips, then one folding group a project.
+struct IslandTasksPage: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state
+    var page: OpenTasksPage
+
+    var body: some View {
+        let count = page.groups.reduce(0) { $0 + $1.rows.count }
+        VStack(alignment: .leading, spacing: sizes.gap) {
+            IslandHeader(title: "Tasks", line: "\(count) open, \(page.filter.value.lowercased())")
+            IslandChips {
+                ForEach(page.filter.options.rows.filter { $0.count != "0" }, id: \.id) { option in
+                    IslandChip(title: option.name, count: option.count, selected: option.selected) { pane.send(option.command) }
+                }
+                ForEach(page.lines) { line in
+                    if case let .page(route) = line.opens {
+                        IslandChip(glyph: line.glyph, title: line.title) { pane.open(route) }
+                    }
+                }
+            }
+            if page.groups.isEmpty, let empty = page.empty { PageText(empty, quiet: true) }
+            ForEach(page.groups) { group in
+                let id = "island:tasks:fold:" + group.id
+                let folded = state.isOpen(id)
+                VStack(alignment: .leading, spacing: sizes.gap) {
+                    IslandFoldHead(tile: group.tile, title: group.name, count: group.rows.count, folded: folded) { state.toggle(id) }
+                        .contextMenu { if let route = group.opens { Button("Open the project") { pane.open(route) } } }
+                    if !folded {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(group.rows) { OpenTaskRowView(row: $0) }
+                        }
+                        .card()
+                        .transition(.opacity)
+                    }
+                }
+                .padding(.top, sizes(6))
+            }
+        }
+    }
+}
+
+/// Updates as the island's tab: the head with "Got it" as its one small
+/// button, then one folding group of project rows each, "The rest" folded.
+struct IslandUpdatesPage: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(PaneViewState.self) private var state
+    var page: UpdatesPage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sizes.gap) {
+            IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
+                if let gotIt = page.gotIt { PaneButton(gotIt, small: true).fixedSize() }
+            }
+            if let stale = page.stale { StaleNoteView(note: stale) }
+            if let empty = page.empty { PageText(empty, quiet: true) }
+            ForEach(page.groups) { group in
+                let id = UpdatesGroupView.foldID(group.id)
+                // "The rest" starts folded: a tap flips each group from how it starts.
+                let folded = state.isOpen(id) != (group.id == "rest")
+                VStack(alignment: .leading, spacing: sizes.gap) {
+                    IslandFoldHead(tile: nil, title: group.label, count: group.rows.count, folded: folded) { state.toggle(id) }
+                    if !folded { UpdatesGroupRows(group: group).transition(.opacity) }
+                }
+                .padding(.top, sizes(6))
+            }
+            if let quiet = page.quiet { NoteText(quiet).padding(.leading, sizes.row.leading).padding(.top, sizes(6)) }
+        }
+    }
+}

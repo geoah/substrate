@@ -89,3 +89,21 @@ struct UpdatesGroupView: View {
         }
     }
 }
+
+/// A group's rows alone, as the day's rows of updates are joined: what the island's Updates tab folds.
+struct UpdatesGroupRows: View {
+    @Environment(\.sizes) private var sizes
+    var group: UpdatesPage.Group
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        let closed = group.rows.map { !state.isOpen(UpdatesGroupView.openID($0.id)) }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                let joins = closed[index] ? Joins(above: index > 0 && closed[index - 1], below: index + 1 < closed.count && closed[index + 1]) : Joins()
+                UpdateRowView(row: row, joins: joins, opens: UpdatesGroupView.openID(row.id))
+                    .padding(.top, joins.above || index == 0 ? 0 : sizes.gap)
+            }
+        }
+    }
+}
