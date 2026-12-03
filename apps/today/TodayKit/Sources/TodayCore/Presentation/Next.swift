@@ -108,10 +108,13 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
 public struct NextPresentation: Codable, Equatable, Sendable {
     /// "Next": said over the rows, and not at all where there is none.
     public var title: String
-    /// At most seven.
+    /// At most seven. What is owed at a meeting that is on or about to
+    /// start is not among them while it stands above that meeting
+    /// (`PanePresentation.above`): a thing is listed once.
     public var rows: [NextRow]
     /// Said in place of the rows: "Nothing needs you now", or "Reading…"
-    /// while the records are not read.
+    /// while the records are not read. Not said while something stands
+    /// above a meeting for the owner.
     public var empty: String?
     /// One line each, only where it has something: what looks done, what
     /// is not with the owner now, and every open task.

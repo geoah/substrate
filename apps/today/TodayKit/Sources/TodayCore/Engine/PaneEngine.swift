@@ -2,9 +2,9 @@ import Foundation
 import SubstrateCore
 
 // The pane: the bar, then the day in four parts, each in the order it is
-// drawn. What stands above Next; Next with its lines; the clock; what is
-// below. On one column they follow each other; a wider window may put
-// Next and the clock side by side, and needs nothing made again for it.
+// drawn. What stands above Next; Next with its lines; what stands below
+// it; the clock. On one column they follow each other; a wider window may
+// put Next and the clock side by side, and needs nothing made again for it.
 
 extension DayEngine {
     // MARK: How today stands on a project
@@ -65,7 +65,7 @@ extension DayEngine {
     /// The owner's priorities in the day: one line a flagged project, each
     /// by its own name alone and ending with how many tasks are open on it
     /// ("9 open"; nothing where none is). No line says "needs you": Next,
-    /// which stands with them, says what does. The ones a thing of Next is
+    /// which stands over them, says what does. The ones a thing of Next is
     /// on, and the ones the assistant suggests a flag for, stand first,
     /// then the rest, each in flag order; at most four are drawn and the
     /// rest are behind "3 more projects". Nil in a repository with no
@@ -215,37 +215,49 @@ extension DayEngine {
         // What is done today and the meetings that ended, closed: the day's first line under the bar, where it is
         // found without scrolling past the clock.
         if let earlier { above.append(.earlier(earlier)) }
-        // 3. What cannot wait, above everything else of the day.
+        // 3. What cannot wait, above everything else of the day. Then a meeting that is on now or starts within ten
+        // minutes, with Join, and directly above it what is owed at it: what must happen before a meeting stands
+        // above that meeting.
         above += urgent.map { .row(urgentRow($0)) }
-        // 4. The priorities: one line a flagged project.
-        if let priorities = priorities(needing: next) { above.append(.priorities(priorities)) }
-        // 5. A meeting that is on now or starts within ten minutes, with Join.
-        above += lines.above.map(PaneItem.meeting)
-        // 6. What yesterday left, and the plan's row.
-        let yesterday = yesterdayRow(yesterdayLeft, state: .next)
-        if let yesterday { above.append(.row(yesterday)) }
+        let owed = owed(of: next, at: lines.above)
+        // Listed once: what stands above its meeting is no row of Next as well.
+        let moved = Set(owed.values.joined().map(\.task.id))
+        for line in lines.above {
+            above += (owed[line.id] ?? []).map { .row(nextRow($0).row) }
+            above.append(.meeting(line))
+        }
+        // 4. "Plan the day", only while today's plan is not saved: planning comes before working.
         let plan = planRow(state: .next)
-        if let row = plan ?? savedPlanRow { above.append(.row(row)) }
-        // 7. What is happening, directly above the next thing to act on.
+        if let plan { above.append(.row(plan)) }
+        // 5. What is happening, directly above the next thing to act on.
         if let happening { above.append(.happening(happening)) }
 
-        // 8 and 9. Next, and one line for each thing that stands for more.
-        let rows = things.map(nextRow)
+        // 6. Next, and one line for each thing that stands for more.
+        let rows = things.filter { thing in
+            if case let .task(entry) = thing { !moved.contains(entry.task.id) } else { true }
+        }.map(nextRow)
+        // Nothing needs the owner only where nothing stands above a meeting for it either.
+        let quiet = rows.isEmpty && moved.isEmpty
         let nextPart = NextPresentation(
-            rows: rows, empty: rows.isEmpty ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
+            rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
             // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
-            // every open task, and the suggested tasks, which stood alone under the clock.
+            // every open task, and the suggested tasks.
             lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 })
 
-        // 10. The clock.
-        let clock = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
+        // 7 and 8. Below Next, what is looked up and not worked from: the priorities, one line a flagged project;
+        // what yesterday left; and the plan's row once the plan is saved, the way back into it.
+        var below: [PaneItem] = []
+        if let priorities = priorities(needing: next) { below.append(.priorities(priorities)) }
+        let yesterday = yesterdayRow(yesterdayLeft, state: .next)
+        if let yesterday { below.append(.row(yesterday)) }
+        if plan == nil, let saved = savedPlanRow { below.append(.row(saved)) }
 
-        // Nothing stands under the clock.
-        let below: [PaneItem] = []
+        // 9. The clock, the day's last part.
+        let clock = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
 
         // What the moment is, and what leads it, which a widget says first: what cannot wait, a meeting that is on or
         // about to start, a routine that is due, as a reminder says it, and else the first thing to act on in the
-        // order drawn.
+        // order drawn: the plan while it is not saved, the first of Next, what yesterday left.
         let going = lines.above.first { !$0.off }
         let soon = todaysRoutines.first { doneAt($0) == nil && $0.slot <= now.addingTimeInterval(DayEngine.routineWindow) && day.read }
         var lead: String?
@@ -257,7 +269,7 @@ extension DayEngine {
             lead = "meeting:" + going.id
             ground = .meeting
         } else {
-            lead = (soon.map { row($0, state: .next) } ?? yesterday ?? plan ?? rows.first?.row).map { "row:" + $0.id }
+            lead = (soon.map { row($0, state: .next) } ?? plan ?? rows.first?.row ?? yesterday).map { "row:" + $0.id }
             if closing, day.plan?.wrapSavedAt == nil {
                 ground = .closing
             } else if soon != nil || yesterday != nil {
@@ -271,15 +283,49 @@ extension DayEngine {
 
         let asked = day.exchanges.last { $0.subject == .day }
         let nothing = day.discovery.present.isEmpty && day.discovery.series.isEmpty
+        // The task the field just made, where the day draws its row: in Next, or above the meeting it is owed at.
+        let drawn = Set(rows.map(\.row.id)).union(moved.map { "task:" + $0 })
         return PanePresentation(
-            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart, clock: clock, below: below, ground: ground,
-            // Named once its row is drawn, and only where Next holds it: the write reaches the records a moment
+            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart, below: nothing ? [] : below, clock: clock,
+            ground: ground,
+            // Named once its row is drawn, and only where the day holds it: the write reaches the records a moment
             // after the note of it, and a view scrolls when this changes.
             composer: ComposerPresentation(
-                added: day.notes.added.last.map { "task:" + $0 }.flatMap { id in rows.contains { $0.row.id == id } ? id : nil }, chat: dayChat),
+                added: day.notes.added.last.map { "task:" + $0 }.flatMap { id in drawn.contains(id) ? id : nil }, chat: dayChat),
             answer: asked.map(answerCard), lead: lead,
             empty: nothing ? "Nothing to draw a day from yet. Add the tasks, routines and today packages to this repository." : nil,
             sends: sendLines)
+    }
+
+    /// What is owed at a meeting that stands above Next, of the things in
+    /// Next: by the id of the meeting's line each stands directly above,
+    /// in Next's order. A thing is owed at the earliest meeting still
+    /// ahead whose dossier ties it to that meeting (`NextFacts.owed`),
+    /// whatever rule it stands in Next under: someone waiting on it is as
+    /// much a reason to do it before the meeting. Meetings that share
+    /// time are lines tied to each other, so what is owed at any of them
+    /// stands above the first of their lines and none parts the others.
+    /// Empty where no meeting is that near, which is most of the day.
+    func owed(of next: [NextEntry], at meetings: [MeetingRow]) -> [String: [NextEntry]] {
+        guard !meetings.isEmpty, !next.isEmpty else { return [:] }
+        let facts = nextFacts.owed
+        // The line each meeting's things stand above: its own, or the first of the lines it is tied to.
+        var heads: [String: String] = [:]
+        var first: [String: String] = [:]
+        for meeting in meetings {
+            guard let tie = meeting.tie else {
+                heads[meeting.id] = meeting.id
+                continue
+            }
+            if first[tie.id] == nil { first[tie.id] = meeting.id }
+            heads[meeting.id] = first[tie.id]
+        }
+        var out: [String: [NextEntry]] = [:]
+        for entry in next {
+            guard let meeting = facts[entry.task.id], let head = heads[meeting.id] else { continue }
+            out[head, default: []].append(entry)
+        }
+        return out
     }
 
     /// Said in place of Next's rows when nothing is in it.

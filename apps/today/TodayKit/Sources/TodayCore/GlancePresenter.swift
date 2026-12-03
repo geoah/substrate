@@ -47,7 +47,7 @@ public enum GlancePresenter {
             }
         }
 
-        // The day in the one order it is drawn in: what is above, Next's rows, the clock, what is below.
+        // The day in the one order it is drawn in: what is above Next, its rows, what is below it, the clock.
         for item in pane.items {
             let leads = item.id == pane.lead
             switch item {

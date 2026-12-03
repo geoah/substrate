@@ -86,8 +86,8 @@ enum NextColumns: Equatable, Sendable {
     case one
     /// The day as one view, as one column has it, and the page column.
     case two
-    /// Next with what stands above it, the page column, and the clock with
-    /// what is below it. Each scrolls by itself.
+    /// Next with what stands above it and below it, the page column, and
+    /// the clock. Each scrolls by itself.
     case three
 
     /// - Parameters:

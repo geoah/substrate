@@ -3,16 +3,19 @@ import SwiftUI
 import TodayCore
 
 /// The pane: the day, from top to bottom. The bar, then the day's four
-/// parts (`PaneSection`): what stands above Next, Next with its lines, the
-/// clock, and what is below. On one column they follow each other in one
-/// list of places (`PaneSectionsView`), so a thing that moves from one
-/// part to another is seen to move. The field is fixed at the bottom by
-/// whoever holds the pane.
+/// parts (`PaneSection`): what stands above Next, Next with its lines,
+/// what stands below it, and the clock. On one column they follow each
+/// other in one list of places (`PaneSectionsView`), so a thing that moves
+/// from one part to another is seen to move: the plan's row from above
+/// Next to below it as the plan is saved, what is owed at a meeting from
+/// Next to above that meeting as it comes near. The field is fixed at the
+/// bottom by whoever holds the pane.
 ///
 /// A window that gives Next and the clock a column each draws the pane
 /// twice, each with the parts its column holds (`sections`), and each
-/// scrolls by itself: the first with the bar, the clock's without it. What
-/// is done today then heads the clock's column (`earlier`).
+/// scrolls by itself: the first with the bar and every part but the
+/// clock, the clock's without the bar. What is done today then heads the
+/// clock's column (`earlier`).
 struct PaneView<Header: View>: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
@@ -90,21 +93,28 @@ extension PaneView where Header == EmptyView {
     }
 }
 
-/// A named part of the day. One column draws all four in this order. A
-/// window with the room may give Next and the clock a column each: it
-/// draws `PaneSectionsView` twice, with the parts each column holds, and
-/// nothing is made again for it.
+/// A named part of the day. One column draws all four in this order: the
+/// day leads with Next, so little stands above it. A window with the room
+/// may give Next and the clock a column each: it draws `PaneSectionsView`
+/// twice, with the parts each column holds, and nothing is made again for
+/// it.
 enum PaneSection: String, CaseIterable, Sendable {
-    /// What stands above Next: the night, what is done today ("Earlier
-    /// today"), what cannot wait, the priorities, a meeting about to
-    /// start, what yesterday left, the plan's row, what is happening.
+    /// What stands above Next: the night and what is done today ("Earlier
+    /// today"), one closed line each; what cannot wait; a meeting that is
+    /// on or about to start, with what is owed at it directly above it;
+    /// "Plan the day" while the plan is not saved; what is happening.
     case above
     /// Next, under its name, and the lines under it.
     case next
-    /// The clock: meetings, routines, the wrap.
-    case clock
-    /// The suggested tasks, as one line.
+    /// What stands below Next: the priorities, what yesterday left, and
+    /// "Today's plan" once it is saved.
     case below
+    /// The clock: meetings, routines, the wrap. The day's last part.
+    case clock
+
+    /// The parts the first column holds where the clock has a column of
+    /// its own: the same order without the clock's part.
+    static let besideTheClock: [PaneSection] = allCases.filter { $0 != .clock }
 }
 
 /// Where what is done today ("Earlier today") stands among the parts a
@@ -127,8 +137,8 @@ extension PanePresentation {
         switch section {
         case .above: above
         case .next: next.items
-        case .clock: clock
         case .below: below
+        case .clock: clock
         }
     }
 }

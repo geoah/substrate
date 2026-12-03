@@ -223,8 +223,10 @@ extension DayEngine {
 
     /// "Today's plan", in the day once the plan is saved: it stays, says
     /// when it was saved and how many tasks it holds, and opens the page,
-    /// so the plan can be changed. It stands under what is done and never
-    /// leads.
+    /// so the plan can be changed. It stands below Next, after the
+    /// priorities and what yesterday left, and never leads: "Plan the
+    /// day" stood above Next until it was saved, since planning comes
+    /// before working.
     var savedPlanRow: Row? {
         guard let saved = day.plan?.savedAt else { return nil }
         let count = day.plan?.picked.count ?? 0

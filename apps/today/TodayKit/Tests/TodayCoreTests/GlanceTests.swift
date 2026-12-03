@@ -201,12 +201,15 @@ struct GlanceTests {
         #expect(now.time == "14:20" && now.until == "14:40")
         // The meeting that leads is not said again as what is next.
         #expect(day.next?.id == "viktor" && day.next?.counts == false)
-        // The meeting stands above Next, whose tasks a widget lists in their order.
+        // The meeting stands above Next with what is owed at it directly above it, and a widget lists the tasks in
+        // the order the day draws them: what is owed at the meeting first, then Next's.
         #expect(pane.above.contains { $0.id == "meeting:tomas" })
         #expect(
-            day.tasks.items.map(\.title).prefix(2) == [
-                "Triage the Vigil findings and review the four lockdown PRs", "Verify the safety vendor endpoint claims",
+            day.tasks.items.map(\.title).prefix(3) == [
+                "Fix the clash on the 1:1 with Tomas", "Triage the Vigil findings and review the four lockdown PRs",
+                "Verify the safety vendor endpoint claims",
             ])
+        #expect(day.tasks.items.map(\.id) == pane.nextRows.map { "row:" + $0.id } && day.upcoming.first?.id == "row:task:p-tomas")
         #expect(day.tasks.items.count == 7 && day.tasks.standing == "8 of 15 tasks done")
     }
 
@@ -418,7 +421,9 @@ struct GlanceTests {
         // Three instants: now, ten minutes before the next meeting, where it comes to stand above Next, and the end
         // of this one. The turn after is where it ends.
         #expect(short.entries.map(\.at) == [TodayFixtures.at("14:25"), TodayFixtures.at("14:30"), TodayFixtures.at("14:40")])
-        #expect(short.entries[1].upcoming.first?.id == "meeting:viktor" && short.entries[0].upcoming.first?.id == "row:task:t-vigil")
+        // While Tomas's meeting is on, what is owed at it stands directly above it, and is what follows first.
+        #expect(short.entries[0].upcoming.first?.id == "row:task:p-tomas" && short.entries[0].now?.id == "meeting:tomas")
+        #expect(short.entries[1].upcoming.prefix(2).map(\.id) == ["row:task:p-tomas", "meeting:viktor"])
         let until = try #require(short.until)
         #expect(until > short.entries[short.entries.count - 1].at && until < TodayFixtures.at("16:00"))
         let days = short.days(from: TodayFixtures.at("14:45"))

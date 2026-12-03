@@ -4,8 +4,10 @@ import TodayCore
 /// What stands in the page column of the arrangement that leads with Next
 /// (`Arrangement.next`), from what was opened, what was selected and what
 /// Next holds. In order: the page that was opened, whatever it is; else the
-/// page of the row of Next that was selected; else the page of Next's first
-/// row; else, where Next holds nothing with a page, the list of projects.
+/// page of the row of Next that was selected; else the page of the first
+/// thing to work on, in the order drawn (what is owed at a meeting about
+/// to start stands above Next's own rows, and is the first then); else,
+/// where nothing to work on has a page, the list of projects.
 struct PageColumn: Equatable, Sendable {
     /// A row of Next that has a page: what a tap on it puts in the column.
     struct Entry: Equatable, Sendable {
@@ -23,12 +25,20 @@ struct PageColumn: Equatable, Sendable {
     /// drawn as selected. Nil where the page is no row's.
     var row: String?
 
-    /// Next's rows that have a page, in its order. A row whose records are
-    /// not read yet has none: it opens nothing.
-    static func entries(of next: NextPresentation) -> [Entry] {
-        next.rows.compactMap { row in
-            guard row.row.trailing != .waits, let route = row.row.page else { return nil }
-            return Entry(id: PaneItem.row(row.row).id, route: route)
+    /// The rows of the things to work on that have a page, in the order
+    /// the day draws them: what is owed at a meeting that is on or about
+    /// to start, which stands above that meeting, and then Next's own
+    /// (`PanePresentation.nextRows`).
+    static func entries(of pane: PanePresentation) -> [Entry] { entries(of: pane.nextRows) }
+
+    /// Next's rows that have a page, in its order.
+    static func entries(of next: NextPresentation) -> [Entry] { entries(of: next.rows.map(\.row)) }
+
+    /// A row whose records are not read yet has no page: it opens nothing.
+    private static func entries(of rows: [Row]) -> [Entry] {
+        rows.compactMap { row in
+            guard row.trailing != .waits, let route = row.page else { return nil }
+            return Entry(id: PaneItem.row(row).id, route: route)
         }
     }
 

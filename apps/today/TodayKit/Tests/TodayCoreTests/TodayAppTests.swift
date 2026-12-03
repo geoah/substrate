@@ -44,7 +44,7 @@ private func rows(_ items: [PaneItem]) -> [Row] {
 
 /// The priorities' lines.
 private func priorities(_ pane: PanePresentation) -> [PriorityLine] {
-    pane.above.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
+    pane.below.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
 }
 
 /// The day's line for the suggested tasks, where any waits: "Suggested tasks, 13".
@@ -101,22 +101,26 @@ struct OrderTests {
         #expect(row(pane, "plan")?.line?.hasSuffix(", one left from yesterday") == true)
     }
 
-    // The suggested tasks are one line at the end of the day, and no row of it: the morning is the night's
-    // line, the priorities and the plan's row above Next.
-    @Test func theMorningIsTheNightsLineThenThePrioritiesAndThePlansRow() throws {
+    // The suggested tasks are one line under Next, and no row of the day: the morning is the night's line and
+    // the plan's row above Next, since planning comes before working, and the priorities below it.
+    @Test func theMorningIsTheNightsLineAndThePlansRowAboveNextAndThePrioritiesBelowIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
-        // What is done today is the first line under the night's, closed.
-        #expect(pane.above.map(\.id) == ["night", "earlier", "priorities", "row:plan"])
+        // What is done today is the first line under the night's, closed; the plan's row is all that stands
+        // between it and Next while the plan is not saved.
+        #expect(pane.above.map(\.id) == ["night", "earlier", "row:plan"] && pane.below.map(\.id) == ["priorities"])
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(pane.next.lines.last, "the suggested tasks are the last of the lines under Next")
-        #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested) && pane.below.isEmpty)
+        #expect(suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
+        #expect(!(pane.below + pane.clock).contains { $0.id == "line:suggested" }, "it stands under Next, and nowhere else")
         // On waking, only a routine yesterday left with nothing logged is asked after in the day, by name.
         let waking = try #require(row(TodayCoreTests.pane("07:05"), "yesterday"))
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication" && waking.glyph == .routine)
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
-        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night", "priorities", "row:yesterday", "row:plan"])
+        // What yesterday left is asked after below Next, under the priorities: it is no thing to work from.
+        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night", "row:plan"])
+        #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["priorities", "row:yesterday"])
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")
         #expect(saved.lead == "row:plan")
@@ -134,8 +138,9 @@ struct OrderTests {
         #expect(plan.title == "Today's plan" && plan.line == "Saved at 08:44, thirteen tasks" && plan.trailing == .page(.plan))
         guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
         #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
-        // It stands above Next, after the priorities and before what is happening, and what leads is the first of Next.
-        #expect(pane.above.map(\.id) == ["earlier", "priorities", "row:plan", "happening"])
+        // Saved, it stands below Next, after the priorities: above Next are what is done and what is happening
+        // alone, and what leads is the first of Next.
+        #expect(pane.above.map(\.id) == ["earlier", "happening"] && pane.below.map(\.id) == ["priorities", "row:plan"])
         #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
         // "Earlier today" keeps its line, the day's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.above.first else { return #expect(Bool(false)) }
@@ -916,7 +921,7 @@ struct SaveCardTests {
         #expect(many.title == "Suggested tasks, 99")
         // With none, the day draws no line for them.
         let none = pane("11:30")
-        #expect(!none.next.lines.contains { $0.id == "suggested" } && none.below.isEmpty)
+        #expect(!none.items.contains { $0.id == "line:suggested" })
     }
 
     // No count stands twice on one screen: the day's own line says how many suggested tasks wait, so the wrap
