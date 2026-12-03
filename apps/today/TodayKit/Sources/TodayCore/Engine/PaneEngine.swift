@@ -190,7 +190,7 @@ extension DayEngine {
         // 5. What is happening, directly above the next thing to act on.
         if let happening { above.append(.happening(happening)) }
 
-        // 6. Next, under its head with the door to every open task, and one line for each thing that stands for more.
+        // 6. Next, under its head with the door to every open task, and under its rows what opens in place.
         let rows = things.map(nextRow)
         // Nothing needs the owner only where nothing stands above a meeting for it either.
         let quiet = rows.isEmpty && moved.isEmpty
@@ -200,9 +200,10 @@ extension DayEngine {
         let nextPart = NextPresentation(
             // The door on its head says how many tasks are open in all, and opens their page.
             door: openTasksDoor, rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
-            // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
-            // and the suggested tasks.
-            lines: [looksDoneLine, notWithYouLine, suggestedLine].compactMap { $0 }, more: more)
+            // Under its rows, only what opens in place: the line that says Next holds more, and what looks done.
+            // What is not with the owner and the suggested tasks are lists of their own, reached from the page of
+            // every open task.
+            lines: [looksDoneLine].compactMap { $0 }, more: more)
 
         // 7 and 8. Below Next, what is looked up and not worked from: what yesterday left, and the plan's row once
         // the plan is saved, the way back into it. The priorities are no thing of the day: the list of projects
@@ -296,22 +297,6 @@ extension DayEngine {
     /// yet, as a routine says "Reading…" until its logs are.
     static let readingCalendar = "Reading the calendar\u{2026}"
     static let calendarNote = "calendar"
-
-    /// "Suggested tasks, 4": one line at the end of the day, which opens
-    /// their page. It counts the ones to answer. What the assistant would
-    /// drop is not counted: it is on the page all the same, in its last
-    /// group, and where nothing else waits the line says so, "Moss would
-    /// drop 3 suggestions". Nil where none waits.
-    var suggestedLine: DayLine? {
-        let (waiting, dropping) = (toAnswer.count, wouldDrop.count)
-        guard waiting + dropping > 0 else { return nil }
-        let title = waiting > 0 ? Words.counted("Suggested tasks", waiting) : "Moss would drop \(dropping) \(dropping == 1 ? "suggestion" : "suggestions")"
-        return DayLine(id: "suggested", glyph: .moss, title: title, hint: DayEngine.suggestedHint, opens: .page(.suggested))
-    }
-
-    /// What a tap on that line does, as a screen reader says it: the eye
-    /// has the line's arrow and the page's own Save for it.
-    static let suggestedHint = "They open as a page, one row each. Nothing changes until you save."
 
     /// The day's conversation: one thread a day in the owner's time zone,
     /// named for the day.

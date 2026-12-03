@@ -2,9 +2,10 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Every open task, as a page: a field that narrows them as it is typed
-/// in, the filter as one line that opens its list in place, and the tasks
-/// grouped by project. A project's head opens the project; a task's words
+/// Every open task, as a page: the lines that open the two lists the day
+/// does not draw (what is not with the owner now, the suggested tasks), a
+/// field that narrows the tasks as it is typed in, the filter as one line
+/// that opens its list in place, and the tasks grouped by project. A project's head opens the project; a task's words
 /// open the task, and its tick finishes it, after the countdown every tick
 /// has. While something is typed the list is every open task that matches,
 /// whatever the filter, so the filter steps aside. What is typed is the
@@ -27,6 +28,8 @@ struct OpenTasksPageView: View {
 
     var body: some View {
         PageTitle(icon: .glyph(.task), title: page.title)
+        // The page's first lines, over its field: each stands for a page of its own.
+        if !page.lines.isEmpty { PageLines(lines: page.lines) }
         SearchFieldView(field: page.search, text: $typed)
         if !searching { FilterDoor(door: page.filter, id: Self.filterID) }
         let groups = page.shown(typed: typed)

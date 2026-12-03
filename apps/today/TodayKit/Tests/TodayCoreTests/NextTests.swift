@@ -1262,8 +1262,8 @@ struct NextTests {
 
     @Test func theLinesStandForMoreAndEachSaysItsCountOnce() throws {
         let pane = pane("11:30", edit: TodayFixtures.heavy)
-        // Under Next: what looks done, and the suggested tasks' line, where any wait, is the last. Every open task
-        // is no line: it is the door on Next's head, which says how many there are and opens their page.
+        // Under Next's rows: what looks done, which opens in place. Every open task is no line: it is the door on
+        // Next's head, which says how many there are and opens their page.
         #expect(pane.next.lines.map(\.id) == ["looksdone"])
         #expect(pane.next.lines.map(\.title) == ["Tasks that look done, 3"])
         let door = try #require(pane.next.door)
@@ -1287,39 +1287,67 @@ struct NextTests {
         #expect(!said.isEmpty && !said.contains { $0.contains("80") || $0.contains("look done") })
     }
 
-    @Test func theSuggestedTasksAreTheLastLineUnderNextAndWhatIsDoneIsTheDaysFirst() throws {
+    @Test func whatIsNotWithTheOwnerAndTheSuggestedTasksAreLinesOfThePageOfEveryOpenTask() throws {
+        func open(_ clock: String, edit: (inout TodayApp.State) -> Void = { _ in }) throws -> OpenTasksPage {
+            guard case let .openTasks(page) = TodayFixtures.present(TodayFixtures.state(at: clock, edit: edit), at: clock).page(.openTasks) else {
+                throw CancellationError()
+            }
+            return page
+        }
+        // The day draws neither: under Next's rows stands only what opens in place, and nothing stands under the
+        // clock, which is the day's last part.
         let pane = pane("08:20")
-        // The lines that stand for more are one group under Next, in one order; the suggested tasks' is the last
-        // of them, and nothing stands under the clock: the clock is the day's last part.
-        let suggested = try #require(pane.next.lines.last)
-        #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
-        #expect(pane.next.lines.map(\.id) == ["suggested"] && !(pane.below + pane.clock).contains { $0.id == "line:suggested" })
+        #expect(pane.next.lines.isEmpty && !pane.items.contains { if case .line = $0 { true } else { false } })
         #expect(pane.items.last == pane.clock.last && !pane.clock.isEmpty)
-        let started = TodayCoreTests.pane("11:30") { state in
+        // The suggested tasks' line is at the head of the page of every open task, which the door on Next's head
+        // opens: it counts the ones to answer and opens their page.
+        let suggested = try #require(try open("08:20").lines.last)
+        #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
+        #expect(suggested.glyph == .moss && pane.next.door?.opens == .openTasks)
+        // What is not with the owner stands before it, in one order, each only where it has something.
+        let started = try open("08:20") { state in
             TodayFixtures.heavy(&state)
             TodayFixtures.starts(&state)
         }
-        #expect(started.next.lines.map(\.id).filter { $0 != "suggested" } == ["looksdone", "notwithyou"])
-        // What is done, closed, is the day's first line under the night's, and no longer its last.
-        guard case let .earlier(earlier)? = pane.above.first(where: { $0.id == "earlier" }) else { return #expect(Bool(false)) }
-        #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done"))
-        // It counts the ones to answer. What Moss would drop is not counted, and where only such wait the line
-        // says so: they are still one tap away, in the page's last group.
-        func line(_ keep: Set<String>) -> DayLine? {
-            let pane = TodayCoreTests.pane("08:20") { state in
+        #expect(started.lines.map(\.id) == ["notwithyou", "suggested"] && started.lines.allSatisfy { if case .page = $0.opens { true } else { false } })
+        #expect(started.lines.first?.title.hasPrefix("Not with you now, ") == true && started.lines.first?.opens == .page(.notWithYou))
+        #expect(try open("11:30").lines.isEmpty, "nothing is with anyone else and no suggestion waits: the page starts as it did")
+        // What looks done still stands under Next's rows: it opens in place, and is no list of its own.
+        let settled = TodayCoreTests.pane("11:30") { state in
+            TodayFixtures.heavy(&state)
+            TodayFixtures.starts(&state)
+        }
+        #expect(settled.next.lines.map(\.id) == ["looksdone"])
+        // The suggested tasks' line counts the ones to answer. What Moss would drop is not counted, and where only
+        // such wait the line says so: they are still one tap away, in the page's last group.
+        func line(_ keep: Set<String>) throws -> DayLine? {
+            try open("08:20") { state in
                 for (key, record) in state.linked.records where record.kind == TodayKinds.task && record["status"]?.text == "proposed" {
                     if !keep.contains(record.id) { state.linked.records[key] = nil }
                 }
-            }
-            return pane.next.lines.first { $0.id == "suggested" }
+            }.lines.first { $0.id == "suggested" }
         }
         // Casey's, Farid's and Maya's are the three Moss would drop.
-        #expect(line(["p-casey", "o-farid", "o-maya"])?.title == "Moss would drop 3 suggestions")
-        #expect(line(["p-casey", "o-farid", "o-maya"])?.opens == .page(.suggested) && line(["p-casey"])?.title == "Moss would drop 1 suggestion")
-        #expect(line(["p-casey", "p-kenji"])?.title == "Suggested tasks, 1" && line([]) == nil)
+        #expect(try line(["p-casey", "o-farid", "o-maya"])?.title == "Moss would drop 3 suggestions")
+        #expect(try line(["p-casey", "o-farid", "o-maya"])?.opens == .page(.suggested) && line(["p-casey"])?.title == "Moss would drop 1 suggestion")
+        #expect(try line(["p-casey", "p-kenji"])?.title == "Suggested tasks, 1" && line([]) == nil)
         // With no suggestion waiting and nothing done, the day ends with the clock: no empty section, no heading.
         let bare = TodayCoreTests.pane("07:05", edit: only([]))
         #expect(bare.next.lines.isEmpty && bare.next.rows.isEmpty && !bare.items.contains { if case .line = $0 { true } else { false } })
+    }
+
+    @Test func thePageOfEveryOpenTaskHasItsDoorWhileItHoldsAnything() throws {
+        // No task is open and none waits for an answer, but the assistant would drop three suggestions: the page
+        // holds the way to them, so the door on Next's head is there, with no count of tasks to say.
+        let dropping = pane("08:20") { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.task {
+                if !["p-casey", "o-farid", "o-maya"].contains(record.id) { state.linked.records[key] = nil }
+            }
+            state.notes?.added = []
+        }
+        #expect(dropping.next.rows.isEmpty && dropping.next.door == ButtonPresentation("All tasks", role: .quiet, opens: .openTasks))
+        // With nothing for the page to hold there is no door.
+        #expect(pane("08:20", edit: only([])).next.door == nil)
     }
 
     // MARK: The priorities
@@ -1483,7 +1511,7 @@ struct OpenTasksTests {
         // many wait.
         #expect(page.filter.options.selected?.count == String(rows.count) && rows.count == open.count + 10)
         #expect(app.pane.next.door?.title == "All tasks, \(rows.count)")
-        #expect(app.pane.next.lines.last?.title == "Suggested tasks, 10")
+        #expect(page.lines.last?.title == "Suggested tasks, 10")
         // The filter has "Suggested", which lists them alone, in their groups; the search finds one by its name.
         let option = try #require(page.filter.options.rows.first { $0.id == "suggested" })
         #expect(option.name == "Suggested" && option.count == "10" && option.command == .filter(.openTasks(.suggested)))

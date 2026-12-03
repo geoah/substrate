@@ -372,14 +372,13 @@ enum ComponentSheets {
             Case(caption: "Page: a row that opens a page") {
                 TaskLines(lines: [TaskLine(id: "t", title: "Read the incident write-up", line: "Today", stripe: Stripe(.medium), opens: .task("t"))])
             }
-            Case(caption: "Page, in the day: the saved plan, and the suggested tasks as the day's last line", carded: false) {
+            Case(caption: "Page, in the day: the saved plan", carded: false) {
                 PaneItemsView(items: [
                     .row(
                         Row(
                             id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44, thirteen tasks, one left from yesterday",
                             state: .next, trailing: .page(.plan),
-                            body: .plan(PageRowCard(line: "", open: ButtonPresentation("Open the plan", opens: .plan))))),
-                    .line(h.suggestedLine),
+                            body: .plan(PageRowCard(line: "", open: ButtonPresentation("Open the plan", opens: .plan)))))
                 ])
             }
             Case(caption: "Closed, then open in place", carded: false) {

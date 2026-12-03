@@ -269,8 +269,8 @@ extension DayEngine {
                             command: .carry(task: task.id, option: option.id))
                     }))
         }
-        // The suggested tasks are answered on their own page, and the day's own line, under what is done, says
-        // how many wait and opens it: the wrap does not say the count a second time on the same screen.
+        // The suggested tasks are answered on their own page, which the page of every open task has the way to
+        // and counts them on: the wrap lists none of them and says no count of them.
         let first = day.tasks.filter {
             $0.isOpen
                 && ($0.dueDay == day.today.adding(days: 1, in: calendar)

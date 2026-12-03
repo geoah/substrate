@@ -379,7 +379,8 @@ struct PageFold<Content: View>: View {
 }
 
 /// The lines at a page's head that stand for another page: the way to the
-/// priorities over the list of projects. Each is a line that stands for
+/// priorities over the list of projects, and what is not with the owner
+/// and the suggested tasks over every open task. Each is a line that stands for
 /// more (`DayLine`: its mark, its words, which say what and then how many,
 /// and the arrow right), drawn on the page's own card with no surface of
 /// its own, on the grid of a list on a card (`PaneSizes.CardList`): its

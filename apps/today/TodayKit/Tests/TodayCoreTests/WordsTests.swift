@@ -330,9 +330,9 @@ struct FlagReasonTests {
 struct CountLineTests {
     @Test func aLineThatStandsForItemsIsItsNounThenItsCountInDigits() throws {
         #expect(Words.counted("All tasks", 80) == "All tasks, 80" && Words.counted("Suggested tasks", 1) == "Suggested tasks, 1")
-        // What looks done, what is not with the owner and the suggested tasks: each line of the day that stands
-        // for items names them and then says how many, in digits. So does the door on Next's head, of every
-        // open task.
+        // What looks done, under Next's rows; what is not with the owner and the suggested tasks, at the head of
+        // the page of every open task: each line that stands for items names them and then says how many, in
+        // digits. So does the door on Next's head, of every open task.
         let day = engine { state in
             TodayFixtures.settled(&state)
             TodayFixtures.starts(&state)
@@ -340,10 +340,11 @@ struct CountLineTests {
         let pane = day.pane
         var titles: [String: String] = [:]
         for item in pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
+        for line in day.openTasksPage.lines { titles[line.id] = line.title }
         #expect(titles["looksdone"] == "Tasks that look done, 3" && titles["notwithyou"] == "Not with you now, 2")
         #expect(pane.next.door?.title.firstMatch(of: /^All tasks, \d+$/) != nil && titles["opentasks"] == nil)
         // In the morning, before the suggested tasks are answered, their line counts the ones to answer.
-        for item in engine("08:20").pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
+        for line in engine("08:20").openTasksPage.lines { titles[line.id] = line.title }
         #expect(titles["suggested"] == "Suggested tasks, 10")
         // No line of the day starts with its number, and none says a number with no noun.
         for (id, title) in titles { #expect(title.first?.isNumber == false, "\(id): \(title)") }
@@ -1121,28 +1122,36 @@ struct TaskPageOnceTests {
 
 @Suite("Small things in the lists", .timeLimit(.minutes(10)))
 struct ListOrderTests {
-    @Test func theLinesUnderNextAreOneGroupInOneOrderAndNothingStandsUnderTheClock() {
-        let order = ["looksdone", "notwithyou", "suggested"]
+    @Test func theLinesThatStandForMoreAreInOneOrderAndNothingStandsUnderTheClock() {
+        // Under Next's rows, what looks done; at the head of the page of every open task, what is not with the
+        // owner and then the suggested tasks.
+        let (day, page) = (["looksdone"], ["notwithyou", "suggested"])
         var seen: Set<String> = []
-        var scenes = (TodayFixtures.all + TodayFixtures.next).map(\.app.pane)
+        var scenes = (TodayFixtures.all + TodayFixtures.next).map { ($0.app.pane, $0.app.page(.openTasks)) }
         // A morning with what looks done, a session that runs and suggestions that wait.
-        scenes.append(
-            engine("08:20") { state in
+        let morning = TodayFixtures.present(
+            TodayFixtures.state(at: "08:20") { state in
                 TodayFixtures.heavy(&state)
                 TodayFixtures.starts(&state)
-            }.pane)
-        for pane in scenes {
+            }, at: "08:20")
+        scenes.append((morning.pane, morning.page(.openTasks)))
+        for (pane, open) in scenes {
             let ids = pane.next.lines.map(\.id)
-            #expect(ids == order.filter(ids.contains), "\(ids)")
-            // No such line stands anywhere else: not below Next, and not under the clock, which ends the day.
+            #expect(ids == day.filter(ids.contains), "\(ids)")
+            // No such line stands anywhere else in the day: not below Next, and not under the clock, which ends the day.
             #expect(!(pane.above + pane.below + pane.clock).contains { if case .line = $0 { true } else { false } })
             #expect(pane.clock.isEmpty || pane.items.last == pane.clock.last)
             seen.formUnion(ids)
+            guard case let .openTasks(tasks) = open else { continue }
+            let lines = tasks.lines.map(\.id)
+            #expect(lines == page.filter(lines.contains), "\(lines)")
+            seen.formUnion(lines)
         }
-        #expect(seen == Set(order), "every line is drawn somewhere in the scenes: \(seen)")
+        #expect(seen == Set(day + page), "every line is drawn somewhere in the scenes: \(seen)")
         // Each says what it stands for and then how many, in digits.
-        let morning = engine("08:20").pane.next.lines.map(\.title)
-        #expect(morning.last == "Suggested tasks, 10" && morning.allSatisfy { $0.firstMatch(of: /, \d+$/) != nil })
+        guard case let .openTasks(tasks) = morning.page(.openTasks) else { return #expect(Bool(false)) }
+        let titles = tasks.lines.map(\.title)
+        #expect(titles.last == "Suggested tasks, 10" && titles.allSatisfy { $0.firstMatch(of: /, \d+$/) != nil })
     }
 
     @Test func theWrapsDoneTodayIsInTheOrderItWasDone() throws {

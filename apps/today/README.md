@@ -61,12 +61,12 @@ top to bottom, on one column:
    where it starts. Where more things have a reason to be in Next than it
    has rows, one line under the seventh says so, "More that needs you, 3",
    and opens in place to them ([Next](#next)).
-9. One line for each thing that stands for more, only when it has something,
-   as one group in one order: "Tasks that look done, 3", "Not with you now,
-   2", "Suggested tasks, 4". Each names what it stands
-   for and then says how many, in digits. The last counts the suggested
-   tasks to answer: what the assistant would drop is not counted, and where
-   nothing else waits the line says so, "Moss would drop 3 suggestions".
+9. Under Next's rows, only what opens in place: the line that says Next
+   holds more, and "Tasks that look done, 3" where a check found some
+   finished. Each names what it stands for and then says how many, in
+   digits. What is not with the owner now and the suggested tasks are lists
+   of their own and no lines of the day: the page of every open task has
+   the way to each ([The pages](#the-pages)).
 10. **What yesterday left**, and "Today's plan" once the plan is saved: the
     same row that stood above Next as "Plan the day", which is the way back
     into the plan from then on.
@@ -455,8 +455,8 @@ line, "Brief for a session", on every other task that has a place.
 task. Back in the app that row stands opened, with "You opened this at 11:42"
 and its tick. Beside the page column it is selected, and its page says so.
 
-**Not with you now** is one line under Next, and the page behind it with two
-groups. A task is *waiting on someone* by the owner's own word and never by a
+**Not with you now** is one line at the head of the page of every open
+task, "Not with you now, 2", and the page behind it with two groups. A task is *waiting on someone* by the owner's own word and never by a
 reading: its opened row and its page offer "Waiting on…", one list of the
 people of its thread and who asked, never the owner. The line says who it
 stands at, as every line that opens a list of choices does, also where that
@@ -636,6 +636,17 @@ then the mark of what the line is, its words, and what ends it.
   tick, and why or when (Next's reason where a rule names it, else the day
   it is due or comes back). Its project is its group's head, which opens the
   project.
+- **That page has the way to two more lists.** Its first lines, over its
+  field, each stand for a page of their own and open it, with the arrow
+  right: "Not with you now, 2" (what the owner waits on someone for, and
+  what a session has) and "Suggested tasks, 4". The second counts the
+  suggested tasks to answer: what the assistant would drop is not counted,
+  and where nothing else waits the line says so, "Moss would drop 3
+  suggestions". Each is there only when it has something, in that order;
+  with neither the page starts with its field. They stood under Next in
+  the day, which draws neither now. The door on Next's head is there while
+  the page holds a task or either line, so neither list is out of reach on
+  a day with no open task: it then says "All tasks", with no count.
 - **The suggested tasks that wait are on that page too.** Each stands after
   its project's open tasks, as a task's row with the assistant's mark, its
   tick and the same long press, and its line says who asked or who waits.

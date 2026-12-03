@@ -409,7 +409,7 @@ enum HandScenes {
                         chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true),
                     step: .open(links[0])),
             ],
-            lines: [looksDoneLine, suggestedLine],
+            lines: [looksDoneLine],
             below: [.row(planRow)],
             clock: [
                 .row(
@@ -470,7 +470,6 @@ enum HandScenes {
             // Here for its flag alone: its stripe says so, and it has no reason line.
             next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
         ],
-        lines: [suggestedLine],
         below: [
             .row(
                 Row(
@@ -714,7 +713,7 @@ enum HandScenes {
             line: "2 are closed as not done.",
             save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
-    /// 08:30: the plan is not saved yet, and the suggested tasks wait behind the day's last line.
+    /// 08:30: the plan is not saved yet, and the suggested tasks wait on a page of their own.
     static let gate = pane(
         .planning,
         above: [
@@ -738,8 +737,7 @@ enum HandScenes {
                 taskRow(
                     "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
-        ],
-        lines: [DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))])
+        ])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -856,7 +854,6 @@ enum HandScenes {
         .closing,
         above: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))],
         empty: "Nothing needs you now",
-        lines: [suggestedLine],
         clock: [
             .row(
                 Row(

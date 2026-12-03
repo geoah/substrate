@@ -400,8 +400,8 @@ public extension DayEngine {
         return NotWithYouPage(waiting: waiting, sessions: running, empty: waiting.isEmpty && running.isEmpty ? "Nothing is with anyone else." : nil)
     }
 
-    /// The one line under Next, "Not with you now, 6", which opens that
-    /// page. Nil with nothing there.
+    /// "Not with you now, 6": the line at the head of the page of every
+    /// open task that opens that page. Nil with nothing there.
     var notWithYouLine: DayLine? {
         let count = notWithYou.count
         return count == 0 ? nil : DayLine(id: "notwithyou", glyph: .away, title: Words.counted("Not with you now", count), opens: .page(.notWithYou))

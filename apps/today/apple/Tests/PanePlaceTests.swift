@@ -20,12 +20,12 @@ import TodayCore
         let pane = Self.h.full
         let all = Self.places(pane).map(\.id)
         // The day leads with Next: above it only what is done, closed, and what is happening. Then Next under its
-        // name with its lines, which are one group, the suggested tasks' the last of them. Then what is below it,
-        // the saved plan's row. Then the clock. The priorities are no place of the day.
+        // head, with the line of what looks done under its rows. Then what is below it, the saved plan's row. Then
+        // the clock. The priorities, what is not with the owner and the suggested tasks are no places of the day.
         #expect(all.prefix(3) == ["earlier", "happening", "next:head"])
-        #expect(Array(all.dropFirst(3).prefix(9)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone", "line:suggested"])
-        #expect(Array(all.dropFirst(12).prefix(2)) == ["row:plan", "meeting:tomas"] && !all.contains("priorities"))
-        #expect(all.last == "row:r-evening" && all.filter { $0 == "line:suggested" }.count == 1 && all.filter { $0 == "earlier" }.count == 1)
+        #expect(Array(all.dropFirst(3).prefix(8)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone"])
+        #expect(Array(all.dropFirst(11).prefix(2)) == ["row:plan", "meeting:tomas"] && !all.contains("priorities"))
+        #expect(all.last == "row:r-evening" && all.filter { $0.hasPrefix("line:") } == ["line:looksdone"] && all.filter { $0 == "earlier" }.count == 1)
         #expect(all.count == pane.items.count + 1 && Set(all).count == all.count, "each thing has one place, and the name is one more")
         // Each part is drawn by itself as well, so a wider window can give Next and the clock a column each: the
         // first column is the same order without the clock's part.
@@ -43,7 +43,7 @@ import TodayCore
         let after = Self.places(Self.h.focus()).map(\.id)
         #expect(try #require(before.firstIndex(of: "row:plan")) < (try #require(before.firstIndex(of: "next:head"))))
         let plan = try #require(after.firstIndex(of: "row:plan"))
-        #expect(after[plan - 1] == "line:suggested")
+        #expect(after[plan - 1] == "line:looksdone")
         #expect(before.filter { $0 == "row:plan" }.count == 1 && after.filter { $0 == "row:plan" }.count == 1)
     }
 
@@ -86,13 +86,13 @@ import TodayCore
     @Test func theLinesThatStandForMoreShareASurface() {
         let pane = Self.h.full
         let slots = PaneSlot.slots(of: pane.next.items, open: [])
-        // Next's rows are one list, and the two lines under them another.
+        // Next's rows are one list, and the line under them another.
         #expect(slots.prefix(7).allSatisfy { PaneRun.of($0.item, open: []) == .rows })
-        #expect(slots.suffix(2).map(\.joins) == [Joins(below: true), Joins(above: true)])
+        #expect(slots.suffix(1).map(\.joins) == [Joins()])
         #expect(slots[6].joins == Joins(above: true), "the last row does not join the line under it")
         // What is done, closed, is such a line, and joins a line that stands for more where one follows it; shown,
         // it stands alone over what it holds.
-        let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.suggestedLine)]
+        let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.looksDoneLine)]
         #expect(PaneSlot.slots(of: lines, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
         #expect(PaneSlot.slots(of: lines, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
         // Below Next the saved plan's row is a line of its own: it does not join the lines over it, which are
@@ -120,16 +120,16 @@ import TodayCore
     @Test func theLineThatSaysNextHoldsMoreIsALineOfNextsOwnList() throws {
         let pane = Self.more
         let rows = pane.next.rows.map { "row:" + $0.id }
-        let lines = ["line:looksdone", "line:suggested"]
-        // Closed: one place directly under the seventh row, on the rows' surface. The lines that stand for more
-        // follow as a group of their own.
+        let lines = ["line:looksdone"]
+        // Closed: one place directly under the seventh row, on the rows' surface. The line of what looks done
+        // follows on a surface of its own.
         let closed = Self.places(pane, in: [.next])
         #expect(closed.map(\.id) == ["next:head"] + rows + [PanePlace.moreID] + lines)
         guard case let .more(more, joins) = closed[8].kind else { return #expect(Bool(false)) }
         #expect(more.title == "More that needs you, 2" && joins == Joins(above: true) && closed[8].joined)
-        #expect(!closed[9].joined && closed[10].joined, "the two lines are one surface, apart from Next's list")
+        #expect(!closed[9].joined, "apart from Next's list")
         // Open: what it holds follows it on the same surface, in the order given, each a row of the day; then the
-        // lines, apart as before.
+        // line, apart as before.
         let opened = PanePlace.places(of: pane, in: [.next], open: [PanePlace.moreID], showsDone: false)
         #expect(opened.map(\.id) == ["next:head"] + rows + [PanePlace.moreID, "row:n-order", "row:n-dentist"] + lines)
         guard case let .more(_, open) = opened[8].kind else { return #expect(Bool(false)) }

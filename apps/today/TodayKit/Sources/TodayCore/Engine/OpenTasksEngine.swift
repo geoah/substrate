@@ -1,7 +1,9 @@
 import Foundation
 import SubstrateCore
 
-// Every open task: the page, and the door on Next's head that opens it.
+// Every open task: the page, the door on Next's head that opens it, and
+// the lines at the page's head that open the two lists the day does not
+// draw.
 
 extension DayEngine {
     /// Said in place of the groups when a filter lists none.
@@ -142,7 +144,7 @@ extension DayEngine {
         let everything = openGroups(open, with: facts, standing: standing)
         let shown = listed[chosen] ?? []
         return OpenTasksPage(
-            filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)),
+            lines: openTasksLines, filter: Door(id: "show", label: "Show", value: chosen.name, options: OptionList(.round, rows)),
             groups: chosen == .all ? everything : openGroups(shown, with: facts, standing: standing), everything: everything,
             empty: shown.isEmpty ? DayEngine.openEmpty[chosen] : nil)
     }
@@ -150,13 +152,43 @@ extension DayEngine {
     /// "All tasks, 80": the door on Next's head, which opens the page of
     /// every open task. Next lists seven at most, and its head says how
     /// many there are in all: it counts what the page lists, the open
-    /// tasks and the suggested ones that wait for an answer. Nil where
-    /// there is neither.
+    /// tasks and the suggested ones that wait for an answer.
+    ///
+    /// The page is also the way to what is not with the owner and to the
+    /// suggested tasks (`openTasksLines`), so the door is there while the
+    /// page holds either, with no count where no task is listed: "All
+    /// tasks". Nothing the day stopped drawing is out of reach for want
+    /// of an open task. Nil where the page would hold nothing.
     var openTasksDoor: ButtonPresentation? {
         let count = listedTasks.count
-        return count == 0 ? nil : ButtonPresentation(Words.counted(DayEngine.allTasks, count), role: .quiet, opens: .openTasks)
+        guard count > 0 || !openTasksLines.isEmpty else { return nil }
+        return ButtonPresentation(count > 0 ? Words.counted(DayEngine.allTasks, count) : DayEngine.allTasks, role: .quiet, opens: .openTasks)
     }
 
     /// The door's words before its count.
     static let allTasks = "All tasks"
+
+    /// The first lines of the page of every open task, over its field:
+    /// what is not with the owner now, then the suggested tasks, each
+    /// only where it has something, and each opening its own page. They
+    /// are lists the owner looks up from the list of every task, and no
+    /// things of the day.
+    var openTasksLines: [DayLine] { [notWithYouLine, suggestedLine].compactMap { $0 } }
+
+    /// "Suggested tasks, 4": the line at the head of the page of every
+    /// open task that opens the suggested tasks' page. It counts the ones
+    /// to answer. What the assistant would drop is not counted: it is on
+    /// that page all the same, in its last group, and where nothing else
+    /// waits the line says so, "Moss would drop 3 suggestions". Nil where
+    /// none waits.
+    var suggestedLine: DayLine? {
+        let (waiting, dropping) = (toAnswer.count, wouldDrop.count)
+        guard waiting + dropping > 0 else { return nil }
+        let title = waiting > 0 ? Words.counted("Suggested tasks", waiting) : "Moss would drop \(dropping) \(dropping == 1 ? "suggestion" : "suggestions")"
+        return DayLine(id: "suggested", glyph: .moss, title: title, hint: DayEngine.suggestedHint, opens: .page(.suggested))
+    }
+
+    /// What a tap on that line does, as a screen reader says it: the eye
+    /// has the line's arrow and the page's own Save for it.
+    static let suggestedHint = "They open as a page, one row each. Nothing changes until you save."
 }

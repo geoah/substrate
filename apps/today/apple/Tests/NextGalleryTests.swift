@@ -153,7 +153,7 @@ extension GalleryTests {
         try await gallery.both("next-hand-quiet") { DayScreen(app: h.app(h.quiet)) }
         try await gallery.both("next-hand-tasks", size: CGSize(width: 393, height: 1900)) { DayScreen(app: h.app(h.full), path: [.openTasks]) }
         // The sheet of its parts, each alone under a caption, in a picture as tall as what the sheet holds.
-        let sheet = CGSize(width: 393, height: 3000)
+        let sheet = CGSize(width: 393, height: 3200)
         let holds = NSHostingView(rootView: NextSheet().fixedSize(horizontal: false, vertical: true).frame(width: sheet.width)).fittingSize.height
         #expect(holds > 2000 && holds <= sheet.height, "the sheet holds \(holds) points, its picture \(sheet.height)")
         try await gallery.both("guide-next", size: sheet) { NextSheet() }
@@ -208,15 +208,18 @@ extension GalleryTests {
                 ComponentSheets.Case(caption: "Next's head: its name, and the door to every open task, which says how many", carded: false) {
                     PartHeadView(head: PartHead("Next", door: h.door(80)))
                 }
-                ComponentSheets.Case(caption: "The lines under Next, closed: what a tap does is the arrow at their end", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.suggestedLine)])
+                ComponentSheets.Case(caption: "The line under Next's rows, closed: what a tap does is the arrow at its end", carded: false) {
+                    PaneItemsView(items: [.line(h.looksDoneLine)])
                 }
                 ComponentSheets.Case(caption: "What looks done, open: each a task's row, with \"Still open\" on its project's line", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.suggestedLine)]).environment(ComponentSheets.opened("line:looksdone"))
+                    PaneItemsView(items: [.line(h.looksDoneLine)]).environment(ComponentSheets.opened("line:looksdone"))
                 }
                 ComponentSheets.Case(caption: "One of them opened in place: the line quoted and what it rests on, with its tick kept", carded: false) {
                     PaneItemsView(items: [.line(h.looksDoneLine)])
                         .environment(ComponentSheets.opened("line:looksdone", LooksDoneRowView.openID("d-quota")))
+                }
+                ComponentSheets.Case(caption: "The first lines of the page of every open task: each opens a page of its own") {
+                    PageLines(lines: [h.notWithYouLine, h.suggestedLine])
                 }
                 ComponentSheets.Case(caption: "A meeting about to start ends with Join", carded: false) {
                     PaneItemsView(items: [.meeting(joining)])

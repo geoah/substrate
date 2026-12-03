@@ -953,7 +953,7 @@ import TodayCore
         #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
         // The first column ends with what stands below Next, and the clock's holds nothing of it.
         #expect(first.contains("row:plan") && !clock.contains("row:plan") && first.last == pane.below.last?.id)
-        #expect(try #require(first.firstIndex(of: "row:plan")) > (try #require(first.lastIndex { $0.hasPrefix("line:") })))
+        #expect(try #require(first.firstIndex(of: "row:plan")) > (try #require(first.lastIndex { $0.hasPrefix("row:") && $0 != "row:plan" })))
         #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
         // The rest of each column is in the day's own order.
         #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })

@@ -514,7 +514,7 @@ What the app draws of an advice:
   and no endorsement: no option is marked as the assistant's.
 - A suggestion whose `verdict` is `merge`, `settled` or `drop` (or whose advice has no `verdict` and
   answers `done` or `dismiss`) is in the page's last group, "Moss would drop", which is closed and opens
-  in place, and is not counted in the day's line. Each keeps its reason, its quote, its evidence link and
+  in place, and is not counted in the suggested tasks' line. Each keeps its reason, its quote, its evidence link and
   every option. Nothing is hidden and nothing is answered for the owner: it is never preselected, and the
   button that takes the assistant's answer for a whole group is not offered on this one until the owner
   has opened it ([what the app must do](relevance.md#what-the-app-must-do)).
@@ -1807,9 +1807,9 @@ A suggested task is a `tasks/task` in `proposed`. Beyond what the tasks section 
   make a task", one whose `verdict` is `unsure` under "Moss is not sure" with the reason and no option
   marked, one with no advice under "Not checked yet". One the assistant would drop (`verdict`
   `merge`, `settled` or `drop`; or, with no verdict, `answer` `done` or `dismiss`) is in the last group,
-  closed. The day's line ("Suggested tasks, 10") and the plan's page count the others; the plan's page says
-  how many it would drop, and the day's line says so where nothing else waits ("Moss would drop 3
-  suggestions") ([what belongs](relevance.md)). Its `quote` is drawn as a
+  closed. Their line at the head of the page of every open task ("Suggested tasks, 10") and the plan's page
+  count the others; the plan's page says how many it would drop, and that line says so where nothing else
+  waits ("Moss would drop 3 suggestions") ([what belongs](relevance.md)). Its `quote` is drawn as a
   quotation where the description does not hold those words already, `waiting` as one line, `mergeInto` as
   the task it repeats, and `evidence` as links to the record that settles it.
 - **`asker`** (string) and **`askedAt`** (datetime) of that advice, where it has them (today 8; either may

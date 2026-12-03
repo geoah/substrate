@@ -1,9 +1,10 @@
 import Foundation
 import TodayCore
 
-/// Hand-made values for what leads the day (proposal 111): the lines under
+/// Hand-made values for what leads the day (proposal 111): the line under
 /// Next, a row for each way a row ends, meetings that overlap in a chain,
-/// and the page of every open task. Every name is made up.
+/// and the page of every open task with the lines at its head. Every name
+/// is made up.
 extension HandScenes {
     // MARK: The lines that stand for more
 
@@ -51,6 +52,8 @@ extension HandScenes {
             step: .open(session: "https://agents.example.com/s/audit"), place: "Claude Code on studio"))
 
     static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "Tasks that look done, 3", opens: .looksDone(looksDone))
+    /// The two lines at the head of the page of every open task: each stands for a page of its own.
+    static let notWithYouLine = DayLine(id: "notwithyou", glyph: .away, title: "Not with you now, 2", opens: .page(.notWithYou))
     static let suggestedLine = DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 4", opens: .page(.suggested))
 
     // MARK: Next
@@ -124,7 +127,7 @@ extension HandScenes {
     static let full = pane(
         .working,
         above: [.earlier(earlier), .happening(happening())],
-        next: nextRows, lines: [looksDoneLine, suggestedLine],
+        next: nextRows, lines: [looksDoneLine],
         below: [.row(planRow)],
         clock: [
             .meeting(
@@ -166,7 +169,7 @@ extension HandScenes {
     }
 
     static let openTasksPage = OpenTasksPage(
-        filter: openFilter(.all),
+        lines: [notWithYouLine, suggestedLine], filter: openFilter(.all),
         groups: [
             OpenTasksPage.Group(
                 id: "api", tile: tile("EA"), name: "External API reliability", stripe: Stripe(.high), opens: .project("api"),

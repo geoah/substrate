@@ -56,5 +56,45 @@ extension GalleryTests {
         try await gallery.write(
             "parts-next-head-large-text", DayScreen(app: full).environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 1500))
     }
+
+    /// A morning of the heavy day on which a task waits on someone, a
+    /// session runs and ten suggested tasks wait for an answer.
+    static func morningWithBothLines() -> TodayPresentation {
+        TodayFixtures.present(
+            TodayFixtures.state(at: "08:20") { state in
+                TodayFixtures.heavy(&state)
+                TodayFixtures.starts(&state)
+            }, at: "08:20")
+    }
+
+    /// "Not with you now" and "Suggested tasks" are no lines of the day:
+    /// they are the first lines of the page of every open task, over its
+    /// field, each opening its own page. On a phone in light and in dark,
+    /// the whole page drawn long, at the narrowest phone and at a large
+    /// text size; in the page column of a wide window; and the page of a
+    /// day that has neither, which starts as it did.
+    @Test func thePageOfEveryOpenTaskLeadsWithItsTwoLines() async throws {
+        let morning = Self.morningWithBothLines()
+        guard case let .openTasks(page) = morning.page(.openTasks) else { return #expect(Bool(false), "the page of every open task") }
+        #expect(page.lines.map(\.id) == ["notwithyou", "suggested"] && morning.pane.next.lines.allSatisfy { $0.id == "looksdone" })
+        try await gallery.both("parts-tasks-lines-phone") { DayScreen(app: morning, path: [.openTasks]) }
+        try await gallery.write("parts-tasks-lines-long", DayScreen(app: morning, path: [.openTasks]), size: CGSize(width: 393, height: 2400))
+        try await gallery.write("parts-tasks-lines-narrow", DayScreen(app: morning, path: [.openTasks]), size: CGSize(width: 320, height: 852))
+        try await gallery.write(
+            "parts-tasks-lines-large-text", DayScreen(app: morning, path: [.openTasks]).environment(\.dynamicTypeSize, .accessibility2),
+            size: CGSize(width: 393, height: 1500))
+        for (name, size) in Self.nextSizes.dropFirst() {
+            try await gallery.both("parts-tasks-lines-\(name)", size: size) {
+                DayScreen(app: morning, path: [.openTasks]).environment(\.arrangement, .next)
+            }
+        }
+        // Neither has anything: the page starts with its field, as before.
+        let plain = try Self.fixture("today-next-full")
+        guard case let .openTasks(bare) = plain.page(.openTasks) else { return #expect(Bool(false)) }
+        #expect(bare.lines.isEmpty)
+        try await gallery.write("parts-tasks-no-lines-phone", DayScreen(app: plain, path: [.openTasks]))
+        // The day itself, with neither line under Next.
+        try await gallery.both("parts-tasks-lines-day-phone", size: CGSize(width: 393, height: 1900)) { DayScreen(app: morning) }
+    }
 }
 #endif

@@ -4,7 +4,8 @@ import Foundation
 // head, with the door to every open task. At most seven open things, each
 // with the reason it is there and its first step as a button; under them,
 // where more things have a reason to be there, one line that opens in
-// place to them; and then one line for each thing that stands for more.
+// place to them; and then the line of what looks done, which opens in
+// place too.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -123,8 +124,11 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// while the records are not read. Not said while something stands
     /// above a meeting for the owner.
     public var empty: String?
-    /// One line each, only where it has something: what looks done, what
-    /// is not with the owner now, and the suggested tasks.
+    /// The lines under the rows, each only where it has something. One
+    /// today: what looks done, which opens in place. A line that opens a
+    /// page of its own is no line of Next: what is not with the owner and
+    /// the suggested tasks are reached from the page of every open task
+    /// (`OpenTasksPage.lines`).
     public var lines: [DayLine]
     /// What else has a reason to be in Next and no row among `rows`:
     /// behind one line directly under the rows, which opens in place to
