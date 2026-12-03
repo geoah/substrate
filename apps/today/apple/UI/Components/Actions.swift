@@ -89,7 +89,7 @@ struct PaneButton: View {
     var onTint = false
     /// Lower, with the same target: the bar's Projects, a line's Open.
     var small = false
-    /// An outlined button that stands beside a wide one, at its height: Skip.
+    /// A button that stands beside a wide one, at its height: Skip.
     var beside = false
 
     /// What a tap does in place of the button's own command, where the
@@ -140,11 +140,12 @@ struct PaneButton: View {
         }
     }
 
+    /// One of three looks (`TodayButtonStyle`): the core's `quiet` is a
+    /// secondary button as its `secondary` is, since a card has no fourth.
     private var kind: TodayButtonStyle.Kind {
         switch button.role {
         case .primary: button.wide ? .wide : .primary
-        case .secondary: small ? .small : (onTint ? .onTint : .secondary)
-        case .quiet: small ? .small : (beside ? .beside : .outlined)
+        case .secondary, .quiet: small ? .small : (onTint ? .onTint : (beside ? .beside : .secondary))
         case .destructive: .destructive
         }
     }
@@ -254,11 +255,14 @@ extension ButtonPresentation {
 /// What something was made from, as buttons that leave the app: the place
 /// it came from by its name, and the record itself. Each ends with the
 /// arrow of a link that opens elsewhere, and says in full where it goes.
-/// Under a line of a timeline they are `quiet`: lower and in the second
-/// ink, since there is a pair under every line.
+/// A link is one size wherever it is drawn (`TodayButtonStyle.Kind.link`):
+/// under a card's words, under a passage the assistant quoted, and under a
+/// line of a timeline.
 struct SourceLinksView: View {
     @Environment(\.sizes) private var sizes
     var links: [SourceLink]
+    /// Under a line of a timeline, where there is a pair under every line.
+    /// It no longer changes how a link is drawn: a link has one size.
     var quiet = false
 
     @Environment(\.pane) private var pane
@@ -269,12 +273,12 @@ struct SourceLinksView: View {
                 Button {
                     pane.openURL(link.url)
                 } label: {
-                    HStack(spacing: quiet ? 4 : 5) {
+                    HStack(spacing: 5) {
                         Text(link.title).lineLimit(1)
-                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(quiet ? .caption2 : .caption, weight: .bold))
+                        Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold))
                     }
                 }
-                .buttonStyle(.today(quiet ? .link : .small))
+                .buttonStyle(.today(.link))
                 .accessibilityLabel(link.label)
                 .transition(.face)
             }

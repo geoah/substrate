@@ -264,11 +264,11 @@ struct ReplyFoundView: View {
                         HStack(alignment: .center, spacing: sizes.betweenChips) {
                             source(fact)
                             Spacer(minLength: 0)
-                            SourceLinksView(links: fact.links, quiet: true).fixedSize()
+                            SourceLinksView(links: fact.links).fixedSize()
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             source(fact)
-                            SourceLinksView(links: fact.links, quiet: true)
+                            SourceLinksView(links: fact.links)
                         }
                     }
                 }

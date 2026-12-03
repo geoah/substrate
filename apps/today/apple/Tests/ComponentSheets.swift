@@ -270,13 +270,14 @@ enum ComponentSheets {
                 ActionRow(action: ButtonPresentation("Done", role: .primary), links: h.links)
             }
             Case(caption: "Wide") { PaneButton(ButtonPresentation("Save 13 answers", role: .primary, wide: true)) }
-            Case(caption: "Secondary, and outlined") {
+            Case(caption: "Secondary: tinted. What the core calls quiet is drawn the same, a card has no fourth look") {
                 HStack {
                     PaneButton(ButtonPresentation("Got it"))
                     PaneButton(ButtonPresentation("Not now", role: .quiet))
                 }
             }
-            Case(caption: "Small, and one that opens a page") {
+            Case(caption: "A link: the arrow of what leaves the app, in one size wherever it is drawn") { SourceLinksView(links: h.links) }
+            Case(caption: "Low, where a button ends a line of words, and one that opens a page") {
                 HStack {
                     PaneButton(ButtonPresentation("Open", role: .quiet), small: true)
                     PaneButton(ButtonPresentation("All projects", role: .quiet, opens: .projects), small: true)
