@@ -227,8 +227,8 @@ enum HandScenes {
             .round,
             [
                 option("today", "Today, where it is", selected: true), option("gap", "The 16:30 gap", "After Henrik."),
-                option("tonight", "Tonight, 20:30"), option("friday", "Friday morning", suggested: true, reason: "Friday is free until 14:00."),
-                option("next", "Next week"),
+                option("tonight", "Tonight, 20:30"), option("friday", "Fri 20 Nov", suggested: true, reason: "Friday is free until 14:00."),
+                option("next", "Mon 23 Nov"),
             ]))
 
     static func flagDoor(_ flag: Flag?) -> Door {
@@ -831,7 +831,7 @@ enum HandScenes {
             WrapCard.Done(id: "d2", title: "Triage the Vigil findings", time: "open", done: false, stripe: Stripe(.high)),
         ],
         others: "6 tasks done today",
-        suggested: "Suggested tasks: twelve made tasks and one dismissed.",
+        suggested: "Twelve kept as tasks and one won't do.",
         moved: [WrapCard.Titled(id: "m1", title: "Read the incident write-up", line: "To the 16:30 gap, at 14:05")],
         carry: [
             WrapCard.Carry(
@@ -840,9 +840,10 @@ enum HandScenes {
                     .round,
                     [
                         option(
-                            "tomorrow", "Tomorrow morning", "First thing, still flagged High.", selected: true, suggested: true,
+                            "tomorrow", "Tomorrow, Fri 20 Nov", "It carries to tomorrow.", selected: true, suggested: true,
                             reason: "Friday is free until 14:00."),
-                        option("monday", "Monday"), option("drop", "Won't do"),
+                        option("nextweek", "Next week, Mon 23 Nov", "It leaves this week and comes back on Monday."),
+                        option("drop", "Won't do", "Closed as not done."),
                     ]))
         ],
         dismissed: [WrapCard.Titled(id: "x1", title: "Go through Marcus's list", line: "Won't do, at 08:38")],
@@ -1016,14 +1017,16 @@ enum HandScenes {
                     .round,
                     [
                         option("today", "Today", "It goes into today's order.", selected: true),
-                        option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."), option("drop", "Won't do", "Closed as not done."),
+                        option("tomorrow", "Tomorrow, Fri 20 Nov", "It leaves today and comes back tomorrow."),
+                        option("drop", "Won't do", "Closed as not done."),
                     ])),
             PlanPage.Left(
                 id: "l2", title: "Book the follow-up visit", line: "Was due Tue 17 Nov",
                 options: OptionList(
                     .round,
                     [
-                        option("today", "Today", "It goes into today's order."), option("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."),
+                        option("today", "Today", "It goes into today's order."),
+                        option("tomorrow", "Tomorrow, Fri 20 Nov", "It leaves today and comes back tomorrow."),
                         option("drop", "Won't do", "Closed as not done."),
                     ])),
         ],
