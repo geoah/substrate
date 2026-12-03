@@ -17,14 +17,14 @@ extension HandScenes {
     static let looksDone: [LooksDone] = [
         LooksDone(
             id: "d-quota", title: "Raise the build cache quota", stripe: Stripe(.medium),
-            reason: "Petra raised the quota on Tue 17 Nov and said so in the channel.", quote: "Quota is up to 2 TB as of this morning.",
+            reason: "Petra raised the quota on Tue 17 Nov and said so in the channel", quote: "Quota is up to 2 TB as of this morning.",
             evidence: SuggestedItem.Evidence(label: "What shows it is done", links: links), tick: emptyTick("d-quota")),
         LooksDone(
-            id: "d-invite", title: "Send Ilse the offsite invitation", reason: "The invitation went out from your account on Mon 16 Nov.",
+            id: "d-invite", title: "Send Ilse the offsite invitation", reason: "The invitation went out from your account on Mon 16 Nov",
             evidence: SuggestedItem.Evidence(label: "What shows it is done", links: [links[1]]), tick: emptyTick("d-invite")),
         LooksDone(
             id: "d-rota", title: "Swap Friday's on-call shift with Dmitri", stripe: Stripe(.low),
-            reason: "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov.", tick: emptyTick("d-rota")),
+            reason: "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov", tick: emptyTick("d-rota")),
     ]
 
     static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "Tasks that look done, 3", opens: .looksDone(looksDone))
@@ -33,9 +33,10 @@ extension HandScenes {
 
     // MARK: Next
 
-    /// Seven rows, one for each way a row ends: its tick, Answer, Open,
-    /// Start a session, a long name cut at two lines, a suggestion, and a
-    /// plain task with no flag.
+    /// Seven rows, one for each way a row ends, in Next's order: its tick,
+    /// Answer, a suggestion someone waits for (after the open task someone
+    /// waits for), Open, Start a session, a long name cut at two lines, and
+    /// a plain task with no flag.
     static let nextRows: [NextRow] = [
         next(
             .due,
@@ -43,6 +44,10 @@ extension HandScenes {
         next(
             .waiting,
             taskRow("n-lena", "Tell Lena which of the two launch dates holds", "Lena asked Tue 17 Nov 18:55", flag: .high, state: .next), step: .answer),
+        next(
+            .waiting,
+            taskRow("n-wei", "Review Wei's refactor, PR 4188", "Wei is waiting since Thu 19 Nov", flag: .medium, state: .next, suggested: true),
+            step: .open(links[0])),
         next(
             .owed, taskRow("n-budget", "Bring the tooling budget numbers", "For your 14:20 with Tomas", flag: .medium, state: .next),
             step: .open(links[0])),
@@ -56,10 +61,6 @@ extension HandScenes {
                 "n-writeup",
                 "Write up what the three vendors said about the rate limits and send it to everyone who was on the call on Friday afternoon",
                 "On today's plan", flag: .low, state: .next)),
-        next(
-            .waiting,
-            taskRow("n-wei", "Review Wei's refactor, PR 4188", "Wei is waiting since Thu 19 Nov", flag: .medium, state: .next, suggested: true),
-            step: .open(links[0])),
         next(.putOff, taskRow("n-passport", "Renew the passport", "Put off three times", flag: nil, state: .next)),
     ]
 

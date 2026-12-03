@@ -19,10 +19,12 @@ import TodayCore
     @Test func oneColumnDrawsTheFourPartsInTheirOrder() {
         let pane = Self.h.full
         let all = Self.places(pane).map(\.id)
-        // Above Next, then Next under its name with its lines, then the clock, then what is below.
+        // Above Next, then Next under its name with its lines, then the clock, then what is below. The lines that
+        // stand for more are one group under Next, the suggested tasks' the last of them.
         #expect(all.prefix(4) == ["priorities", "row:plan", "happening", "next:label"])
-        #expect(Array(all.dropFirst(4).prefix(9)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone", "line:opentasks"])
-        #expect(Array(all.suffix(2)) == ["earlier", "line:suggested"])
+        #expect(
+            Array(all.dropFirst(4).prefix(10)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone", "line:opentasks", "line:suggested"])
+        #expect(all.last == "earlier" && all.filter { $0 == "line:suggested" }.count == 1)
         #expect(all.count == pane.items.count + 1 && Set(all).count == all.count, "each thing has one place, and the name is one more")
         // Each part is drawn by itself as well, so a wider window can give Next and the clock a column each.
         let next = Self.places(pane, in: [.above, .next]).map(\.id)
@@ -48,13 +50,16 @@ import TodayCore
     @Test func theLinesThatStandForMoreShareASurface() {
         let pane = Self.h.full
         let slots = PaneSlot.slots(of: pane.next.items, open: [])
-        // Next's rows are one list, and the two lines under them another.
+        // Next's rows are one list, and the three lines under them another.
         #expect(slots.prefix(7).allSatisfy { PaneRun.of($0.item, open: []) == .rows })
-        #expect(slots.suffix(2).map(\.joins) == [Joins(below: true), Joins(above: true)])
+        #expect(slots.suffix(3).map(\.joins) == [Joins(below: true), Joins(above: true, below: true), Joins(above: true)])
         #expect(slots[6].joins == Joins(above: true), "the last row does not join the line under it")
-        // What is done, closed, is such a line, and joins the suggested tasks' line; shown, it stands alone over what it holds.
-        #expect(PaneSlot.slots(of: pane.below, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
-        #expect(PaneSlot.slots(of: pane.below, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
+        // What is done, closed, is such a line, and joins a line that stands for more where one follows it; shown,
+        // it stands alone over what it holds.
+        let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.suggestedLine)]
+        #expect(PaneSlot.slots(of: lines, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
+        #expect(PaneSlot.slots(of: lines, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
+        #expect(PaneSlot.slots(of: pane.below, open: []).map(\.joins) == [Joins()])
         // A row of Next that is opened stands alone, as every row does.
         let opened = PaneSlot.slots(of: pane.next.items, open: ["row:n-lena"])
         #expect(opened[1].joins == Joins() && opened[0].joins == Joins() && opened[2].joins == Joins(below: true))
