@@ -1265,6 +1265,13 @@ and stand on one grid (`PaneSizes.DayRow`):
   second. Opened, the row is as it was: no time before its name, and one thing alone says when it is
   due under it ("At 07:35", `Row.lineWithTime`), as its line in a widget does. A row where there are no
   times has none: what is done today, what was not logged yesterday.
+- **One leading edge of words down Today's list.** A line's words begin with its time, or with its title
+  where it has no time: "Not logged yesterday", "Earlier today", "Reading the calendar…" and "Close the
+  day" start where the times start, and not where the names after the times do. So the list has one
+  leading edge of words, and a second edge, of names, only on the lines that have a time. The line that
+  says now has its time in that column too (`NowLineView`), between its two rules. `TodayGridTests` reads
+  it in what is drawn: a meeting's start, a routine's time and the time of the line that says now begin
+  at one x, and each line with no time at the times' edge.
 - **A short line stands in the middle** of the least height (56 points), with as much room above as
   below; a longer one sets its own height, with 10 points above and below its words.
 - **The whole line is its button.** A row's chevron is inside the button it stands for, and a meeting
