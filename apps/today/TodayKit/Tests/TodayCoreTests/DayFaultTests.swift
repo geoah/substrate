@@ -84,6 +84,8 @@ struct DayFaultTests {
         let morning = try #require(cold.todaysRoutines.first { $0.title == "Morning medication" })
         let row = cold.row(morning, state: .next)
         #expect(row.line == "Reading\u{2026}" && row.trailing == .waits, "no tick to press before its logs are read")
+        // When it is due is known before its logs are: the row stands in the day's time column while it waits.
+        #expect(row.time == cold.clock(morning.slot))
         guard case let .routine(card) = row.body else { return #expect(Bool(false)) }
         #expect(card.items.isEmpty && card.done == nil && card.skip == nil)
         // Nothing of yesterday is asked after before its logs are read either.

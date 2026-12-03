@@ -274,15 +274,16 @@ public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable
 
 /// One row of the day. Closed it is its glyph and its title, cut at two
 /// lines of its own, one line under it, and what ends it (`trailing`). A
-/// thing of Next says its project before that line (`project`), the two
-/// as one paragraph that may run to a second line. Its first step (`step`)
-/// is no button on the closed row: a tap opens the row, where the step is
-/// taken, and the row's menu offers it first. A suggested task is a task's
-/// row with the assistant's mark for its glyph. Its people and its state
-/// words are in its card. Open, the same head with `body` under it. A row
-/// whose `state` is `.now` is drawn open and larger, with no close button.
-/// A task's row, a suggested one's too, has a menu behind a long press
-/// (`menu`).
+/// routine's row of the clock has when it is due before its title
+/// (`time`). A thing of Next says its project before that line
+/// (`project`), the two as one paragraph that may run to a second line.
+/// Its first step (`step`) is no button on the closed row: a tap opens the
+/// row, where the step is taken, and the row's menu offers it first. A
+/// suggested task is a task's row with the assistant's mark for its glyph.
+/// Its people and its state words are in its card. Open, the same head
+/// with `body` under it. A row whose `state` is `.now` is drawn open and
+/// larger, with no close button. A task's row, a suggested one's too, has
+/// a menu behind a long press (`menu`).
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// Drawn in full without being asked: what cannot wait.
@@ -360,11 +361,18 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// project and is somewhere all the same: a session's row says what
     /// runs it and where, "Claude Code on studio". Nil on every task's row.
     public var place: String?
+    /// When a routine is due, "07:30", written as a meeting's line writes
+    /// its start. A closed row draws it before its title, in the column
+    /// the day's times stand in, so a routine among meetings stands on
+    /// their grid: glyph, time, name. Set on a routine's row of the clock.
+    /// Nil on every other row, and on a routine's row where there are no
+    /// times: what is done today, what was not logged yesterday.
+    public var time: String?
 
     public init(
         id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
         chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil,
-        menu: [ButtonPresentation] = [], lineInCard: Bool = false, place: String? = nil
+        menu: [ButtonPresentation] = [], lineInCard: Bool = false, place: String? = nil, time: String? = nil
     ) {
         self.id = id
         self.glyph = glyph
@@ -381,6 +389,7 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
         self.menu = menu
         self.lineInCard = lineInCard
         self.place = place
+        self.time = time
     }
 }
 
@@ -393,6 +402,12 @@ public extension Row {
     var steps: Steps? {
         if case let .task(card) = body { card.steps } else { nil }
     }
+
+    /// What the row says under its name where its time is not drawn
+    /// before the name: an opened routine's head, a widget's line. A
+    /// routine that says nothing else there says when it is due, "At
+    /// 07:30", as its closed row did while the day had no time column.
+    var lineWithTime: String? { line ?? time.map { "At \($0)" } }
 
     /// The entry of the row's menu that takes its first step, where the
     /// menu has one: the entry a screen reader is told as the step is

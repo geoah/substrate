@@ -586,6 +586,15 @@ The rules are the engine's, and a test pins each:
 - **Routines are one row a group a day.** The occurrences of one local day
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
+- **One column of times.** A routine's line of the clock has when it is due
+  before its name, where a meeting's line has its start: glyph, time, name,
+  one grid down the day's list ("07:30", then "Morning medication"). What it
+  holds stays under it ("5 items", "3 of 5 logged", a dose), and its tick
+  ends its name's line at every text size; at an accessibility text size the
+  time stands over the name, as a meeting's does. Opened, the row is as it
+  was, and one thing alone says when it is due under its name ("At 07:45"),
+  as its line in a widget does. What is done today says when it was done,
+  and has no time before its name.
 - **No durations.** Only real times: when something starts, how long until it.
 - **A step goes with its task.** A task's steps stand under it in its card
   and on its page, "2 of 5 steps", and fold away; the device keeps the fold.

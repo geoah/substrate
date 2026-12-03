@@ -100,7 +100,8 @@ public enum GlancePresenter {
     /// and what was not logged yesterday says no more than that.
     static func item(_ row: Row, _ engine: DayEngine) -> GlanceItem {
         var title = row.title
-        var line = row.line
+        // A widget draws no time column: a routine with nothing else to say says when it is due, as it did.
+        var line = row.lineWithTime
         var route: TodayRoute?
         // A row of the day is two lines: its project is its card's.
         var project = row.chips.project

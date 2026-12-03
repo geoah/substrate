@@ -16,6 +16,9 @@ extension PaneSizes.DayRow {
     /// What parts a project's name from the reason after it in one run of
     /// words, beside the space between them: room, and no mark.
     var reasonRoom: CGFloat { sizes(6) }
+    /// From a time to the title after it on a row's first line: what a
+    /// meeting's line has between its own (`MeetingRowView`).
+    var timeGap: CGFloat { 8 }
 }
 
 /// The head of a thing in the day: its icon, its title, and what stands
@@ -31,6 +34,10 @@ extension PaneSizes.DayRow {
 /// is and why it is here: its project's tile, small, the project's own
 /// name in ink (for a session, what runs it and where), and the reason in
 /// the second ink, as one run of words beside the tile.
+///
+/// A routine's line of the clock has its time before its title, where a
+/// meeting's line has its own (`time`): glyph, time, name, on one grid
+/// down the day's list.
 struct RowHead: View {
     enum Size {
         /// A line of a list.
@@ -80,6 +87,14 @@ struct RowHead: View {
     /// From the mark's box to the words. Nil is a row of the day's; a list
     /// on a card has its own (`PaneSizes.CardList.gap`).
     var gap: CGFloat?
+    /// When the thing is due, "07:30": a routine's, on its line of the
+    /// clock. It stands before the title, on its baseline, in the column
+    /// the meetings' times stand in (`clock(_:_:)`), and what the row says
+    /// under its name starts under it, where a meeting's second line
+    /// does. At an accessibility text size it is the first line, with the
+    /// row's mark on it, and the title has the whole column under it, as
+    /// on a meeting's line; what ends the row still ends the title's line.
+    var time: String?
     @Environment(\.sizes) private var sizes
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -87,27 +102,50 @@ struct RowHead: View {
     /// stands under its title is then the paragraph a task's row has.
     private var stands: Bool { project != nil || place != nil || buttonRoom != nil }
 
+    /// The time is a line of its own over the title: at an accessibility
+    /// text size, where a time beside a title leaves the title few words.
+    private var timeOver: Bool { time != nil && typeSize.isAccessibilitySize }
+
+    /// A time in the column the day's times stand in, as a meeting's line
+    /// draws its own (`MeetingRowView.startText`): quieter than the title
+    /// and a size smaller, in rounded digits of one width, and at least a
+    /// time column wide, so the titles after the times start at one edge.
+    static func clock(_ time: String, _ sizes: PaneSizes) -> some View {
+        Text(time)
+            .font(sizes.text.time)
+            .foregroundStyle(.inkSecond)
+            .fixedSize()
+            .frame(minWidth: sizes.timeColumn, alignment: .leading)
+    }
+
     var body: some View {
-        // The icon stands at the middle of the title's first line, on its baseline, whatever the title's size.
+        // The icon stands at the middle of the first line of the words, on its baseline, whatever their size: the
+        // title's, or the time's where the time is a line of its own.
         HStack(alignment: .firstTextBaseline, spacing: gap ?? sizes.lead) {
-            FirstLineMark(width: iconBox, font: titleFont) {
+            FirstLineMark(width: iconBox, font: timeOver ? sizes.text.time : titleFont) {
                 IconView(icon: icon, size: size == .lead ? .lead : .row)
             }
             VStack(alignment: .leading, spacing: 0) {
+                if timeOver, let time { Self.clock(time, sizes).padding(.bottom, sizes.row.textGap) }
                 HStack(alignment: .top, spacing: sizes.row.controlGap) {
-                    Text(title)
-                        .font(titleFont)
-                        .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
-                        .strikethrough(struck)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(titleLimit)
-                        .fixedSize(horizontal: false, vertical: true)
-                        // A title that opens breaks its lines elsewhere (two lines become three), and words that are
-                        // moved one by one cross each other on the way: it changes at once, as the line under it does,
-                        // and the row is seen to grow around it.
-                        .contentTransition(.identity)
-                        .accessibilityAddTraits(size == .line ? [] : .isHeader)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // A time and the title share a baseline, and a title of two lines runs on under its own first
+                    // word: a time is never left alone above its title.
+                    HStack(alignment: .firstTextBaseline, spacing: sizes.row.timeGap) {
+                        if !timeOver, let time { Self.clock(time, sizes).transition(.face) }
+                        Text(title)
+                            .font(titleFont)
+                            .foregroundStyle(struck ? AnyShapeStyle(.inkSecond) : AnyShapeStyle(.ink))
+                            .strikethrough(struck)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(titleLimit)
+                            .fixedSize(horizontal: false, vertical: true)
+                            // A title that opens breaks its lines elsewhere (two lines become three), and words that
+                            // are moved one by one cross each other on the way: it changes at once, as the line under
+                            // it does, and the row is seen to grow around it.
+                            .contentTransition(.identity)
+                            .accessibilityAddTraits(size == .line ? [] : .isHeader)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if let end { end.hidden().accessibilityHidden(true) }
                 }
                 // As tall as its words, whatever room the row is offered. A stack offers each of its parts an equal
@@ -492,6 +530,7 @@ struct RowView: View {
     @Environment(PaneViewState.self) private var state
     @Environment(\.pane) private var pane
     @Environment(\.selectedRow) private var selectedRow
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var openID: String { opens ?? "row:" + row.id }
 
@@ -561,7 +600,18 @@ struct RowView: View {
             // which a tap opens. What ends it lies over the room its title's first line keeps, so the lines
             // under the title have the row's whole width.
             head
-                .overlay(alignment: .topTrailing) { ending(seen: true) }
+                .overlay(alignment: .topTrailing) {
+                    if let time, typeSize.isAccessibilitySize {
+                        // The time is a line of its own over the title, and the tick ends the title's line: the
+                        // same line, unseen, keeps its room over the tick here.
+                        VStack(alignment: .trailing, spacing: 0) {
+                            RowHead.clock(time, sizes).hidden().accessibilityHidden(true).padding(.bottom, sizes.row.textGap)
+                            ending(seen: true)
+                        }
+                    } else {
+                        ending(seen: true)
+                    }
+                }
                 // The row, then its tick: one group, in that order (`heardFirst`). The row's first step is no
                 // button here: a tap opens the row, where the step is taken, and the row's menu offers it first.
                 .rowGroup()
@@ -605,9 +655,16 @@ struct RowView: View {
     /// "Won't do" is not read as one ticked done.
     private var line: String? {
         if let choice = state.choice(of: tick, menu: row.menu) { return choice }
-        // Opened, the head does not say a reason its card says again.
-        return isCard && (isUrgent || row.lineInCard) ? nil : row.line
+        // Opened, the head does not say a reason its card says again; and a routine's says when it is due under
+        // its name, as it did, where its closed line has the time before the name.
+        if isCard { return isUrgent || row.lineInCard ? nil : row.lineWithTime }
+        return row.line
     }
+
+    /// A routine's time, while its row is a closed line of the clock: it
+    /// stands before the title, in the column the meetings' times stand
+    /// in (`RowHead.clock`). An opened row is as it was.
+    private var time: String? { isCard ? nil : row.time }
 
     /// How far past the title's edge the words under it start: by a
     /// project's tile and its gap, on a row that is on a project.
@@ -631,7 +688,7 @@ struct RowView: View {
                         stripe: row.stripe, size: isCard ? (lead ? .lead : .open) : .line, struck: struck, titleLimit: isCard ? nil : 2,
                         lineLimit: lineLimit, end: isCard && !ends ? nil : AnyView(ending(seen: false)),
                         // The opened row's chip names the project, and opens it: the closed row's mark steps aside.
-                        project: isCard ? nil : row.project, place: isCard ? nil : row.place
+                        project: isCard ? nil : row.project, place: isCard ? nil : row.place, time: time
                     )
                     if !isCard, let status {
                         // Under the row's words: where a project's tile leads them, from where they start beside it.

@@ -136,7 +136,7 @@ extension HandScenes {
             .row(
                 Row(
                     id: "r-evening", glyph: .routine, title: "Evening medication", line: "4 items", state: .next,
-                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
+                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: "21:00"))
         ])
 
     /// A day where nothing needs the owner: no name over an empty Next, and

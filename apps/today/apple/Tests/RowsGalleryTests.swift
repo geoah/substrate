@@ -13,13 +13,13 @@ import TodayCore
 /// rows and cards), drawn from the core's own invented day: a row of each
 /// kind in Next, with the paragraph that says where it is and why it is
 /// here, on the lists that draw the same tasks, opened, counting down and
-/// closed from its menu; a long project name, a row on no project, an
-/// opened row with its tick, the suggested tasks' page with a row closed,
-/// opened and answered from its tick and its menu, what looks done and
-/// what is not with the owner under long names, a wide row, and a direct
-/// message's "Since then". They are tests of `GalleryTests`, in a file of
-/// their own, so `mise run apps:gallery` writes their pictures with the
-/// rest.
+/// closed from its menu; a long project name, a row on no project, a
+/// routine's line with its time among the meetings' lines, an opened row
+/// with its tick, the suggested tasks' page with a row closed, opened and
+/// answered from its tick and its menu, what looks done and what is not
+/// with the owner under long names, a wide row, and a direct message's
+/// "Since then". They are tests of `GalleryTests`, in a file of their own,
+/// so `mise run apps:gallery` writes their pictures with the rest.
 extension GalleryTests {
     private var gallery: GalleryTests { self }
 
@@ -171,6 +171,68 @@ extension GalleryTests {
         ] {
             try await gallery.both("rows-long-project-columns-\(name)", size: size) {
                 DayScreen(app: day, showsDone: false).environment(\.arrangement, .next)
+            }
+        }
+    }
+
+    /// The day's one column of times: a routine's line of the clock has
+    /// its time where the meetings' lines have theirs, and what it holds
+    /// under its name's line; a routine of one thing is its time and its
+    /// name. Opened, a routine is as it was. At a large text size the time
+    /// stands over the name, and the tick still ends the name's line.
+    @Test func aRoutinesLineHasItsTimeInTheMeetingsTimeColumn() async throws {
+        let clock = Self.startDay().pane.clock
+        func routine(_ index: Int) -> Row? {
+            if case let .row(row) = clock[index], row.time != nil { row } else { nil }
+        }
+        func isMeeting(_ index: Int) -> Bool {
+            if case .meeting = clock[index] { true } else { false }
+        }
+        // A group of several between two meetings, and one thing alone under a meeting.
+        let among = try #require(clock.indices.dropFirst().dropLast().first { routine($0)?.line != nil && isMeeting($0 - 1) && isMeeting($0 + 1) })
+        let single = try #require(clock.indices.dropFirst().first { index in routine(index).map { $0.line == nil } == true && isMeeting(index - 1) })
+        let (group, alone) = (try #require(routine(among)), try #require(routine(single)))
+        // The same row before its logs are read: it waits, at its time.
+        var waiting = alone
+        waiting.id += ":unread"
+        waiting.line = "Reading\u{2026}"
+        waiting.trailing = .waits
+        let sheet = RoutineTimes(
+            among: Array(clock[(among - 1) ... (among + 1)]), after: Array(clock[(single - 1) ... single]), group: group.id, alone: alone.id,
+            waiting: waiting)
+        try await everySize("rows-routine-times", height: 1700, wide: 700) { sheet }
+        try await gallery.write("rows-routine-times-narrow", sheet, size: CGSize(width: 320, height: 1900))
+        try await gallery.both("rows-routine-times-large-text", size: CGSize(width: 393, height: 2000)) {
+            sheet.environment(\.dynamicTypeSize, .accessibility2)
+        }
+    }
+
+    /// A routine's line among the lines of the clock, closed and opened,
+    /// each case under a short caption.
+    struct RoutineTimes: View {
+        var among: [PaneItem]
+        var after: [PaneItem]
+        var group: String
+        var alone: String
+        var waiting: Row
+
+        var body: some View {
+            ComponentSheets.Sheet {
+                ComponentSheets.Case(caption: "A routine among meetings: its time stands in their column, and what it holds under it", carded: false) {
+                    PaneItemsView(items: among)
+                }
+                ComponentSheets.Case(caption: "A routine of one thing is its time and its name", carded: false) {
+                    PaneItemsView(items: after)
+                }
+                ComponentSheets.Case(caption: "Opened, it is as it was: it says when it is due under its name", carded: false) {
+                    PaneItemsView(items: after).environment(ComponentSheets.opened("row:" + alone))
+                }
+                ComponentSheets.Case(caption: "Opened, a group of several lists what it holds", carded: false) {
+                    PaneItemsView(items: among).environment(ComponentSheets.opened("row:" + group))
+                }
+                ComponentSheets.Case(caption: "Not read yet: it waits, at its time", carded: false) {
+                    PaneItemsView(items: [.row(waiting)])
+                }
             }
         }
     }

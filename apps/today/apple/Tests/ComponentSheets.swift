@@ -360,6 +360,12 @@ enum ComponentSheets {
                     .meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: h.lantern)),
                 ])
             }
+            Case(caption: "A routine among meetings: its time stands in their column, and what it holds under it", carded: false) {
+                PaneItemsView(items: [
+                    .row(h.morningRoutine),
+                    .meeting(h.meeting("m3", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda")),
+                ])
+            }
             Case(caption: "Two meetings that share time: two lines, tied, and marked while no choice is made", carded: false) {
                 PaneItemsView(items: [.meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: nil))] + h.tied(toChoose: true))
             }

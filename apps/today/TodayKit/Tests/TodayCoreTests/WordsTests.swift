@@ -1017,13 +1017,16 @@ struct FragmentTests {
     }
 
     @Test func aRoutinesRowItsItemsAndItsFinishedRowAreFragmentsAndItsCardKeepsItsSentence() throws {
-        // A group of several says how many it holds, and one thing alone says when.
+        // A group of several says how many it holds. One thing alone has nothing to say under its name: when it
+        // is due is the row's time, and where no time is drawn before the name it says when there.
         let morning = engine("07:05")
         let group = try #require(morning.todaysRoutines.first { $0.occurrences.count > 1 })
         #expect(morning.row(group, state: .next).line == "\(group.occurrences.count) items")
         let alone = try #require(
             morning.todaysRoutines.first { $0.occurrences.count == 1 && morning.day.series[$0.occurrences[0].series].flatMap(morning.detail) == nil })
-        #expect(morning.row(alone, state: .next).line == "At \(morning.clock(alone.slot))")
+        let single = morning.row(alone, state: .next)
+        #expect(single.line == nil && single.lineWithTime == "At \(morning.clock(alone.slot))")
+        #expect(Words.fragment(single.lineWithTime ?? "") == single.lineWithTime)
         // Finished, its row of what is done is a fragment, and the sentence in its opened card keeps its stop.
         let done = engine("11:30")
         let finished = try #require(done.todaysRoutines.first { done.doneAt($0) != nil })

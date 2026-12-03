@@ -283,6 +283,115 @@ import TodayCore
         }
     }
 
+    // MARK: A routine's time
+
+    /// What is drawn in part of a view drawn alone on a plain ground:
+    /// `across` its width and `down` its height, in points.
+    private func drawn(_ view: some View, width: CGFloat, height: CGFloat, across: Range<CGFloat>, down: Range<CGFloat>) async throws -> [UInt8] {
+        let size = CGSize(width: width, height: height)
+        let png = try await OffscreenDrawing.png(view.frame(width: width, height: height, alignment: .top).background(Color.white), size: size, scheme: .light)
+        guard let rep = NSBitmapImageRep(data: png), let data = rep.bitmapData else { throw Unreadable() }
+        let scale = CGFloat(rep.pixelsHigh) / height
+        var out: [UInt8] = []
+        for y in Int(down.lowerBound * scale) ..< min(Int(down.upperBound * scale), rep.pixelsHigh) {
+            for x in Int(across.lowerBound * scale) ..< min(Int(across.upperBound * scale), rep.pixelsWide) {
+                let at = y * rep.bytesPerRow + x * rep.samplesPerPixel
+                out += [data[at], data[at + 1], data[at + 2]]
+            }
+        }
+        return out
+    }
+
+    /// A routine's row of the clock, as the engine makes it: when it is
+    /// due as a field of its own.
+    private func routine(_ title: String, at time: String?, line: String? = nil) -> Row {
+        Row(
+            id: "r-walk", glyph: .routine, title: title, line: line, state: .next,
+            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, command: .log(row: "r-walk", done: true))),
+            body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: time)
+    }
+
+    /// The day has one column of times: a routine's line stands on a
+    /// meeting's grid, glyph, time, name. Its time and its name are drawn
+    /// where a meeting's start and title are, point for point: the same
+    /// words as each are the same picture, from the time's leading edge
+    /// past the name's end, down the whole line.
+    @Test func aRoutinesTimeAndNameStandWhereAMeetingsDo() async throws {
+        let state = PaneViewState(showsDone: false, folded: [])
+        let meeting = MeetingRowView(meeting: HandScenes.meeting("tomas", "14:20", "14:40", "Tomas", people: [], line: nil)).environment(state)
+        let row = RowView(row: routine("Tomas", at: "14:20")).environment(state)
+        // The words start 20, 26 and 12 points in: the row's leading, its glyph's box and what parts that from the
+        // words. The glyphs differ before that, and what ends each line (an arrow, a tick) after 300.
+        let words: Range<CGFloat> = 52 ..< 300
+        let line: Range<CGFloat> = 0 ..< 56
+        let (a, b) = (
+            try await drawn(meeting, width: 393, height: 80, across: words, down: line), try await drawn(row, width: 393, height: 80, across: words, down: line)
+        )
+        #expect(a == b, "a routine's time and name are drawn where a meeting's are")
+        // And something is drawn there: the time, then the name after it.
+        let time = try await ink(row, width: 393, height: 80, across: 56 ..< 104)
+        let name = try await ink(row, width: 393, height: 80, across: 108 ..< 170)
+        #expect(time.height > 6 && name.height > 6, "the time \(time.top) to \(time.bottom), the name \(name.top) to \(name.bottom)")
+        // With no time the name starts where the time did: a row where there are no times is as it was.
+        let bare = try await ink(RowView(row: routine("Tomas", at: nil)).environment(state), width: 393, height: 80, across: 56 ..< 104)
+        #expect(bare.height > 9 && abs(bare.top - name.top) <= 1, "the name at the words' edge: \(bare.top) to \(bare.bottom)")
+    }
+
+    /// What a routine holds stays under its name's line, where a meeting's
+    /// second line stands: at the words' edge, under the time, and not
+    /// under the name.
+    @Test func whatARoutineHoldsStandsUnderItsTimeWhereAMeetingsSecondLineDoes() async throws {
+        let state = PaneViewState(showsDone: false, folded: [])
+        let meeting = MeetingRowView(meeting: HandScenes.meeting("tomas", "14:20", "14:40", "Tomas", people: [], line: "5 items")).environment(state)
+        let row = RowView(row: routine("Tomas", at: "14:20", line: "5 items")).environment(state)
+        // The first ten points of the words' column: the time's first digit, and under it whatever starts there.
+        let edge: Range<CGFloat> = 56 ..< 66
+        let (a, b) = (try await ink(meeting, width: 393, height: 100, across: edge), try await ink(row, width: 393, height: 100, across: edge))
+        #expect(a.height > 24 && b.height > 24, "two lines start at the words' edge: \(a.height), \(b.height)")
+        // Nothing of either starts before that edge: past the glyph's box, the room before the words is bare.
+        for line in [AnyView(meeting), AnyView(row)] {
+            await #expect(throws: Unreadable.self) { try await ink(line, width: 393, height: 100, across: 48 ..< 56) }
+        }
+        // With no time, what the row holds is under its name, which then starts at that edge too.
+        let bare = try await ink(RowView(row: routine("Tomas", at: nil, line: "5 items")).environment(state), width: 393, height: 100, across: edge)
+        #expect(bare.height > 24, "two lines: \(bare.height)")
+    }
+
+    /// At an accessibility text size the time is a line of its own over
+    /// the name, with the row's glyph on it, as a meeting's is; and the
+    /// tick still ends the name's line, the second, and not the time's.
+    @Test func atAnAccessibilityTextSizeARoutinesTimeStandsOverItsNameAndItsTickEndsTheNamesLine() async throws {
+        let state = PaneViewState(showsDone: false, folded: [])
+        let row = RowView(row: routine("Meditate", at: "07:30")).environment(state)
+        let large = row.environment(\.dynamicTypeSize, .accessibility2)
+        // The words, the tick's column (a target wide, 8 points in from the row's end) and the glyph's box.
+        let words: Range<CGFloat> = 56 ..< 300
+        let tick: Range<CGFloat> = 341 ..< 385
+        let glyph: Range<CGFloat> = 20 ..< 46
+        func middle(_ ink: Ink) -> CGFloat { (ink.top + ink.bottom) / 2 }
+        // At a standard size: one line of words, and the tick and the glyph at its middle.
+        let (one, ends, leads) = (
+            try await ink(row, width: 393, height: 120, across: words), try await ink(row, width: 393, height: 120, across: tick),
+            try await ink(row, width: 393, height: 120, across: glyph)
+        )
+        #expect(one.height < 20, "one line: \(one.top) to \(one.bottom)")
+        #expect(
+            abs(middle(ends) - middle(one)) < 4 && abs(middle(leads) - middle(one)) < 4,
+            "the tick \(middle(ends)), the glyph \(middle(leads)), the words \(middle(one))")
+        // Large: two lines, the time over the name. The glyph is on the first, the tick on the second.
+        let (two, lower, upper) = (
+            try await ink(large, width: 393, height: 160, across: words), try await ink(large, width: 393, height: 160, across: tick),
+            try await ink(large, width: 393, height: 160, across: glyph)
+        )
+        #expect(two.height > 28, "the time over the name: \(two.top) to \(two.bottom)")
+        #expect(middle(upper) < middle(two) - 4, "the glyph on the time's line: \(middle(upper)) against \(middle(two))")
+        #expect(middle(lower) > middle(two) + 4, "the tick on the name's line: \(middle(lower)) against \(middle(two))")
+        // The name starts where the time does, under it: nothing is drawn past the time's width on the first line
+        // but the time, and the name's line starts at the same edge.
+        let nameLine = try await ink(large, width: 393, height: 160, across: 110 ..< 300)
+        #expect(nameLine.top - two.top > 12, "past the time, only the name's line holds words: from \(nameLine.top), the words from \(two.top)")
+    }
+
     // MARK: A project's line
 
     /// A project inside another, as the list of projects draws it.
