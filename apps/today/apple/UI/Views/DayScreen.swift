@@ -341,6 +341,17 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
+    /// A tab's own page has no way back: the island is the way to the others.
+    private var tabBack: (() -> Void)? {
+        if island && Island.root(state.path) { return nil }
+        return { back() }
+    }
+
+    /// A page comes from the side; a tab's page fades in, as the tabs are side by side.
+    private var pageMove: AnyTransition {
+        reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    }
+
     /// A tab of the island: its page in place of whatever was open, or the day.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
@@ -842,7 +853,7 @@ struct DayScreen<Notices: View>: View {
                     // One page fades as the next comes, beside the day.
                     ZStack(alignment: .top) {
                         if let route = state.path.last, let page {
-                            side(for: page, back: back).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
+                            side(for: page, back: tabBack).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
                         } else {
                             side(for: app.page(.projects), back: nil).transition(.opacity)
                         }
@@ -856,7 +867,7 @@ struct DayScreen<Notices: View>: View {
                 Group {
                     // A page with nothing fixed at its bottom is told so by its type: an empty one would still be given a fade.
                     if island {
-                        PageView(page: page, back: back) { Color.clear.frame(height: Island.room) }
+                        PageView(page: page, back: tabBack) { Color.clear.frame(height: Island.room) }
                     } else if shown {
                         PageView(page: page, back: back) { field }
                     } else {
@@ -866,7 +877,7 @@ struct DayScreen<Notices: View>: View {
                 // Beside the conversation's column the page's card stands where that card does.
                 .inColumn(lead: lead)
                 .id(route)
-                .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                .transition(pageMove)
                 .zIndex(1)
                 // The page covers the day: the replies on their way stand over its field, or its Save.
                 .environment(\.overField, AnyView(sendLines(one: true)))
@@ -898,7 +909,7 @@ struct DayScreen<Notices: View>: View {
     ) -> AnyView {
         // The columns beside the day stand under the bar's room, in both arrangements.
         return AnyView(
-            erasing: PaneView(pane: app.pane, sections: island ? sections.filter { $0 == .above || $0 == .today } : sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
+            erasing: PaneView(pane: island ? app.pane.timeline : app.pane, sections: island ? sections.filter { $0 == .above || $0 == .today } : sections, openSettings: openSettings, barRoom: { measured($0) }, header: notices)
                 // Before the field: it keeps the column's own width.
                 .shadowRoom(shadowRoom)
                 // Over the day's own field, and so placed before it: the nearer to the day, the higher.
