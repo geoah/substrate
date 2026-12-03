@@ -994,14 +994,18 @@ chosen.
   (`PaneViewState.inPlace`). In one column again it is open where it was.
 - **The conversation is no column.** What asks for one (the button before the field, "Open the
   conversation" on an answer's card, a thing's box) opens it as a card over the last column, the clock of
-  three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card is one view
-  for as long as the window has more than one column, so its navigation stack is never made while a
-  keyboard is leaving, and a window that goes between two columns and three keeps the conversation as it
-  is. Kept there while it is closed, the stack's own bars stayed in the accessibility tree, an element
-  named "Toolbar" as large as the column over whatever stood under it: hiding the card from a screen
-  reader does not reach the system's views inside a stack, so the stack hides them itself for as long as
-  nothing is asked for (`StackHidden`, which sets `accessibilityElementsHidden` on the navigation
-  controller's own view and on each view it keeps beside its content). The day's field stands under the
+  three or the page of two, and Done gives the column back (`DayScreen.chatCard`). The card, and the
+  navigation stack the chat's screen needs for its bar, are on the screen only while a conversation is
+  open. Kept there closed, the stack was in the accessibility tree with nothing of it drawn: an element
+  named "Toolbar" as large as the card's place, over the page column of an iPad held upright and over the
+  clock's column on its side, which told a tool that everything in that column was covered; hiding the
+  stack's own views from a screen reader did not take it away. While a conversation is open the card is
+  one view over whichever column is the last, so a window that goes between two columns and three keeps
+  the conversation as it is, and one conversation takes another's place inside the same stack. A stack
+  made while a keyboard was leaving kept the keyboard's room, and the chat's field stood half way up the
+  card: so a conversation asked for with the keyboard up (the button before the field, while the field
+  holds it) has its card once the keyboard has gone, which the system says, or after a moment where it
+  does not (`DayScreen.card`). The day's field stands under the
   first column and steps aside while the card is open, since the conversation's own field is then the one
   field to the assistant; it is back, with what was typed in it, when the card is closed. Over the page
   column, a row that is selected and a page that is opened close the conversation: what was asked for has

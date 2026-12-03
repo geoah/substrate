@@ -50,6 +50,16 @@ struct DayScreen<Notices: View>: View {
     /// A conversation that was asked for stands over the page column: the
     /// last of two, where the arrangement leads with Next.
     @State private var chatOverPage = false
+    /// The conversation's card is on the screen (`chatCard`): one was asked
+    /// for where it has a card, and nothing stands in the way of making
+    /// the card's navigation stack (`card`).
+    @State private var carded: Bool
+    #if os(iOS)
+    /// The keyboard is up, or on its way down.
+    @State private var keyboardUp = false
+    /// A conversation's card waits for the keyboard to have gone.
+    @State private var cardWaits = false
+    #endif
     /// How tall the day's bar is with what stands above it, as it was laid
     /// out: in a window with more than one column, every column's first
     /// card stands under that much room, in both arrangements. Nil until
@@ -130,6 +140,8 @@ struct DayScreen<Notices: View>: View {
         }
         _state = State(initialValue: state)
         _asking = State(initialValue: asking.map { Asking(door: $0, message: nil) })
+        // A screen first drawn with a conversation open has its card from its first drawing.
+        _carded = State(initialValue: asking != nil)
     }
 
     var body: some View {
@@ -150,6 +162,9 @@ struct DayScreen<Notices: View>: View {
             let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil, sizes: sizes)
             let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
             let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
+            // A conversation that was asked for has a card where the arrangement leads with Next and the window
+            // has more than one column.
+            let wantsCard = arrangement == .next && wide != .one && chatHasCard && asking != nil
             ZStack {
                 // One ground under every column: the conversation stands on it as a card, as a page does, and
                 // the window is one place from edge to edge.
@@ -198,6 +213,7 @@ struct DayScreen<Notices: View>: View {
                 chatOverPage = stands.chatOverPage
                 state.selecting(stands.selects)
             }
+            .onChange(of: wantsCard, initial: true) { _, wanted in card(wanted) }
             // Every card of the first drawing has appeared, and said which send it shows.
             .onAppear { settled = true }
             .onChange(of: settled) { _, _ in linesMove = true }
@@ -226,6 +242,17 @@ struct DayScreen<Notices: View>: View {
         .onChange(of: state.picked) { _, _ in
             if chatOverPage { asking = nil }
         }
+        #if os(iOS)
+        // The keyboard, for the conversation's card, which is made once it has gone (`card`).
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
+            if cardWaits {
+                cardWaits = false
+                carded = true
+            }
+        }
+        #endif
         .environment(state)
         .environment(\.pane, actions)
         .environment(\.words, app.words)
@@ -547,40 +574,36 @@ struct DayScreen<Notices: View>: View {
     /// column's first card is, and the same room from the window's edges
     /// and from the column beside it. Done gives the column back.
     ///
-    /// It is one view for as long as the window has more than one column,
-    /// drawn clear while nothing is asked for, so the navigation stack is
-    /// never made as a conversation opens: one made while the keyboard a
-    /// question was typed on was leaving kept the keyboard's room. And it
-    /// is one view over whichever column is the last, so a window that
-    /// goes between two columns and three keeps the conversation as it is.
+    /// It is on the screen only while a conversation is open. Kept there
+    /// closed, as it was at first so that its navigation stack was never
+    /// made as a conversation opened, the stack was in the accessibility
+    /// tree with nothing of it drawn: an element named "Toolbar" as large
+    /// as the card's place, over the page column of an iPad held upright
+    /// and over the clock's column on its side (found on a simulator on 3
+    /// December), which told a tool that everything in that column was
+    /// covered. Hiding the stack's own views from a screen reader did not
+    /// take the element away, so there is no stack while nothing is asked
+    /// for. What keeping it was for is kept another way (`card`): the
+    /// stack is not made while a keyboard is leaving.
     ///
-    /// Kept there while it is closed, the stack's own bars stayed in the
-    /// accessibility tree though nothing of them was drawn: an element
-    /// named "Toolbar" as large as the column, over the page column of an
-    /// iPad held upright (found on a simulator on 3 December), which told
-    /// a tool that the reply's field and Send under it were covered.
-    /// Hiding the card from a screen reader does not reach the system's
-    /// own views inside a stack, so they are hidden where they are
-    /// (`StackHidden`) for as long as nothing is asked for.
+    /// While a conversation is open it is one view over whichever column
+    /// is the last, so a window that goes between two columns and three
+    /// keeps the conversation as it is, and one conversation takes
+    /// another's place inside the same stack.
     ///
-    /// - Parameter lead: the room the day's bar takes above its first card.
-    private func chatCard(lead: CGFloat) -> some View {
+    /// - Parameters:
+    ///   - asking: the conversation that was asked for.
+    ///   - lead: the room the day's bar takes above its first card.
+    private func chatCard(_ asking: Asking, lead: CGFloat) -> some View {
         let card = RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous)
         return NavigationStack {
-            Group {
-                if let asking {
-                    // What was asked for is a screen of its own, so its words are sent as it opens.
-                    conversation(asking.door, request: asking.id, closes: true, writes: asking.writes).id(asking.id)
-                } else {
-                    Color.clear
-                }
-            }
-            #if os(iOS)
+            // What was asked for is a screen of its own, so its words are sent as it opens.
+            conversation(asking.door, request: asking.id, closes: true, writes: asking.writes)
+                .id(asking.id)
+                #if os(iOS)
             // The stack's own fill is the card's, not the system's page.
             .containerBackground(TodayLook.card.color, for: .navigation)
-            // While nothing is asked for, nothing of the stack is in the accessibility tree (`StackHidden`).
-            .background(StackHidden(hidden: asking == nil))
-            #endif
+                #endif
         }
         .background(.card)
         .clipShape(card)
@@ -589,10 +612,39 @@ struct DayScreen<Notices: View>: View {
         .padding([.horizontal, .bottom], sizes.side)
         // To the window's own bottom edge, as the day's ground goes: the room a keyboard takes is still kept.
         .ignoresSafeArea(.container, edges: .bottom)
-        .opacity(asking == nil ? 0 : 1)
-        .allowsHitTesting(asking != nil)
-        .accessibilityHidden(asking == nil)
     }
+
+    /// Puts the conversation's card on the screen, or takes it off.
+    ///
+    /// The card's navigation stack is made with the card, and one made
+    /// while a keyboard was leaving kept the keyboard's room after it had
+    /// gone: the chat's field then stood half way up the card. So where a
+    /// conversation is asked for with the keyboard up (the glyph before
+    /// "Add or ask", tapped while the field holds the keyboard), the card
+    /// comes once the keyboard has gone, which the system says
+    /// (`keyboardDidHideNotification`). Were it never to say so, the card
+    /// comes after a moment all the same.
+    private func card(_ wanted: Bool) {
+        #if os(iOS)
+        cardWaits = wanted && !carded && keyboardUp
+        guard !cardWaits else {
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.keyboardPatience)
+                guard cardWaits else { return }
+                cardWaits = false
+                carded = true
+            }
+            return
+        }
+        #endif
+        carded = wanted
+    }
+
+    #if os(iOS)
+    /// How long a conversation's card waits for a keyboard that does not
+    /// say it has gone: longer than a keyboard takes to leave.
+    private static var keyboardPatience: Duration { .milliseconds(700) }
+    #endif
 
     // MARK: Next, a page, the clock
 
@@ -629,7 +681,7 @@ struct DayScreen<Notices: View>: View {
         let widths = columns.widths(in: width, sizes: sizes)
         let covered = columns == .one && page != nil
         // The conversation that was asked for stands over the last column, which is not drawn under it.
-        let talking = columns != .one && chatHasCard && asking != nil
+        let talking = columns != .one && chatHasCard && asking != nil && carded
         // A column's cards cast their shadows into the gutter beside it (`shadowRoom`); one column has none.
         let gutter = columns == .one ? 0 : sizes.side
         return ZStack {
@@ -664,12 +716,14 @@ struct DayScreen<Notices: View>: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 // The day's ink is its tint; a conversation over the last column keeps the chat's own.
                 .tint(TodayLook.ink.color)
-                if columns != .one, chatHasCard {
-                    chatCard(lead: lead)
+                if columns != .one, chatHasCard, carded, let asking {
+                    chatCard(asking, lead: lead)
                         .frame(width: widths.last)
                         // Where the columns stand in the middle of a window wider than they are, over the last of them.
                         .padding(.trailing, max(0, (width - widths.total) / 2))
                         .frame(maxWidth: .infinity, alignment: .trailing)
+                        // It comes over its column and gives it back, as the column under it fades and comes back.
+                        .transition(.opacity)
                 }
             }
             // The room the system's window controls take is every column's, so their first cards stay on one line.
@@ -687,6 +741,7 @@ struct DayScreen<Notices: View>: View {
         }
         // The card comes over its column and gives it back as a panel of the day opens and closes.
         .animation(state.motion, value: asking?.id)
+        .animation(state.motion, value: carded)
     }
 
     /// The page column: the page that was opened, with the way back to
@@ -936,73 +991,6 @@ extension PanePresentation {
         return out
     }
 }
-
-#if os(iOS)
-/// Takes the navigation stack it stands in out of the accessibility tree,
-/// or puts it back: the stack's own view and everything in it, the bars
-/// the system keeps there too. A stack that is kept in the hierarchy while
-/// nothing of it is drawn (the conversation's card while it is closed) is
-/// hidden from a screen reader by SwiftUI as far as its own content goes;
-/// the system's bars inside the stack are views of their own, and stayed.
-/// Put in the background of the stack's root, it finds the stack up the
-/// responder chain.
-private struct StackHidden: UIViewRepresentable {
-    var hidden: Bool
-
-    func makeUIView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.hides = hidden
-        return probe
-    }
-
-    func updateUIView(_ probe: Probe, context: Context) {
-        probe.hides = hidden
-        probe.apply()
-    }
-
-    final class Probe: UIView {
-        /// Whether the stack it stands in is out of the accessibility tree.
-        var hides = false
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            isUserInteractionEnabled = false
-            isAccessibilityElement = false
-        }
-
-        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
-
-        /// The stack is there to be found once the probe is in a window,
-        /// or a moment after: a stack takes its root's controller as its
-        /// child after that root's views are in the window. Nothing calls
-        /// this view again while what it is told stays the same, so it
-        /// looks again by itself.
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else { return }
-            apply()
-            Task { @MainActor [weak self] in
-                self?.apply()
-                try? await Task.sleep(for: .milliseconds(500))
-                self?.apply()
-            }
-        }
-
-        func apply() {
-            var next: UIResponder? = self
-            while let responder = next {
-                if let stack = responder as? UINavigationController {
-                    stack.view.accessibilityElementsHidden = hides
-                    // Its bars and whatever else the system keeps beside its content, each by itself as well.
-                    for view in stack.view.subviews { view.accessibilityElementsHidden = hides }
-                    return
-                }
-                next = responder.next
-            }
-        }
-    }
-}
-#endif
 
 /// What is on the screen from the day's records: when it changes, what
 /// changed is seen to move (`Motion`).
