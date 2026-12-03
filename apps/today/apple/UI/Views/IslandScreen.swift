@@ -135,29 +135,46 @@ struct IslandTimeline: View {
     let entries: [IslandEntry]
     let projects: [IslandProject]
     @State private var open: Set<String> = []
+    @State private var showEarlier = false
+
+    @ViewBuilder private func rows(_ list: [IslandEntry], now: Date) -> some View {
+        ForEach(list) { entry in
+            IslandEntryRow(entry: entry, project: projects.first { $0.id == entry.project }, now: now, open: open.contains(entry.id)) {
+                withAnimation(.snappy) { toggle(entry.id) }
+            }
+            Divider().padding(.leading, 76)
+        }
+    }
 
     var body: some View {
         TimelineView(.everyMinute) { context in
             let now = context.date
-            ScrollViewReader { proxy in
-                ScrollView {
+            ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         IslandHeader(title: now.formatted(.dateTime.weekday(.wide).day().month(.wide)), subtitle: summary(now))
-                        let split = entries.firstIndex { ($0.end ?? $0.start) > now } ?? entries.count
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            if index == split { nowLine(now).id("now") }
-                            IslandEntryRow(entry: entry, project: projects.first { $0.id == entry.project }, now: now, open: open.contains(entry.id)) {
-                                withAnimation(.snappy) { toggle(entry.id) }
+                        let earlier = entries.filter { $0.done || ($0.end ?? $0.start) <= now }
+                        let ahead = entries.filter { !($0.done || ($0.end ?? $0.start) <= now) }
+                        if !earlier.isEmpty {
+                            Button {
+                                withAnimation(.snappy) { showEarlier.toggle() }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).rotationEffect(.degrees(showEarlier ? 90 : 0))
+                                    Text("Earlier today, \(earlier.count)").font(.subheadline.weight(.semibold))
+                                    Text("\(earlier.filter(\.done).count) done").font(.subheadline).foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 10).contentShape(Rectangle())
                             }
-                            Divider().padding(.leading, 76)
+                            .buttonStyle(.plain)
+                            if showEarlier { rows(earlier, now: now) }
                         }
-                        if split == entries.count { nowLine(now).id("now") }
+                        nowLine(now)
+                        rows(ahead, now: now)
                         if entries.isEmpty { IslandEmpty(text: "Nothing on the day yet.") }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 110)
-                }
-                .onAppear { proxy.scrollTo("now", anchor: .center) }
             }
         }
     }
@@ -240,7 +257,7 @@ struct IslandEntryRow: View {
             if let end = entry.end { parts.append(Self.duration(end.timeIntervalSince(entry.start))) }
             if let place = entry.place, !place.isEmpty { parts.append(place) }
             return parts.isEmpty ? nil : parts.joined(separator: ", ")
-        case .routine: return entry.done ? "Done" : "Routine"
+        case .routine: return nil
         case .task: return project?.name ?? (entry.done ? "Done" : "Due")
         }
     }
