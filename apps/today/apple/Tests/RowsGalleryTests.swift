@@ -141,5 +141,31 @@ extension GalleryTests {
         try await everySize("rows-not-with-you-long", height: 1300, wide: 200) { DayScreen(app: away, path: [.notWithYou]) }
         try await gallery.write("rows-not-with-you-long-narrow", DayScreen(app: away, path: [.notWithYou]), size: CGSize(width: 320, height: 1500))
     }
+
+    /// A direct message's "Since then": what was said up to the owner's
+    /// own first reply, and the rest behind one line, closed and opened.
+    @Test func aDirectMessagesSinceThenFoldsWhatFollowsTheOwnersReply() async throws {
+        func said(_ clock: String, day: Int = 0, _ text: String, mine: Bool = false) -> ThreadMessage {
+            ThreadMessage(
+                ts: TodayFixtures.slackTS(clock, day: day), at: TodayFixtures.at(clock, day: day), name: mine ? "You" : "Lena Fischer", mine: mine, text: text)
+        }
+        let app = Self.startDay { state in
+            TodayFixtures.starts(&state)
+            var draft = ReplyDraft()
+            draft.shown = [
+                said("19:20", day: -1, "No rush tonight. Tomorrow morning is fine."),
+                said("19:31", day: -1, "I will know after the soak test. We have a call later today.", mine: true),
+                said("19:40", day: -1, "Good. Unrelated: are you in on Friday?"), said("19:41", day: -1, "Yes, all day.", mine: true),
+                said("08:15", "Lunch then? The place by the canal."), said("08:20", "Noon works.", mine: true),
+                said("09:02", "The pilot group asked again. Do you know yet?"),
+            ]
+            draft.readAt = TodayFixtures.at("11:29")
+            state.starts.replies["s-pilot"] = draft
+        }
+        try await everySize("rows-since-folded", height: 1900, wide: 900) { DayScreen(app: app, path: [.task("s-pilot")]) }
+        try await gallery.both("rows-since-open", size: CGSize(width: 393, height: 2300)) {
+            DayScreen(app: app, path: [.task("s-pilot")], opened: [ReplySinceView.moreID("s-pilot")])
+        }
+    }
 }
 #endif

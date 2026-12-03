@@ -319,7 +319,8 @@ public extension DayEngine {
         let draft = day.starts.replies[task.id] ?? ReplyDraft()
         let target = sendTarget(task)
         var card = ReplyCard(id: task.id, ask: ask, question: advice?.question, facts: replyFacts(advice))
-        if target != nil || !draft.shown.isEmpty { card.since = replySince(draft) }
+        // Where the reply goes into the conversation itself the read is of all that was said there since.
+        if target != nil || !draft.shown.isEmpty { card.since = replySince(draft, conversation: (draft.target ?? target).map { $0.thread == nil } ?? false) }
         // A passage the thread already shows under "Since then" is not said again as something found.
         let shown = draft.shown.map(\.text) + [ask.quote].compactMap { $0 }
         card.facts.removeAll { fact in shown.contains { DayEngine.holds($0, fact.quote) } }
@@ -467,21 +468,47 @@ public extension DayEngine {
             mine: message.mine)
     }
 
-    internal func replySince(_ draft: ReplyDraft) -> ReplyCard.Since {
-        let lines = draft.shown.map(replyLine)
+    /// What was said since the ask, as the reply's card draws it.
+    ///
+    /// A person is written by their whole name once and by their first
+    /// name from then on: a conversation of thirty messages does not say
+    /// "Lena Fischer" thirty times.
+    ///
+    /// Where the ask has no thread of its own (`conversation`), what the
+    /// read shows is everything said in the conversation since, and most
+    /// of it is about something else. What bears on the ask is what was
+    /// said up to the owner's own first reply: that much is drawn, and the
+    /// rest stands behind one line that opens in place. Where the owner
+    /// has not written there since, nothing says where the ask's own
+    /// exchange ends, and all of it is drawn. A thread is the ask's own,
+    /// and is drawn whole.
+    internal func replySince(_ draft: ReplyDraft, conversation: Bool = false) -> ReplyCard.Since {
+        var named: Set<String> = []
+        var lines = draft.shown.map { message -> ReplyCard.Line in
+            var line = replyLine(message)
+            if !message.mine, !named.insert(message.name).inserted { line.who = DayEngine.short(message.name) }
+            return line
+        }
+        var rest: [ReplyCard.Line] = []
+        if conversation, let own = lines.firstIndex(where: \.mine), own + 1 < lines.count {
+            rest = Array(lines[(own + 1)...])
+            lines = Array(lines[...own])
+        }
+        let read = lines.count + rest.count
         let note: String? =
             if draft.reading {
                 "Reading the thread…"
             } else if let problem = draft.readProblem {
                 problem
             } else if let at = draft.readAt {
-                lines.isEmpty
+                read == 0
                     ? "Nothing was said since. Read at \(clock(at))."
                     : draft.more ? "Read at \(clock(at)). Only the latest are here: the thread holds more." : "Read at \(clock(at))."
             } else {
                 nil
             }
-        return ReplyCard.Since(lines: lines, note: note, reading: draft.reading)
+        return ReplyCard.Since(
+            lines: lines, rest: rest, more: rest.isEmpty ? nil : "\(rest.count) more in this conversation", note: note, reading: draft.reading)
     }
 
     /// The other answers a task takes in place of a reply, in the order

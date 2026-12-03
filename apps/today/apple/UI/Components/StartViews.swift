@@ -126,7 +126,7 @@ struct ReplyCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ReplyAskView(ask: card.ask)
-            if let since = card.since { ReplySinceView(since: since) }
+            if let since = card.since { ReplySinceView(since: since, task: card.id) }
             if let doubt = card.doubt {
                 ReplyDoubtView(doubt: doubt, goes: card.goes)
             } else if let sent = card.sent {
@@ -209,9 +209,20 @@ struct ReplyLineView: View {
 
 /// What was said in the thread since the ask, as its provider has it now,
 /// and one line that says when it was read, or that it is being read.
+///
+/// Where the ask has no thread of its own, what was read is the whole
+/// conversation since, and the card draws it up to the owner's own first
+/// reply: the rest stands behind one line ("26 more in this
+/// conversation"), which opens in place to it and folds it away again.
 struct ReplySinceView: View {
     @Environment(\.sizes) private var sizes
     var since: ReplyCard.Since
+    /// The task the reply is of: what keeps its folded lines open or closed.
+    var task: String = ""
+
+    @Environment(PaneViewState.self) private var state: PaneViewState?
+
+    static func moreID(_ task: String) -> String { "since:" + task }
 
     var body: some View {
         // No label over nothing: before its first read a thread has no line and nothing to say.
@@ -219,6 +230,20 @@ struct ReplySinceView: View {
             VStack(alignment: .leading, spacing: 6) {
                 SectionLabel(since.label)
                 ForEach(since.lines) { ReplyLineView(line: $0) }
+                if let more = since.more {
+                    OpensToList(id: Self.moreID(task), font: sizes.text.bodyStrong) {
+                        Text(more).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentTransition(.numericText())
+                    }
+                    if state?.isOpen(Self.moreID(task)) == true {
+                        // One view that arrives (a transition on several views at once lays them out as its own).
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(since.rest) { ReplyLineView(line: $0) }
+                        }
+                        .transition(.unfold)
+                    }
+                }
                 if let note = since.note {
                     HStack(alignment: .center, spacing: 8) {
                         if since.reading { ProgressView().controlSize(.small) }

@@ -216,6 +216,65 @@ struct RowsTests {
         #expect(capacity.value == "Andrei" && capacity.pills.isEmpty && capacity.options.selected?.name == "Andrei Popa")
     }
 
+    // MARK: Since then
+
+    private func message(_ clock: String, day: Int = 0, _ name: String, _ text: String, mine: Bool = false) -> ThreadMessage {
+        ThreadMessage(ts: TodayFixtures.slackTS(clock, day: day), at: TodayFixtures.at(clock, day: day), name: name, mine: mine, text: text)
+    }
+
+    @Test func aDirectMessagesSinceThenDrawsUpToTheOwnersFirstReplyAndFoldsTheRest() throws {
+        // The pilot ask is a direct message with no thread: what was read is the conversation since.
+        let shown = [
+            message("19:20", day: -1, "Lena Fischer", "No rush tonight."), message("19:22", day: -1, "Lena Fischer", "Tomorrow is fine."),
+            message("19:30", day: -1, "You", "We have a call later today.", mine: true), message("08:10", "Lena Fischer", "Lunch on Friday?"),
+            message("08:11", "You", "Yes.", mine: true), message("09:02", "Lena Fischer", "Did you see the offsite notes?"),
+        ]
+        let engine = engine { state in
+            var draft = ReplyDraft()
+            draft.shown = shown
+            draft.readAt = TodayFixtures.at("11:29")
+            state.starts.replies["s-pilot"] = draft
+        }
+        let since = try #require(engine.reply(task(engine, "s-pilot"))?.since)
+        // Up to and including the owner's own first reply; the rest behind one line that says how many.
+        #expect(since.lines.map(\.text) == ["No rush tonight.", "Tomorrow is fine.", "We have a call later today."])
+        #expect(since.rest.map(\.text) == ["Lunch on Friday?", "Yes.", "Did you see the offsite notes?"])
+        #expect(since.more == "3 more in this conversation" && since.note == "Read at 11:29.")
+        // A person's whole name once, then their first name, through what is drawn and what is folded.
+        #expect((since.lines + since.rest).map(\.who) == ["Lena Fischer", "Lena", "You", "Lena", "You", "Lena"])
+    }
+
+    @Test func aConversationTheOwnerHasNotAnsweredInIsDrawnWhole() throws {
+        // Nothing says where the ask's own exchange ends: nothing is folded away.
+        let engine = engine { state in
+            var draft = ReplyDraft()
+            draft.shown = TodayFixtures.pilotSince
+            draft.readAt = TodayFixtures.at("11:29")
+            state.starts.replies["s-pilot"] = draft
+        }
+        let since = try #require(engine.reply(task(engine, "s-pilot"))?.since)
+        #expect(since.lines.count == 2 && since.rest.isEmpty && since.more == nil)
+        #expect(since.lines.map(\.who) == ["Lena Fischer", "Lena"])
+    }
+
+    @Test func aThreadIsTheAsksOwnAndIsDrawnWhole() throws {
+        // The latency ask stands in a channel: its reply goes into its thread, which is about the ask alone.
+        let engine = engine { state in
+            var draft = ReplyDraft()
+            draft.shown = [
+                message("13:10", day: -1, "Dana Whitfield", "I can pull them."), message("13:12", day: -1, "You", "Thanks.", mine: true),
+                message("09:40", "Dana Whitfield", "Still on it."),
+            ]
+            draft.readAt = TodayFixtures.at("11:29")
+            state.starts.replies["s-latency"] = draft
+        }
+        let task = task(engine, "s-latency")
+        #expect(engine.replyTarget(task)?.thread != nil)
+        let since = try #require(engine.reply(task)?.since)
+        #expect(since.lines.count == 3 && since.rest.isEmpty && since.more == nil)
+        #expect(since.lines.map(\.who) == ["Dana Whitfield", "You", "Dana"])
+    }
+
     private func fixture(_ name: String) -> TodayPresentation {
         TodayFixtures.all.first { $0.name == name }!.app
     }

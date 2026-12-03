@@ -149,17 +149,35 @@ public struct ReplyCard: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 
     /// What was said in the thread since the ask, read from its provider.
+    ///
+    /// Where the ask has no thread of its own the read is of the whole
+    /// conversation since, most of it about other things. The card then
+    /// draws what was said up to and including the owner's own first
+    /// reply (`lines`), and the rest (`rest`) stands behind one line that
+    /// opens in place (`more`, "26 more in this conversation").
     public struct Since: Codable, Equatable, Hashable, Sendable {
         public var label: String
+        /// What is drawn at once, the oldest first. A person is written by
+        /// their whole name the first time and by their first name after.
         public var lines: [Line]
+        /// What stands behind `more`, in the same order. Empty where
+        /// everything is drawn at once.
+        public var rest: [Line]
+        /// "26 more in this conversation": the line that opens in place
+        /// to `rest`. Nil where there is none.
+        public var more: String?
         /// "Reading the thread…", "Nothing was said since.", "Could not
         /// read the thread just now.", or when it was read.
         public var note: String?
         public var reading: Bool
 
-        public init(label: String = "Since then", lines: [Line] = [], note: String? = nil, reading: Bool = false) {
+        public init(
+            label: String = "Since then", lines: [Line] = [], rest: [Line] = [], more: String? = nil, note: String? = nil, reading: Bool = false
+        ) {
             self.label = label
             self.lines = lines
+            self.rest = rest
+            self.more = more
             self.note = note
             self.reading = reading
         }
