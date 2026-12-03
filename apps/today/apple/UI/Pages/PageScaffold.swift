@@ -105,7 +105,16 @@ struct PageScaffold<Content: View, Bottom: View>: View {
     /// through its buttons.
     private func bar(top: @escaping () -> Void) -> some View {
         HStack {
-            if let back { IconButton(Symbol.back, label: words.back, action: back) }
+            if island, let back {
+                // One labelled way back, on glass, on the edge the page's words start on.
+                Button(action: back) {
+                    Label(words.back, systemImage: Symbol.back.systemName).font(sizes.text.body.weight(.semibold)).foregroundStyle(.ink)
+                        .padding(.horizontal, 12).padding(.vertical, 7).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .padding(.leading, sizes.side - 10)
+            } else if let back { IconButton(Symbol.back, label: words.back, action: back) }
             Spacer()
             if let trailing { PaneButton(trailing) }
             if let control { control(top) }
