@@ -345,14 +345,18 @@ over the name and the tick ends the name's line; that a project's counts end its
 word of the name is broken for them; and what the screen keeps of a row.
 
 The day in its named parts is drawn by `Tests/PartsGalleryTests.swift` (`parts-…`), from the core's own
-day: the day at four moments (waking, with nothing of what came in read, the plan not saved and a routine yesterday
-left; mid morning, with a routine not logged and meetings ahead, so the line that says now is drawn; a
-meeting about to start with something owed at it; the evening, with the day closing: `parts-day-…`), each on a phone in light and in dark, the
-whole day drawn long, at a large text size, in two columns and in three, and once in the other
-arrangement; Next's head with its door, over its rows and over "Nothing needs you now"
+day: the day at four moments (waking, with nothing of what came in read, the plan not saved and a routine
+yesterday left; mid morning, with a routine not logged and meetings ahead, so the line that says now is
+drawn; a meeting about to start with something owed at it; the evening, with the day closing:
+`parts-day-…`), each on a phone in light and in dark, the whole day drawn long, at the narrowest phone, at
+a large text size, in two columns and in three, and once in the other arrangement; what opens in place in
+the joined day, one project's updates and a task's row with its first step as its first button
+(`parts-open-…`); Next's head with its door, over its rows and over "Nothing needs you now"
 (`parts-next-head-…`); "Plan the day" leading Next (`parts-plan-leads-…`); the page of every open task
 with its two first lines and with neither (`parts-tasks-lines-…`); and the list of projects with the way
-to the priorities as its first line (`parts-projects-…`).
+to the priorities as its first line (`parts-projects-…`). `Tests/TodayGridTests.swift` reads the grid of
+Today's list in what is drawn: the times of a meeting, a routine and the line that says now at one x, a
+line with no time at the times' edge, and a routine's line of two standing as a meeting's does.
 
 `Tests/PagesGallery.swift` draws the pages under the loads they must hold, from `TodayFixtures.pages`
 (`pages-…`): the suggested tasks with seventy to answer and with four, rows opened, the last group opened,

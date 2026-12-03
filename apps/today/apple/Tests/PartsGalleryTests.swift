@@ -94,8 +94,9 @@ extension GalleryTests {
             }, at: "10:40")
     }
 
-    /// The day at the four moments the design draws: waking, with the
-    /// night unread, the plan not saved and a routine yesterday left;
+    /// The day at the four moments the design draws: waking, with
+    /// nothing of what came in read, the plan not saved and a routine
+    /// yesterday left;
     /// mid morning, with a routine not logged and meetings ahead; a
     /// meeting about to start, with something owed at it; and the evening,
     /// with the day closing.
@@ -106,15 +107,16 @@ extension GalleryTests {
         ]
     }
 
-    /// The day in its parts, one column: what stands above, Next under
-    /// its head, and Today under its own, which begins with what yesterday
-    /// left and what is done today and ends with the close of the day.
-    /// "Plan the day" leads Next on waking, and from the moment the plan is
-    /// saved Today's head has the door to it. At each of the four moments:
-    /// on a phone in light and in dark, the whole day drawn long, and at a
-    /// large text size; then in two columns and in three, where Today has
-    /// the last column and its head stands in the bar's row; and in the
-    /// other arrangement, which draws the day whole.
+    /// The day in its parts, one column: what stands above, then Updates,
+    /// Next and Today, each under its head and each one list. Today begins
+    /// with what yesterday left and what is done today and ends with the
+    /// close of the day. "Plan the day" leads Next on waking, and from the
+    /// moment the plan is saved Today's head has the door to it. At each
+    /// of the four moments: on a phone in light and in dark, the whole day
+    /// drawn long, at the narrowest phone, and at a large text size; then
+    /// in two columns and in three, where Today has the last column and
+    /// its head stands level with the head that leads the first; and in
+    /// the other arrangement, which draws the day whole.
     @Test func theDayInItsPartsAtFourMoments() async throws {
         let long = CGSize(width: 393, height: 2400)
         for (name, app) in try Self.moments() {
@@ -127,12 +129,34 @@ extension GalleryTests {
             try await gallery.both("parts-day-\(name)-phone") { DayScreen(app: app) }
             try await gallery.both("parts-day-\(name)-long", size: long) { DayScreen(app: app) }
             try await gallery.write("parts-day-\(name)-large-text", DayScreen(app: app).environment(\.dynamicTypeSize, .accessibility2), size: long)
+            try await gallery.write("parts-day-\(name)-narrow", DayScreen(app: app), size: CGSize(width: 320, height: 2400))
             for (size, frame) in Self.nextSizes.dropFirst() {
                 try await gallery.both("parts-day-\(name)-\(size)", size: frame) { DayScreen(app: app).environment(\.arrangement, .next) }
             }
             try await gallery.write(
                 "parts-day-\(name)-whole-ipad-side", DayScreen(app: app).environment(\.arrangement, .day), size: CGSize(width: 1180, height: 820))
         }
+    }
+
+    /// What opens in place in the joined day: one project's updates, as
+    /// the row's own card under the part's head, with the rows around it
+    /// closing ranks; and a task's row, whose first step is no button of
+    /// the closed row and is the opened row's first button. On a phone in
+    /// light and in dark, and beside the page column, where a row of
+    /// updates still opens in place and selects nothing.
+    @Test func aRowOfUpdatesAndATasksRowOpenInPlaceInTheDay() async throws {
+        let long = CGSize(width: 393, height: 2400)
+        let morning = Self.midMorning()
+        let update = try #require(morning.pane.updates?.items.first?.id)
+        #expect(update.hasPrefix("update:"))
+        try await gallery.both("parts-open-update", size: long) { DayScreen(app: morning, opened: [update]) }
+        try await gallery.write(
+            "parts-open-update-ipad-side", DayScreen(app: morning, opened: [update]).environment(\.arrangement, .next), size: CGSize(width: 1180, height: 820))
+        // The day where each thing starts: a task to answer, opened to its reply.
+        let day = Self.startDay()
+        let row = try #require(day.pane.next.rows.map(\.row).first { $0.step?.kind == .answer })
+        #expect(row.stepEntry == row.menu.first)
+        try await gallery.both("parts-open-row", size: long) { DayScreen(app: day, opened: ["row:" + row.id]) }
     }
 
     /// A morning of the heavy day on which a task waits on someone, a
