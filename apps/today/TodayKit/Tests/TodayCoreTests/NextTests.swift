@@ -299,7 +299,7 @@ struct NextTests {
         Record(
             id: id, kind: TodayKinds.session,
             properties: [
-                "name": .string("Session \(id)"), "tool": "Claude Code", "host": "studio", "state": .string(state),
+                "name": .string("Session \(id)"), "tool": "Agent", "host": "studio", "state": .string(state),
                 "at": TodayFixtures.ts(clock, day: day), "question": "Which of the two?", "url": .string("https://agents.example.com/s/\(id)"),
             ], version: 1)
     }
