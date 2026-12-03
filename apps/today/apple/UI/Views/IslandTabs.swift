@@ -143,8 +143,8 @@ struct IslandTimelineTab: View {
         if !m.people.isEmpty { parts.append(m.people.count == 1 ? "1 person" : "\(m.people.count) people") }
         if let until = m.until, !done { parts.append(until) }
         return IslandRow(
-            title: m.title, line: parts.joined(separator: ", "), tap: .expand, open: state.isOpen(id), dim: done,
-            action: { state.toggle(id) }
+            title: m.title, line: parts.joined(separator: ", "), tap: .expand, open: IslandNav.shared.isOpen(id), dim: done,
+            action: { IslandNav.shared.flip(id) }
         ) {
             GlyphView(glyph: .meeting)
         } accessory: {
@@ -164,8 +164,8 @@ struct IslandTimelineTab: View {
         let id = "island:row:" + row.id
         let line = [row.context, row.line].compactMap(\.self).joined(separator: ", ")
         return IslandRow(
-            title: row.title, line: line, tap: done ? .none : .expand, open: state.isOpen(id), dim: done,
-            action: { state.toggle(id) }
+            title: row.title, line: line, tap: done ? .none : .expand, open: IslandNav.shared.isOpen(id), dim: done,
+            action: { IslandNav.shared.flip(id) }
         ) {
             GlyphView(glyph: done ? .done : row.glyph)
         } accessory: {

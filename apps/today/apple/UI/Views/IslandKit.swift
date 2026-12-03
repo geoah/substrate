@@ -65,10 +65,11 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
             .padding(.vertical, 10)
             .opacity(dim ? 0.55 : 1)
             if open {
-                opened().padding(.bottom, 12).transition(.opacity.combined(with: .move(edge: .top)))
+                opened().padding(.bottom, 12).transition(Island.reveal)
             }
         }
         .padding(.horizontal, 12)
+        .clipped()
         .accessibilityHint(hint)
     }
 
@@ -150,7 +151,6 @@ struct IslandCard: ViewModifier {
 /// one small button, and the arrow of what opens in place.
 struct IslandSection<Trailing: View, Content: View>: View {
     @Environment(\.sizes) private var sizes
-    @Environment(PaneViewState.self) private var state
     var id: String
     var tile: Tile?
     var title: String
@@ -160,13 +160,13 @@ struct IslandSection<Trailing: View, Content: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
 
-    private var folded: Bool { state.isOpen("island:fold:" + id) != startsFolded }
+    private var folded: Bool { IslandNav.shared.isOpen("island:fold:" + id) != startsFolded }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sizes.gap) {
             HStack(spacing: 8) {
                 Button {
-                    state.toggle("island:fold:" + id)
+                    IslandNav.shared.flip("island:fold:" + id)
                 } label: {
                     HStack(alignment: .center, spacing: sizes.gap) {
                         if let tile { TileView(tile: tile, size: .row) }
@@ -184,7 +184,7 @@ struct IslandSection<Trailing: View, Content: View>: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: sizes.target)
-            if !folded { content().transition(.opacity) }
+            if !folded { content().transition(Island.reveal) }
         }
     }
 }
