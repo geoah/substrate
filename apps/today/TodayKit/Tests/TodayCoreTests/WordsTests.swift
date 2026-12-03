@@ -1055,3 +1055,63 @@ struct FragmentTests {
         #expect(engine("08:40").leftWords(of: vendor) == "Was due Wed 18 Nov. A day late, and the vendors saw last night's errors.")
     }
 }
+
+@Suite("Said once on a task's page", .timeLimit(.minutes(10)))
+struct TaskPageOnceTests {
+    private func page(_ engine: DayEngine, _ id: String) throws -> TaskPage {
+        guard case let .task(page) = engine.page(.task(id)) else { throw CancellationError() }
+        return page
+    }
+
+    @Test func aLateTasksPillGoesWhereTheLineOverItSaysItsDay() throws {
+        let day = engine(
+            edit: only([
+                task("late", ["dueDay": "2026-11-18"]),
+                task("why", ["dueDay": "2026-11-18", "priorityReason": "The vendors saw last night's errors."]),
+            ]))
+        // The line under the title says when it was due, so no pill says it a second time.
+        let late = try page(day, "late")
+        #expect(late.line == "Was due Wed 18 Nov" && late.card.chips.pills.isEmpty)
+        // Where the line says why the task matters, the pill is what says it is late: with its real day, in the
+        // words every line says it in, never a day named from today.
+        let why = try page(day, "why")
+        #expect(why.line == "The vendors saw last night's errors" && why.card.chips.pills == [Pill(.caution, "Was due Wed 18 Nov")])
+        // In Next the row's reason is drawn over its card: there the day is the reason, and the pill goes on both.
+        for id in ["late", "why"] {
+            let entry = try #require(day.nextEntries.first { $0.task.id == id })
+            let row = day.nextRow(entry).row
+            guard case let .task(card) = row.body else { return #expect(Bool(false)) }
+            #expect(row.line == "Was due Wed 18 Nov" && card.chips.pills.isEmpty, "\(id)")
+        }
+        // No pill of the day, on any page of the invented day, names a day from today.
+        let all = try everyWord(engine("11:30")) + everyWord(engine("08:20"))
+        #expect(!all.contains("Due yesterday") && !all.contains("\"word\":\"Due "))
+    }
+
+    @Test func aSentReplysPageSaysWhenOnceAndItsTitleEndsWithTheFilledTickThatOpensItAgain() throws {
+        let later = engine("12:00") { TodayFixtures.starts(&$0) }
+        let sent = try page(later, "s-thanks")
+        // "Sent at 11:43." stands in its reply: "Done at 11:43" over the title would say the same moment again.
+        #expect(sent.eyebrow == nil && sent.card.reply?.sent == "Sent at 11:43." && sent.card.said == nil)
+        // The title's mark is the filled tick, which opens the task again; the glyph that leads it stays a task's.
+        #expect(sent.glyph == .task)
+        #expect(sent.tick == ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen("s-thanks")))
+        // Finished at another time than its reply went, both are said: they are two moments.
+        let other = engine("16:00") { state in
+            TodayFixtures.starts(&state)
+            state.linked.records[RecordFold.key(TodayKinds.task, "s-thanks")]?.properties["completedAt"] = .string(
+                TodayFixtures.stamp(TodayFixtures.at("15:00")))
+        }
+        let both = try page(other, "s-thanks")
+        #expect(both.eyebrow == "Done at 15:00" && both.card.reply?.sent == "Sent at 11:43.")
+        // A task finished with no reply from here says when over its title, and ends with the same tick.
+        let done = engine("11:30")
+        let finished = try #require(done.day.tasks.first { $0.status == .done && $0.completedAt.map(done.isToday) == true })
+        let plain = try page(done, finished.id)
+        #expect(plain.eyebrow == done.finishedWords(finished) && plain.tick?.command == .reopen(finished.id) && plain.tick?.role == .primary)
+        #expect(plain.glyph == .task)
+        // An open task has no tick at its title: its Done is its card's.
+        let open = try page(done, "p-vendor")
+        #expect(open.tick == nil && open.eyebrow == nil && open.card.done != nil)
+    }
+}

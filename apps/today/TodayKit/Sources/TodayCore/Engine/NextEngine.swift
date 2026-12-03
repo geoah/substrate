@@ -437,6 +437,8 @@ extension DayEngine {
             if case var .task(card) = row.body {
                 // Why it matters, where its record says so, is said first on the opened row: the closed one says why it is here.
                 if let why = task.reason { card.why = why }
+                // The row's reason is drawn over the card: a pill that says the same day is not drawn under it.
+                card = DayEngine.saidOnce(card, under: entry.reason)
                 row.body = .task(card)
                 // Who asked and when: over the quoted ask, or in the brief where that is drawn in full.
                 let asked = card.reply.map { $0.ask.quote != nil && $0.ask.line != nil } ?? false

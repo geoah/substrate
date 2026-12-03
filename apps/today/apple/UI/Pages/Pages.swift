@@ -236,7 +236,10 @@ struct TaskPageView: View {
     var body: some View {
         // The task it is a step of, above its title, and the way to it.
         if let within = page.within { WithinLink(button: within) }
-        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe)
+        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
+            // A finished task's filled tick, which opens it again.
+            if let tick = page.tick { PaneButton(tick, small: true) }
+        }
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
             Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)

@@ -83,7 +83,7 @@ public struct Step: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The step's task id.
     public var id: String
     public var title: String
-    /// "Due today.", "Done at 11:52."
+    /// "Due today", "Done at 11:52"
     public var line: String?
     public var done: Bool
     /// Open, it finishes the step, with the countdown every tick has; filled,
