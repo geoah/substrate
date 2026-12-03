@@ -650,7 +650,8 @@ def a_rooms(packet, verdict, quote):
         owner, which is an ask, with nobody to name as asking;
       - a quote that stands only in steps the notes give to someone in a room, or to a room, is
         not the owner's by that, whatever the step says. The labels in its brackets decide;
-      - a quote that itself says "someone in" a room did it is the same;
+      - a quote that itself says "someone in" a room did it is the same, where the room is one the
+        record names. "Someone in finance" names a team and no room, and downgrades nothing;
       - and, for a show, where the words the TASK quotes stand under a room's label and nowhere
         under the owner's own name (`task.quoted`), no other passage makes it theirs either: the
         task's maker heard a room and guessed. This is what a model cannot talk its way past by
@@ -681,10 +682,12 @@ def a_rooms(packet, verdict, quote):
             room = next(label for label in labels if room_of(label, rooms) is not None)
             return "The transcript gives these words to \"%s\", a room, not you by name: who in it spoke cannot be told." % room
     if SOMEONE_IN in _flat(quote) and not named:
-        # The room the quote names first, by the label the record gives it; where it names a place
-        # the record labels nobody by ("someone in finance"), the sentence claims no room.
-        said = sorted((_flat(quote).find(SOMEONE_IN + bare(room).lower()), room) for room in rooms if SOMEONE_IN + bare(room).lower() in _flat(quote))
-        return "%s give this to %s, not you by name." % (notes, "\"Someone in %s\"" % said[0][1] if said else "someone they do not name")
+        # The room the quote names first, by the label the record gives it, as whole words. Where it
+        # says "someone in" what the record labels nobody by ("someone in finance", a team), this
+        # rule says nothing: a team is no room, and the quote is judged as any other.
+        said = sorted((at, room) for at, room in ((_find(SOMEONE_IN + " ".join(_words(bare(room))), _flat(quote)), room) for room in rooms) if at >= 0)
+        if said:
+            return "%s give this to \"Someone in %s\", not you by name." % (notes, said[0][1])
     if verdict == "show" and not named:
         claims = [claim for claim in (packet.get("task") or {}).get("quoted") or [] if isinstance(claim, dict)]
         if any(claim.get("room") for claim in claims) and not any(claim.get("mine") for claim in claims):
