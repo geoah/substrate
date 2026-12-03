@@ -23,11 +23,12 @@ struct PaneView<Header: View>: View {
     /// is said of a repository with nothing in it. False for Today in a
     /// column of its own: the day has one bar, in its first column.
     var bar = true
-    /// Without the bar: the room the first column's bar takes with what
-    /// stands above it. The head of this column's first part stands in
-    /// that room, on the line the day's date is on, so the column's first
-    /// line stands beside the first card under that bar. It scrolls away
-    /// with the column, as the bar does with its own.
+    /// Without the bar: the room the first column's bar takes, with what
+    /// stands above it and the gap under it. This column leaves that room
+    /// over its first place, so it begins where the first column's parts
+    /// begin under the bar: its head stands level with the head that leads
+    /// the first column, and its first line level with that part's. The
+    /// room scrolls away with the column, as the bar does with its own.
     var lead: CGFloat = 0
     /// Opens Settings, where the system gives the app no menu for it: a
     /// button at the end of the bar.
@@ -62,9 +63,8 @@ struct PaneView<Header: View>: View {
                             barRoom?($0)
                         }
                     }
-                    // Without the bar, the column's first head has the bar's row: the gap under that row is the
-                    // one every place has above it.
-                    PaneSectionsView(pane: pane, sections: sections, headRoom: bar ? nil : lead - sizes.gap)
+                    // Without the bar, the column leaves the bar's room over its first place.
+                    PaneSectionsView(pane: pane, sections: sections, lead: bar ? 0 : lead)
                 }
                 .padding(.horizontal, sizes.side)
                 .padding(.top, sizes.columnTop)
@@ -350,13 +350,13 @@ struct PaneSectionsView: View {
     @Environment(\.sizes) private var sizes
     var pane: PanePresentation
     var sections: [PaneSection] = PaneSection.allCases
-    /// Where the column has no bar of its own (Today's, the last of
-    /// three): the room the day's bar takes in the first column. The head
-    /// of the column's first part stands in that room, on the line the
-    /// day's date is on, as a page's way back does in the page column: so
-    /// the first line under it stands where every column's first card
-    /// does. Nil where the bar stands over the parts.
-    var headRoom: CGFloat?
+    /// The room over the column's first place: none where the bar stands
+    /// over the parts, and the room the day's bar takes in the first
+    /// column where this column has no bar of its own (Today's, the last
+    /// of three). So under the bar's row every column begins at one
+    /// height, whatever begins it: a card, or a named part's head with
+    /// its first line one head lower.
+    var lead: CGFloat = 0
 
     @Environment(PaneViewState.self) private var state
     /// The fill of the selected row is one thing down the column: it moves
@@ -368,11 +368,7 @@ struct PaneSectionsView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(places) { place in
                 let first = place.id == places.first?.id
-                // The head in the bar's row: in the middle of a row a target tall, at the foot of the bar's room.
-                let room = first && place.isHead ? headRoom : nil
                 PanePlaceView(place: place, selection: selection)
-                    .frame(minHeight: room.map { min($0, sizes.target) })
-                    .frame(minHeight: room, alignment: .bottom)
                     .padding(.top, top(place, first: first))
                     .id(place.id)
                     .transition(.arrive)
@@ -380,12 +376,11 @@ struct PaneSectionsView: View {
         }
     }
 
-    /// The room above a place: none on the first and between two lines of
-    /// one surface, a little more above a part's name. A column with no
-    /// bar that begins with no head leaves the bar's room over its first
-    /// place.
+    /// The room above a place: the column's lead over its first, none
+    /// between two lines of one surface, and a little more above a part's
+    /// name.
     private func top(_ place: PanePlace, first: Bool) -> CGFloat {
-        if first { return place.isHead ? 0 : headRoom.map { $0 + sizes.gap } ?? 0 }
+        if first { return lead }
         if place.joined { return 0 }
         if place.isHead { return sizes.gap + sizes(6) }
         return sizes.gap

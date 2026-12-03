@@ -153,8 +153,8 @@ struct DayScreen<Notices: View>: View {
         let entries = arrangement == .next ? rows : []
         let column = arrangement == .next ? PageColumn.of(path: state.path, selected: state.selected, entries: entries) : PageColumn()
         let beside = column.route.map { app.page($0) }
-        // The room the day's bar takes above its first card: every column beside the day stands its first card
-        // under as much, in both arrangements. Until the bar is laid out, the room a bar of one line takes.
+        // The room the day's bar takes above what stands under it: every column beside the day begins under as
+        // much, in both arrangements. Until the bar is laid out, the room a bar of one line takes.
         let lead = (barRoom ?? sizes.target) + sizes.gap
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
@@ -661,12 +661,16 @@ struct DayScreen<Notices: View>: View {
     /// `PageColumn` says; a page covers the day only where the day has the
     /// window to itself, as on a phone.
     ///
-    /// Every column's first card stands at one height: the day's first
-    /// card stands under its bar, so the page's card, Today's first line
-    /// and a conversation's card stand under as much room (`barRoom`),
-    /// and the three share one top line whatever is said above the bar.
-    /// That room is the bar's row in each column: the page column has the
-    /// way back in it where a page was opened, and Today's has its head.
+    /// Under the bar's row every column begins at one height, whatever
+    /// begins it: the day's parts stand under its bar, so the page's
+    /// card, Today's head and a conversation's card stand under as much
+    /// room (`barRoom`), and the three share one top line whatever is said
+    /// above the bar. A named part's head has no surface, so the first
+    /// line of a column that a head begins (Updates' or Next's in the
+    /// first, Today's in the last) stands one head lower than a card that
+    /// begins a column. That room is the bar's row in each column: the
+    /// page column has the way back in it where a page was opened, and
+    /// Today's column has nothing in it.
     ///
     /// - Parameters:
     ///   - window: the window's width, and its whole height, which the
@@ -768,9 +772,9 @@ struct DayScreen<Notices: View>: View {
     /// Today in a column of its own, the last of three: the part as one
     /// column draws it, what yesterday left and what is done today first,
     /// then the timeline. It has no bar and no field, which are the first
-    /// column's. Its head stands in the bar's row, on the line the day's
-    /// date is on, and its first line where every column's first card
-    /// does.
+    /// column's. It begins under the bar's row, where every column
+    /// begins: its head level with the head that leads the first column,
+    /// and its first line one head lower.
     private func todayColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
         PaneView(pane: app.pane, sections: [.today], bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
     }

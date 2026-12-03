@@ -1039,13 +1039,14 @@ chosen.
   `DayColumns.fit` as where there is a conversation to show, so the two cannot drift apart.
 - **Two columns** are the day and the page column. The day is one view, as one column has it, so it keeps
   how far it is scrolled and what is open in it when a fold is opened and closed.
-- **Three columns** are Next, the page column and Today. The first is the pane with `above` and `next`
-  (`PaneView(sections:)` with `PaneSection.besideToday`): the one column's order without
+- **Three columns** are Next, the page column and Today. The first is the pane with `above`, `updates`
+  and `next` (`PaneView(sections:)` with `PaneSection.besideToday`): the one column's order without
   Today, under the day's one bar and over the field. The last is the pane with `today`, and no
   bar. Each scrolls by itself. Going between two columns and three keeps what is selected and what is
   open, and may lose how far the day was scrolled.
-- **Today's column is Today, whole.** Its head, with the door to the plan once that is saved, stands in the room the day's bar takes in the first column,
-  on the line the day's date is on (`PaneSectionsView.headRoom`), and scrolls away with the column as the
+- **Today's column is Today, whole.** Its head, with the door to the plan once that is saved, begins the
+  column under the room the day's bar takes in the first (`PaneSectionsView.lead`), level with the head
+  that leads the first column, and scrolls away with the column as the
   bar does with its own. Under it stand what yesterday left, "Earlier today", which opens in place there as
   it does in the day (the device keeps the one choice for both), and the timeline. While the calendar is
   being read, "Reading the calendar…" follows what is done in every arrangement. Nothing says where a
@@ -1120,9 +1121,14 @@ chosen.
   column, a row that is selected and a page that is opened close the conversation: what was asked for has
   the column. In one column it is the sheet, which is light or dark as the ground under it is
   (`Ground.sheetScheme`), as Settings' sheet is.
-- **Every column's first card stands at one height.** The day's first card stands under its bar, so the
-  page's card, Today's first line under its head and a conversation's card stand under as much room: the bar's
-  height as it was laid out (`PaneView.barRoom`), with whatever is said above it. The three share one top
+- **Under the bar's row every column begins at one height**, whatever begins it. The day's parts stand
+  under its bar, so the page's card, Today's head and a conversation's card stand under as much room: the bar's
+  height as it was laid out (`PaneView.barRoom`), with whatever is said above it. A named part's head has no
+  surface, so the first line of a column that a head begins stands one head lower than a card that begins
+  one: the head that leads the first column (Updates', or Next's where nothing came in) and Today's in the
+  last are on one line, their first lines on another, and a page's card begins on the heads' line. Where
+  something stands above the named parts (what cannot wait, a meeting about to start), a card begins the
+  first column, on that line. The three share one top
   line, a page's card stays where it is when a way back appears over it, and the margins are the other
   arrangement's (`PaneSizes.side` from the window's edges and from the column beside). The room the
   system's window controls take on an iPad is left above every column, not above the first alone.
@@ -1144,9 +1150,10 @@ chosen.
 `ArrangementTests` holds the choice, the rule, the widths, the page column and the selection as pure
 functions, and the screen in a window that goes from three columns to two, to one and back, and from one
 arrangement to the other and back, with what was selected kept. It also holds, in the pictures themselves,
-that one column is the same picture in either arrangement, point for point, and that every column's first
-card starts at one height in both arrangements: with a way back, with a control in the page's bar, with a
-conversation open and with nothing in Next, on an iPad both ways and in a Mac's window. And it holds where each thing starts beside the
+that one column is the same picture in either arrangement, point for point, and that under the bar's row
+every column begins at one height in both arrangements, a card on that line and a part's first line one
+head lower: with a way back, with a control in the page's bar, with a
+conversation open, with nothing in Next and with something that cannot wait, on an iPad both ways and in a Mac's window. And it holds where each thing starts beside the
 page column: that a task's page holds what its opened row holds, that a session's row has no page and
 opens in place, that a step taken in a row selects it and asks its page for the part, that Answer brings
 the reply's field into view in a window that is too low to show it, that the row the owner came back to is

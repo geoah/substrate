@@ -959,11 +959,8 @@ Where the day leads with Next:
   what stood there: the page of every open task, the suggested tasks, a
   project, what is not with the owner, and every other page.
 - **Today is the last of three columns**, whole: its head with the door to
-  the plan, what yesterday left, "Earlier today" and the timeline. Its head
-  stands in the room the day's bar takes in the first column, on the line
-  the day's date is on, so Today's first line stands beside the first card
-  under that bar. In one column and in two the day is whole, and Today is
-  its last part.
+  the plan, what yesterday left, "Earlier today" and the timeline. In one
+  column and in two the day is whole, and Today is its last part.
 - **The first of three columns is the day's order without Today**: what
   stands above the named parts, Updates, then Next and its lines.
 - **The conversation is no column.** It opens as a card over the last column
@@ -973,10 +970,14 @@ Where the day leads with Next:
 - **Leaving the front takes back a send that is counting**, whichever column
   its field is in.
 
-Every column's first card stands at one height, in both arrangements: under
-the room the day's bar takes. A page beside the day has no bar of its own
-there: its way back and its one control (a project's flag) stand in that
-room, on the line the day's date is on, as the head of Today's column does
+Under the bar's row every column begins at one height, in both
+arrangements, whatever begins it: a card, or a named part's head with its
+first line one head lower. So the head that leads the first column
+(Updates', or Next's where nothing came in) and Today's head in the last
+stand on one line, and so do their first lines; a page's card begins on the
+heads' line. A page beside the day has no bar of its own there: its way
+back and its one control (a project's flag) stand in the bar's row, on the
+line the day's date is on
 ([the seam](docs/seam.md#next-a-page-the-clock)). In the other arrangement
 the day is as one column draws it, a row opens in place, and the conversation
 has a column of its own

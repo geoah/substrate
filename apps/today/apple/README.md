@@ -177,8 +177,9 @@ The rules the guide gives hold in the views, not in each screen:
   but Today, `PaneSection.besideToday`, and Today). A named part is under its head (`PartHeadView`): Updates'
   wherever anything came in, over its rows and over none; Next's
   wherever Next has a door or rows, also over what it says in its rows' place; and Today's wherever Today
-  has its door or holds anything; no part draws a name over nothing. In a column of its own Today's head stands in the room
-  the day's bar takes in the first column (`PaneSectionsView.headRoom`).
+  has its door or holds anything; no part draws a name over nothing. In a column of its own Today leaves
+  the room the day's bar takes over its head (`PaneSectionsView.lead`), so under the bar's row every column
+  begins at one height: a card, or a part's head with its first line one head lower.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.

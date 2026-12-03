@@ -538,31 +538,37 @@ import TodayCore
         #expect(plain == selected)
     }
 
-    /// Every column's first card stands at one height, in both arrangements:
-    /// the day's first card under its bar, a page's card, Today's first
-    /// line under its head (which stands in the bar's row of its column)
-    /// and a conversation's card, whether the page has a way back, a
-    /// control of its own in its bar (a project's flag) or neither, and
-    /// whether Next holds anything. On an iPad on its side and upright, and
-    /// in a Mac's window. Measured in the picture itself, so a page that
-    /// changes what stands above its card is found here. Where a named
-    /// part's head leads the first column (Updates, where what is done
-    /// heads the clock's column), the head's line stands at that height
-    /// and the column's first card one head lower.
-    @Test func everyColumnsFirstCardStandsAtOneHeight() async throws {
+    /// Under the bar's row every column begins at one height, in both
+    /// arrangements, whatever begins it: a card (what cannot wait, a
+    /// page's card, a conversation's), or a named part's head, which has
+    /// no surface, with its first line one head lower. So the head that
+    /// leads the first column (Updates', or Next's where nothing came in)
+    /// and Today's head in the last of three stand on one line, and so do
+    /// their first lines; a page's card begins on the heads' line. Whether
+    /// the page has a way back, a control of its own in its bar (a
+    /// project's flag) or neither, and whether Next holds anything. On an
+    /// iPad on its side and upright, and in a Mac's window. Measured in
+    /// the picture itself, so a page or a part that changes what stands
+    /// above its first line is found here.
+    @Test func underTheBarsRowEveryColumnBeginsAtOneHeight() async throws {
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let quiet = try #require(TodayFixtures.all.first { $0.name == "today-next-empty" }).app
+        // Something cannot wait: a card begins the first column, and no head.
+        let urgent = try #require(TodayFixtures.all.first { $0.name == "today-interrupt" }).app
         let door = try #require(full.pane.composer.chat)
         let sizes = PaneSizes()
-        // Under a bar of one line: the column's top, the bar's row, and the gap to the first card.
+        // Under a bar of one line: the column's top, the bar's row, and the gap under it. Every column begins here.
         let line = sizes.columnTop + sizes.target + sizes.gap
+        // A part's head, and the gap between it and the part's first line.
+        let head = sizes(28) + sizes.gap
         let stand = ChatScreen { _, _, _, _, _ in AnyView(Color.white) }
         let scenes: [(name: String, app: TodayPresentation, path: [TodayRoute], asking: ChatDoor?)] = [
             ("a row's page", full, [], nil), ("a page with its way back", full, [.openTasks], nil),
             ("a page with a control in its bar", full, [.project("extapi")], nil), ("a conversation", full, [], door),
-            ("the projects", quiet, [], nil),
+            ("the projects", quiet, [], nil), ("something that cannot wait", urgent, [], nil),
         ]
         var measured = 0
+        var heads = (first: 0, today: 0, cards: 0)
         for arrangement in Arrangement.allCases {
             for window in [CGSize(width: 1180, height: 820), CGSize(width: 820, height: 1180), OffscreenDrawing.mac] {
                 for scene in scenes {
@@ -575,22 +581,27 @@ import TodayCore
                         .environment(\.arrangement, arrangement)
                     let picture = try Picture(try await OffscreenDrawing.png(day, size: window), width: window.width)
                     let said = "\(arrangement), \(Int(window.width)) by \(Int(window.height)), \(scene.name)"
-                    // The day's first card, under the bar's row; a page over the day, and each column beside it,
-                    // from the window's top.
+                    // The first column: the day under its bar's row, or a page over the day, from the window's top.
                     let first = try #require(picture.edge(at: columns.first, from: columns.dayCovered ? 0 : sizes.columnTop + sizes.target + 1))
-                    // A part's head has no surface: it stands where the first card would, and its rows under it.
-                    let head = Self.headLeads(arrangement, in: window, scene.app.pane, covered: columns.dayCovered, sizes: sizes) ? sizes(28) + sizes.gap : 0
-                    #expect(abs(first - line - head) <= 0.5, "\(said): the first column's first card at \(first)")
+                    let leads = Self.headLeads(arrangement, in: window, scene.app.pane, covered: columns.dayCovered, sizes: sizes)
+                    #expect(abs(first - line - (leads ? head : 0)) <= 0.5, "\(said): the first column's first surface at \(first)")
+                    if leads { heads.first += 1 } else { heads.cards += 1 }
                     for centre in columns.others {
                         let top = try #require(picture.edge(at: centre, from: 0))
-                        #expect(abs(top - line) <= 0.5, "\(said): a column's first card at \(top), the first column's at \(first)")
+                        // Today's column begins with Today's head, unless a conversation's card stands over it.
+                        let today =
+                            centre == columns.today && scene.asking == nil
+                            && !PanePlace.places(of: scene.app.pane, in: [.today], open: [], showsDone: false).isEmpty
+                        #expect(abs(top - line - (today ? head : 0)) <= 0.5, "\(said): a column's first surface at \(top), the first column's at \(first)")
+                        if today { heads.today += 1 }
                         measured += 1
                     }
                 }
             }
         }
-        // Every scene has a column beside its first, at every size.
+        // Every scene has a column beside its first, at every size; and each way a column begins was measured.
         #expect(measured >= Arrangement.allCases.count * 3 * scenes.count)
+        #expect(heads.first > 0 && heads.today > 0 && heads.cards > 0, "\(heads)")
     }
 
     /// Whether the first column's first place is a named part's head, and
@@ -605,17 +616,21 @@ import TodayCore
 
     /// Where to measure each column of a window: a line down the first
     /// column that crosses its first card and nothing of its bar, and one
-    /// down the middle of each column beside it.
+    /// down the middle of each column beside it; and which of those is
+    /// Today's, the last of three where the day leads with Next.
     /// - Parameter paged: a page is open, which in the other arrangement
     ///   covers the day where the day has only the conversation beside it.
-    static func columns(_ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat]) {
+    static func columns(
+        _ arrangement: Arrangement, in window: CGSize, paged: Bool, sizes: PaneSizes
+    ) -> (first: CGFloat, dayCovered: Bool, others: [CGFloat], today: CGFloat?) {
         switch arrangement {
         case .next:
             let columns = NextColumns.fit(width: window.width, height: window.height, sizes: sizes)
             let widths = columns.widths(in: window.width, sizes: sizes)
             var others = [widths.first + widths.page / 2]
-            if columns == .three { others.append(widths.first + widths.page + widths.today / 2) }
-            return (widths.first * 0.3, false, others)
+            let today = columns == .three ? widths.first + widths.page + widths.today / 2 : nil
+            if let today { others.append(today) }
+            return (widths.first * 0.3, false, others, today)
         case .day:
             let columns = DayColumns.fit(width: window.width, height: window.height, chat: true, sizes: sizes)
             let chat = columns.chatWidth(in: window.width, sizes: sizes)
@@ -625,7 +640,7 @@ import TodayCore
             if columns == .all { others.insert(day + side / 2, at: 0) }
             // Beside the conversation alone a page covers the day, and its own card is the first column's.
             let covered = paged && columns == .chat
-            return (covered ? day * 0.5 : day * 0.3, covered, others)
+            return (covered ? day * 0.5 : day * 0.3, covered, others, nil)
         }
     }
 
