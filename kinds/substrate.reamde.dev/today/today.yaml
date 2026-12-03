@@ -232,10 +232,13 @@ data:
   # task the owner took on is theirs by their own word and is shown as
   # before. For a suggestion that is not shown no step, question or fact
   # is kept. A room is never who waits or who has a task.
-  # Nobody is written as waiting without a record that shows who asked:
-  # everyone a `waiting` line names wrote a message of the thread, or
-  # speaks under their own name in the meeting. A name only the task's own
-  # words give is left out.
+  # In a meeting nobody is written as waiting who did not speak there: for
+  # a task made from a meeting everyone a `waiting` line names speaks in it
+  # under their own name, and a name only the task's own words give is left
+  # out. On every other source the line stands as in version 8, since no
+  # other packet says who is in the conversation (a pull request carries
+  # no author, a forward holds the ask in what it quotes, a bot relays a
+  # person).
   # A thing said in a meeting carries when the meeting began. A
   # transcript's own `at` is when its notes were made. `stamporigin` writes
   # the start of the meeting the transcript names, or nothing; its trigger
