@@ -53,8 +53,9 @@ extension GalleryTests {
     }
 
     /// A row opened in place: its own card on the row's place, with the
-    /// project's new items and no other's, the question of whose they are
-    /// under the first, the links, then "Got it" and "Open the project".
+    /// project's new items and no other's and their links, the question of
+    /// whose they are after them where it is about them all and under its
+    /// item where it is one of them, then "Got it" and "Open the project".
     /// And a row that holds something marked urgent that waits.
     @Test func aRowOfUpdatesOpensInPlaceAsItsOwnCard() async throws {
         let app = Self.day(HandScenes.updates())

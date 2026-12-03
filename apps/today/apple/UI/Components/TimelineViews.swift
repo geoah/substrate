@@ -88,9 +88,11 @@ struct UnderTime<Content: View>: View {
 ///
 /// Opened, it is the row's own card, as a task's row opens: the same head,
 /// which stays where it is and grows, with the button that closes the row
-/// at the card's top right; under it that project's items and no other's,
-/// the question of whose they are directly under the item it is asked of,
-/// then "Got it" and "Open the project". It is one surface that changes
+/// at the card's top right; under it that project's items and no other's;
+/// the options of whose they are directly under the item they are about,
+/// or after all the items, with the reason said over them, where they are
+/// about the project; then "Got it" and "Open the project". It is one
+/// surface that changes
 /// from the list's to a card's (`PanelSurface`), so the row is seen to open
 /// and to close, and nothing is put under the line as a second panel.
 struct UpdateRowView: View {
@@ -243,8 +245,9 @@ struct UpdateRowView: View {
     // MARK: Opened
 
     /// What the opened row holds, under its name: its items, the newest
-    /// first, with the question of whose they are directly under the item
-    /// it is asked of; then what is done with them.
+    /// first; the decision of whose they are, directly under the item it
+    /// is about, or after them all where it is the project's; then what
+    /// is done with them.
     private var opened: some View {
         // One view that arrives, with the spacing of the list it is: a transition on several views at once lays them out as its own.
         VStack(alignment: .leading, spacing: sizes(14)) {
@@ -253,6 +256,11 @@ struct UpdateRowView: View {
                     UpdateItemView(item: item)
                     if let decision = row.decision, decision.under == item.id { UpdateDecisionView(decision: decision) }
                 }
+            }
+            // A decision that is the project's, and no item's, is read after the things it is about: it stands
+            // after the last of them and before what is done with them.
+            if let decision = row.decision, !row.items.contains(where: { $0.id == decision.under }) {
+                UpdateDecisionView(decision: decision)
             }
             if row.gotIt != nil || row.open != nil {
                 WrapLayout(spacing: sizes.betweenButtons) {
@@ -337,10 +345,10 @@ struct UpdateItemView: View {
     }
 }
 
-/// Whether a project's updates are the owner's to take, directly under the
-/// item it is asked of: the question, where it is not that item's own
-/// sentence again, and the one list of its two options. A tap answers at
-/// once, and the choice stays, filled.
+/// Whether a project's updates are the owner's to take: the one list of
+/// its two options, and over it the reason, where that is a sentence of
+/// its own and not the words of the item the list stands under. A tap
+/// answers at once, and the choice stays, filled.
 struct UpdateDecisionView: View {
     @Environment(\.sizes) private var sizes
     var decision: UpdateDecision

@@ -145,8 +145,9 @@ public struct UpdatesPresentation: Codable, Equatable, Sendable {
 /// and under the name the first of `items` with when it happened before
 /// its words (`when`), two lines at most: the closed row shows the thing
 /// the opened row starts with. Opened in place it is the row's own card:
-/// `items`, each in full; `decision` directly under the item it is about;
-/// then `gotIt` and `open`.
+/// `items`, each in full; `decision` directly under the item it is about,
+/// or after them all where it is about the project; then `gotIt` and
+/// `open`.
 public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// The one small thing a closed row ends its name's line with.
     public enum End: Codable, Equatable, Hashable, Sendable {
@@ -183,7 +184,9 @@ public struct UpdateRow: Codable, Equatable, Sendable, Identifiable {
     /// empty.
     public var items: [UpdateItem]
     /// Where the project's updates may be the owner's: its two options,
-    /// drawn directly under the item it is about (`UpdateDecision.under`).
+    /// drawn directly under the item it is about (`UpdateDecision.under`),
+    /// and after the last of `items`, with its reason said, where it is
+    /// about the project.
     public var decision: UpdateDecision?
     /// "Got it": this project's are read. Nil where nothing in it is new.
     public var gotIt: ButtonPresentation?
@@ -256,23 +259,26 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
 /// Whether a project's updates are the owner's to take: one list of two
 /// options, "Take it" and "Not mine", which a tap answers at once. A
 /// digest's reason for asking is either one of the project's items, in
-/// that item's own sentence, or a sentence of its own.
+/// that item's own sentence, or a sentence of its own: the decision is
+/// then that item's, or the project's.
 public struct UpdateDecision: Codable, Equatable, Hashable, Sendable {
-    /// The item it stands directly under (`UpdateItem.id`). Where the
-    /// reason is an item's own sentence it is that item, wherever it
-    /// stands in the row's list, and "Take it" makes a task of it. Where
-    /// the reason is a sentence of its own it is the first of the row's
-    /// that came in, which "Take it" then makes a task of.
-    public var under: String
-    /// The reason, where it is a sentence of its own: "Nobody has these in
-    /// the sources checked. Are they yours?" Nil where it is the sentence
-    /// of the item the decision stands under: it is not said twice.
+    /// The item it is about and stands directly under (`UpdateItem.id`),
+    /// wherever that stands in the row's list: the one the reason names in
+    /// its own sentence, which "Take it" makes a task of. Nil where the
+    /// reason is a sentence of its own: the decision is the project's, and
+    /// stands after the row's items and before its buttons; "Take it" then
+    /// makes a task of the item the row leads with.
+    public var under: String?
+    /// The reason, said over the options, where it is a sentence of its
+    /// own: "Nobody has these in the sources checked. Are they yours?" Nil
+    /// where it is the sentence of the item the decision stands under: it
+    /// is not said twice.
     public var question: String?
     public var options: OptionList
     /// "Chosen.", once it is answered.
     public var chosen: String?
 
-    public init(under: String, question: String?, options: OptionList, chosen: String? = nil) {
+    public init(under: String?, question: String?, options: OptionList, chosen: String? = nil) {
         self.under = under
         self.question = question
         self.options = options

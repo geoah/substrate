@@ -1751,9 +1751,11 @@ struct WriteTests {
         // The row leaves the day, and the door counts what is left.
         let after = await row.presentation.pane.updates
         #expect(after?.rows.map(\.id) == ["security", "hiring"] && after?.door.title == "All updates, 3")
-        // On waking the project that may be the owner's stands first, and says so.
+        // On waking the project that may be the owner's stands first, and says so. Its question is a sentence
+        // of its own, about all that came in on it: it stands after the row's items.
         let waking = TodayCoreTests.pane("07:05").updates?.rows.first
-        #expect(waking?.id == "security" && waking?.end == .pill(Pill(.caution, "Yours?")) && waking?.decision?.under == waking?.items.first?.id)
+        #expect(waking?.id == "security" && waking?.end == .pill(Pill(.caution, "Yours?")))
+        #expect(waking?.decision?.question == "Nobody has these in the sources checked. Are they yours?" && waking?.decision?.under == nil)
         // "Got it, all read": the night is read, as its own command writes it, and every project that holds
         // something new is marked, as its own "Got it" marks it. One command, on one button.
         let all = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)

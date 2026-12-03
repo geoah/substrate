@@ -166,9 +166,11 @@ in the list, and no question is said: the item's words are it. "Take it"
 makes a task of that item, on the project. An item that is read, or older
 than what the row holds, is listed for its options all the same, last and
 dimmed. Where the reason is a sentence of its own ("Nobody has these in the
-sources checked. Are they yours?"), it is said with the options under the
-row's first item, and "Take it" makes a task of that first item. The closed
-row is the same in both: the "Yours?" pill, and the thing that leads.
+sources checked. Are they yours?"), it is about the project: it is said over
+the options after the row's items, before "Got it", so it is read after the
+things it is about and not under one of them, and "Take it" makes a task of
+the thing that leads the row. The closed row is the same in both: the
+"Yours?" pill, and the thing that leads.
 
 **Something marked urgent that the assistant holds back** is the first item
 of its project's row, with the urgent pill, who marked it, why it can wait

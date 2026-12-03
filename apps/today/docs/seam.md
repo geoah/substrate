@@ -357,7 +357,8 @@ find it in. They are one part now, under one name, and a row of it is one projec
 - **Opened in place** it is the row's own card (`PanelSurface`, as a task's row opens), with the button that
   closes it at the card's top right: `items`, the newest first, each an `UpdateItemView` under the
   project's name (`time`, all of `text`, `source`, `links`; `day` over the first item of each earlier day;
-  dimmed where `read`); `decision` directly under the item it names (`under`); then `gotIt` and `open`.
+  dimmed where `read`); `decision` directly under the item it names (`under`), or after the last item
+  where it names none; then `gotIt` and `open`.
   "Got it" sends its command and closes the row, which then leaves the day. Something marked urgent that
   the assistant holds back is an item too, the first, with `pill` and `marked`.
 - **What a row holds.** In the day, the project's new items and nothing else, but for the one item a
@@ -371,9 +372,11 @@ find it in. They are one part now, under one name, and a row of it is one projec
   - **It is one of the project's items, in that item's own sentence.** The decision is that item's: its
     options stand directly under that item (`under`), wherever it stands in the list, and no `question` is
     said. "Take it" makes its task of that item (`DayEngine.takes`), not of the one that leads the row.
-  - **It is a sentence of its own**, a question or a statement that is no item's words. The decision
-    stands under the row's first item with that sentence as its `question`, and "Take it" makes its task
-    of that first item (`DayEngine.leading`).
+  - **It is a sentence of its own**, a question or a statement that is no item's words. The decision is
+    the project's: `under` is nil, and it stands after the row's items and before `gotIt` and `open`, with
+    that sentence said over its options (`question`), so it is read after the things it is about and
+    not under one of them. "Take it" makes its task of the item the row leads with (`DayEngine.leading`),
+    and the option's line says which.
 
   The chosen option's line goes on naming the item the task was made of when a newer one leads the row
   (`DayEngine.taken`). The closed row is the same in both: the "Yours?" pill, and the item that leads.

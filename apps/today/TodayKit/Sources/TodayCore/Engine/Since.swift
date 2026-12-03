@@ -144,7 +144,8 @@ extension DayEngine {
     }
 
     /// The item "Take it" makes a task of: the one the digest's reason
-    /// names, and the one the row leads with where it names none.
+    /// names, and the one the row leads with where it names none and the
+    /// decision is the project's.
     func takes(_ digest: Digest) -> Digest.Item? { asked(digest) ?? leading(digest) }
 
     /// The item a "Take it" made a task of today, where it did: the task
@@ -207,11 +208,9 @@ extension DayEngine {
         // Whose they are is asked where the row lists something that came in, and of the item the digest's reason names.
         let asks = project.digest.flatMap { $0.needsOwner && !shown.isEmpty ? $0 : nil }
         let about = asks.flatMap(asked)
-        var first: String?
         var under: String?
         for item in shown {
             let made = entry(item, read: project.fresh.isEmpty)
-            first = first ?? made.item.id
             if item == about { under = under ?? made.item.id }
             entries.append(made)
         }
@@ -232,14 +231,16 @@ extension DayEngine {
             return item
         }
         var decision: UpdateDecision?
-        if let digest = asks, let lead = shown.first, let first {
+        if let digest = asks, let lead = shown.first {
             let chosen = day.notes.night[project.key]
             // The task is, or was, made of one item: the option's line names that one.
             let subject = taken(digest) ?? about ?? lead
             decision = UpdateDecision(
                 // Where the reason is an item's own sentence the decision is that item's: its options stand
-                // under it, wherever it stands in the list, and the sentence is not said a second time.
-                under: under ?? first, question: about == nil ? digest.needsOwnerReason ?? "This may be yours." : nil,
+                // under it, wherever it stands in the list, and the sentence is not said a second time. Where
+                // it is a sentence of its own the decision is the project's: under no item, after them all,
+                // with the reason said over its options.
+                under: under, question: about == nil ? digest.needsOwnerReason ?? "This may be yours." : nil,
                 options: OptionList(
                     .round,
                     [

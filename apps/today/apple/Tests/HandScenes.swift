@@ -115,14 +115,14 @@ enum HandScenes {
             open: initials == nil ? nil : ButtonPresentation("Open the project", role: .quiet, opens: .project(id)))
     }
 
-    /// Whether a project's updates are the owner's to take, under the item named. With no question it is that
-    /// item's own: the digest's reason is the item's sentence.
+    /// Whether a project's updates are the owner's to take. Under an item and with no question it is that
+    /// item's own: the digest's reason is the item's sentence. Under none it is the project's, with its
+    /// reason said, and stands after the row's items.
     static func whose(
-        _ item: String, project: String, on name: String, taking text: String,
-        asking question: String? = "Nobody has these in the sources checked. Are they yours?", chosen: String? = nil
+        _ item: String?, project: String, on name: String, taking text: String, chosen: String? = nil
     ) -> UpdateDecision {
         UpdateDecision(
-            under: item, question: question,
+            under: item, question: item == nil ? "Nobody has these in the sources checked. Are they yours?" : nil,
             options: OptionList(
                 .round,
                 [
@@ -148,7 +148,7 @@ enum HandScenes {
                 update("s2", "09:34", "Ned closed nine of the 26 noisy alert tickets.", source: "Linear.", links: [links[1]]),
                 update("s1", "02:03", vigilFiled),
             ],
-            decision: whose("s3", project: "security", on: name, taking: "Kenji replied: the VMs can stay stopped until Monday.", chosen: chosen))
+            decision: whose(nil, project: "security", on: name, taking: "Kenji replied: the VMs can stay stopped until Monday.", chosen: chosen))
     }
 
     static let drainList = "Northfield asked for a list of nodes to be drained for a cable swap."
@@ -162,7 +162,7 @@ enum HandScenes {
                 update("n2", "10:40", "Stefan asked when the cable swap can start.", source: "Slack, #northfield."),
                 update("n1", "04:17", drainList, source: "Slack, #northfield.", read: true),
             ],
-            decision: whose("n1", project: "northfield", on: "Northfield bring-up", taking: drainList, asking: nil, chosen: chosen))
+            decision: whose("n1", project: "northfield", on: "Northfield bring-up", taking: drainList, chosen: chosen))
     }
 
     /// External API reliability: four new things overnight, the newest first.

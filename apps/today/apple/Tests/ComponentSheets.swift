@@ -494,7 +494,10 @@ enum ComponentSheets {
                 part(h.updates(long: true))
             }
             Case(caption: "Nothing new: its head alone", carded: false) { part(h.updatesRead) }
-            Case(caption: "Opened in place: the row's own card, its new items, the question under the first, then what is done with them", carded: false) {
+            Case(
+                caption: "Opened in place: the row's own card, its new items, the question that is about them all after them, then what is done with them",
+                carded: false
+            ) {
                 UpdateRowView(row: h.securityUpdates()).environment(opened("update:security"))
             }
             Case(caption: "Answered: the choice stays, filled, and the row says how many are new", carded: false) {

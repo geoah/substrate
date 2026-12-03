@@ -239,22 +239,32 @@ struct UpdatesTests {
 
     static let asked = "Nobody has these in the sources checked. Are they yours?"
 
-    @Test func theDecisionStandsUnderTheFirstItemAndIsNotSaidTwice() throws {
+    @Test func whereTheReasonIsASentenceOfItsOwnTheDecisionIsTheProjectsAndStandsAfterItsItems() throws {
         let items = [(at("06:00"), "Ninety findings were filed."), (at("09:00"), "Nobody has taken the findings.")]
         let day = engine("11:30", only([digest("tally", needsOwner: Self.asked, items)]))
         let row = try #require(day.updates?.rows.first)
-        // The one small thing is the pill, though two are new.
-        #expect(row.end == .pill(Pill(.caution, "Yours?")))
+        // The closed row is as before: the one small thing is the pill, though two are new, and the newest leads.
+        #expect(row.end == .pill(Pill(.caution, "Yours?")) && row.when == "09:00")
+        // The question is about all of them, and is no item's: it stands under none, after the row's items,
+        // with the reason said over its options.
         let decision = try #require(row.decision)
-        #expect(decision.under == row.items[0].id && decision.question == Self.asked && decision.chosen == nil)
+        #expect(decision.under == nil && decision.question == Self.asked && decision.chosen == nil)
         #expect(decision.options.rows.map(\.name) == ["Take it", "Not mine"] && decision.options.selected == nil)
-        // What "Take it" makes a task of is the item it stands under, and its line says so.
+        // No item is listed for it: the row holds its new items and nothing else.
+        #expect(row.items.map(\.text) == ["Nobody has taken the findings.", "Ninety findings were filed."] && row.items.allSatisfy { !$0.read })
+        // "Take it" makes a task of the item that leads the row, and its line says which.
         #expect(decision.options.rows[0].line == "A task on Tally: Nobody has taken the findings.")
         #expect(decision.options.rows[0].command == .answerNight(project: "tally", option: "take"))
         #expect(decision.options.rows[1].line == "Nothing is made. It stays in the timeline as what happened.")
-        // Where the question is the item's own sentence, it is not said a second time.
-        let same = engine("11:30", only([digest("tally", needsOwner: "nobody has taken the findings", items)]))
-        #expect(same.updates?.rows.first?.decision?.question == nil && same.updates?.rows.first?.decision?.options.rows.count == 2)
+        // Where the reason is the leading item's own sentence, the decision is that item's, and no question is said.
+        let same = try #require(engine("11:30", only([digest("tally", needsOwner: "nobody has taken the findings", items)])).updates?.rows.first)
+        #expect(same.decision?.question == nil && same.decision?.under == same.items[0].id && same.decision?.options.rows.count == 2)
+        // A digest that asks and gives no reason: the project's too, in the app's own words.
+        let silent = only([digest("tally", needsOwner: Self.asked, items)]) { state in
+            state.linked.records[RecordFold.key(TodayKinds.digest, "tally")]?.properties["needsOwnerReason"] = nil
+        }
+        let bare = try #require(engine("11:30", silent).updates?.rows.first?.decision)
+        #expect(bare.under == nil && bare.question == "This may be yours.")
         // Answered: the pill goes, the choice stays filled, and the row says how many are new again.
         let answered = engine("11:30", only([digest("tally", needsOwner: Self.asked, items)]) { $0.notes?.night["tally"] = "no" })
         let after = try #require(answered.updates?.rows.first)
@@ -309,6 +319,7 @@ struct UpdatesTests {
         // An item that is not there yet is no item's words: the reason is then a sentence of its own.
         let early = try #require(engine("07:30", only([named])).updates?.rows.first)
         #expect(early.items.map(\.text) == ["Ninety findings were filed."] && early.decision?.question == "nobody has taken the findings")
+        #expect(early.decision?.under == nil)
     }
 
     @Test func takeItOnAnItemsDecisionMakesItsTaskOfThatItem() async throws {
@@ -344,7 +355,7 @@ struct UpdatesTests {
                 state.linked.records[RecordFold.key(task.kind, task.id)] = task
             })
         let after = try #require(day.updates?.rows.first)
-        #expect(after.items.first?.text == "A scanner was added." && after.decision?.under == after.items.first?.id)
+        #expect(after.items.first?.text == "A scanner was added." && after.decision?.question == Self.asked && after.decision?.under == nil)
         #expect(after.decision?.options.selected?.line == "A task on Tally: Nobody has taken the findings.")
     }
 
@@ -364,9 +375,10 @@ struct UpdatesTests {
         #expect(first.pill == .urgent && first.id == "urgent-u-tally" && !first.read)
         #expect(first.marked?.options.rows.map(\.name) == ["Take it now", "Leave it here", "Not urgent"])
         #expect(first.marked?.options.rows[1].line == "It stays in Updates with the urgent pill.")
-        // Then the project's new items; and the question of whose they are stands under the first of those.
+        // Then the project's new items; and the question of whose they are stands after them all.
         #expect(row.items.dropFirst().map(\.text) == ["The newest thing.", "Ninety findings were filed."])
-        #expect(row.decision?.under == row.items[1].id && row.decision?.options.rows[0].line == "A task on Tally: The newest thing.")
+        #expect(row.decision?.under == nil && row.decision?.question == Self.asked)
+        #expect(row.decision?.options.rows[0].line == "A task on Tally: The newest thing.")
         // With everything read the row is still drawn while the thing waits, and opens to that thing alone in the day.
         let read = engine("11:30", only([tally], marks: ["tally": at("09:00")], also: urgent))
         let waits = try #require(read.updates?.rows.first)
@@ -374,7 +386,7 @@ struct UpdatesTests {
         #expect(read.updates?.door.title == "All updates", "what waits is no new item")
         // On the page its row holds what came in as well, read.
         let whole = try #require(page(read).rows.first)
-        #expect(whole.items.map(\.read) == [false, true, true] && whole.decision?.under == whole.items[1].id)
+        #expect(whole.items.map(\.read) == [false, true, true] && whole.decision?.question == Self.asked && whole.decision?.under == nil)
         // On a project nothing came in on, it stands in a row of its own all the same, and the part is drawn for it.
         let alone = engine("11:30", only([], also: urgent))
         #expect(alone.updates?.rows.map(\.name) == ["Tally"] && alone.updates?.rows.first?.items.count == 1 && alone.updatesPage.empty == nil)
@@ -512,8 +524,9 @@ struct UpdatesTests {
                 // The one small thing: never a count of one, and the count is of the new items.
                 let new = row.items.count - read.count
                 if case let .count(words)? = row.end { #expect(words == "\(new) new" && new > 1, "\(fixture.name) \(row.id)") }
-                // A decision stands under an item of the row.
-                if let decision = row.decision { #expect(row.items.contains { $0.id == decision.under }, "\(fixture.name) \(row.id)") }
+                // A decision that is an item's stands under an item of the row, with no question; the project's says its reason.
+                if let under = row.decision?.under { #expect(row.items.contains { $0.id == under }, "\(fixture.name) \(row.id)") }
+                if let decision = row.decision { #expect((decision.under == nil) == (decision.question != nil), "\(fixture.name) \(row.id)") }
                 #expect(Set(row.items.map(\.id)).count == row.items.count, "\(fixture.name) \(row.id)")
             }
             #expect(Set(page.rows.map(\.id)).count == page.rows.count, "\(fixture.name): a project is one row")
