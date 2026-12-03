@@ -37,8 +37,9 @@ public enum GlancePresenter {
         var meetings: [GlanceMeeting] = []
 
         func take(_ row: Row, leads: Bool) {
-            // What is done, and the saved plan's row, which is the way back into the plan, are not things ahead.
-            guard row.state != .done, !(row.id == "plan" && engine.planSaved) else { return }
+            // What is done is no thing ahead. The plan's row is one only while the plan is not saved: saved, the
+            // way back into it is a door on Today's head, and no row.
+            guard row.state != .done else { return }
             let item = item(row, engine)
             if leads { out.now = item } else { out.upcoming.append(item) }
             for prefix in ["task:", "urgent:"] where row.id.hasPrefix(prefix) {
@@ -47,7 +48,7 @@ public enum GlancePresenter {
             }
         }
 
-        // The day in the one order it is drawn in: what is above Next, its rows, what is below it, Today.
+        // The day in the one order it is drawn in: what is above Next, its rows, Today.
         for item in pane.items {
             let leads = item.id == pane.lead
             switch item {

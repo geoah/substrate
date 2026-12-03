@@ -341,20 +341,25 @@ enum HandScenes {
     /// The door on Next's head, as the core makes it: every open task, and how many there are.
     static func door(_ open: Int) -> ButtonPresentation { ButtonPresentation("All tasks, \(open)", role: .quiet, opens: .openTasks) }
 
+    /// The door on Today's head once the plan is saved, as the core makes it: the way back into the plan.
+    static let planDoor = ButtonPresentation("Plan", role: .quiet, opens: .plan, said: "Today's plan")
+
     /// A hand-made day, in its parts, in the order drawn: what stands
-    /// above Next, Next with its lines, what stands below it, and Today's
-    /// lines (what yesterday left, what is done today, then the timeline).
+    /// above Next, Next with its lines, and Today's lines (what yesterday
+    /// left, what is done today, then the timeline).
     /// - Parameters:
-    ///   - plan: "Plan the day", Next's first row while the plan is not saved.
+    ///   - plan: "Plan the day", Next's first row while the plan is not
+    ///     saved. Without it the plan is saved, and Today's head has the
+    ///     door to it.
     ///   - open: how many tasks are open, which the door on Next's head
     ///     says; nil is a day with none, and no door.
     static func pane(
         _ ground: Ground, above: [PaneItem] = [], plan: Row? = nil, next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [],
-        below: [PaneItem] = [], today: [PaneItem] = [], answer: AnswerCard? = nil, open: Int? = 80
+        today: [PaneItem] = [], answer: AnswerCard? = nil, open: Int? = 80
     ) -> PanePresentation {
         PanePresentation(
             bar: bar, above: above, next: NextPresentation(door: open.map(door), plan: plan, rows: next, empty: empty, lines: lines),
-            below: below, today: TodayPart(items: today), ground: ground, answer: answer)
+            today: TodayPart(door: plan == nil ? planDoor : nil, items: today), ground: ground, answer: answer)
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
@@ -382,13 +387,6 @@ enum HandScenes {
         }
     }
 
-    static let planRow = Row(
-        id: "plan", glyph: .plan, title: "Today's plan", line: "Saved at 08:44, thirteen tasks", state: .next, trailing: .page(.plan),
-        body: .plan(
-            PageRowCard(
-                line: "It opens as a page, and nothing changes until you save.",
-                open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))
-
     /// 11:30: work in hand.
     static func focus(marked: Bool = false, answer: AnswerCard? = nil) -> PanePresentation {
         pane(
@@ -413,7 +411,6 @@ enum HandScenes {
                     step: .open(links[0])),
             ],
             lines: [looksDoneLine],
-            below: [.row(planRow)],
             today: [
                 .earlier(earlier),
                 .row(
@@ -462,10 +459,11 @@ enum HandScenes {
                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
                 notLogged: "Not logged since Sat 17 Oct.")))
 
-    /// 07:05: waking.
+    /// 07:05: waking. The plan is not saved yet, so its row leads Next.
     static let wake = pane(
         .waking,
         above: [.night(nightUnread)],
+        plan: planTheDay,
         next: [
             next(
                 .due,

@@ -1010,7 +1010,7 @@ struct NextTests {
         guard case let .earlier(earlier)? = working.today.items.first else { return #expect(Bool(false), "Today's first line") }
         #expect(!earlier.entries.isEmpty && earlier.title == "Earlier today" && working.today.items.first?.id == "earlier")
         // It is a thing of Today, and of no other part: nothing of it stands above Next.
-        for part in [working.above, working.next.items, working.below] { #expect(!part.contains { $0.id == "earlier" }) }
+        for part in [working.above, working.next.items] { #expect(!part.contains { $0.id == "earlier" }) }
         #expect(working.items.filter { $0.id == "earlier" }.count == 1)
         // While the night holds something unread, the night's line is above Next and this one is still Today's.
         let waking = pane("07:55")
@@ -1289,21 +1289,15 @@ struct NextTests {
         #expect(door.title == "All tasks, 80" && door.opens == .openTasks && door.role == .quiet && door.command == nil)
         // No count stands twice on one screen: every line of the day says its own, and no other thing says it.
         var counts: [String] = pane.next.lines.map(\.title) + [door.title]
-        for item in pane.above + pane.below + pane.today.items {
+        for item in pane.above + pane.today.items {
             if case let .line(line) = item { counts.append(line.title) }
             if case let .earlier(earlier) = item { counts.append("\(earlier.title), \(earlier.count)") }
         }
         #expect(Set(counts).count == counts.count)
         let numbers = counts.flatMap { $0.split(whereSeparator: { !$0.isNumber }).map(String.init) }
         #expect(numbers == ["3", "80", "3", "3"], "three look done, eighty open, three tasks and three routines done; no suggestion waits at 11:30")
-        // The plan's row says none of them again.
-        let said = (pane.above + pane.below).flatMap { item -> [String] in
-            switch item {
-            case let .row(row): [row.title, row.line ?? ""]
-            default: []
-            }
-        }
-        #expect(!said.isEmpty && !said.contains { $0.contains("80") || $0.contains("look done") })
+        // The door on Today's head says none of them again: it is one word.
+        #expect(pane.today.door?.title == "Plan" && !pane.items.contains { $0.id == "row:plan" })
     }
 
     @Test func whatIsNotWithTheOwnerAndTheSuggestedTasksAreLinesOfThePageOfEveryOpenTask() throws {

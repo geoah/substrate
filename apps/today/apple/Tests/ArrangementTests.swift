@@ -231,7 +231,7 @@ import TodayCore
         let mixed = PageColumn.entries(of: NextPresentation(rows: [waiting, plan]))
         #expect(mixed == [PageColumn.Entry(id: "row:" + plan.id, route: .plan)])
         // A routine is no thing with a page.
-        #expect(h.morningRoutine.page == nil && h.planRow.page == .plan)
+        #expect(h.morningRoutine.page == nil && h.planTheDay.page == .plan)
         // The core's own day: every row of a full Next has its task's page.
         let full = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
         let rows = PageColumn.entries(of: full.pane.next)
@@ -938,9 +938,10 @@ import TodayCore
     /// What is done today is Today's own line: under Today's head in one
     /// column and beside a page, and in Today's own column where it has
     /// one. Nothing has to say where it stands: the first column is the
-    /// day's order without Today, so what stands below Next (the saved
-    /// plan) stays under Next, and the two columns hold every place of the
-    /// day once. "Reading the calendar…" follows it wherever Today stands.
+    /// day's order without Today and ends with Next, the way back into the
+    /// saved plan is on Today's head wherever Today stands, and the two
+    /// columns hold every place of the day once. "Reading the calendar…"
+    /// follows what is done wherever Today stands.
     @Test func whatIsDoneIsTodaysOwnLineWhereverTodayStands() throws {
         func ids(_ pane: PanePresentation, _ sections: [PaneSection]) -> [String] {
             PanePlace.places(of: pane, in: sections, open: [], showsDone: false).map(\.id)
@@ -952,9 +953,13 @@ import TodayCore
         let first = ids(pane, PaneSection.besideToday)
         let today = ids(pane, [.today])
         #expect(!first.contains("earlier") && Array(today.prefix(2)) == ["today:head", "earlier"] && today.filter { $0 == "earlier" }.count == 1)
-        // The first column ends with what stands below Next, and Today's holds nothing of it.
-        #expect(first.contains("row:plan") && !today.contains("row:plan") && first.last == pane.below.last?.id)
-        #expect(try #require(first.firstIndex(of: "row:plan")) > (try #require(first.lastIndex { $0.hasPrefix("row:") && $0 != "row:plan" })))
+        // The first column ends with the last place of Next, and the saved plan is no place of either: the way
+        // back into it is the door on the head of Today's column.
+        #expect(first.last == ids(pane, [.next]).last && !day.contains("row:plan") && pane.today.door?.opens == .plan)
+        guard case let .head(head)? = PanePlace.places(of: pane, in: [.today], open: [], showsDone: false).first?.kind else {
+            return #expect(Bool(false), "Today's column begins with its head")
+        }
+        #expect(head == PartHead("Today", door: pane.today.door))
         // The two columns are the day's places, each once and in the day's own order.
         #expect(first + today == day && Set(day).count == day.count)
         // The head of Today's column is the part's own, and what is done follows it, opened or closed.
@@ -981,8 +986,11 @@ import TodayCore
         var none = reading
         none.today.items.removeAll { $0.id == "earlier" }
         #expect(Array(ids(none, [.today]).prefix(2)) == ["today:head", note])
-        // A Today that holds nothing draws no head, and its column nothing.
+        // A Today that holds nothing is its head alone while the plan is saved, since the door is the way back
+        // into the plan; with no door either its column draws nothing.
         none.today.items = []
+        #expect(ids(none, [.today]) == (none.today.door == nil ? [] : ["today:head"]))
+        none.today.door = nil
         #expect(ids(none, [.today]).isEmpty && !ids(none, PaneSection.allCases).contains("today:head"))
     }
 

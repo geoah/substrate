@@ -61,9 +61,10 @@ closed line and what interrupts. From top to bottom, on one column:
    digits. What is not with the owner now and the suggested tasks are lists
    of their own and no lines of the day: the page of every open task has
    the way to each ([The pages](#the-pages)).
-8. "Today's plan" once the plan is saved: the same row that led Next as
-   "Plan the day", which is the way back into the plan from then on.
-9. **Today**, under its head, the day's last part. In this order:
+8. **Today**, under its head, the day's last part: nothing stands between
+   Next and it. Once today's plan is saved the head has a door, "Plan",
+   which is the way back into the plan from then on. Under the head, in
+   this order:
    - **what yesterday left**, "Not logged yesterday", while a routine of
      yesterday's is still to answer;
    - "Earlier today, 13 tasks and 4 routines done": what is finished today,
@@ -76,20 +77,21 @@ closed line and what interrupts. From top to bottom, on one column:
      each its own line, and the routines still to log at the time each is
      due;
    - the wrap, "Close the day", as its last line.
-10. "Add or ask", fixed at the bottom.
+9. "Add or ask", fixed at the bottom.
 
 The priorities are no part of the day: they are looked up and not worked
 from, and the list of projects has the way to them as its first line
 ([The pages](#the-pages)).
 
-Those are four parts (what stands above Next, 2 to 5; Next with its lines, 6
-and 7; what stands below it, 8; and Today, 9), and a view draws
+Those are three parts (what stands above Next, 2 to 5; Next with its lines, 6
+and 7; and Today, 8), and a view draws
 them by name: one column draws them in this order, and a window with the room
 gives Today a column of its own with nothing made again: its first
 column is then the same order without Today
 ([A wide window](#a-wide-window)). The two that have a name, Next and Today,
-are each under a head that says it, wherever the part holds anything; what
-is done today is Today's own line, so it stands wherever Today does. What
+are each under a head that says it and has the part's one door, wherever
+the part has a door or holds anything; what is done today is Today's own
+line, so it stands wherever Today does. What
 leads the day, which a widget says first, follows the same
 order: what cannot wait, else a meeting that is on or about to start, else
 a routine that is due, else the first thing to act on as it is drawn (the
@@ -117,7 +119,7 @@ arrow says what a tap does, the same on the day, on every page and in
 Settings: what opens or folds in place ends its line with an arrow down while
 closed and up while open, and what stands for a page ends with an arrow
 right: a line ("Suggested tasks, 4", a project's "1 suggested, Lena is
-waiting") and the door on a part's head ("All tasks, 80"). A line of a list of things (a task, a
+waiting") and the door on a part's head ("All tasks, 80", "Plan"). A line of a list of things (a task, a
 project, a meeting) opens that thing's page and draws no arrow for it: its
 end is its own control's, a tick, its fold's arrow or its count. No button
 with a word carries a tick before it is pressed.
@@ -135,7 +137,9 @@ page: a tap opens the plan. Under its name it says what there is to plan
 left from yesterday"). It is none of the seven, costs Next no row, and is
 never behind "More that needs you". Where it is all Next holds, Next does
 not say that nothing needs the owner. Once the plan is saved the row is
-gone from Next.
+gone from the day, and the way back into the plan is the door on Today's
+head, "Plan": the plan's page says when it was saved and what it still
+holds for today.
 
 **Next's head says how many tasks there are.** The part's name stands on a
 line of its own, on the ground, and the line ends with the part's one door,
@@ -552,8 +556,8 @@ The rules are the engine's, and a test pins each:
   join link.
 - **What yesterday left is part of the plan.** A task that was due and is
   still open is the first section of the plan page, by name, with its own
-  list and nothing chosen for the owner. Saved, the plan keeps a row in the
-  day that opens it again, below Next.
+  list and nothing chosen for the owner. Saved, the plan is opened again
+  from the door on Today's head.
 - **A routine yesterday left says what it left.** A routine of several
   things lists the ones not logged, each with a tick of its own, over two
   options that answer what is still open ("Took the rest yesterday",
@@ -778,7 +782,7 @@ place there.
 
 | Arrangement                                                        | Two columns                   | Three columns                                                                                     |
 | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it and below it; the page column; Today                               |
+| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it; the page column; Today                                            |
 | **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
 Where the day leads with Next:
@@ -807,13 +811,14 @@ Where the day leads with Next:
 - **A page that is opened stands in the page column**, with the way back to
   what stood there: the page of every open task, the suggested tasks, a
   project, what is not with the owner, and every other page.
-- **Today is the last of three columns**, whole: its head, what yesterday
-  left, "Earlier today" and the timeline. Its head stands in the room the
-  day's bar takes in the first column, on the line the day's date is on, so
-  Today's first line stands beside the first card under that bar. In one
-  column and in two the day is whole, and Today is its last part.
+- **Today is the last of three columns**, whole: its head with the door to
+  the plan, what yesterday left, "Earlier today" and the timeline. Its head
+  stands in the room the day's bar takes in the first column, on the line
+  the day's date is on, so Today's first line stands beside the first card
+  under that bar. In one column and in two the day is whole, and Today is
+  its last part.
 - **The first of three columns is the day's order without Today**: what
-  stands above Next, Next and its lines, then the saved plan under them.
+  stands above Next, then Next and its lines.
 - **The conversation is no column.** It opens as a card over the last column
   when it is asked for, and Done gives the column back. "Add or ask" stands
   under the first column, and steps aside while the card is open: the

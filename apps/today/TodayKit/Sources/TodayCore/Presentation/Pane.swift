@@ -2,8 +2,9 @@ import Foundation
 
 /// The pane: the day, from top to bottom. The bar, then its parts, each
 /// in the order it is drawn: what stands above the named parts, which has
-/// no name; Next; what stands below it; and Today. A named part is drawn
-/// under its head (`PartHead`), and the two are drawn the same way. The
+/// no name; Next; and Today. Nothing stands between the two. A named part
+/// is drawn under its head (`PartHead`), and the two are drawn the same
+/// way. The
 /// day leads with Next: only what cannot wait stands above it, and
 /// everything that has its time in the day is Today's. On one column the
 /// parts follow
@@ -28,11 +29,10 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     /// meeting that is on or about to start is not among its rows: it
     /// stands above that meeting (`above`), and is listed once.
     public var next: NextPresentation
-    /// What stands below Next, between it and Today: "Today's plan" once
-    /// it is saved. The priorities are no thing of the day: the list of
-    /// projects has the way to them (`ProjectsPage.priorities`).
-    public var below: [PaneItem]
-    /// Today, the day's last part: its timeline (`TodayPart`).
+    /// Today, the day's last part: its timeline (`TodayPart`), and on its
+    /// head the way back into today's plan once that is saved. The
+    /// priorities are no thing of the day: the list of projects has the
+    /// way to them (`ProjectsPage.priorities`).
     public var today: TodayPart
     public var ground: Ground
     public var composer: ComposerPresentation
@@ -52,14 +52,13 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), below: [PaneItem] = [],
-        today: TodayPart = TodayPart(), ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil,
-        lead: String? = nil, empty: String? = nil, sends: [SendLine] = []
+        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), today: TodayPart = TodayPart(),
+        ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
+        empty: String? = nil, sends: [SendLine] = []
     ) {
         self.bar = bar
         self.above = above
         self.next = next
-        self.below = below
         self.today = today
         self.ground = ground
         self.composer = composer
@@ -70,9 +69,9 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     }
 
     /// Every thing of the day in the one order it is drawn in on one
-    /// column: what is above Next, Next's rows and its lines, what is
-    /// below it, Today's lines.
-    public var items: [PaneItem] { above + next.items + below + today.items }
+    /// column: what is above Next, Next's rows and its lines, Today's
+    /// lines.
+    public var items: [PaneItem] { above + next.items + today.items }
 
     /// The rows of the things to work on, in the order drawn, wherever
     /// each stands: what is owed at a meeting that is on or about to
@@ -148,8 +147,9 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Today: the day's last named part, and its timeline. Under its head, in
-/// the order drawn: what yesterday left, while it is unanswered ("Not
+/// Today: the day's last named part, and its timeline. On its head, once
+/// today's plan is saved, the way back into the plan (`door`). Under its
+/// head, in the order drawn: what yesterday left, while it is unanswered ("Not
 /// logged yesterday"); what is done today, one closed line that opens in
 /// place ("Earlier today, 13 tasks and 4 routines done"); "Reading the
 /// calendar…" while the day's meetings are not read; then everything
@@ -160,17 +160,23 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
 public struct TodayPart: Codable, Equatable, Sendable {
     /// "Today": the part's name, on its head.
     public var title: String
+    /// The door on its head, "Plan": it opens the page of today's plan,
+    /// which says when it was saved and what it holds, so the plan can be
+    /// changed. Nil until the plan is saved: "Plan the day" leads Next
+    /// until then (`NextPresentation.plan`).
+    public var door: ButtonPresentation?
     /// Its lines, in the order drawn.
     public var items: [PaneItem]
 
-    public init(title: String = "Today", items: [PaneItem] = []) {
+    public init(title: String = "Today", door: ButtonPresentation? = nil, items: [PaneItem] = []) {
         self.title = title
+        self.door = door
         self.items = items
     }
 
-    /// The part's head: its name. A view draws it wherever the part holds
-    /// anything, and no name over nothing.
-    public var head: PartHead { PartHead(title) }
+    /// The part's head: its name and its door. A view draws it wherever
+    /// the part has a door or holds anything, and no name over nothing.
+    public var head: PartHead { PartHead(title, door: door) }
 }
 
 /// The head of a named part of the day ("Next", "Today"): its name, and at
@@ -337,7 +343,7 @@ public enum RowBody: Codable, Equatable, Sendable {
     case yesterday(YesterdayCard)
     /// A suggested task someone is waiting on, in Next, with its own Save.
     case heard(SuggestedItem)
-    /// "Plan the day", "Today's plan": one row that opens the plan as a page.
+    /// "Plan the day": one row that opens the plan as a page.
     case plan(PageRowCard)
     /// What cannot wait.
     case urgent(UrgentCard)

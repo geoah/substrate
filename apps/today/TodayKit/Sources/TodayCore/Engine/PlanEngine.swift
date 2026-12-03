@@ -210,8 +210,8 @@ extension DayEngine {
     /// "Plan the day", in the day before the plan is saved: Next's first
     /// row, which opens the plan's page. It says what there is to plan
     /// under its name: the overlaps still to choose, and what yesterday
-    /// left. Nil once the plan is saved, and where there is nothing to
-    /// plan.
+    /// left. Nil once the plan is saved, when the way back is the door on
+    /// Today's head (`planDoor`), and where there is nothing to plan.
     func planRow(state: Row.State) -> Row? {
         guard !planSaved, !candidates.isEmpty || !overlaps.isEmpty || !leftTasks.isEmpty else { return nil }
         let open = overlaps.filter { $0.chosen == nil }.count
@@ -224,22 +224,21 @@ extension DayEngine {
                     open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))
     }
 
-    /// "Today's plan", in the day once the plan is saved: it stays, says
-    /// when it was saved and how many tasks it holds, and opens the page,
-    /// so the plan can be changed. It stands below Next, after what
-    /// yesterday left, and never leads: "Plan the day" led Next until it
-    /// was saved, since planning comes before working.
-    var savedPlanRow: Row? {
-        guard let saved = day.plan?.savedAt else { return nil }
-        let count = day.plan?.picked.count ?? 0
-        let parts = ["Saved at \(clock(saved))", count == 0 ? "no task" : Words.low(Words.things(count, "task")), leftLine]
-        return Row(
-            id: "plan", glyph: .plan, title: "Today's plan", line: parts.compactMap { $0 }.joined(separator: ", "), state: .next, trailing: .page(.plan),
-            body: .plan(
-                PageRowCard(
-                    line: "It opens as a page, and nothing changes until you save.",
-                    open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan), saved: "Plan saved at \(clock(saved)).")))
+    /// "Plan", the door on Today's head once today's plan is saved: the
+    /// way back into the plan. It opens the plan's page, which says when
+    /// the plan was saved and what it holds, so the plan can be changed.
+    /// Nil until the plan is saved: "Plan the day" leads Next until then,
+    /// since planning comes before working.
+    var planDoor: ButtonPresentation? {
+        guard planSaved else { return nil }
+        return ButtonPresentation(DayEngine.planDoorTitle, role: .quiet, opens: .plan, said: DayEngine.planDoorSaid)
     }
+
+    /// The door's word: the part's name already says whose plan it is.
+    static let planDoorTitle = "Plan"
+    /// What a screen reader is told in its place, which is heard without
+    /// the head beside it: the name of the page it opens.
+    static let planDoorSaid = "Today's plan"
 
     // MARK: The end of the day
 

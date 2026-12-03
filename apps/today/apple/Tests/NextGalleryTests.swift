@@ -165,7 +165,7 @@ extension GalleryTests {
             button: ButtonPresentation("Close", role: .quiet, command: .closeAnswer("a1")))
         // The day has a conversation, and the app the chat's own screen: the card offers the way to it, and the
         // button before the field opens it.
-        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, below: h.full.below, answer: asked)
+        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, answer: asked)
         answered.composer.chat = ChatDoor(scope: "day:2026-11-19", agent: TodayKinds.assistant, name: "Thursday 19 November", sends: true)
         try await gallery.both("next-hand-answer") {
             DayScreen(app: h.app(answered))

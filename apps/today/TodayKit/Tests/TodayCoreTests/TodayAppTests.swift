@@ -103,15 +103,15 @@ struct OrderTests {
     }
 
     // The suggested tasks are no thing of the day, and one line of the page of every open task: the morning is
-    // the night's line above Next, the plan's row leading Next, since planning comes before working, and nothing
-    // below it.
-    @Test func theMorningIsTheNightsLineAboveNextAndThePlansRowLeadingItAndNothingBelowIt() throws {
+    // the night's line above Next, the plan's row leading Next, since planning comes before working, and Today
+    // directly under Next, with no door on its head yet.
+    @Test func theMorningIsTheNightsLineAboveNextAndThePlansRowLeadingItAndTodayUnderIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
         // Above Next is the night's line alone; the plan's row is Next's first while the plan is not saved; and
         // what is done today is Today's first line, closed.
-        #expect(pane.above.map(\.id) == ["night"] && pane.next.plan?.id == "plan" && pane.below.isEmpty)
-        #expect(pane.today.items.first?.id == "earlier")
+        #expect(pane.above.map(\.id) == ["night"] && pane.next.plan?.id == "plan" && pane.today.door == nil)
+        #expect(pane.today.items.first?.id == "earlier" && pane.items == pane.above + pane.next.items + pane.today.items)
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(suggestedLine(page("08:20", .openTasks)), "the suggested tasks are a line of the page of every open task")
@@ -123,27 +123,30 @@ struct OrderTests {
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
         // What yesterday left is asked after as Today's first line: it is no thing to work from.
         #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night"] && TodayCoreTests.pane("07:05").next.plan != nil)
-        #expect(TodayCoreTests.pane("07:05").below.isEmpty && TodayCoreTests.pane("07:05").today.items.first?.id == "row:yesterday")
+        #expect(TodayCoreTests.pane("07:05").today.door == nil && TodayCoreTests.pane("07:05").today.items.first?.id == "row:yesterday")
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")
         #expect(saved.lead == "row:plan")
     }
 
-    @Test func aSavedPlanKeepsARowThatOpensItAndNeverLeads() throws {
+    @Test func aSavedPlanIsTheDoorOnTodaysHeadAndNeverLeads() throws {
         // Before it is saved the plan's row says what yesterday left. Four meetings that overlap in a row are
         // one overlap to choose, with the two pairs: three, where pairs made four.
         let before = try #require(row(pane("08:40"), "plan"))
         #expect(
             before.title == "Plan the day"
                 && before.line == "What is for today and how much each matters, three overlaps to choose, one left from yesterday")
+        // Saved, the plan is no row of the day: Today's head has the way back into it, a door that opens its
+        // page, and the page says when the plan was saved and how many it still holds for today: thirteen were
+        // saved, and three of them are done since.
         let pane = pane("11:30")
-        let plan = try #require(row(pane, "plan"))
-        #expect(plan.title == "Today's plan" && plan.line == "Saved at 08:44, thirteen tasks" && plan.trailing == .page(.plan))
-        guard case let .plan(card) = plan.body else { return #expect(Bool(false)) }
-        #expect(card.open.opens == .plan && card.saved == "Plan saved at 08:44.")
-        // Saved, it stands below Next: above Next is what is happening alone, and what leads is the first of
-        // Next.
-        #expect(pane.above.map(\.id) == ["happening"] && pane.below.map(\.id) == ["row:plan"])
+        #expect(row(pane, "plan") == nil && pane.next.plan == nil)
+        let door = try #require(pane.today.door)
+        #expect(door.title == "Plan" && door.opens == .plan && pane.today.head == PartHead("Today", door: door))
+        guard case let .plan(plan) = page("11:30", .plan) else { return #expect(Bool(false)) }
+        #expect(plan.title == "Today's plan" && plan.saved == "Plan saved at 08:44." && plan.barLine == "10 for today, 4 of them High.")
+        // Above Next is what is happening alone, and what leads is the first of Next.
+        #expect(pane.above.map(\.id) == ["happening"])
         #expect(pane.lead == "row:task:t-vigil" && pane.next.rows.first?.id == "task:t-vigil")
         // "Earlier today" keeps its line, Today's first, and what yesterday left is named there with its answer.
         guard case let .earlier(earlier)? = pane.today.items.first else { return #expect(Bool(false)) }
@@ -182,7 +185,7 @@ struct OrderTests {
         #expect(pane.ground == .working && pane.lead == "row:task:t-vigil")
         let tasks = pane.next.rows.map(\.row)
         #expect(tasks.count == 7 && tasks.allSatisfy { $0.state == .next }, "nothing of Next is drawn in full by itself")
-        #expect(!(pane.above + timeline(pane) + pane.below).contains { $0.id.hasPrefix("row:task:") })
+        #expect(!(pane.above + pane.today.items).contains { $0.id.hasPrefix("row:task:") })
         // The owner's High flag first, then the rest.
         #expect(tasks.map(\.stripe.flag) == [.high, .high, .high, .medium, .medium, .medium, .medium])
         // A task with no first step ends its closed row with its tick, and no flag control.

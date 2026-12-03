@@ -142,17 +142,18 @@ The rules the guide gives hold in the views, not in each screen:
   (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a
   glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
   target wide at the card's other edge. A panel inside a card is one more box to read.
-- The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
-  it, Today). Above Next stand only the night's line, what cannot wait, a meeting that
+- The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next,
+  Today). Above Next stand only the night's line, what cannot wait, a meeting that
   is on or about to start with what is owed at it directly above it, and what is happening; "Plan the day"
-  is Next's first row while the plan is not saved; the saved plan's row is below Next; and Today, the day's
-  last part, begins with what yesterday left and "Earlier today" and goes on as the timeline. The priorities
+  is Next's first row while the plan is not saved; and Today, the day's
+  last part, has the way back into the saved plan as the door on its head, begins with what yesterday left
+  and "Earlier today" and goes on as the timeline. The priorities
   are no part of it: the list of projects has the way to them. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
-  all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
+  all three and a thing that changes part is seen to move (a meeting that comes near), and a window
   that gives Today a column of its own draws two lists side by side (`PaneView(sections:)`: every part
   but Today, `PaneSection.besideToday`, and Today). A named part is under its head (`PartHeadView`): Next's
   wherever Next has a door or rows, also over what it says in its rows' place, and Today's wherever Today
-  holds anything; no part draws a name over nothing. In a column of its own Today's head stands in the room
+  has its door or holds anything; no part draws a name over nothing. In a column of its own Today's head stands in the room
   the day's bar takes in the first column (`PaneSectionsView.headRoom`).
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
@@ -176,7 +177,7 @@ The rules the guide gives hold in the views, not in each screen:
 A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
 from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
 two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
-what is selected in Next, and three are Next (with what stands above it and below it), that page and
+what is selected in Next, and three are Next (with what stands above it), that page and
 Today, whole under its head; a conversation opens as a card over the last of
 them, and the day's own field steps aside while it is open. A task's row of Next is selected by
 a tap, and by a step that is taken in it, which asks its page for the reply or the brief

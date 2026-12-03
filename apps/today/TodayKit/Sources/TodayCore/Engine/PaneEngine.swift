@@ -2,10 +2,10 @@ import Foundation
 import SubstrateCore
 
 // The pane: the bar, then the day in its parts, each in the order it is
-// drawn. What stands above the named parts; Next with its lines; what
-// stands below it; Today, the day's timeline. On one column they follow
-// each other; a wider window may put Next and Today side by side, and
-// needs nothing made again for it.
+// drawn. What stands above the named parts; Next with its lines; Today,
+// the day's timeline. On one column they follow each other; a wider
+// window may put Next and Today side by side, and needs nothing made
+// again for it.
 
 extension DayEngine {
     // MARK: How today stands on a project
@@ -206,13 +206,10 @@ extension DayEngine {
             // every open task.
             lines: [looksDoneLine].compactMap { $0 }, more: more)
 
-        // 7. Below Next, the plan's row once the plan is saved: the way back into it. The priorities are no thing
-        // of the day: the list of projects has the way to them.
-        var below: [PaneItem] = []
-        if plan == nil, let saved = savedPlanRow { below.append(.row(saved)) }
-
-        // 8. Today, the day's last part. First what yesterday left, while it is unanswered; then what is done
-        // today and the meetings that ended, one closed line; then the timeline, which ends with the wrap.
+        // 7. Today, the day's last part: nothing stands between Next and it. On its head, the way back into the
+        // plan once it is saved. First what yesterday left, while it is unanswered; then what is done today and
+        // the meetings that ended, one closed line; then the timeline, which ends with the wrap. The priorities
+        // are no thing of the day: the list of projects has the way to them.
         let yesterday = yesterdayRow(yesterdayLeft, state: .next)
         let timeline = clock(meetings: lines.clock, next: next, interrupted: !urgent.isEmpty)
         var today: [PaneItem] = []
@@ -251,8 +248,8 @@ extension DayEngine {
         // The task the field just made, where the day draws its row: in Next, or above the meeting it is owed at.
         let drawn = Set(rows.map(\.row.id)).union(moved.map { "task:" + $0 })
         return PanePresentation(
-            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart, below: nothing ? [] : below,
-            today: TodayPart(items: nothing ? timeline : today), ground: ground,
+            bar: bar, above: nothing ? [] : above, next: nothing ? NextPresentation() : nextPart,
+            today: TodayPart(door: nothing ? nil : planDoor, items: nothing ? timeline : today), ground: ground,
             // Named once its row is drawn, and only where the day holds it: the write reaches the records a moment
             // after the note of it, and a view scrolls when this changes.
             composer: ComposerPresentation(

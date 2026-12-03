@@ -64,7 +64,8 @@ struct GlanceTests {
             next.title == "Tomas" && next.time == "14:20" && !next.counts && next.start == TodayFixtures.at("14:20") && next.end == TodayFixtures.at("14:40"))
         // The tasks ahead are today's, every one of them, and the meetings the four the owner chose not to go to less.
         #expect(day.left == "11 tasks and 11 meetings left")
-        // The tasks are the pane's task rows, which stand in Next, in its order, and the saved plan's row is no thing ahead.
+        // The tasks are the pane's task rows, which stand in Next, in its order. The saved plan is no thing ahead:
+        // it is no row of the day, and the way back into it is a door on Today's head.
         let rows = pane.items.compactMap { item -> String? in
             if case let .row(row) = item, row.id.hasPrefix("task:") { "row:" + row.id } else { nil }
         }
@@ -74,12 +75,12 @@ struct GlanceTests {
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
         // A row of the day is two lines, and a widget still says each task's project.
         #expect(day.tasks.items.map(\.project).prefix(3) == ["Security hardening", "External API reliability", "Lantern"])
-        #expect(!day.upcoming.contains { $0.title == "Today's plan" } && !day.upcoming.contains { $0.id == now.id })
+        #expect(!day.upcoming.contains { $0.id == "row:plan" } && pane.today.door?.opens == .plan && !day.upcoming.contains { $0.id == now.id })
         #expect(GlanceWords.more(7) == "and 7 more" && GlanceWords.more(0) == nil)
         // What follows is rows and meetings as the pane orders them, the next fixed point in its own place with its start and its end.
         let order = pane.items.compactMap { item -> String? in
             switch item {
-            case let .row(row): row.id == "plan" ? nil : item.id
+            case .row: item.id
             case let .meeting(meeting): meeting.off ? nil : item.id
             default: nil
             }

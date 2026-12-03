@@ -4,13 +4,11 @@ import TodayCore
 
 /// The pane: the day, from top to bottom. The bar, then the day's parts
 /// (`PaneSection`): what stands above the named parts, Next with its
-/// lines, what stands below it, and Today. On one column they follow each
-/// other in one list of places (`PaneSectionsView`), so a thing that moves
-/// from one part to another is seen to move: the plan's row from the head
-/// of Next to below it as the plan is saved, what is owed at a meeting
-/// from Next to above that meeting as it comes near, a meeting from Today
-/// to above Next. The field is fixed at the bottom by whoever holds the
-/// pane.
+/// lines, and Today. On one column they follow each other in one list of
+/// places (`PaneSectionsView`), so a thing that moves from one part to
+/// another is seen to move: what is owed at a meeting from Next to above
+/// that meeting as it comes near, a meeting from Today to above Next. The
+/// field is fixed at the bottom by whoever holds the pane.
 ///
 /// A window that gives Next and Today a column each draws the pane twice,
 /// each with the parts its column holds (`sections`), and each scrolls by
@@ -105,11 +103,10 @@ enum PaneSection: String, CaseIterable, Sendable {
     /// Next, under its head: "Plan the day" while the plan is not saved,
     /// its rows, and the lines under them.
     case next
-    /// What stands below Next: "Today's plan" once it is saved.
-    case below
-    /// Today, under its head: what yesterday left, what is done today
-    /// ("Earlier today"), then the timeline, the routines still to log
-    /// and the meetings in time order, and the wrap. The day's last part.
+    /// Today, under its head, which has the way back into the plan once
+    /// it is saved: what yesterday left, what is done today ("Earlier
+    /// today"), then the timeline, the routines still to log and the
+    /// meetings in time order, and the wrap. The day's last part.
     case today
 
     /// The parts the first column holds where Today has a column of its
@@ -123,7 +120,6 @@ extension PanePresentation {
         switch section {
         case .above: above
         case .next: next.items
-        case .below: below
         case .today: today.items
         }
     }
@@ -208,8 +204,9 @@ struct PaneItemsView: View {
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
-        /// A part's head: its name, "Next", and its door, "All tasks, 80".
-        /// Drawn wherever the part has a door or rows.
+        /// A part's head: its name, "Next", and its door, "All tasks, 80";
+        /// "Today", and "Plan" once the plan is saved. Drawn wherever the
+        /// part has a door or holds anything.
         case head(PartHead)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
@@ -235,10 +232,11 @@ struct PanePlace: Identifiable {
             case .next:
                 out += next(pane.next, open: open, showsDone: showsDone)
             case .today:
-                // A named part is headed wherever it holds anything: no name is drawn over nothing.
-                if !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
+                // A named part is headed wherever it has a door or holds anything: the way back into the plan
+                // stands over a Today that holds nothing too, and no name is drawn over nothing.
+                if pane.today.door != nil || !pane.today.items.isEmpty { out.append(PanePlace(id: "today:head", kind: .head(pane.today.head))) }
                 fallthrough
-            case .above, .below:
+            case .above:
                 for slot in PaneSlot.slots(of: pane.items(in: section), open: open, showsDone: showsDone) {
                     out.append(PanePlace(id: slot.id, kind: .slot(slot), joined: slot.joins.above))
                 }

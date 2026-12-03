@@ -108,16 +108,19 @@ extension GalleryTests {
 
     /// The day in its parts, one column: what stands above, Next under
     /// its head, and Today under its own, which begins with what yesterday
-    /// left and what is done today and ends with the close of the day. At
-    /// each of the four moments: on a phone in light and in dark, the
-    /// whole day drawn long, and at a large text size; then in two columns
-    /// and in three, where Today has the last column and its head stands
-    /// in the bar's row; and in the other arrangement, which draws the day
-    /// whole.
+    /// left and what is done today and ends with the close of the day.
+    /// "Plan the day" leads Next on waking, and from the moment the plan is
+    /// saved Today's head has the door to it. At each of the four moments:
+    /// on a phone in light and in dark, the whole day drawn long, and at a
+    /// large text size; then in two columns and in three, where Today has
+    /// the last column and its head stands in the bar's row; and in the
+    /// other arrangement, which draws the day whole.
     @Test func theDayInItsPartsAtFourMoments() async throws {
         let long = CGSize(width: 393, height: 2400)
         for (name, app) in try Self.moments() {
             #expect(app.pane.today.title == "Today" && !app.pane.today.items.isEmpty)
+            // The plan is Next's first row until it is saved, and the door on Today's head from then on.
+            #expect((app.pane.next.plan != nil) == (name == "waking") && (app.pane.today.door?.title == "Plan") == (name != "waking"))
             try await gallery.both("parts-day-\(name)-phone") { DayScreen(app: app) }
             try await gallery.both("parts-day-\(name)-long", size: long) { DayScreen(app: app) }
             try await gallery.write("parts-day-\(name)-large-text", DayScreen(app: app).environment(\.dynamicTypeSize, .accessibility2), size: long)

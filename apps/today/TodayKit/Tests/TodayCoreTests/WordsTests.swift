@@ -1045,11 +1045,12 @@ struct FragmentTests {
         #expect(TodayFixtures.reply("reply-writing")?.since?.note == "Read at 11:29.")
     }
 
-    @Test func thePlansRowsAndTheClosesRowAreFragmentsJoinedByCommas() throws {
+    @Test func thePlansRowAndTheClosesRowAreFragmentsJoinedByCommas() throws {
         let before = engine("08:40")
         #expect(before.planRow(state: .next)?.line == "What is for today and how much each matters, three overlaps to choose, one left from yesterday")
+        // Saved, the plan is no row: the door on Today's head is one word, and its page says the rest in sentences.
         let saved = engine("11:30")
-        #expect(saved.savedPlanRow?.line == "Saved at 08:44, thirteen tasks")
+        #expect(saved.planRow(state: .next) == nil && saved.planDoor?.title == "Plan" && saved.planPage.saved == "Plan saved at 08:44.")
         #expect(engine("11:30").wrapRow(state: .next)?.line == "What got done, what carries over, and what is first tomorrow")
         #expect(engine("22:15").wrapRow(state: .next, closing: true)?.line == "Five things carry over")
         // What yesterday left, on the plan's page: its day alone is a fragment, and its day with a reason is two sentences.
@@ -1138,8 +1139,8 @@ struct ListOrderTests {
         for (pane, open) in scenes {
             let ids = pane.next.lines.map(\.id)
             #expect(ids == day.filter(ids.contains), "\(ids)")
-            // No such line stands anywhere else in the day: not below Next, and not under the clock, which ends the day.
-            #expect(!(pane.above + pane.below + timeline(pane)).contains { if case .line = $0 { true } else { false } })
+            // No such line stands anywhere else in the day: not above Next, and not in Today, which ends the day.
+            #expect(!(pane.above + pane.today.items).contains { if case .line = $0 { true } else { false } })
             #expect(timeline(pane).isEmpty || pane.items.last == timeline(pane).last)
             seen.formUnion(ids)
             guard case let .openTasks(tasks) = open else { continue }

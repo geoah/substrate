@@ -636,8 +636,8 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
 // MARK: A row that opens a page, and an overlap
 
 /// What a row that opens a page holds where it leads the day: "Plan the
-/// day", "Today's plan", the suggested tasks. One line and one button that
-/// opens the page. As a line of the day the row itself opens the page.
+/// day". One line and one button that opens the page. As a line of the
+/// day the row itself opens the page.
 public struct PageRowCard: Codable, Equatable, Hashable, Sendable {
     /// "It opens as a page, and nothing changes until you save."
     public var line: String

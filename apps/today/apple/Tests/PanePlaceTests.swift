@@ -20,36 +20,48 @@ import TodayCore
         let pane = Self.h.full
         let all = Self.places(pane).map(\.id)
         // The day leads with Next: above it only what is happening. Then Next under its head, with the line of
-        // what looks done under its rows. Then what is below it, the saved plan's row. Then Today under its head:
-        // what is done, closed, and the timeline. The priorities, what is not with the owner and the suggested
+        // what looks done under its rows. Then, with nothing between them, Today under its head: what is done,
+        // closed, and the timeline. The saved plan, the priorities, what is not with the owner and the suggested
         // tasks are no places of the day.
         #expect(all.prefix(2) == ["happening", "next:head"])
         #expect(Array(all.dropFirst(2).prefix(8)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone"])
-        #expect(Array(all.dropFirst(10).prefix(4)) == ["row:plan", "today:head", "earlier", "meeting:tomas"] && !all.contains("priorities"))
+        #expect(Array(all.dropFirst(10).prefix(3)) == ["today:head", "earlier", "meeting:tomas"])
+        #expect(!all.contains("priorities") && !all.contains("row:plan"))
         #expect(all.last == "row:r-evening" && all.filter { $0.hasPrefix("line:") } == ["line:looksdone"] && all.filter { $0 == "earlier" }.count == 1)
         #expect(all.count == pane.items.count + 2 && Set(all).count == all.count, "each thing has one place, and each named part's head is one more")
         // Each part is drawn by itself as well, so a wider window can give Next and Today a column each: the
         // first column is the same order without Today.
         let first = Self.places(pane, in: PaneSection.besideToday).map(\.id)
         let today = Self.places(pane, in: [.today]).map(\.id)
-        #expect(first + today == all && Array(today.prefix(3)) == ["today:head", "earlier", "meeting:tomas"] && first.last == "row:plan")
-        #expect(PaneSection.allCases == [.above, .next, .below, .today] && PaneSection.besideToday == [.above, .next, .below])
+        #expect(first + today == all && Array(today.prefix(3)) == ["today:head", "earlier", "meeting:tomas"] && first.last == "line:looksdone")
+        #expect(PaneSection.allCases == [.above, .next, .today] && PaneSection.besideToday == [.above, .next])
         for section in PaneSection.allCases { #expect(Self.places(pane, in: [section]).count >= pane.items(in: section).count) }
     }
 
-    @Test func thePlansRowLeadsNextUntilThePlanIsSavedAndIsBelowItAfter() throws {
+    @Test func thePlansRowLeadsNextUntilThePlanIsSavedAndIsTheDoorOnTodaysHeadAfter() throws {
         // "Plan the day" is Next's first row, directly under its head and on the rows' surface, since planning
-        // is the next thing to do; saved, the same place, by its id, is below Next's line: one list of places
-        // down the column sees it move.
+        // is the next thing to do, and Today's head has no door. Saved, the row is no place of the day: the way
+        // back into the plan is the door on Today's head, which stands directly under Next's last line.
         let before = Self.places(Self.h.gate)
-        let after = Self.places(Self.h.focus()).map(\.id)
+        let after = Self.places(Self.h.focus())
         let head = try #require(before.firstIndex { $0.id == "next:head" })
         #expect(before[head + 1].id == "row:plan" && !before[head + 1].joined && before[head + 2].joined, "the first task's row joins it")
         guard case let .slot(slot) = before[head + 1].kind else { return #expect(Bool(false)) }
         #expect(slot.joins == Joins(below: true) && PaneRun.of(slot.item, open: []) == .rows)
-        let plan = try #require(after.firstIndex(of: "row:plan"))
-        #expect(after[plan - 1] == "line:looksdone")
-        #expect(before.filter { $0.id == "row:plan" }.count == 1 && after.filter { $0 == "row:plan" }.count == 1)
+        #expect(before.filter { $0.id == "row:plan" }.count == 1 && !after.contains { $0.id == "row:plan" })
+        guard case let .head(unsaved)? = before.first(where: { $0.id == "today:head" })?.kind else { return #expect(Bool(false)) }
+        #expect(unsaved == PartHead("Today"))
+        let today = try #require(after.firstIndex { $0.id == "today:head" })
+        guard case let .head(saved) = after[today].kind else { return #expect(Bool(false)) }
+        #expect(saved.title == "Today" && saved.door?.title == "Plan" && saved.door?.opens == .plan && saved.door?.spoken == "Today's plan")
+        #expect(after[today - 1].id == "line:looksdone", "nothing stands between Next and Today")
+        // The door is there while the plan is saved, whatever Today holds: a Today that holds nothing is its
+        // head alone, and with no door either it is nothing.
+        var bare = Self.h.focus()
+        bare.today.items = []
+        #expect(Self.places(bare, in: [.today]).map(\.id) == ["today:head"])
+        bare.today.door = nil
+        #expect(Self.places(bare, in: [.today]).isEmpty)
         // What Next says in its rows' place stands under the plan's row, and joins nothing.
         var reading = Self.h.gate
         reading.next.rows = []
@@ -95,10 +107,10 @@ import TodayCore
         #expect(heads.map(\.id) == ["next:head", "today:head"])
         guard case let .head(full)? = heads.first?.kind, case let .head(today)? = heads.last?.kind else { return #expect(Bool(false)) }
         #expect(full.title == "Next" && full.door?.title == "All tasks, 80" && full.door?.opens == .openTasks)
-        #expect(today == PartHead("Today"))
-        // Today is headed wherever it holds anything, and a Today that holds nothing draws no name.
+        #expect(today == PartHead("Today", door: Self.h.planDoor))
+        // Today is headed wherever it has a door or holds anything, and with neither it draws no name.
         var unheaded = Self.h.full
-        unheaded.today.items = []
+        unheaded.today = TodayPart()
         #expect(Self.places(unheaded, in: [.today]).isEmpty && !Self.places(unheaded).contains { $0.id == "today:head" })
         unheaded.today.items = [.earlier(Self.h.earlier)]
         #expect(Self.places(unheaded, in: [.today]).map(\.id) == ["today:head", "earlier"])
@@ -116,10 +128,6 @@ import TodayCore
         let lines: [PaneItem] = [.earlier(Self.h.earlier), .line(Self.h.looksDoneLine)]
         #expect(PaneSlot.slots(of: lines, open: []).map(\.joins) == [Joins(below: true), Joins(above: true)])
         #expect(PaneSlot.slots(of: lines, open: [], showsDone: true).map(\.joins) == [Joins(), Joins()])
-        // Below Next the saved plan's row is a line of its own: it does not join the lines over it, which are
-        // another part.
-        #expect(PaneSlot.slots(of: pane.below, open: []).map(\.joins) == [Joins()])
-        #expect(Self.places(pane).first { $0.id == "row:plan" }?.joined == false)
         // A row of Next that is opened stands alone, as every row does.
         let opened = PaneSlot.slots(of: pane.next.items, open: ["row:n-lena"])
         #expect(opened[1].joins == Joins() && opened[0].joins == Joins() && opened[2].joins == Joins(below: true))

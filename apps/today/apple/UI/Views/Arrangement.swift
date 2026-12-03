@@ -9,11 +9,11 @@ import TodayCore
 public enum Arrangement: String, CaseIterable, Identifiable, Sendable {
     /// Next, a page, Today (`NextColumns`; Settings calls it "Next, a
     /// page, the clock"). With two columns the day stands whole and the
-    /// page column beside it; with three, Next with what stands above it
-    /// and below it, the page column, and Today. A row of Next is
-    /// selected, not opened in place, and its page stands in the page
-    /// column. The conversation is no column: one that is asked for opens
-    /// as a card over the last column.
+    /// page column beside it; with three, Next with what stands above
+    /// it, the page column, and Today. A row of Next is selected, not
+    /// opened in place, and its page stands in the page column. The
+    /// conversation is no column: one that is asked for opens as a card
+    /// over the last column.
     case next
     /// The day, a page, the conversation (`DayColumns`): the conversation
     /// has a column of its own beside the day, and a page or the projects
@@ -87,8 +87,8 @@ enum NextColumns: Equatable, Sendable {
     case one
     /// The day as one view, as one column has it, and the page column.
     case two
-    /// Next with what stands above it and below it, the page column, and
-    /// Today. Each scrolls by itself.
+    /// Next with what stands above it, the page column, and Today. Each
+    /// scrolls by itself.
     case three
 
     /// - Parameters:

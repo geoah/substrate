@@ -653,9 +653,9 @@ struct DayScreen<Notices: View>: View {
     /// The first column is the day in one view whatever the columns: the
     /// whole day in one column and in two, so it keeps its place (how far
     /// it is scrolled, what is open in it) through a fold, and the same
-    /// order without Today in three (Next with what stands above it and
-    /// below it), where Today has the last column and scrolls by
-    /// itself. The field stays under the first column, and
+    /// order without Today in three (Next with what stands above it),
+    /// where Today has the last column and scrolls by itself. The field
+    /// stays under the first column, and
     /// steps aside while a conversation's card is open, whose own field is
     /// then the one field to the assistant. The page column holds what
     /// `PageColumn` says; a page covers the day only where the day has the

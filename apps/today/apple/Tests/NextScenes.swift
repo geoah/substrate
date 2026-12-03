@@ -128,7 +128,6 @@ extension HandScenes {
         .working,
         above: [.happening(happening())],
         next: nextRows, lines: [looksDoneLine],
-        below: [.row(planRow)],
         today: [
             .earlier(earlier),
             .meeting(
