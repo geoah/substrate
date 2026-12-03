@@ -715,7 +715,12 @@ The rules are the engine's, and a test pins each:
   time stands over the name, as a meeting's does. Opened, the row is as it
   was, and one thing alone says when it is due under its name ("At 07:45"),
   as its line in a widget does. What is done today says when it was done,
-  and has no time before its name.
+  and has no time before its name. The line that says now has its time in
+  the same column, and a line with no time ("Earlier today", "Close the
+  day") starts its words where the times start: one leading edge of words
+  down Today's list. A routine's line of two and a meeting's stand alike:
+  the first line as far under the line's top, and what is under it as far
+  under that.
 - **No durations.** Only real times: when something starts, how long until it.
 - **A step goes with its task.** A task's steps stand under it in its card
   and on its page, "2 of 5 steps", and fold away; the device keeps the fold.

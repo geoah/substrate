@@ -1273,7 +1273,13 @@ and stand on one grid (`PaneSizes.DayRow`):
   it in what is drawn: a meeting's start, a routine's time and the time of the line that says now begin
   at one x, and each line with no time at the times' edge.
 - **A short line stands in the middle** of the least height (56 points), with as much room above as
-  below; a longer one sets its own height, with 10 points above and below its words.
+  below; a longer one sets its own height, with 8 points above its first line and below its last.
+- **A line of two stands alike, whichever it is.** A meeting's line of more than one row of words (its
+  purpose under its title, who is in it) is laid out as a row's is: its first line as tall as its words,
+  and what it says under that 3 points under it, as under a row's title where a tick ends the first line.
+  A routine with "4 items" between two meetings stands in its line as they do in theirs. A meeting's
+  glyph had a least height of its own, a box's, which put its first line 3.5 points lower in its line
+  than a routine's and its second 5 (`TodayGridTests`).
 - **The whole line is its button.** A row's chevron is inside the button it stands for, and a meeting
   line's room above and below is inside its button, so a tap anywhere on the line opens it. A meeting
   line says itself to VoiceOver as one thing: its time, title, who is in it by the initials shown, how long

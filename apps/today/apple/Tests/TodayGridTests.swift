@@ -38,6 +38,27 @@ import TodayCore
         throw Unreadable()
     }
 
+    /// Where down a drawing the ink of its words begins and ends, in
+    /// points: the first and the last row that hold ink in the band of the
+    /// words' column given.
+    private func rows(_ view: some View, across: Range<CGFloat>, width: CGFloat = 393, height: CGFloat = 160) async throws -> (top: CGFloat, bottom: CGFloat) {
+        let size = CGSize(width: width, height: height)
+        let state = PaneViewState(showsDone: false, folded: [])
+        let png = try await OffscreenDrawing.png(
+            view.environment(state).frame(width: width, height: height, alignment: .top).background(Color.white), size: size, scheme: .light)
+        guard let rep = NSBitmapImageRep(data: png) else { throw Unreadable() }
+        let scale = CGFloat(rep.pixelsWide) / width
+        func inked(_ y: Int) -> Bool {
+            (Int(across.lowerBound * scale) ..< Int(across.upperBound * scale)).contains { x in
+                guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return [colour.redComponent, colour.greenComponent, colour.blueComponent].contains { $0 < 1 - 24.0 / 255 }
+            }
+        }
+        let lines = (0 ..< rep.pixelsHigh).filter(inked)
+        guard let first = lines.first, let last = lines.last else { throw Unreadable() }
+        return (CGFloat(first) / scale, CGFloat(last + 1) / scale)
+    }
+
     private func routine(_ title: String, at time: String?, line: String? = nil) -> Row {
         Row(
             id: "r-walk", glyph: .routine, title: title, line: line, state: .next,
@@ -67,6 +88,29 @@ import TodayCore
             edge(NowLineView(now: NowLine(time: "08:00", said: "Now, 08:00")).environment(\.dynamicTypeSize, .xxLarge))
         )
         #expect(abs(large.0 - large.1) <= 0.5 && abs(large.2 - large.0) <= 0.5, "\(large)")
+    }
+
+    /// A routine's line of two (its time and name, and what it holds under
+    /// them) and a meeting's line of two stand alike in one list: the
+    /// first line of each begins as far under the line's top, and the
+    /// second as far under the first, so a routine between two meetings
+    /// does not sit higher or lower in its line than they do in theirs.
+    @Test func aRoutinesLineOfTwoAndAMeetingsStandAlike() async throws {
+        let meeting = MeetingRowView(
+            meeting: HandScenes.meeting("tomas", "08:00", "08:30", "Tomas", people: [], line: "4 items"), joins: Joins(above: true, below: true))
+        let row = RowView(row: routine("Tomas", at: "08:00", line: "4 items"), joins: Joins(above: true, below: true))
+        // The times' column, where both lines' words begin.
+        let words: Range<CGFloat> = 56 ..< 100
+        let (a, b) = (try await rows(meeting, across: words), try await rows(row, across: words))
+        #expect(
+            abs(a.top - b.top) <= 0.5 && abs(a.bottom - b.bottom) <= 0.5,
+            "a meeting's words from \(a.top) to \(a.bottom), a routine's from \(b.top) to \(b.bottom)")
+        // A line of one row of words too: each stands in the middle of the least height.
+        let one = try await (
+            rows(MeetingRowView(meeting: HandScenes.meeting("tomas", "08:00", "08:30", "Tomas", people: [], line: nil)), across: words),
+            rows(RowView(row: routine("Tomas", at: "08:00")), across: words)
+        )
+        #expect(abs(one.0.top - one.1.top) <= 0.5 && abs(one.0.bottom - one.1.bottom) <= 0.5, "\(one)")
     }
 
     /// A line of Today's list that has no time starts its words where the
