@@ -367,14 +367,20 @@ public struct MeetingPage: Codable, Equatable, Sendable, Identifiable {
 
 public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
     public var id: String
-    /// "Done at 11:52", when it is; "Suggested" on one not answered yet.
+    /// "Done at 11:52", when it is, unless its reply says the same of when
+    /// it was sent ("Sent at 11:43."); "Won't do" on one given up.
     public var eyebrow: String?
-    /// `.task`, or `.done`.
+    /// The mark that leads its title: a task's. A finished one says so by
+    /// its `tick`.
     public var glyph: Glyph
     public var title: String
-    /// Why it matters, or the reason of its flag.
+    /// Why it matters, or when it is due: a fragment, as a row's line is.
     public var line: String?
     public var stripe: Stripe
+    /// A finished task's filled tick, which ends its title and opens the
+    /// task again, as its row of what is done does. Nil while the task is
+    /// open, whose Done is its card's.
+    public var tick: ButtonPresentation?
     /// The task it is a step of, as a quiet button that opens that task's
     /// page: "In Triage the Vigil findings". Nil for a task of its own.
     public var within: ButtonPresentation?
@@ -385,7 +391,7 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, eyebrow: String? = nil, glyph: Glyph = .task, title: String, line: String? = nil, stripe: Stripe = .none,
-        within: ButtonPresentation? = nil, card: TaskCard, suggestion: SuggestedItem? = nil
+        tick: ButtonPresentation? = nil, within: ButtonPresentation? = nil, card: TaskCard, suggestion: SuggestedItem? = nil
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -393,6 +399,7 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.line = line
         self.stripe = stripe
+        self.tick = tick
         self.within = within
         self.card = card
         self.suggestion = suggestion

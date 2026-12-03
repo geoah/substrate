@@ -202,9 +202,8 @@ extension DayEngine {
             pills.append(.urgent)
             pills.append(Pill(.neutral, setter(task)))
         }
-        if let due = task.dueDay, due < day.today, task.isOpen {
-            pills.append(Pill(.caution, "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))"))
-        }
+        // A late task says so, with its real day, in the words every line says it in: "Was due Tue 1 Dec".
+        if let due = task.dueDay, due < day.today, task.isOpen, let late = dueWords(task) { pills.append(Pill(.caution, late)) }
         if let moved = task.notBefore, moved > now, isToday(moved) { pills.append(Pill(.neutral, "Moved: \(clock(moved))")) }
         var project = withProject ? chip(task.list) : nil
         if project == nil, withProject, let suggested = listSuggestion(task.path)?.list {
@@ -298,10 +297,20 @@ extension DayEngine {
     /// Its project, its people and its state words are its card's (a row
     /// of ninety points held a third line of chips).
     func taskRow(_ task: TaskItem, state: Row.State) -> Row {
-        Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), stripe: stripe(task),
+        let line = reason(task)
+        return Row(
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: line, stripe: stripe(task),
             state: state, trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
-            body: .task(taskCard(task)), menu: rowMenu(task))
+            body: .task(DayEngine.saidOnce(taskCard(task), under: line)), menu: rowMenu(task))
+    }
+
+    /// A task's card under a line that says when it was due: the pill
+    /// that says the same day goes, so it is said once.
+    static func saidOnce(_ card: TaskCard, under line: String?) -> TaskCard {
+        guard let line else { return card }
+        var card = card
+        card.chips.pills.removeAll { $0.kind == .caution && $0.word == line }
+        return card
     }
 
     // MARK: A row's menu

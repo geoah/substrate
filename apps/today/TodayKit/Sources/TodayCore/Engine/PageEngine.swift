@@ -471,9 +471,17 @@ extension DayEngine: PageMaking {
         var eyebrow: String?
         if task.status == .done { eyebrow = finishedWords(task) }
         if task.status == .abandoned { eyebrow = DayEngine.wontDoWords }
-        var card = taskCard(task)
+        let line = task.isOpen ? pageLine(task, moved: false) : reason(task)
+        // The line under the title says when it was due: the pill that says the same day goes.
+        var card = DayEngine.saidOnce(taskCard(task), under: line)
         // The line above the title already says when it was done.
         if task.status == .done { card.said = nil }
+        // Answered from here, its reply says when it was sent, which is when it was done: said once, by the reply.
+        if task.status == .done, let done = task.completedAt, let sent = day.starts.receipts(of: task.id).last(where: { $0.state == .sent }),
+            card.reply?.sent != nil, clock(sent.at) == clock(done), calendar.isDate(sent.at, inSameDayAs: done)
+        {
+            eyebrow = nil
+        }
         let told = task.isProposed ? toldItem(task, alone: true) : nil
         // What was said about the suggestion is drawn with its answer once: not again in the box under it.
         if let answered = told?.told?.answer { card.moss?.exchanges.removeAll { $0.id == answered.id } }
@@ -481,8 +489,10 @@ extension DayEngine: PageMaking {
         if task.isOpen, day.discovery.steps, day.discovery.holds(TodayKinds.task) { card.addStep = StepField(task: task.id) }
         return TaskPage(
             // An open task's day is said as its date here, as on its project's page; the day's rows name the day.
-            id: task.id, eyebrow: eyebrow, glyph: task.status == .done ? .done : .task, title: task.name,
-            line: task.isOpen ? pageLine(task, moved: false) : reason(task), stripe: stripe(task),
+            // A finished task's mark is its filled tick, which opens it again: the glyph that leads its title stays a
+            // task's, and is no second tick.
+            id: task.id, eyebrow: eyebrow, glyph: .task, title: task.name, line: line, stripe: stripe(task),
+            tick: task.status == .done ? tick(task) : nil,
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
             suggestion: task.isProposed ? told ?? start(suggestedItem(task, own: true, whole: true), task) : nil)
     }

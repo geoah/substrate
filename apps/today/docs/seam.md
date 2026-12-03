@@ -1024,8 +1024,13 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
   stronger of their reasons, a step's by the step's name (`DayEngine.merged`).
 - **A task's page** lists its steps and has "Add a step" (`TaskCard.addStep`): what is typed is the view's until
   Add or Return sends `addStep(task:name:)`, and the field is empty again. Under its title an open task says why it
-  matters, else when it is due as a date ("Due Wed 25 Nov."), and "When" does not say that day again: it says where
-  the task was put ("Today", "Tomorrow, Fri 20 Nov"), and "No day yet" for one that is on no day.
+  matters, else when it is due as a date ("Due Wed 25 Nov", a fragment as a row's line is), and "When" does not say
+  that day again: it says where the task was put ("Today", "Tomorrow, Fri 20 Nov"), and "No day yet" for one that is
+  on no day. A late task's pill says its real day in the same words ("Was due Tue 1 Dec"), and is not drawn where
+  the line over its card already says that day, on its page and on its opened row. A finished task's title ends
+  with its filled tick (`TaskPage.tick`), which opens it again, and the glyph that leads the title stays a task's; a
+  view draws the tick in the title's trailing place. Over its title it says when it was done ("Done at 11:52"),
+  unless its reply says the same moment ("Sent at 11:43.").
 - **A task ticked with steps still open** closes them with it when its command is sent. The countdown is the
   task's, so one way back covers all of it.
 
