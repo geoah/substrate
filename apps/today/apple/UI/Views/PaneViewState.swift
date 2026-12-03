@@ -424,6 +424,12 @@ final class PaneViewState {
     /// Those of them the system has said are inside what their scroll
     /// view shows.
     private var seeing: [String: Set<UUID>] = [:]
+    /// Where each of those cards stands, as whoever draws it said
+    /// (`CardPlace`). A card counts only while its place is on the screen
+    /// (`lines`): the screen knows that the moment a tap changes it, and
+    /// a card whose page was replaced is told only once its view has
+    /// finished leaving, or never.
+    private var placed: [UUID: CardPlace] = [:]
     /// The notice of each reply that the owner has had, by the task's id:
     /// drawn on the reply's card while that was on the screen, or put
     /// away from its line. It is not said again for that send.
@@ -442,21 +448,52 @@ final class PaneViewState {
     ///   - moving: the line this hides or brings is seen to leave or
     ///     arrive. False for what a card says as it first appears: a
     ///     screen first drawn with the card on it never had the line.
-    func shows(send task: String, on card: UUID, _ shown: Bool, seen: Bool? = nil, notice: String? = nil, moving: Bool = true) {
+    func shows(
+        send task: String, on card: UUID, in place: CardPlace? = nil, _ shown: Bool, seen: Bool? = nil, notice: String? = nil,
+        moving: Bool = true
+    ) {
         let seen = shown && (seen ?? true)
         var cards = showing[task] ?? []
         var sure = seeing[task] ?? []
         let changed = shown ? cards.insert(card).inserted : cards.remove(card) != nil
         let found = seen ? sure.insert(card).inserted : sure.remove(card) != nil
+        let moved = shown && placed[card] != place
         let had = seen ? notice : nil
         // Found in view, a reply that was asked for is there: its card shows its send from here.
         let brought = seen && bringing[task] != nil
-        guard changed || found || brought || (had != nil && noticed[task] != had) else { return }
+        guard changed || found || moved || brought || (had != nil && noticed[task] != had) else { return }
         withAnimation(moving ? motion : nil) {
             showing[task] = cards.isEmpty ? nil : cards
             seeing[task] = sure.isEmpty ? nil : sure
+            placed[card] = shown ? place : nil
             if brought { bringing[task] = nil }
             if let had { noticed[task] = had }
+        }
+    }
+
+    /// Whether a card that stands on the screen now shows a reply's send.
+    /// - Parameter places: what the screen draws now; nil asks only
+    ///   whether any card says so.
+    func showsSend(of task: String, on places: ScreenPlaces?) -> Bool {
+        guard let cards = showing[task] else { return false }
+        guard let places else { return true }
+        return cards.contains { card in placed[card].map { places.holds($0, open: inPlace) } ?? true }
+    }
+
+    /// The screen draws other places than it did: a card whose place is
+    /// gone shows its send no more, whatever its view says or never
+    /// says. A card of the same reply that comes later is another.
+    func keep(on places: ScreenPlaces) {
+        let gone = placed.filter { !places.holds($0.value, open: inPlace) }.map(\.key)
+        guard !gone.isEmpty else { return }
+        for card in gone { placed[card] = nil }
+        for (task, cards) in showing {
+            let left = cards.subtracting(gone)
+            showing[task] = left.isEmpty ? nil : left
+        }
+        for (task, cards) in seeing {
+            let left = cards.subtracting(gone)
+            seeing[task] = left.isEmpty ? nil : left
         }
     }
 
@@ -474,8 +511,8 @@ final class PaneViewState {
     @ObservationIgnored private var asked = 0
     /// How long a reply that was asked for keeps its line away while no
     /// card of it is found in view. Its page brings it at once; were it
-    /// ever not to, the send has its line again after this long.
-    static let bringTime: Duration = .seconds(2)
+    /// ever not to, the send has its line again after this moment.
+    static let bringTime: Duration = .seconds(1)
 
     /// A part of a task's page is asked to be brought into view
     /// (`sought`), by a first step taken in its row or by the line of a
@@ -536,14 +573,19 @@ final class PaneViewState {
     /// by the room it has, and a line still drawn at the bottom for that
     /// moment took some of it, so the reply came to rest higher than it
     /// should.
-    /// - Parameter covering: the lines stand on something that covers the
-    ///   window (a sheet). No card under it is seen, so every send has
-    ///   its line there.
-    func lines(of sends: [SendLine], covering: Bool = false) -> [SendLine] {
+    /// - Parameters:
+    ///   - covering: the lines stand on something that covers the window
+    ///     (a sheet). No card under it is seen, so every send has its
+    ///     line there.
+    ///   - places: what the screen draws now (`ScreenPlaces`). A card
+    ///     counts only while its place is among them, so a send has its
+    ///     line in the very drawing in which its card's page is replaced
+    ///     or its row closed. Nil counts every card that says it shows.
+    func lines(of sends: [SendLine], covering: Bool = false, on places: ScreenPlaces? = nil) -> [SendLine] {
         sends.filter { line in
             if line.state == .notSent, noticed[line.id] == line.notice { return false }
             if bringing[line.id] != nil { return false }
-            return covering || showing[line.id] == nil
+            return covering || !showsSend(of: line.id, on: places)
         }
     }
 

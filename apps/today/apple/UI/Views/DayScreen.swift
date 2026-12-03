@@ -305,11 +305,34 @@ struct DayScreen<Notices: View>: View {
     /// Stop for a moment. From the second drawing on the cards have
     /// spoken, and a line that is drawn then for the first time stands
     /// there at once, as one drawn in the first would.
-    @ViewBuilder private var sendLines: some View {
-        let lines = sheeted ? [] : state.lines(of: app.pane.sends).filter { settled || !mayShow(reply: $0.id) }
-        if !lines.isEmpty {
-            SendLinesView(lines: lines, moves: linesMove).groundUnder().transition(linesMove ? .arrive : .identity)
+    ///
+    /// A card counts only while its place is on the screen (`places`):
+    /// the page it is on is the one drawn, the row it is in is open. So a
+    /// send has its line in the very drawing in which a tap takes its
+    /// card away (another row selected, a page opened or left, the row
+    /// closed), and not once the card's view has finished leaving.
+    /// - Parameters:
+    ///   - one: the window has one column for the day and a page.
+    ///   - pageCovered: a conversation's card stands over the page column.
+    @ViewBuilder private func sendLines(one: Bool, pageCovered: Bool = false) -> some View {
+        let places = places(one: one, pageCovered: pageCovered)
+        let lines = sheeted ? [] : state.lines(of: app.pane.sends, on: places).filter { settled || !mayShow(reply: $0.id) }
+        Group {
+            if !lines.isEmpty {
+                SendLinesView(lines: lines, moves: linesMove).groundUnder().transition(linesMove ? .arrive : .identity)
+            }
         }
+        // A card whose place has left the screen is forgotten: one of the same reply that comes later is another.
+        .onChange(of: Standing.Held(places: places, open: state.inPlace), initial: true) { _, held in state.keep(on: held.places) }
+    }
+
+    /// What of the screen is drawn now, where a reply's card may stand. A
+    /// page under a conversation's card is not: the card covers it.
+    private func places(one: Bool, pageCovered: Bool) -> ScreenPlaces {
+        var places = ScreenPlaces.of(
+            arrangement, one: one, path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane.next))
+        if pageCovered { places.pages = [] }
+        return places
     }
 
     /// Whether this screen may be drawing the reply's card of a task: a
@@ -358,6 +381,13 @@ struct DayScreen<Notices: View>: View {
     /// What follows from the columns the window has, beside what is drawn
     /// in them: the screen keeps each where a tap can read it.
     private struct Standing: Equatable {
+        /// What a reply's card may stand on now: the places drawn, and
+        /// the rows open in place.
+        struct Held: Equatable {
+            var places: ScreenPlaces
+            var open: Set<String>
+        }
+
         /// A conversation that was asked for has a place beside the day.
         var chatBeside = false
         /// That place is over the page column.
@@ -556,7 +586,8 @@ struct DayScreen<Notices: View>: View {
                     day(
                         field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases,
                         // Where the clock has a column, what is done today heads it and is not said here.
-                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered
+                        earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered,
+                        one: columns == .one, pageCovered: talking && columns == .two
                     )
                     .frame(minWidth: columns == .one ? nil : widths.first, maxWidth: columns == .one ? .infinity : widths.first)
                     .opacity(covered ? 0 : 1)
@@ -596,7 +627,8 @@ struct DayScreen<Notices: View>: View {
                     .tint(TodayLook.ink.color)
                     .zIndex(1)
                     // The page covers the day: the replies on their way stand over its field, or its Save.
-                    .environment(\.overField, AnyView(sendLines))
+                    .environment(\.overField, AnyView(sendLines(one: true)))
+                    .environment(\.cardPlace, .page(route))
             }
         }
         // The card comes over its column and gives it back as a panel of the day opens and closes.
@@ -622,7 +654,7 @@ struct DayScreen<Notices: View>: View {
     private func pageColumn(_ column: PageColumn, page: PagePresentation?, lead: CGFloat, shadowRoom: CGFloat, window: CGFloat) -> some View {
         ZStack(alignment: .top) {
             if let route = column.route, let page {
-                side(for: page, back: nil).id(route).transition(.opacity)
+                side(for: page, back: nil).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
             } else {
                 side(for: app.page(.projects), back: nil).transition(.opacity)
             }
@@ -694,7 +726,7 @@ struct DayScreen<Notices: View>: View {
         let centred = beside && width == nil
         return ZStack {
             HStack(alignment: .top, spacing: 0) {
-                day(field: shown, covered: covered)
+                day(field: shown, covered: covered, one: !beside)
                     .frame(minWidth: centred ? 420 : nil, idealWidth: centred ? 640 : nil, maxWidth: centred ? 700 : .infinity)
                     .opacity(covered ? 0 : 1)
                     .allowsHitTesting(!covered)
@@ -704,7 +736,7 @@ struct DayScreen<Notices: View>: View {
                     // One page fades as the next comes, beside the day.
                     ZStack(alignment: .top) {
                         if let route = state.path.last, let page {
-                            side(for: page, back: back).id(route).transition(.opacity)
+                            side(for: page, back: back).id(route).transition(.opacity).environment(\.cardPlace, .page(route))
                         } else {
                             side(for: app.page(.projects), back: nil).transition(.opacity)
                         }
@@ -726,7 +758,8 @@ struct DayScreen<Notices: View>: View {
                 .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 .zIndex(1)
                 // The page covers the day: the replies on their way stand over its field, or its Save.
-                .environment(\.overField, AnyView(sendLines))
+                .environment(\.overField, AnyView(sendLines(one: true)))
+                .environment(\.cardPlace, .page(route))
             }
         }
     }
@@ -744,9 +777,11 @@ struct DayScreen<Notices: View>: View {
     ///     that is a card's neighbour.
     ///   - covered: a page covers the day: the replies on their way are
     ///     said at that page's bottom, and not here under it.
+    ///   - one: the window has one column for the day and a page.
+    ///   - pageCovered: a conversation's card stands over the page column.
     private func day(
         field shown: Bool, sections: [PaneSection] = PaneSection.allCases, earlier: EarlierPlace = .day, controls: Bool = true,
-        shadowRoom: CGFloat = 0, covered: Bool = false
+        shadowRoom: CGFloat = 0, covered: Bool = false, one: Bool = true, pageCovered: Bool = false
     ) -> some View {
         // Only where the arrangement leads with Next do the columns beside the day stand under the bar's room.
         let barRoom: ((CGFloat) -> Void)? = arrangement == .next ? { measured($0) } : nil
@@ -755,7 +790,7 @@ struct DayScreen<Notices: View>: View {
             .shadowRoom(shadowRoom)
             // Over the day's own field, and so placed before it: the nearer to the day, the higher.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !covered { sendLines }
+                if !covered { sendLines(one: one, pageCovered: pageCovered) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shown { field }

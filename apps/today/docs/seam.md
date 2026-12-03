@@ -114,24 +114,33 @@ own against the kit.
   around its notice, where the words go and Send or Stop): while that part is inside what its scroll view
   shows (`onScrollVisibilityChange`), in the hierarchy, and not covered (`covered`, an environment value
   the screen sets on the day under a page, on a column under a conversation's card and on the window under
-  a sheet). The system says where a card stands a moment after it appears, and for that moment the card
-  goes by what the owner sees (`ShowsSend`): with no line of the send on the screen, as where a screen is
-  first drawn with the card on it, the card is taken to show its send, so a line is never drawn beside its
-  own card; where the line has stood there (`lineStood`), it stays until the card is found in view, so a
-  card that appears below the fold does not make it leave and come back. Nor is a line drawn for a reply
-  the screen was asked to bring into view (`seek`), until a card of it is found in view: its page scrolls
-  to the reply by the room it has, and the line would take some of it. And in the screen's first drawing a
-  send whose card may be on it (a row of its task open in place, its task's page on the screen:
-  `DayScreen.mayShow`) has no line, since a card speaks only once it has appeared, which is after that
-  drawing. So one send never has two Stops on a screen, and never none. Why a send did not go is drawn
-  until the owner has had it: on its card on the screen, or by the line's "Close" (`putAway`); a reply
-  that is on its way again has had nothing (`followed(sends:)`). "Open the reply" asks the screen for the
-  reply (`want(reply:)`, since a line may stand on a sheet), which selects the task's row where a tap
-  selects it and opens the task's page elsewhere, with the reply sought (`sought`). A page that covers the
-  day draws the lines over its own field or Save (`overField`, read by `PageScaffold`). Each sheet draws
-  every line in a bar at its bottom (`SendLinesOver`), and the window under it draws none: the
-  conversation's sheet is the screen's own, and Settings' is the root's, which is why the root holds the
-  screen's `PaneViewState` and hands it to `DayScreen`.
+  a sheet). And a card counts only while its place is on the screen: whoever draws a card says where it
+  stands (`cardPlace`: a page by its route, a row opened in place, the day), and the screen works out what
+  it draws now from what it keeps (`ScreenPlaces.of`: the page that covers the day on one column, the page
+  beside it, the page column's page; `PaneViewState.inPlace` for the rows), in the same drawing as a tap
+  changes it. A page that is replaced in its column tells its views only once they have finished leaving,
+  most of a second later and on some systems never, and a send whose card went that way had no Stop on the
+  screen for that long (found on a simulator on 3 December: sent from the page column, another row of Next
+  tapped, and the reply went out with nothing said). A card whose place has gone is forgotten
+  (`keep(on:)`), so one of the same reply that comes later is another. The system says where a card stands
+  a moment after it appears, and for that moment the card goes by what the owner sees (`ShowsSend`): with
+  no line of the send on the screen, as where a screen is first drawn with the card on it, the card is
+  taken to show its send, so a line is never drawn beside its own card; where the line has stood there
+  (`lineStood`), it stays until the card is found in view, so a card that appears below the fold does not
+  make it leave and come back. Nor is a line drawn for a reply the screen was asked to bring into view
+  (`seek`), until a card of it is found in view: its page scrolls to the reply by the room it has, and the
+  line would take some of it. And in the screen's first drawing a send whose card may be on it (a row of
+  its task open in place, its task's page on the screen: `DayScreen.mayShow`) has no line, since a card
+  speaks only once it has appeared, which is after that drawing. So one send never has two Stops on a
+  screen, and never none. Why a send did not go is drawn until the owner has had it: on its card on the
+  screen, or by the line's "Close" (`putAway`); a reply that is on its way again has had nothing
+  (`followed(sends:)`). "Open the reply" asks the screen for the reply (`want(reply:)`, since a line may
+  stand on a sheet), which selects the task's row where a tap selects it and opens the task's page
+  elsewhere, with the reply sought (`sought`). A page that covers the day draws the lines over its own
+  field or Save (`overField`, read by `PageScaffold`). Each sheet draws every line in a bar at its bottom
+  (`SendLinesOver`), and the window under it draws none: the conversation's sheet is the screen's own, and
+  Settings' is the root's, which is why the root holds the screen's `PaneViewState` and hands it to
+  `DayScreen`.
 - **What a send did is said to a screen reader.** The countdown and a notice are only drawn, so each
   time the day is drawn again the screen compares the sends with those before
   (`PaneViewState.followed(sends:after:reply:)`) and posts an announcement: that the ten seconds began

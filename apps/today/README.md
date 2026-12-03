@@ -298,33 +298,36 @@ Wrong and why (a task the owner took on is no suggestion, so its list has no
 has what is written and when.
 
 **A send follows the owner inside the app.** The ten seconds are the reply's
-and not its card's: they run on while the owner closes the row, opens a
-page, selects another row, or opens the conversation or Settings. So
-wherever no card on the screen shows that send, it has one line at the
-bottom of the window, over the day's field as the assistant's answer arrives
-over it: where the reply goes and the same countdown with its Stop while it
-counts; "Sending…" and where it goes once the ten seconds are over; and for
-a send that did not go, why, where it was to go, "Open the reply" (the
-task's page with the reply brought into view) and "Close". A reply that went
-needs no line. There is never a second Stop for one send on one screen: the
-line is drawn only while no card shows the send, and a card shows it only
-while that part of it is inside what its scroll view shows and nothing
-covers it. Why a send did not go is said until the owner has had it once, on
-the reply's card on the screen or by "Close". A page that covers the day on
-one column has the line at its own bottom, over its field or its Save. The
-two sheets (the conversation and Settings) each have every line in a bar at
-their bottom, since no card under a sheet is seen, and the window under a
-sheet draws none. Two sends at once are two lines on one surface, in the
-order they began. Leaving the app still takes back a send that is not yet
-with its provider: on the way back the reply's card says "The app was away
-when the ten seconds ended. Not sent." where it is on the screen, and the
-line says it, with the way to the reply, where it is not. A screen reader
-is told what a send did as it happens: that the ten seconds began and that
-Stop takes it back, that it was taken back or did not go and why, and that
-it went or may have gone. Stop, a first step, a suggested task's tick and
-the entries of a row's menu say whose they are to it ("Stop sending your
-reply to Lena", "Answer Lena: Tell Lena which build goes to the pilot"), and
-the words drawn stay as short as they are.
+and not its card's: they run on while the owner closes the row, opens a page,
+selects another row, or opens the conversation or Settings. So wherever no
+card on the screen shows that send, it has one line at the bottom of the
+window, over the day's field as the assistant's answer arrives over it: where
+the reply goes and the same countdown with its Stop while it counts;
+"Sending…" and where it goes once the ten seconds are over; and for a send
+that did not go, why, where it was to go, "Open the reply" (the task's page
+with the reply brought into view) and "Close". A reply that went needs no
+line. There is never a second Stop for one send on one screen: the line is
+drawn only while no card shows the send, and a card shows it only while that
+part of it is inside what its scroll view shows, nothing covers it, and its
+place is what the screen draws now: its page the one that stands there, its
+row open. So the moment another row is selected, a page is opened or left, or
+the row is closed, the send has its line, and it does not wait for the card's
+view to have gone. Why a send did not go is said until the owner has had it
+once, on the reply's card on the screen or by "Close". A page that covers the
+day on one column has the line at its own bottom, over its field or its Save.
+The two sheets (the conversation and Settings) each have every line in a bar
+at their bottom, since no card under a sheet is seen, and the window under a
+sheet draws none. Two sends at once are two lines on one surface, in the order
+they began. Leaving the app still takes back a send that is not yet with its
+provider: on the way back the reply's card says "The app was away when the ten
+seconds ended. Not sent." where it is on the screen, and the line says it,
+with the way to the reply, where it is not. A screen reader is told what a
+send did as it happens: that the ten seconds began and that Stop takes it
+back, that it was taken back or did not go and why, and that it went or may
+have gone. Stop, a first step, a suggested task's tick and the entries of a
+row's menu say whose they are to it ("Stop sending your reply to Lena",
+"Answer Lena: Tell Lena which build goes to the pilot"), and the words drawn
+stay as short as they are.
 
 **The brief** for an agent session is made by the app from records, and no
 model writes it. Its first sentence says what is below and never more than

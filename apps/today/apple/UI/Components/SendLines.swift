@@ -27,6 +27,67 @@ extension EnvironmentValues {
     @Entry var windowHeight: CGFloat?
 }
 
+/// Where a reply's card stands in the day's screen. A card shows its send
+/// only while its place is on the screen (`ScreenPlaces`). The screen knows
+/// which page it draws and which rows are open the moment a tap changes
+/// them; the view of a page that is replaced is told so only once it has
+/// finished leaving, most of a second later and on some systems not at
+/// all, and for that long its send had no Stop anywhere (found on a
+/// simulator on 3 December: a reply sent from the page column, another
+/// row of Next tapped, and the reply went out at zero with nothing said).
+enum CardPlace: Hashable, Sendable {
+    /// In the day's own column, in a row the day draws in full.
+    case day
+    /// In a row of the day opened in place, by the row's id as the day
+    /// names it ("row:task:t-vendor").
+    case row(String)
+    /// On a page, by its route.
+    case page(TodayRoute)
+}
+
+/// What of the day's screen is drawn now, where a reply's card may stand:
+/// worked out from what the screen keeps, in the same drawing as a tap
+/// changes it.
+struct ScreenPlaces: Equatable, Sendable {
+    /// The day's own column is drawn, with no page over it.
+    var day = true
+    /// The pages drawn, by their routes.
+    var pages: Set<TodayRoute> = []
+
+    /// Whether a card's place is on the screen.
+    /// - Parameter open: the rows opened in place (`PaneViewState.inPlace`).
+    func holds(_ place: CardPlace, open: Set<String>) -> Bool {
+        switch place {
+        case .day: day
+        case let .row(id): day && open.contains(id)
+        case let .page(route): pages.contains(route)
+        }
+    }
+
+    /// The places of a screen.
+    /// - Parameters:
+    ///   - one: the window has one column for the day and a page, so a
+    ///     page that is open covers the day.
+    ///   - entries: the rows of Next that have a page
+    ///     (`PageColumn.entries`), which the page column draws from where
+    ///     the arrangement leads with Next.
+    static func of(_ arrangement: Arrangement, one: Bool, path: [TodayRoute], selected: String?, entries: [PageColumn.Entry]) -> ScreenPlaces {
+        let opened = path.last
+        if one { return ScreenPlaces(day: opened == nil, pages: Set([opened].compactMap { $0 })) }
+        // A column each. Where the day leads with Next, the page column holds the page that was opened, else the
+        // selected row's, else the first row's; in the other arrangement, the page that was opened.
+        let beside = arrangement == .next ? PageColumn.of(path: path, selected: selected, entries: entries).route : opened
+        return ScreenPlaces(day: true, pages: Set([beside].compactMap { $0 }))
+    }
+}
+
+extension EnvironmentValues {
+    /// Where a reply's card stands, as whoever draws it says: the page
+    /// it is on, the row it is opened in. Nil where nothing says, and the
+    /// card then counts for as long as its own view does.
+    @Entry var cardPlace: CardPlace?
+}
+
 /// Says that what a view holds is covered, or already was by what the
 /// view stands in.
 private struct Covers: ViewModifier {
@@ -58,6 +119,9 @@ private struct ShowsSend: ViewModifier {
 
     @Environment(PaneViewState.self) private var state: PaneViewState?
     @Environment(\.covered) private var covered
+    /// Where this card stands: it shows its send only while that is on
+    /// the screen (`CardPlace`).
+    @Environment(\.cardPlace) private var place
     /// This card, among the ones that may show the same reply.
     @State private var card = UUID()
     /// Whether the part is inside what its scroll view shows, as the
@@ -71,8 +135,8 @@ private struct ShowsSend: ViewModifier {
     static let threshold = 0.9
     /// How long a card is taken to show its send while the system has not
     /// said where it is. It says so at once; were it ever not to, the
-    /// send has its line after this long, and is never left without one.
-    static let patience: Duration = .seconds(2)
+    /// send has its line after this moment, and is never left without one.
+    static let patience: Duration = .seconds(1)
 
     func body(content: Content) -> some View {
         content
@@ -99,7 +163,8 @@ private struct ShowsSend: ViewModifier {
     ///   - inView: what the system said, or nil where it has not yet.
     ///   - late: the send's line stood on the screen as the card appeared.
     private func tell(_ inView: Bool?, late: Bool, _ covered: Bool, _ notice: String?, moving: Bool) {
-        state?.shows(send: task, on: card, (inView ?? !late) && !covered, seen: inView == true && !covered, notice: notice, moving: moving)
+        state?.shows(
+            send: task, on: card, in: place, (inView ?? !late) && !covered, seen: inView == true && !covered, notice: notice, moving: moving)
     }
 }
 
