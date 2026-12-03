@@ -665,8 +665,6 @@ public struct WaitingRow: Codable, Equatable, Hashable, Sendable, Identifiable {
 /// a list to work through: each one comes back by itself.
 public struct NotWithYouPage: Codable, Equatable, Hashable, Sendable {
     public var title: String
-    /// How each comes back, in one sentence.
-    public var note: String
     public var waitingLabel: String
     public var waiting: [WaitingRow]
     public var sessionsLabel: String
@@ -675,11 +673,10 @@ public struct NotWithYouPage: Codable, Equatable, Hashable, Sendable {
     public var empty: String?
 
     public init(
-        title: String = "Not with you now", note: String, waitingLabel: String = "Waiting on someone", waiting: [WaitingRow] = [],
+        title: String = "Not with you now", waitingLabel: String = "Waiting on someone", waiting: [WaitingRow] = [],
         sessionsLabel: String = "In a session", sessions: [SessionRow] = [], empty: String? = nil
     ) {
         self.title = title
-        self.note = note
         self.waitingLabel = waitingLabel
         self.waiting = waiting
         self.sessionsLabel = sessionsLabel
@@ -706,7 +703,7 @@ public struct ReceiptLine: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var text: String
     /// "To Lena, direct message".
     public var goes: String?
-    /// "Your Send, 11:43".
+    /// "You pressed Send at 11:43".
     public var approved: String
     public var state: State
     /// "Sent.", "This may have gone.", "Not sent: …".

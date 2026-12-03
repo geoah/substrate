@@ -289,7 +289,7 @@ extension DayEngine {
         // The page's one Save: exactly the rows it lists that an answer was chosen for.
         let answered = listed.filter { correction(of: $0) == nil && pick($0) != nil }
         return SuggestedPage(
-            rule: DayEngine.fadeRule, filter: all.isEmpty ? nil : door, groups: groups,
+            filter: all.isEmpty ? nil : door, groups: groups,
             save: SaveBar(
                 line: savingLine(answered),
                 // With nothing chosen it is "Save" alone, and cannot be pressed: the line above says how to choose.

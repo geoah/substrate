@@ -2,8 +2,8 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-// The suggested tasks' page: a card that says what the page is and holds
-// its filter, then one row a suggestion on the ground, in groups, as the
+// The suggested tasks' page: a card that names the page and holds its
+// filter, then one row a suggestion on the ground, in groups, as the
 // day's rows are, and one Save fixed at the bottom.
 
 /// The suggested tasks, as a page. A row opens in place to what it holds;
@@ -15,7 +15,6 @@ struct SuggestedPageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PageTitle(icon: .glyph(.moss), title: page.title)
-            NoteText(page.rule)
             if let filter = page.filter { FilterDoor(door: filter, id: Self.filterID) }
             if let empty = page.empty { PageText(empty, quiet: true) }
         }

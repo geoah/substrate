@@ -190,6 +190,14 @@ public extension DayEngine {
         return SentSection(title: went == 0 ? "Nothing was sent from Today in your name" : Words.counted("Sent from Today in your name", went), lines: lines)
     }
 
+    /// That a reply did not go, and why: its receipt's own words, else who
+    /// refused it by their own name ("Slack refused it."), never "the
+    /// provider". "Not sent." alone where the receipt says neither.
+    static func notSent(_ receipt: Receipt) -> String {
+        let why = receipt.error ?? SourcePages.place(ofProvider: receipt.provider).map { "\($0) refused it" }
+        return why.map { "Not sent. " + Words.dot($0) } ?? "Not sent."
+    }
+
     func receiptLine(_ receipt: Receipt) -> ReceiptLine {
         let task = receipt.task.flatMap(day.task)
         let thread = task.flatMap { day.links(for: $0.origin).first { $0.id == "source" } }
@@ -204,7 +212,7 @@ public extension DayEngine {
             let place = receipt.url.flatMap(URL.init(string:)).map(SourcePages.name(of:)) ?? thread?.title ?? "Message"
             link = receipt.url.map { SourceLink(id: "message", title: place, label: "Open the message in \(place)", url: $0) } ?? thread
         case .refused:
-            (state, status) = (.notSent, receipt.error.map { "Not sent. " + Words.dot($0) } ?? "Not sent.")
+            (state, status) = (.notSent, DayEngine.notSent(receipt))
         case .sending where !inDoubt(receipt):
             (state, status) = (.sending, "Sending…")
         case .unknown, .sending:
@@ -212,7 +220,8 @@ public extension DayEngine {
             link = thread
         }
         return ReceiptLine(
-            id: receipt.id, text: receipt.text, goes: receipt.to, approved: "Your Send, \(clock(receipt.at))", state: state, status: status, link: link,
+            id: receipt.id, text: receipt.text, goes: receipt.to, approved: "You pressed Send at \(clock(receipt.at))", state: state, status: status,
+            link: link,
             page: task.map { .task($0.id) })
     }
 
@@ -250,10 +259,10 @@ public extension DayEngine {
         }
         switch draft.phase {
         case .writing:
-            // A reply the provider refused gives its words back to the field.
+            // A reply that was refused gives its words back to the field.
             let refused = receipts.last.flatMap { $0.state == .refused ? $0 : nil }
             card.field = ReplyCard.Field(text: draft.text.isEmpty ? refused?.text ?? "" : draft.text)
-            card.notice = draft.notice ?? refused.flatMap { isToday($0.at) ? "Not sent. " + Words.dot($0.error ?? "The provider refused it") : nil }
+            card.notice = draft.notice ?? refused.flatMap { isToday($0.at) ? DayEngine.notSent($0) : nil }
             if let target {
                 card.goes = target.words
                 card.send = ButtonPresentation("Send", glyph: .send, role: .primary, command: .start(.send(task: task.id)))

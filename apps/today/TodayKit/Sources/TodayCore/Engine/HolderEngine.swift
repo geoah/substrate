@@ -382,10 +382,7 @@ public extension DayEngine {
         let waiting = waitingOnSomeone.map { waitingRow($0.task, $0.hold) }
         let running = sessions.filter { $0.state == .running }
             .sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }.map(sessionRow)
-        return NotWithYouPage(
-            note:
-                "Each comes back by itself: a session when it asks you something or finishes, a task you are waiting on someone for when anything is said in its thread, or after three quiet days.",
-            waiting: waiting, sessions: running, empty: waiting.isEmpty && running.isEmpty ? "Nothing is with anyone else." : nil)
+        return NotWithYouPage(waiting: waiting, sessions: running, empty: waiting.isEmpty && running.isEmpty ? "Nothing is with anyone else." : nil)
     }
 
     /// The one line under Next, "Not with you now, 6", which opens that

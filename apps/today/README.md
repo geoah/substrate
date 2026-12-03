@@ -361,7 +361,7 @@ well: it is said once, where it is held, and is offered as done when it is
 back. "All open tasks, 80" opens their page ([below](#the-pages)).
 
 **The close** says what went out from here: "Sent from Today in your name,
-2", each with its words, where it went, "Your Send, 11:43", how it stands,
+2", each with its words, where it went, "You pressed Send at 11:43", how it stands,
 and the way to the message.
 
 ### The rest of the day

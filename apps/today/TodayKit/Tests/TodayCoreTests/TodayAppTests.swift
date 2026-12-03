@@ -417,7 +417,6 @@ struct SaveCardTests {
         #expect(page.groups.map(\.title) == ["Someone is waiting", "Moss would make a task", "Moss is not sure", "Moss would drop"])
         #expect(page.groups.map(\.id) == ["suggested:waiting", "suggested:task", "suggested:unsure", "suggested:dropped"])
         #expect(page.groups.map(\.count) == ["4", "5", "1", "3"] && page.groups.map(\.closed) == [false, false, false, true])
-        #expect(page.rule == DayEngine.fadeRule)
         // Within one, a flagged project's first, then the newest first.
         #expect(page.groups[0].items.map(\.id) == ["t-wei", "p-marcus", "p-tomas", "t-stefan"])
         #expect(page.groups[1].items.map(\.id) == ["p-dataplatform", "p-marco", "p-kenji", "p-ticket", "o-ben"])
@@ -437,7 +436,6 @@ struct SaveCardTests {
         // in five days ago, it has two days left.
         let ben = try #require(page.groups[1].items.last)
         #expect(ben.id == "o-ben" && ben.fade == .init(level: 2, label: "Fading. Gone Sat 21 Nov."))
-        #expect(page.rule == "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory.")
         // Where no check read its thread, its own words are all there is to count from.
         func fade(_ change: (inout TodayApp.State) -> Void) throws -> SuggestedItem.Fade {
             try #require(try suggestedPage("08:30", edit: change).items.first { $0.id == "o-ben" }).fade

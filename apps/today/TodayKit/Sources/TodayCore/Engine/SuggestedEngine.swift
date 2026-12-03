@@ -12,7 +12,6 @@ import SubstrateCore
 // where nothing is selected until the owner chooses.
 
 extension DayEngine {
-    static let fadeRule = "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory."
 
     /// When a suggestion was heard: when what it was made from was said,
     /// else when its record was written, which is all an older record says.
