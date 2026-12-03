@@ -11,7 +11,20 @@ struct PageView<Bottom: View>: View {
     /// place.
     @ViewBuilder var field: () -> Bottom
 
+    /// The island prototype: Tasks and Updates are tabs, drawn to one pattern (IslandScreen.swift).
+    @AppStorage(Island.key) private var island = true
+
     var body: some View {
+        if island, case let .openTasks(open) = page {
+            PageScaffold(back: back, carded: false) { IslandTasksPage(page: open) } bottom: { field() }
+        } else if island, case let .updates(updates) = page {
+            PageScaffold(back: back, carded: false) { IslandUpdatesPage(page: updates) } bottom: { field() }
+        } else {
+            pages
+        }
+    }
+
+    @ViewBuilder private var pages: some View {
         switch page {
         case let .plan(plan):
             PageScaffold(back: back) {

@@ -40,6 +40,7 @@ struct PaneView<Header: View>: View {
     @ViewBuilder var header: () -> Header
 
     @Environment(PaneViewState.self) private var state
+    @AppStorage(Island.key) private var island = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -49,7 +50,14 @@ struct PaneView<Header: View>: View {
                         // One block, so its height can be told: laid out as the same lines would be in the column itself.
                         VStack(alignment: .leading, spacing: sizes.gap) {
                             header()
-                            BarView(bar: pane.bar, openSettings: openSettings)
+                            if island {
+                                // The island's Timeline: the head every tab has.
+                                IslandHeader(title: "Timeline", line: pane.bar.date) {
+                                    PaneButton(pane.bar.projects, small: true).fixedSize()
+                                }
+                            } else {
+                                BarView(bar: pane.bar, openSettings: openSettings)
+                            }
                             if let empty = pane.empty {
                                 Text(empty).font(sizes.text.body).foregroundStyle(.inkSecond)
                                     .frame(maxWidth: .infinity, alignment: .leading)
