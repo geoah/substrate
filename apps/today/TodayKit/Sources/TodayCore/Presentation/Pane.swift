@@ -149,6 +149,24 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// The head of a named part of the day ("Next", "Today"): its name, and at
+/// the end of the name's line the one door to all the part holds, a
+/// button that opens a page ("All tasks, 80"). Every part that has a name
+/// has this head and no other, so the parts of the day are told apart in
+/// one way; a part with no list elsewhere has no door.
+public struct PartHead: Codable, Equatable, Hashable, Sendable {
+    /// The part's name: a noun, said once.
+    public var title: String
+    /// The door at the line's end: a button with `opens` set. Nil where
+    /// the part has no list elsewhere.
+    public var door: ButtonPresentation?
+
+    public init(_ title: String, door: ButtonPresentation? = nil) {
+        self.title = title
+        self.door = door
+    }
+}
+
 // MARK: The bar and the priorities
 
 /// The bar on top of the day: the date, and "Projects".

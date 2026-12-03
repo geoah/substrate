@@ -222,8 +222,9 @@ struct PaneItemsView: View {
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
-        /// A part's name over its rows: "Next". Not drawn over none.
-        case label(String)
+        /// A part's head over its rows: its name, "Next", and its door.
+        /// Not drawn over none.
+        case head(PartHead)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
         /// The line under Next's rows that says what else needs the owner
@@ -258,7 +259,7 @@ struct PanePlace: Identifiable {
                 if let empty = pane.next.empty {
                     out.append(PanePlace(id: "next:empty", kind: .quiet(empty)))
                 } else if !pane.next.rows.isEmpty || pane.next.more != nil {
-                    out.append(PanePlace(id: "next:label", kind: .label(pane.next.title)))
+                    out.append(PanePlace(id: "next:head", kind: .head(pane.next.head)))
                 }
                 if let more = pane.next.more {
                     out += next(pane.next, more: more, open: open, showsDone: showsDone)
@@ -331,7 +332,7 @@ struct PaneSectionsView: View {
     /// one surface, a little more above a part's name.
     private func top(_ place: PanePlace, first: Bool) -> CGFloat {
         if first || place.joined { return 0 }
-        if case .label = place.kind { return sizes.gap + sizes(6) }
+        if case .head = place.kind { return sizes.gap + sizes(6) }
         return sizes.gap
     }
 }
@@ -345,13 +346,7 @@ struct PanePlaceView: View {
     var body: some View {
         switch place.kind {
         case let .slot(slot): PaneSlotView(slot: slot, selection: selection)
-        case let .label(text):
-            Text(text)
-                .font(sizes.font(.headline, weight: .bold))
-                .foregroundStyle(.ink)
-                .padding(.leading, sizes.row.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
+        case let .head(head): PartHeadView(head: head)
         case let .quiet(text):
             Text(text)
                 .font(sizes.text.body)
@@ -363,6 +358,35 @@ struct PanePlaceView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .more(more, joins): MoreLineView(more: more, joins: joins)
         }
+    }
+}
+
+/// The head of a named part of the day (`PartHead`), on the ground itself
+/// with no surface of its own: the part's name where the words of the bar's
+/// date start, and at the line's end the part's one door, where the bar's
+/// own button ends. Every named part of the day is headed by this view, so
+/// a name with a door and one without stand on one line down the day: the
+/// head is as tall as its door's face either way.
+struct PartHeadView: View {
+    @Environment(\.sizes) private var sizes
+    var head: PartHead
+
+    var body: some View {
+        HStack(alignment: .center, spacing: sizes.gap) {
+            Text(head.title)
+                .font(sizes.font(.headline, weight: .bold))
+                .foregroundStyle(.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // The door keeps its words whole: a name is short, and gives way first.
+            if let door = head.door { PaneButton(door, small: true).fixedSize() }
+        }
+        .padding(.leading, sizes.row.leading)
+        // The door ends where a row's tick does, as the bar's last word does.
+        .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2)
+        .frame(minHeight: sizes(28))
     }
 }
 

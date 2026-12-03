@@ -109,6 +109,8 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
 public struct NextPresentation: Codable, Equatable, Sendable {
     /// "Next": said over the rows, and not at all where there is none.
     public var title: String
+    /// The door at the end of the name's line, where there is one.
+    public var door: ButtonPresentation?
     /// At most seven. What is owed at a meeting that is on or about to
     /// start is not among them while it stands above that meeting
     /// (`PanePresentation.above`): a thing is listed once, and the seven
@@ -126,13 +128,20 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// them. Nil where Next holds everything that has a reason to be in it.
     public var more: NextMore?
 
-    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], more: NextMore? = nil) {
+    public init(
+        title: String = "Next", door: ButtonPresentation? = nil, rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [],
+        more: NextMore? = nil
+    ) {
         self.title = title
+        self.door = door
         self.rows = rows
         self.empty = empty
         self.lines = lines
         self.more = more
     }
+
+    /// The part's head: its name, with its door.
+    public var head: PartHead { PartHead(title, door: door) }
 
     /// The rows and the lines as things of the day, in the order drawn.
     /// What `more` opens to is not among them: it is drawn only while its

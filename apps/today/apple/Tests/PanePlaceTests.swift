@@ -22,7 +22,7 @@ import TodayCore
         // The day leads with Next: above it only what is done, closed, and what is happening. Then Next under its
         // name with its lines, which are one group, the suggested tasks' the last of them. Then what is below it,
         // the priorities and the saved plan's row. Then the clock.
-        #expect(all.prefix(3) == ["earlier", "happening", "next:label"])
+        #expect(all.prefix(3) == ["earlier", "happening", "next:head"])
         #expect(
             Array(all.dropFirst(3).prefix(10)) == pane.next.rows.map { "row:" + $0.id } + ["line:looksdone", "line:opentasks", "line:suggested"])
         #expect(Array(all.dropFirst(13).prefix(3)) == ["priorities", "row:plan", "meeting:tomas"])
@@ -42,7 +42,7 @@ import TodayCore
         // id, is below Next's lines and under the priorities: one list of places down the column sees it move.
         let before = Self.places(Self.h.gate).map(\.id)
         let after = Self.places(Self.h.focus()).map(\.id)
-        #expect(try #require(before.firstIndex(of: "row:plan")) < (try #require(before.firstIndex(of: "next:label"))))
+        #expect(try #require(before.firstIndex(of: "row:plan")) < (try #require(before.firstIndex(of: "next:head"))))
         #expect(before.last { $0 == "priorities" || $0.hasPrefix("line:") } == "priorities", "the priorities are under Next's lines")
         let plan = try #require(after.firstIndex(of: "row:plan"))
         #expect(after[plan - 1] == "priorities" && after[plan - 2] == "line:suggested")
@@ -52,7 +52,7 @@ import TodayCore
     @Test func whatIsOwedAtAMeetingAboutToStartStandsDirectlyAboveItOnASurfaceOfItsOwn() throws {
         let places = Self.places(Self.h.premeet)
         // What is done, then what is owed at the meeting, the meeting with Join, what is happening, and Next.
-        #expect(places.prefix(5).map(\.id) == ["earlier", "row:t-budget", "meeting:tomas", "happening", "next:label"])
+        #expect(places.prefix(5).map(\.id) == ["earlier", "row:t-budget", "meeting:tomas", "happening", "next:head"])
         // A task's row and a meeting's line are lines of two kinds: neither joins the other's surface.
         #expect(!places[1].joined && !places[2].joined)
         // The priorities are below Next, and the clock under them.
@@ -74,7 +74,7 @@ import TodayCore
         let bare = PanePresentation(bar: Self.h.bar, ground: .working, empty: "Nothing to draw a day from yet.")
         #expect(Self.places(bare).isEmpty)
         // Rows, and the name is there once.
-        #expect(Self.places(Self.h.full).filter { if case .label = $0.kind { true } else { false } }.map(\.id) == ["next:label"])
+        #expect(Self.places(Self.h.full).filter { if case .head = $0.kind { true } else { false } }.map(\.id) == ["next:head"])
     }
 
     @Test func theLinesThatStandForMoreShareASurface() {
@@ -118,14 +118,14 @@ import TodayCore
         // Closed: one place directly under the seventh row, on the rows' surface. The lines that stand for more
         // follow as a group of their own.
         let closed = Self.places(pane, in: [.next])
-        #expect(closed.map(\.id) == ["next:label"] + rows + [PanePlace.moreID] + lines)
+        #expect(closed.map(\.id) == ["next:head"] + rows + [PanePlace.moreID] + lines)
         guard case let .more(more, joins) = closed[8].kind else { return #expect(Bool(false)) }
         #expect(more.title == "More that needs you, 2" && joins == Joins(above: true) && closed[8].joined)
         #expect(!closed[9].joined && closed[10].joined && closed[11].joined, "the three lines are one surface, apart from Next's list")
         // Open: what it holds follows it on the same surface, in the order given, each a row of the day; then the
         // lines, apart as before.
         let opened = PanePlace.places(of: pane, in: [.next], open: [PanePlace.moreID], showsDone: false)
-        #expect(opened.map(\.id) == ["next:label"] + rows + [PanePlace.moreID, "row:n-order", "row:n-dentist"] + lines)
+        #expect(opened.map(\.id) == ["next:head"] + rows + [PanePlace.moreID, "row:n-order", "row:n-dentist"] + lines)
         guard case let .more(_, open) = opened[8].kind else { return #expect(Bool(false)) }
         #expect(open == Joins(above: true, below: true) && opened[9].joined && opened[10].joined && !opened[11].joined)
         guard case let .slot(last) = opened[10].kind else { return #expect(Bool(false)) }
