@@ -103,13 +103,14 @@ struct OrderTests {
     }
 
     // The suggested tasks are no thing of the day, and one line of the page of every open task: the morning is
-    // the night's line and the plan's row above Next, since planning comes before working, and nothing below it.
-    @Test func theMorningIsTheNightsLineAndThePlansRowAboveNextAndNothingBelowIt() throws {
+    // the night's line above Next, the plan's row leading Next, since planning comes before working, and nothing
+    // below it.
+    @Test func theMorningIsTheNightsLineAboveNextAndThePlansRowLeadingItAndNothingBelowIt() throws {
         let pane = pane("08:20")
         #expect(pane.lead == "row:plan" && pane.ground == .planning)
-        // What is done today is the first line under the night's, closed; the plan's row is all that stands
-        // between it and Next while the plan is not saved.
-        #expect(pane.above.map(\.id) == ["night", "earlier", "row:plan"] && pane.below.isEmpty)
+        // What is done today is the first line under the night's, closed; the plan's row is Next's first while
+        // the plan is not saved.
+        #expect(pane.above.map(\.id) == ["night", "earlier"] && pane.next.plan?.id == "plan" && pane.below.isEmpty)
         // The plan's row opens a page, so it ends with the arrow right and a tap opens the page.
         #expect(row(pane, "plan")?.trailing == .page(.plan) && row(pane, "suggested") == nil)
         let suggested = try #require(suggestedLine(page("08:20", .openTasks)), "the suggested tasks are a line of the page of every open task")
@@ -120,7 +121,7 @@ struct OrderTests {
         #expect(waking.title == "Not logged yesterday" && waking.line == "Weekly medication" && waking.glyph == .routine)
         #expect(TodayCoreTests.pane("07:05").lead == "row:routine:g:Morning medication:2026-11-19", "a routine that is due leads, as its reminder says it")
         // What yesterday left is asked after below Next: it is no thing to work from.
-        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night", "row:plan"])
+        #expect(TodayCoreTests.pane("07:05").above.map(\.id) == ["night"] && TodayCoreTests.pane("07:05").next.plan != nil)
         #expect(TodayCoreTests.pane("07:05").below.map(\.id) == ["row:yesterday"])
         #expect(row(TodayCoreTests.pane("07:38"), "yesterday") == nil, "logged at 07:33")
         let saved = TodayCoreTests.pane("08:40")

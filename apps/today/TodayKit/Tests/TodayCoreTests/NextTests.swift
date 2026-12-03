@@ -589,6 +589,15 @@ struct NextTests {
         cold.linked.records = cold.linked.records.filter { $0.value.kind != TodayKinds.task }
         let reading = TodayFixtures.present(cold, at: "07:05").pane
         #expect(reading.next.rows.isEmpty && reading.next.empty == "Reading\u{2026}")
+        // The plan's row leads that Next (the meetings the device kept overlap), and it still says it is reading.
+        #expect(reading.next.plan?.title == "Plan the day")
+        // Where the plan's row is all Next holds, planning needs the owner: Next does not say that nothing does.
+        let planning = pane("08:20", edit: only([task("plain")]))
+        #expect(planning.next.rows.isEmpty && planning.next.plan?.title == "Plan the day" && planning.next.empty == nil)
+        #expect(planning.next.items.map(\.id) == ["row:plan"] && planning.lead == "row:plan")
+        // Saved, the plan's row is gone from Next, and a Next with nothing in it says so again.
+        #expect(pane("11:30", edit: only([task("plain")])).next.plan == nil)
+        #expect(pane("11:30", edit: only([task("plain")])).next.empty == "Nothing needs you now")
     }
 
     // MARK: A row and its first step

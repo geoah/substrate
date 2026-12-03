@@ -36,15 +36,28 @@ import TodayCore
         for section in PaneSection.allCases { #expect(Self.places(pane, in: [section]).count >= pane.items(in: section).count) }
     }
 
-    @Test func thePlansRowIsOnePlaceAboveNextUntilThePlanIsSavedAndBelowItAfter() throws {
-        // "Plan the day" stands above Next, since planning comes before working; saved, the same place, by its
-        // id, is below Next's lines: one list of places down the column sees it move.
-        let before = Self.places(Self.h.gate).map(\.id)
+    @Test func thePlansRowLeadsNextUntilThePlanIsSavedAndIsBelowItAfter() throws {
+        // "Plan the day" is Next's first row, directly under its head and on the rows' surface, since planning
+        // is the next thing to do; saved, the same place, by its id, is below Next's line: one list of places
+        // down the column sees it move.
+        let before = Self.places(Self.h.gate)
         let after = Self.places(Self.h.focus()).map(\.id)
-        #expect(try #require(before.firstIndex(of: "row:plan")) < (try #require(before.firstIndex(of: "next:head"))))
+        let head = try #require(before.firstIndex { $0.id == "next:head" })
+        #expect(before[head + 1].id == "row:plan" && !before[head + 1].joined && before[head + 2].joined, "the first task's row joins it")
+        guard case let .slot(slot) = before[head + 1].kind else { return #expect(Bool(false)) }
+        #expect(slot.joins == Joins(below: true) && PaneRun.of(slot.item, open: []) == .rows)
         let plan = try #require(after.firstIndex(of: "row:plan"))
         #expect(after[plan - 1] == "line:looksdone")
-        #expect(before.filter { $0 == "row:plan" }.count == 1 && after.filter { $0 == "row:plan" }.count == 1)
+        #expect(before.filter { $0.id == "row:plan" }.count == 1 && after.filter { $0 == "row:plan" }.count == 1)
+        // What Next says in its rows' place stands under the plan's row, and joins nothing.
+        var reading = Self.h.gate
+        reading.next.rows = []
+        reading.next.empty = "Reading\u{2026}"
+        #expect(Array(Self.places(reading, in: [.next]).map(\.id).prefix(3)) == ["next:head", "row:plan", "next:empty"])
+        // Beside the page column the plan's row is the first a tap selects, and has the plan's page.
+        #expect(PageColumn.entries(of: Self.h.gate).first == PageColumn.Entry(id: "row:plan", route: .plan))
+        #expect(PageColumn.entries(of: Self.h.gate.next).map(\.id) == ["row:plan", "row:t-vendor", "row:t-marcus"])
+        #expect(PageColumn.of(path: [], selected: nil, entries: PageColumn.entries(of: Self.h.gate)) == PageColumn(route: .plan, row: "row:plan"))
     }
 
     @Test func whatIsOwedAtAMeetingAboutToStartStandsDirectlyAboveItOnASurfaceOfItsOwn() throws {

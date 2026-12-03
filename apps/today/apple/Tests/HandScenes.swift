@@ -343,15 +343,17 @@ enum HandScenes {
 
     /// A hand-made day, in its four parts, in the order drawn: what stands
     /// above Next, Next with its lines, what stands below it, the clock.
-    /// - Parameter open: how many tasks are open, which the door on Next's
-    ///   head says; nil is a day with none, and no door.
+    /// - Parameters:
+    ///   - plan: "Plan the day", Next's first row while the plan is not saved.
+    ///   - open: how many tasks are open, which the door on Next's head
+    ///     says; nil is a day with none, and no door.
     static func pane(
-        _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], below: [PaneItem] = [],
-        clock: [PaneItem] = [], answer: AnswerCard? = nil, open: Int? = 80
+        _ ground: Ground, above: [PaneItem] = [], plan: Row? = nil, next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [],
+        below: [PaneItem] = [], clock: [PaneItem] = [], answer: AnswerCard? = nil, open: Int? = 80
     ) -> PanePresentation {
         PanePresentation(
-            bar: bar, above: above, next: NextPresentation(door: open.map(door), rows: next, empty: empty, lines: lines), below: below,
-            clock: clock, ground: ground, answer: answer)
+            bar: bar, above: above, next: NextPresentation(door: open.map(door), plan: plan, rows: next, empty: empty, lines: lines),
+            below: below, clock: clock, ground: ground, answer: answer)
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
@@ -713,20 +715,20 @@ enum HandScenes {
             line: "2 are closed as not done.",
             save: ButtonPresentation("Save 2 answers", role: .primary, wide: true, command: .saveSuggested(["p-marcus", "d-standup"], words: [:]))))
 
-    /// 08:30: the plan is not saved yet, and the suggested tasks wait on a page of their own.
+    /// "Plan the day", as it leads Next while the plan is not saved.
+    static let planTheDay = Row(
+        id: "plan", glyph: .plan, title: "Plan the day", line: "What is for today and how much each matters, one left from yesterday",
+        state: .next, trailing: .page(.plan),
+        body: .plan(
+            PageRowCard(
+                line: "It opens as a page, and nothing changes until you save.",
+                open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))
+
+    /// 08:30: the plan is not saved yet, so its row leads Next, and the suggested tasks wait on a page of their own.
     static let gate = pane(
         .planning,
-        above: [
-            .earlier(EarlierPresentation(count: "5 tasks and 2 routines done", entries: [])),
-            .row(
-                Row(
-                    id: "plan", glyph: .plan, title: "Plan the day",
-                    line: "What is for today and how much each matters, one left from yesterday", state: .next, trailing: .page(.plan),
-                    body: .plan(
-                        PageRowCard(
-                            line: "It opens as a page, and nothing changes until you save.",
-                            open: ButtonPresentation("Open the plan", role: .primary, wide: true, opens: .plan))))),
-        ],
+        above: [.earlier(EarlierPresentation(count: "5 tasks and 2 routines done", entries: []))],
+        plan: planTheDay,
         next: [
             next(
                 .due,

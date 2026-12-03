@@ -207,8 +207,11 @@ extension DayEngine {
         return left == 0 ? nil : "\(Words.low(Words.num(left))) left from yesterday"
     }
 
-    /// "Plan the day", in the day before the plan is saved: one row that
-    /// opens the page.
+    /// "Plan the day", in the day before the plan is saved: Next's first
+    /// row, which opens the plan's page. It says what there is to plan
+    /// under its name: the overlaps still to choose, and what yesterday
+    /// left. Nil once the plan is saved, and where there is nothing to
+    /// plan.
     func planRow(state: Row.State) -> Row? {
         guard !planSaved, !candidates.isEmpty || !overlaps.isEmpty || !leftTasks.isEmpty else { return nil }
         let open = overlaps.filter { $0.chosen == nil }.count
@@ -223,10 +226,9 @@ extension DayEngine {
 
     /// "Today's plan", in the day once the plan is saved: it stays, says
     /// when it was saved and how many tasks it holds, and opens the page,
-    /// so the plan can be changed. It stands below Next, after the
-    /// priorities and what yesterday left, and never leads: "Plan the
-    /// day" stood above Next until it was saved, since planning comes
-    /// before working.
+    /// so the plan can be changed. It stands below Next, after what
+    /// yesterday left, and never leads: "Plan the day" led Next until it
+    /// was saved, since planning comes before working.
     var savedPlanRow: Row? {
         guard let saved = day.plan?.savedAt else { return nil }
         let count = day.plan?.picked.count ?? 0

@@ -7,8 +7,8 @@ import Testing
 
 // The order of the one column, in each state that changes it: the day leads with Next. Above Next stand only
 // what is one closed line (the night while unread, what is done today), what interrupts (what cannot wait, and a
-// meeting that is on or about to start with what is owed at it directly above it), "Plan the day" while today's
-// plan is not saved, and what is happening. Below it, what is looked up and not worked from: what yesterday
+// meeting that is on or about to start with what is owed at it directly above it), and what is happening. "Plan
+// the day" is Next's first row while today's plan is not saved. Below it, what is looked up and not worked from: what yesterday
 // left, and "Today's plan" once it is saved. The priorities are no thing of the day. The clock is the day's last
 // part.
 
@@ -53,7 +53,7 @@ private func kinds(_ items: [PaneItem]) -> [String] {
 @Suite("The order of the one column", .timeLimit(.minutes(10)))
 struct PaneOrderTests {
     /// Where each kind of thing stands among what is above Next, least first.
-    static let aboveRank = ["night": 0, "earlier": 1, "urgent": 2, "owed": 3, "meeting": 3, "plan": 4, "happening": 5]
+    static let aboveRank = ["night": 0, "earlier": 1, "urgent": 2, "owed": 3, "meeting": 3, "happening": 5]
 
     @Test func everyMomentOfTheInventedDayKeepsTheOrder() {
         var seen: Set<String> = []
@@ -62,8 +62,8 @@ struct PaneOrderTests {
             // The four parts in the order drawn, and each thing once.
             #expect(pane.items == pane.above + pane.next.items + pane.below + pane.clock, "\(fixture.name)")
             #expect(Set(pane.items.map(\.id)).count == pane.items.count, "\(fixture.name): a thing is listed once")
-            // Above Next: one closed line each for the night and what is done, what interrupts, planning, what is
-            // happening. In that order, and nothing else.
+            // Above Next: one closed line each for the night and what is done, what interrupts, what is happening.
+            // In that order, and nothing else.
             let above = kinds(pane.above)
             let ranks = above.map { Self.aboveRank[$0] ?? -1 }
             #expect(!ranks.contains(-1) && ranks == ranks.sorted(), "\(fixture.name): \(above)")
@@ -77,23 +77,29 @@ struct PaneOrderTests {
             // The clock holds none of them, and ends the day.
             let clock = kinds(pane.clock)
             #expect(clock.allSatisfy { ["meeting", "routine", "unfinished", "note", "wrap"].contains($0) }, "\(fixture.name): \(clock)")
-            // A plan is one row, above Next until it is saved and below it after.
-            #expect(!(above.contains("plan") && below.contains("saved plan")), "\(fixture.name)")
-            seen.formUnion(above + below)
+            // A plan is one row: Next's first until it is saved, none of its seven, and below Next after.
+            let leads = pane.next.plan.map { kinds([.row($0)]) } ?? []
+            #expect(leads == ["plan"].filter(leads.contains) && !(leads.contains("plan") && below.contains("saved plan")), "\(fixture.name)")
+            #expect(pane.next.items.first.map { $0.id == "row:plan" } ?? false == (pane.next.plan != nil), "\(fixture.name)")
+            #expect(pane.next.rows.count <= DayEngine.nextLimit && !pane.next.rows.contains { $0.id == "plan" }, "\(fixture.name)")
+            seen.formUnion(above + below + leads)
         }
         // Each thing whose place the order decides is drawn in some fixture, so the loop above has read it.
         #expect(
             seen.isSuperset(of: ["night", "earlier", "urgent", "owed", "meeting", "plan", "happening", "yesterday", "saved plan"]), "\(seen)")
     }
 
-    @Test func planTheDayStandsAboveNextOnlyWhileThePlanIsNotSaved() throws {
-        // Not saved: planning comes before working, so its row stands above Next, with nothing but what is
-        // happening between the two. Nothing is below Next yet.
+    @Test func planTheDayLeadsNextOnlyWhileThePlanIsNotSaved() throws {
+        // Not saved: planning is the next thing to do, so its row is Next's first, on the rows' surface. It is
+        // none of the seven, and nothing of it stands above Next. Nothing is below Next yet.
         let before = pane("08:40")
-        let row = try #require(before.above.first { $0.id == "row:plan" })
-        guard case let .row(plan) = row else { return #expect(Bool(false)) }
-        #expect(plan.title == "Plan the day" && before.lead == "row:plan")
-        #expect(before.above.drop { $0.id != "row:plan" }.dropFirst().allSatisfy { $0.id == "happening" })
+        let plan = try #require(before.next.plan)
+        #expect(plan.title == "Plan the day" && plan.trailing == .page(.plan) && before.lead == "row:plan")
+        #expect(before.next.items.first == .row(plan) && before.next.listed.first == plan && !before.above.contains { $0.id == "row:plan" })
+        #expect(before.next.rows.count == 7 && !before.next.rows.contains { $0.row == plan } && before.next.listed.count == 8)
+        #expect(before.items.filter { $0.id == "row:plan" }.count == 1)
+        // A window that selects rows selects among Next's own, and the plan's row is the first of them.
+        #expect(before.nextRows.first == plan && before.nextRows.dropFirst().prefix(7).map(\.id) == before.next.rows.map(\.id))
         #expect(before.below.isEmpty)
         // Saved at 08:44: the same row, by its id, now says "Today's plan" and stands below Next. A view that
         // draws the day as one list of places sees it move.
@@ -201,13 +207,13 @@ struct PaneOrderTests {
     }
 
     @Test func theNightUnreadIsTheDaysFirstLineAndWhatIsDoneFollowsIt() throws {
-        // On waking nothing is done yet: the night's line, then planning, then Next. What yesterday left is
-        // asked after below Next.
+        // On waking nothing is done yet: the night's line, then Next, which planning leads. What yesterday left
+        // is asked after below Next.
         let waking = pane("07:05")
-        #expect(waking.above.map(\.id) == ["night", "row:plan"] && waking.below.map(\.id) == ["row:yesterday"])
+        #expect(waking.above.map(\.id) == ["night"] && waking.next.plan?.id == "plan" && waking.below.map(\.id) == ["row:yesterday"])
         // Once something is done, its line follows the night's, and both are one closed line each.
         let morning = pane("08:20")
-        #expect(morning.above.map(\.id) == ["night", "earlier", "row:plan"] && morning.below.isEmpty)
+        #expect(morning.above.map(\.id) == ["night", "earlier"] && morning.below.isEmpty)
         guard case let .night(night) = morning.above[0] else { return #expect(Bool(false)) }
         #expect(night.unread && !night.leads)
         // Read, the night's line is gone and the rest keeps its order.
@@ -227,8 +233,8 @@ struct PaneOrderTests {
     }
 
     @Test func whatLeadsIsTheFirstThingToActOnInTheOrderDrawn() throws {
-        // A routine that is due leads, as its reminder says it; else the plan while it is not saved, which stands
-        // above Next.
+        // A routine that is due leads, as its reminder says it; else the plan while it is not saved, which is
+        // Next's first row.
         #expect(pane("07:05").lead?.hasPrefix("row:routine:") == true && pane("08:20").lead == "row:plan")
         // Yesterday's routine never answered: its row is still in the day at 11:30, below Next. The first of Next
         // leads, since that is the first thing to act on in the order drawn, and not what yesterday left.

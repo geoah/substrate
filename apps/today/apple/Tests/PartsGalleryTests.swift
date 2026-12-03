@@ -57,6 +57,31 @@ extension GalleryTests {
             "parts-next-head-large-text", DayScreen(app: full).environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 1500))
     }
 
+    /// "Plan the day" leads Next while today's plan is not saved: Next's
+    /// first row, on the rows' surface, and none of the seven. On the
+    /// morning that had the most above Next, on a phone in light and in
+    /// dark, at the narrowest phone and at a large text size; in two
+    /// columns and in three, where the plan stands in the page column
+    /// while nothing is selected; and on a cold open, where Next still
+    /// says it is reading under the plan's row.
+    @Test func planTheDayLeadsNextWhileThePlanIsNotSaved() async throws {
+        let morning = Self.heaviestMorning()
+        #expect(morning.pane.next.plan?.title == "Plan the day" && morning.pane.next.rows.count == 7)
+        #expect(!morning.pane.above.contains { $0.id == "row:plan" } && morning.pane.items.filter { $0.id == "row:plan" }.count == 1)
+        try await gallery.both("parts-plan-leads-phone") { DayScreen(app: morning) }
+        try await gallery.write("parts-plan-leads-narrow", DayScreen(app: morning), size: CGSize(width: 320, height: 852))
+        try await gallery.write(
+            "parts-plan-leads-large-text", DayScreen(app: morning).environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 1500))
+        for (name, size) in Self.nextSizes.dropFirst() {
+            try await gallery.both("parts-plan-leads-\(name)", size: size) { DayScreen(app: morning).environment(\.arrangement, .next) }
+        }
+        var cold = TodayFixtures.state(at: "07:05")
+        cold.linked.phase = .reading
+        cold.linked.cursor = nil
+        cold.linked.records = cold.linked.records.filter { $0.value.kind != TodayKinds.log && $0.value.kind != TodayKinds.task }
+        try await gallery.write("parts-plan-leads-cold-open", DayScreen(app: TodayFixtures.present(cold, at: "07:05")))
+    }
+
     /// A morning of the heavy day on which a task waits on someone, a
     /// session runs and ten suggested tasks wait for an answer.
     static func morningWithBothLines() -> TodayPresentation {

@@ -29,8 +29,7 @@ never fails because one is missing.
 ## The pane
 
 The day leads with Next (proposal 111): above it stands only what is one
-closed line, what interrupts, and planning while the plan is not made. From
-top to bottom, on one column:
+closed line and what interrupts. From top to bottom, on one column:
 
 1. **The bar**: the date, "Projects", and Settings where the system gives the
    app no menu for it (an iPhone, an iPad).
@@ -52,36 +51,36 @@ top to bottom, on one column:
    stands there, nor behind Next's line, and it is back in Next when the
    meeting is over. Meetings that share time are lines tied to each other, so
    what is owed at any of them stands above the first of their lines.
-6. "Plan the day", only while today's plan is not saved: planning comes
-   before working.
-7. **What is happening** since the last look, directly above Next.
-8. **Next**, under its head: its name, and at the end of the name's line
+6. **What is happening** since the last look, directly above Next.
+7. **Next**, under its head: its name, and at the end of the name's line
    the door to every open task, "All tasks, 80", which says how many there
-   are. Then at most seven things to work on, each with why it is there and
-   where it starts. Where more things have a reason to be in Next than it
-   has rows, one line under the seventh says so, "More that needs you, 3",
-   and opens in place to them ([Next](#next)).
-9. Under Next's rows, only what opens in place: the line that says Next
+   are. Its first row is "Plan the day" while today's plan is not saved:
+   planning is the next thing to do. Then at most seven things to work on,
+   each with why it is there and where it starts. Where more things have a
+   reason to be in Next than it has rows, one line under the seventh says
+   so, "More that needs you, 3", and opens in place to them
+   ([Next](#next)).
+8. Under Next's rows, only what opens in place: the line that says Next
    holds more, and "Tasks that look done, 3" where a check found some
    finished. Each names what it stands for and then says how many, in
    digits. What is not with the owner now and the suggested tasks are lists
    of their own and no lines of the day: the page of every open task has
    the way to each ([The pages](#the-pages)).
-10. **What yesterday left**, and "Today's plan" once the plan is saved: the
-    same row that stood above Next as "Plan the day", which is the way back
-    into the plan from then on.
-11. **The clock**: the rest of today's meetings, each its own line, the routines
+9. **What yesterday left**, and "Today's plan" once the plan is saved: the
+   same row that led Next as "Plan the day", which is the way back into the
+   plan from then on.
+10. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line. While
     the day's meetings have not been read yet it says so first, in one quiet
     line, "Reading the calendar…".
-12. "Add or ask", fixed at the bottom.
+11. "Add or ask", fixed at the bottom.
 
 The priorities are no part of the day: they are looked up and not worked
 from, and the list of projects has the way to them as its first line
 ([The pages](#the-pages)).
 
-Those are four parts (what stands above Next, 2 to 7; Next with its lines, 8
-and 9; what stands below it, 10; and the clock), and a view draws
+Those are four parts (what stands above Next, 2 to 6; Next with its lines, 7
+and 8; what stands below it, 9; and the clock), and a view draws
 them by name: one column draws them in this order, and a window with the room
 gives the clock a column of its own with nothing made again: its first
 column is then the same order without the clock's part
@@ -125,6 +124,15 @@ with a word carries a tick before it is pressed.
 A row of Next is an open task, a suggested one, or an agent session that
 waits on the owner. Nothing is in Next without a reason, so it may hold fewer
 than seven, and with none it says "Nothing needs you now".
+
+**"Plan the day" leads Next while the plan is not saved.** It is Next's
+first row, on the rows' surface, and ends with the arrow of what opens a
+page: a tap opens the plan. Under its name it says what there is to plan
+("What is for today and how much each matters, two overlaps to choose, one
+left from yesterday"). It is none of the seven, costs Next no row, and is
+never behind "More that needs you". Where it is all Next holds, Next does
+not say that nothing needs the owner. Once the plan is saved the row is
+gone from Next.
 
 **Next's head says how many tasks there are.** The part's name stands on a
 line of its own, on the ground, and the line ends with the part's one door,
@@ -787,7 +795,9 @@ Where the day leads with Next:
   on its page. None selects by accident, and no two targets meet.
 - **A session's row has no page**, so it opens in place, in columns too.
 - **With nothing selected** the page column holds the page of the first row
-  of Next that has one, and the list of projects where none has. What is
+  of Next that has one, and the list of projects where none has. While
+  today's plan is not saved that row is "Plan the day", so the plan stands
+  there to be made. What is
   owed at a meeting about to start stands above that meeting and is a row
   like Next's: a tap selects it, and it is the first of them while it is
   there.

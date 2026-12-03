@@ -184,22 +184,24 @@ extension DayEngine {
             above += (parts.owed[line.id] ?? []).map { .row(nextRow($0).row) }
             above.append(.meeting(line))
         }
-        // 4. "Plan the day", only while today's plan is not saved: planning comes before working.
-        let plan = planRow(state: .next)
-        if let plan { above.append(.row(plan)) }
-        // 5. What is happening, directly above the next thing to act on.
+        // 4. What is happening, directly above the next thing to act on.
         if let happening { above.append(.happening(happening)) }
 
-        // 6. Next, under its head with the door to every open task, and under its rows what opens in place.
+        // 5 and 6. Next, under its head with the door to every open task. "Plan the day" is its first row while
+        // today's plan is not saved: planning is the next thing to do. It is none of the seven. Under its rows,
+        // what opens in place.
+        let plan = planRow(state: .next)
         let rows = things.map(nextRow)
         // Nothing needs the owner only where nothing stands above a meeting for it either.
         let quiet = rows.isEmpty && moved.isEmpty
+        // And where the plan's row leads, planning does: Next then says only that it is still reading.
+        let said = !day.read ? DayEngine.reading : plan == nil ? DayEngine.nothingNeedsYou : nil
         // What else has a reason to be in Next, behind one line under its rows, which counts what it lists. What
         // stands above its meeting was taken out before the rows were counted, so it is none of these either.
         let more = parts.more.isEmpty ? nil : NextMore(title: Words.counted(DayEngine.moreTitle, parts.more.count), rows: parts.more.map(nextRow))
         let nextPart = NextPresentation(
             // The door on its head says how many tasks are open in all, and opens their page.
-            door: openTasksDoor, rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
+            door: openTasksDoor, plan: plan, rows: rows, empty: quiet ? said : nil,
             // Under its rows, only what opens in place: the line that says Next holds more, and what looks done.
             // What is not with the owner and the suggested tasks are lists of their own, reached from the page of
             // every open task.

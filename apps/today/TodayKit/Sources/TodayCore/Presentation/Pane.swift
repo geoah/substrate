@@ -17,13 +17,13 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     /// holds something unread and what is done today, one closed line
     /// each; what cannot wait; a meeting that is on or starts within ten
     /// minutes, with what is owed at it directly above it, as the rows
-    /// Next would have held; "Plan the day" while today's plan is not
-    /// saved; and what is happening, directly above the next thing to act
-    /// on.
+    /// Next would have held; and what is happening, directly above the
+    /// next thing to act on.
     public var above: [PaneItem]
-    /// Next: at most seven things to work on, each with why; where more
-    /// have a reason to be there, one line that opens in place to them;
-    /// and one line for each thing that stands for more. What is owed at a
+    /// Next: "Plan the day" first, while today's plan is not saved; at
+    /// most seven things to work on, each with why; where more have a
+    /// reason to be there, one line that opens in place to them; and the
+    /// line of what looks done. What is owed at a
     /// meeting that is on or about to start is not among its rows: it
     /// stands above that meeting (`above`), and is listed once.
     public var next: NextPresentation
@@ -78,12 +78,14 @@ public struct PanePresentation: Codable, Equatable, Sendable {
 
     /// The rows of the things to work on, in the order drawn, wherever
     /// each stands: what is owed at a meeting that is on or about to
-    /// start, which stands above that meeting; then Next's own; then what
-    /// the line under them opens to (`NextPresentation.more`). A window
-    /// that shows a row's page beside the day selects among these. Above
-    /// Next no other row is a task's or a suggested one's that opens where
-    /// it stands: what cannot wait is drawn in full (`Row.State.now`), and
-    /// the plan's row opens its page.
+    /// start, which stands above that meeting; then Next's own, the plan's
+    /// first while it leads (`NextPresentation.listed`); then what the
+    /// line under them opens to (`NextPresentation.more`). A window that
+    /// shows a row's page beside the day selects among these: the plan's
+    /// row has the plan's page, as every row that opens a page has that
+    /// page. Above Next no other row is a task's or a suggested one's
+    /// that opens where it stands: what cannot wait is drawn in full
+    /// (`Row.State.now`).
     public var nextRows: [Row] {
         let owed = above.compactMap { item -> Row? in
             guard case let .row(row) = item, row.state == .next else { return nil }
@@ -92,7 +94,7 @@ public struct PanePresentation: Codable, Equatable, Sendable {
             default: return nil
             }
         }
-        return owed + next.rows.map(\.row) + (next.more?.rows.map(\.row) ?? [])
+        return owed + next.listed + (next.more?.rows.map(\.row) ?? [])
     }
 }
 

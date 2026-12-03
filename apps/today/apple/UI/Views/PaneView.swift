@@ -6,9 +6,9 @@ import TodayCore
 /// parts (`PaneSection`): what stands above Next, Next with its lines,
 /// what stands below it, and the clock. On one column they follow each
 /// other in one list of places (`PaneSectionsView`), so a thing that moves
-/// from one part to another is seen to move: the plan's row from above
-/// Next to below it as the plan is saved, what is owed at a meeting from
-/// Next to above that meeting as it comes near. The field is fixed at the
+/// from one part to another is seen to move: the plan's row from the head
+/// of Next to below it as the plan is saved, what is owed at a meeting
+/// from Next to above that meeting as it comes near. The field is fixed at the
 /// bottom by whoever holds the pane.
 ///
 /// A window that gives Next and the clock a column each draws the pane
@@ -102,9 +102,10 @@ enum PaneSection: String, CaseIterable, Sendable {
     /// What stands above Next: the night and what is done today ("Earlier
     /// today"), one closed line each; what cannot wait; a meeting that is
     /// on or about to start, with what is owed at it directly above it;
-    /// "Plan the day" while the plan is not saved; what is happening.
+    /// what is happening.
     case above
-    /// Next, under its name, and the lines under it.
+    /// Next, under its head: "Plan the day" while the plan is not saved,
+    /// its rows, and the lines under them.
     case next
     /// What stands below Next: what yesterday left, and "Today's plan"
     /// once it is saved.
@@ -255,16 +256,8 @@ struct PanePlace: Identifiable {
         }
         for section in sections {
             if section == .next {
-                // The part's head, wherever it has a door or rows: the door to every open task stands over what
-                // Next says in its rows' place too. A part with neither draws no name over nothing.
-                if pane.next.door != nil || !pane.next.rows.isEmpty || pane.next.more != nil {
-                    out.append(PanePlace(id: "next:head", kind: .head(pane.next.head)))
-                }
-                if let empty = pane.next.empty { out.append(PanePlace(id: "next:empty", kind: .quiet(empty))) }
-                if let more = pane.next.more {
-                    out += next(pane.next, more: more, open: open, showsDone: showsDone)
-                    continue
-                }
+                out += next(pane.next, open: open, showsDone: showsDone)
+                continue
             }
             // Only the day itself has what is done among what stands above Next.
             let items = earlier == .day ? pane.items(in: section) : pane.items(in: section).filter { !$0.isEarlier }
@@ -275,21 +268,51 @@ struct PanePlace: Identifiable {
         return out
     }
 
-    /// Next's places where more things have a reason to be in it than it
-    /// has rows: its rows, the line that says so, the rows that line opens
-    /// to while it is open, and then the lines that stand for more. The
-    /// line is one of Next's own list. It joins the row over it, and what
-    /// it opens to follows it on the same surface, in Next's order: Next
-    /// reads on. So the runs are worked out over all of them at once.
-    private static func next(_ next: NextPresentation, more: NextMore, open: Set<String>, showsDone: Bool) -> [PanePlace] {
-        let rows = next.rows.map { PaneItem.row($0.row) }
-        let opened = open.contains(moreID) ? more.rows.map { PaneItem.row($0.row) } : []
-        let after = opened + next.lines.map(PaneItem.line)
-        func run(_ item: PaneItem) -> PaneRun? { PaneRun.of(item, open: open, showsDone: showsDone) }
-        let joins = PaneRun.joins(rows.map(run) + [.rows] + after.map(run))
-        var out = zip(rows, joins).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
-        out.append(PanePlace(id: moreID, kind: .more(more, joins[rows.count]), joined: joins[rows.count].above))
-        out += zip(after, joins.dropFirst(rows.count + 1)).map { PanePlace(id: $0.id, kind: .slot(PaneSlot(item: $0, joins: $1)), joined: $1.above) }
+    /// Next's places: its head; its rows, the plan's first while it leads;
+    /// where more things have a reason to be in Next than it has rows, the
+    /// line that says so, with the rows that line opens to while it is
+    /// open; what Next says in its rows' place; and then the lines under
+    /// them.
+    ///
+    /// The head is there wherever Next has a door or rows: the door to
+    /// every open task stands over what Next says in its rows' place too,
+    /// and a part with neither draws no name over nothing. The line that
+    /// says Next holds more is one of Next's own list. It joins the row
+    /// over it, and what it opens to follows it on the same surface, in
+    /// Next's order: Next reads on. So the runs are worked out over all of
+    /// them at once. What Next says in its rows' place is words on the
+    /// ground, and joins nothing.
+    private static func next(_ next: NextPresentation, open: Set<String>, showsDone: Bool) -> [PanePlace] {
+        /// One place of Next's list, before it is known which of them join.
+        enum Piece {
+            case item(PaneItem)
+            case more(NextMore)
+            case quiet(String)
+        }
+        var pieces = next.listed.map { Piece.item(.row($0)) }
+        if let more = next.more {
+            pieces.append(.more(more))
+            if open.contains(moreID) { pieces += more.rows.map { .item(.row($0.row)) } }
+        }
+        if let empty = next.empty { pieces.append(.quiet(empty)) }
+        pieces += next.lines.map { .item(.line($0)) }
+        let joins = PaneRun.joins(
+            pieces.map { piece in
+                switch piece {
+                case let .item(item): PaneRun.of(item, open: open, showsDone: showsDone)
+                case .more: .rows
+                case .quiet: nil
+                }
+            })
+        var out: [PanePlace] = []
+        if next.door != nil || !next.listed.isEmpty || next.more != nil { out.append(PanePlace(id: "next:head", kind: .head(next.head))) }
+        for (piece, joins) in zip(pieces, joins) {
+            switch piece {
+            case let .item(item): out.append(PanePlace(id: item.id, kind: .slot(PaneSlot(item: item, joins: joins)), joined: joins.above))
+            case let .more(more): out.append(PanePlace(id: moreID, kind: .more(more, joins), joined: joins.above))
+            case let .quiet(words): out.append(PanePlace(id: "next:empty", kind: .quiet(words)))
+            }
+        }
         return out
     }
 }

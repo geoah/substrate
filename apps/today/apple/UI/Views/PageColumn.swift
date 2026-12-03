@@ -6,8 +6,10 @@ import TodayCore
 /// Next holds. In order: the page that was opened, whatever it is; else the
 /// page of the row of Next that was selected; else the page of the first
 /// thing to work on, in the order drawn (what is owed at a meeting about
-/// to start stands above Next's own rows, and is the first then); else,
-/// where nothing to work on has a page, the list of projects.
+/// to start stands above Next's own rows, and is the first then; while
+/// today's plan is not saved, "Plan the day" leads Next, and the plan is
+/// what stands there); else, where nothing to work on has a page, the list
+/// of projects.
 struct PageColumn: Equatable, Sendable {
     /// A row of Next that has a page: what a tap on it puts in the column.
     struct Entry: Equatable, Sendable {
@@ -32,8 +34,9 @@ struct PageColumn: Equatable, Sendable {
     /// (`PanePresentation.nextRows`).
     static func entries(of pane: PanePresentation) -> [Entry] { entries(of: pane.nextRows) }
 
-    /// Next's rows that have a page, in its order.
-    static func entries(of next: NextPresentation) -> [Entry] { entries(of: next.rows.map(\.row)) }
+    /// Next's rows that have a page, in its order: the plan's first while
+    /// it leads, which has the plan's page.
+    static func entries(of next: NextPresentation) -> [Entry] { entries(of: next.listed) }
 
     /// A row whose records are not read yet has no page: it opens nothing.
     private static func entries(of rows: [Row]) -> [Entry] {

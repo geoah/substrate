@@ -144,8 +144,8 @@ The rules the guide gives hold in the views, not in each screen:
   target wide at the card's other edge. A panel inside a card is one more box to read.
 - The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
   it, the clock). Above Next stand only the night's line and "Earlier today", what cannot wait, a meeting that
-  is on or about to start with what is owed at it directly above it, "Plan the day" while the plan is not
-  saved, and what is happening; what yesterday left and the saved plan's row are below Next, over the
+  is on or about to start with what is owed at it directly above it, and what is happening; "Plan the day"
+  is Next's first row while the plan is not saved; what yesterday left and the saved plan's row are below Next, over the
   clock. The priorities are no part of it: the list of projects has the way to them. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
   all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
   that gives the clock a column of its own draws two lists side by side (`PaneView(sections:)`: every part

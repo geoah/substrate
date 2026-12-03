@@ -1,7 +1,8 @@
 import Foundation
 
 // Next: what to work on, and where each thing starts (proposal 111). Its
-// head, with the door to every open task. At most seven open things, each
+// head, with the door to every open task. "Plan the day" first, while the
+// plan is not saved. At most seven open things, each
 // with the reason it is there and its first step as a button; under them,
 // where more things have a reason to be there, one line that opens in
 // place to them; and then the line of what looks done, which opens in
@@ -115,6 +116,12 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// the seven rows are never read as all of them. Nil where no task is
     /// open and no suggested one waits.
     public var door: ButtonPresentation?
+    /// "Plan the day": Next's first row while today's plan is not saved,
+    /// since planning is the next thing to do. It opens the plan's page.
+    /// It stands on the rows' surface and is none of the seven (`rows`),
+    /// nor of what is behind the line (`more`). Nil once the plan is
+    /// saved, and where there is nothing to plan.
+    public var plan: Row?
     /// At most seven. What is owed at a meeting that is on or about to
     /// start is not among them while it stands above that meeting
     /// (`PanePresentation.above`): a thing is listed once, and the seven
@@ -122,7 +129,8 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     public var rows: [NextRow]
     /// Said in place of the rows: "Nothing needs you now", or "Reading…"
     /// while the records are not read. Not said while something stands
-    /// above a meeting for the owner.
+    /// above a meeting for the owner, nor that nothing needs the owner
+    /// while the plan's row leads: planning does.
     public var empty: String?
     /// The lines under the rows, each only where it has something. One
     /// today: what looks done, which opens in place. A line that opens a
@@ -136,11 +144,12 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     public var more: NextMore?
 
     public init(
-        title: String = "Next", door: ButtonPresentation? = nil, rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [],
-        more: NextMore? = nil
+        title: String = "Next", door: ButtonPresentation? = nil, plan: Row? = nil, rows: [NextRow] = [], empty: String? = nil,
+        lines: [DayLine] = [], more: NextMore? = nil
     ) {
         self.title = title
         self.door = door
+        self.plan = plan
         self.rows = rows
         self.empty = empty
         self.lines = lines
@@ -154,10 +163,14 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// is open.
     public var head: PartHead { PartHead(title, door: door) }
 
+    /// Next's own rows in the order drawn: the plan's while it leads, then
+    /// the seven.
+    public var listed: [Row] { (plan.map { [$0] } ?? []) + rows.map(\.row) }
+
     /// The rows and the lines as things of the day, in the order drawn.
     /// What `more` opens to is not among them: it is drawn only while its
     /// line is open, which is the view's to know.
-    public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+    public var items: [PaneItem] { listed.map(PaneItem.row) + lines.map(PaneItem.line) }
 }
 
 /// What else needs the owner: the things that have a reason to be in Next
