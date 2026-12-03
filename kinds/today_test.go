@@ -5836,6 +5836,10 @@ def _():
     # A room the notes only give a step to is listed among the rooms, and speaks nowhere.
     assert evidence.speakers("- [ ] [Someone in Kiln (Faro, 1)] Send the list\n\n**Cleo Vance:** Fine.\n\n**Cleo Vance:** Yes.", "Ada Park", None) == (
         [{"label": "Cleo Vance"}], ["Kiln (Faro, 1)"])
+    # "Someone in Dana's team" places nobody in a room called Dana: the notes name a person's team, and no place.
+    team = "**Dana:** I will send it.\n\n**Dana:** Today.\n\nNext steps\n\n- Someone in Dana's team to check the list."
+    assert evidence.speakers(team, "Ada Park", None) == ([{"label": "Dana"}], []), evidence.speakers(team, "Ada Park", None)
+    assert evidence.speakers(team.replace("Dana's team", "Dana"), "Ada Park", None) == ([{"label": "Dana", "room": True}], ["Dana"])
     # Who a line is under: a step by who it is given to, a turn by who speaks, with or without marks and a time.
     for line, how, labels in [
         ("- [ ] [Someone in Tern (Northside - Porto), Ben Ortiz] Draft the rollback: Write the steps.", "step", ["Someone in Tern (Northside - Porto)", "Ben Ortiz"]),
