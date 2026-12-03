@@ -155,7 +155,8 @@ what is selected in Next, and three are Next (with what stands above it and belo
 clock, which what is done today then heads (`EarlierPlace`); a conversation opens as a card over the last of
 them. A task's row of Next is selected by
 a tap, and by a step that is taken in it, which asks its page for the reply or the brief
-(`PaneViewState.take`); its tick, its menu and a step that leaves the app act where they are, and a
+(`PaneViewState.take`); it is drawn with a quiet fill and an outline (`SelectedLine`). Its tick, its menu
+and a step that leaves the app act where they are, and a
 session's row, which has no page, opens in place. In the other arrangement (`DayColumns`), two are the day
 and the conversation, and three are
 the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with

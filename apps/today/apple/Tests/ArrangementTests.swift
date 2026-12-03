@@ -587,6 +587,57 @@ import TodayCore
         }
     }
 
+    /// The row whose page stands beside the day is outlined as well as
+    /// filled: a line one point wide, 3:1 or more against the row's own
+    /// surface, in light and in dark, on every ground. The fill alone was two shades from
+    /// the rows around it. It is drawn on the row that is selected and on
+    /// no other, in both arrangements: in the other one, on the row whose
+    /// page was opened beside the day.
+    @Test func theSelectedRowIsOutlinedInBothAppearancesAndBothArrangements() async throws {
+        let app = try #require(TodayFixtures.all.first { $0.name == "today-next-full" }).app
+        let rows = PageColumn.entries(of: app.pane.next)
+        let (first, third) = (try #require(rows.first), try #require(rows.dropFirst(2).first))
+        let size = CGSize(width: 1180, height: 820)
+        let sizes = PaneSizes()
+        // Down the left side of the outline: the row's surface starts a side's width in, and the outline its inset further.
+        let x = sizes.side + SelectedLine.inset + 0.5
+        func outlined(
+            _ arrangement: Arrangement, _ app: TodayPresentation = app, path: [TodayRoute] = [], selected: String? = nil, scheme: ColorScheme
+        ) async throws -> ClosedRange<CGFloat>? {
+            let day = DayScreen(app: app, path: path, showsDone: false, selected: selected)
+                .environment(\.drawsGlass, false)
+                .environment(\.chatScreen, ChatScreen { _, _, _, _, _ in AnyView(Color.white) })
+                .environment(\.chatColumn, true)
+                .environment(\.arrangement, arrangement)
+            let picture = try Picture(try await OffscreenDrawing.png(day, size: size, scheme: scheme), width: size.width)
+            // Against the row's own surface just outside it: the room between the surface's edge and the outline,
+            // which holds neither a flag's stripe nor a hairline.
+            return picture.run(at: x, against: x - 3, contrast: 3)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            // With nothing selected the first row's page stands in the page column, and that row is outlined.
+            let none = try #require(try await outlined(.next, scheme: scheme), "no row is outlined, \(scheme)")
+            let picked = try #require(try await outlined(.next, selected: third.id, scheme: scheme), "the selected row is not outlined, \(scheme)")
+            // The straight part of the outline's side is most of a row's height, and one row is outlined at a time.
+            #expect(none.upperBound - none.lowerBound >= 20 && picked.upperBound - picked.lowerBound >= 20, "\(scheme)")
+            #expect(picked.lowerBound > none.upperBound + sizes.row.minimumHeight, "a row stands between the first and the third, \(scheme)")
+            // In the other arrangement a row opens in place and none is selected, until a row's own page is opened
+            // beside the day: that row is outlined then.
+            #expect(try await outlined(.day, scheme: scheme) == nil, "\(scheme)")
+            let beside = try #require(try await outlined(.day, path: [first.route], scheme: scheme), "\(scheme)")
+            #expect(beside.upperBound - beside.lowerBound >= 20, "\(scheme)")
+        }
+        // On every ground the day has, the outline stands out as far from the row's surface.
+        for ground in Ground.allCases where ground != app.pane.ground {
+            var grounded = app
+            grounded.pane.ground = ground
+            for scheme in [ColorScheme.light, .dark] {
+                let line = try #require(try await outlined(.next, grounded, scheme: scheme), "no row is outlined on \(ground), \(scheme)")
+                #expect(line.upperBound - line.lowerBound >= 20, "\(ground), \(scheme)")
+            }
+        }
+    }
+
     /// A drawn picture, read back: where down a line of it the first hard
     /// edge is, which a card's top is and a shadow is not.
     struct Picture {
@@ -605,6 +656,41 @@ import TodayCore
         private func shade(_ x: Int, _ y: Int) -> [CGFloat] {
             guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return [0, 0, 0] }
             return [colour.redComponent, colour.greenComponent, colour.blueComponent]
+        }
+
+        /// How bright a point is, as contrast is reckoned (WCAG): from its
+        /// sRGB values, which the reckoning is written for. The device's own
+        /// space has another curve, and a mid grey reads lighter in it.
+        private func luminance(_ x: Int, _ y: Int) -> CGFloat {
+            guard let colour = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+            let linear = [colour.redComponent, colour.greenComponent, colour.blueComponent].map {
+                $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+
+        /// The longest run of points down the line at `x` that stand out
+        /// from the points beside them at `other` by `contrast` to one or
+        /// more: a line drawn down the picture there. Nil where there is
+        /// none.
+        func run(at x: CGFloat, against other: CGFloat, contrast: CGFloat) -> ClosedRange<CGFloat>? {
+            let (column, beside) = (Int(x * scale), Int(other * scale))
+            var best: ClosedRange<Int>?
+            var start: Int?
+            for row in 0 ... rep.pixelsHigh {
+                let stands: Bool = {
+                    guard row < rep.pixelsHigh else { return false }
+                    let (a, b) = (luminance(column, row), luminance(beside, row))
+                    return (max(a, b) + 0.05) / (min(a, b) + 0.05) >= contrast
+                }()
+                if stands {
+                    start = start ?? row
+                } else if let from = start {
+                    if best.map({ $0.count < row - from }) ?? true { best = from ... (row - 1) }
+                    start = nil
+                }
+            }
+            return best.map { CGFloat($0.lowerBound) / scale ... CGFloat($0.upperBound) / scale }
         }
 
         /// The first point down the line at `x`, from `from`, where one row

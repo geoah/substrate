@@ -927,9 +927,13 @@ chosen.
   ([the grid](#the-grid-a-closed-line-stands-on)), so no two targets meet. The row the owner came back to
   after "Open" is selected too (`PaneViewState.cameBack`). The row whose page stands in the column is
   drawn as selected
-  (`SelectedLine`): a fill in ink alone inside its line, which moves to the row selected next, and the
+  (`SelectedLine`): a fill in ink alone inside its line and an outline round it, one point wide and 3:1 or
+  more against the line's own surface on every ground, which move to the row selected next, and the
   row's own button says selected to VoiceOver (`EnvironmentValues.selectedRow`, which `RowView` reads).
-  That is Next's first row while nothing was selected, and no row while the page is not a row's.
+  The fill alone was two shades from the rows around it and read as no selection. That is Next's first row
+  while nothing was selected, and no row while the page is not a row's. A row behind "More that needs you"
+  is one of `PageColumn.entries` too, and is selected the same way while its line is open. In the other
+  arrangement the row whose page was opened beside the day is drawn as selected by the same rule.
   Everything else opens in place where it stands: a meeting on the clock, what looks done, the night.
 - **What was open in place.** A row that stood open in one column is what was being read: when the window
   gains the page column its page stands there, and the row is a closed line of its list

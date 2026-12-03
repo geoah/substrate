@@ -676,7 +676,9 @@ place there.
 Where the day leads with Next:
 
 - **A tap on a task's row of Next selects it.** Its page stands in the page
-  column and the row is drawn as selected, with nothing opened in place. The
+  column and the row is drawn as selected, a quiet fill and an outline round
+  it, with nothing opened in place. A row behind "More that needs you" is
+  selected the same way once its line is open. The
   page holds everything the opened row holds on a phone: the reply with its
   field and Send, the brief, "Waiting on…", "You opened this at 11:42" and
   Done. A reply does from there all it does from the row: it is typed and

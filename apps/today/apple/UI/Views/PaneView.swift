@@ -417,9 +417,11 @@ struct PaneSlotView: View {
     /// Where the fill of the selected row is one thing, down a column.
     var selection: Namespace.ID?
 
-    /// The row whose page stands in the page column beside the day, where
-    /// the window draws one (`PageColumn.row`).
+    /// The row whose page stands beside the day, where the window draws
+    /// one (`PageColumn.row`; in the other arrangement, the row of the
+    /// page that was opened beside the day).
     @Environment(\.selectedRow) private var selectedRow
+    @Environment(PaneViewState.self) private var state
 
     var body: some View {
         switch slot.item {
@@ -427,7 +429,9 @@ struct PaneSlotView: View {
         case let .priorities(priorities): PrioritiesView(priorities: priorities)
         case let .earlier(earlier): EarlierView(earlier: earlier, joins: slot.joins)
         case let .happening(happening): HappeningView(happening: happening)
-        case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow, in: selection)
+        // A row that stands open in place is a card, which is what is being read: only a closed line is drawn
+        // as selected.
+        case let .row(row): RowView(row: row, joins: slot.joins).selectedLine(slot.id == selectedRow && !state.isOpen(slot.id), in: selection)
         case let .meeting(meeting): MeetingRowView(meeting: meeting, joins: slot.joins)
         case let .unfinished(card): UnfinishedCardView(card: card)
         case let .line(line): DayLineView(line: line, joins: slot.joins)
@@ -436,22 +440,26 @@ struct PaneSlotView: View {
     }
 }
 
-/// A closed line that is selected: a quiet fill inside its surface, in ink
-/// alone and no second colour, with the room around it an option list's
-/// chosen row has. It is drawn behind the line's own surface, which is
-/// white over the ground at `TodayLook.softOpacity`, so that surface veils
-/// it and nothing lies over the line's words and controls: as much more of
-/// the ink as the surface covers. The row itself says that it is selected
-/// (`EnvironmentValues.selectedRow`).
+/// A closed line that is selected: a quiet fill inside its surface and an
+/// outline round it, in ink alone and no second colour, with the room
+/// around them an option list's chosen row has. The fill is drawn behind
+/// the line's own surface, which is white over the ground at
+/// `TodayLook.softOpacity`, so that surface veils it and nothing lies over
+/// the line's words and controls: as much more of the ink as the surface
+/// covers. The fill alone was two shades from the lines around it, and
+/// read as no selection; the outline is what says it, one point wide,
+/// over the surface and clear of everything the line holds. The row itself
+/// says that it is selected (`EnvironmentValues.selectedRow`).
 struct SelectedLine: ViewModifier {
     var selected: Bool
-    /// Where the fill is one thing that moves to the line selected next.
+    /// Where the fill and the outline are one thing that moves to the
+    /// line selected next.
     var space: Namespace.ID?
 
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
 
-    /// From the surface's edge to the fill.
+    /// From the surface's edge to the fill, and to the outline.
     static let inset: CGFloat = 4
 
     /// How much the fill darkens its line in light mode, and lightens it in
@@ -459,18 +467,34 @@ struct SelectedLine: ViewModifier {
     /// and no more.
     static func strength(dark: Bool) -> Double { dark ? 0.09 : 0.065 }
 
+    /// How much of the ink the outline is: 3:1 or more against the line's
+    /// own surface, with its fill and without, on every ground. Ink over a
+    /// dark surface stands out further than ink over a light one, so dark
+    /// mode takes less of it.
+    static func outline(dark: Bool) -> Double { dark ? 0.5 : 0.6 }
+
     func body(content: Content) -> some View {
-        content.background {
-            if selected {
-                let dark = scheme == .dark
-                let veiled = max(0.2, 1 - TodayLook.softOpacity(dark: dark))
-                let fill = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
-                    .fill(TodayLook.ink.color.opacity(min(1, Self.strength(dark: dark) / veiled)))
-                    .padding(Self.inset)
-                    .accessibilityHidden(true)
-                if let space { fill.matchedGeometryEffect(id: "selected", in: space) } else { fill }
+        let shape = RoundedRectangle(cornerRadius: sizes.listRadius - Self.inset, style: .continuous)
+        content
+            .background {
+                if selected {
+                    let dark = scheme == .dark
+                    let veiled = max(0.2, 1 - TodayLook.softOpacity(dark: dark))
+                    let fill = shape.fill(TodayLook.ink.color.opacity(min(1, Self.strength(dark: dark) / veiled)))
+                        .padding(Self.inset)
+                        .accessibilityHidden(true)
+                    if let space { fill.matchedGeometryEffect(id: "selected", in: space) } else { fill }
+                }
             }
-        }
+            .overlay {
+                if selected {
+                    let line = shape.strokeBorder(TodayLook.ink.color.opacity(Self.outline(dark: scheme == .dark)), lineWidth: 1)
+                        .padding(Self.inset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    if let space { line.matchedGeometryEffect(id: "selected:outline", in: space) } else { line }
+                }
+            }
     }
 }
 
