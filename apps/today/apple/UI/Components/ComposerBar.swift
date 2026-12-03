@@ -12,6 +12,13 @@ import TodayCore
 /// button before the field, never because something was sent. It holds
 /// what was said from the field under everything said earlier in the day.
 ///
+/// It is one field wherever it is drawn. What is typed is the screen's
+/// (`PaneViewState.typed`), so the field at the bottom of a page that
+/// covers the day holds the words that were typed under the day, and the
+/// day's has them when the page is left: the two are never on the screen
+/// together. And one control leads it on every device, the conversation's:
+/// a plus there said a second way to add, and there is one field.
+///
 /// The microphone listens through the source chosen in Settings (the
 /// device, the substrate or the owner's own key), with the keyboard down: a tap
 /// starts and a second tap ends it, a hold listens until it is let go. What
@@ -25,7 +32,10 @@ struct ComposerBar: View {
     @Environment(\.pane) private var pane
     @Environment(\.words) private var words
     @Environment(\.speech) private var speech
-    @State private var text = ""
+    /// The day's screen keeps what is typed; absent where the field is
+    /// drawn by itself (a sheet of the design guide), which keeps its own.
+    @Environment(PaneViewState.self) private var state: PaneViewState?
+    @State private var own = ""
     @State private var dictation = Transcriber()
     /// The listening was begun by a hold, and ends when it is let go.
     @State private var held = false
@@ -55,18 +65,20 @@ struct ComposerBar: View {
                     .transition(.unfold)
             }
             HStack(spacing: 2) {
-                if let chat = pane.chat, let door = composer.chat {
-                    IconButton(Symbol.chat, label: words.chat) {
+                // The same control before the field on every device. Where there is no conversation's screen to
+                // open (a drawing, a fixture scene) it puts the cursor in the field, where the assistant is asked.
+                IconButton(Symbol.chat, label: words.chat) {
+                    if let chat = pane.chat, let door = composer.chat {
                         focused = false
                         chat(door, nil)
+                    } else {
+                        focused = true
                     }
-                } else {
-                    IconButton(Symbol.add, label: words.add, action: submit)
                 }
                 if dictation.active {
                     heard
                 } else {
-                    TextField(composer.placeholder, text: $text, axis: .vertical)
+                    TextField(composer.placeholder, text: text, axis: .vertical)
                         .font(sizes.text.field)
                         .lineLimit(1 ... 4)
                         .textFieldStyle(.plain)
@@ -139,7 +151,17 @@ struct ComposerBar: View {
             .accessibilityHint(listening ? "" : words.holdToTalk)
     }
 
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What is typed: the screen's where there is one, so every drawing of
+    /// the field holds the same words.
+    private var text: Binding<String> {
+        Binding(
+            get: { state?.typed ?? own },
+            set: { typed in
+                if let state { state.typed = typed } else { own = typed }
+            })
+    }
+
+    private var trimmed: String { text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func micTapped() async {
         if dictation.active {
@@ -161,7 +183,7 @@ struct ComposerBar: View {
         guard dictation.active else { return }
         let heard = await dictation.stop()
         held = false
-        text = Transcriber.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
+        text.wrappedValue = Transcriber.join(trimmed, heard.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Opens the day's conversation with nothing sent, where the app has
@@ -181,7 +203,7 @@ struct ComposerBar: View {
         }
         // What is typed is asked from the core and answered in place: no screen opens over the day for it.
         pane.send(.addOrAsk(trimmed))
-        text = ""
+        text.wrappedValue = ""
         focused = false
     }
 }

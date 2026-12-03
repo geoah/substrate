@@ -8,9 +8,9 @@ import TodayCore
 
 /// The frame of the day in the states the other galleries do not reach:
 /// the line that says Next holds more, closed and opened, in one column
-/// and beside the page column. They are tests of `GalleryTests`, in a
-/// file of their own, so `mise run apps:gallery` writes their pictures
-/// with the rest.
+/// and beside the page column; and the one field to the assistant. They
+/// are tests of `GalleryTests`, in a file of their own, so
+/// `mise run apps:gallery` writes their pictures with the rest.
 extension GalleryTests {
     /// Next where more things have a reason to be in it than it has rows.
     /// The morning of the invented day has three behind its line, a
@@ -50,6 +50,23 @@ extension GalleryTests {
         let side = CGSize(width: 1180, height: 1520)
         try await both("frame-more-day-ipad-side-open", size: side) { arranged(.day, morning, opened: open) }
         try await write("frame-more-day-ipad-side-page", arranged(.day, morning, path: [.task("t-passport")], opened: open), size: side)
+    }
+
+    /// The field to the assistant at each size, with the control that
+    /// leads it: the conversation's, on every device, whether or not the
+    /// drawing has a conversation's screen to open. And the default
+    /// arrangement with the conversation's card open, where the day's own
+    /// field has stepped aside and the card's is the one field.
+    @Test func theOneFieldToTheAssistantDraws() async throws {
+        let app = Self.startDay()
+        let door = try #require(app.pane.composer.chat)
+        // No conversation's screen in the drawing, as a phone's gallery has none.
+        try await both("frame-field-phone", size: OffscreenDrawing.phone) { DayScreen(app: app) }
+        try await write("frame-field-phone-page", DayScreen(app: app, path: [.openTasks]), size: OffscreenDrawing.phone)
+        for (name, size) in Self.arrangementSizes {
+            try await write("frame-field-\(name)", arranged(.next, app), size: size)
+            try await both("frame-field-\(name)-conversation", size: size) { arranged(.next, app, asking: door) }
+        }
     }
 }
 #endif

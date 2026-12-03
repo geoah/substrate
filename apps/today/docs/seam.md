@@ -30,7 +30,10 @@ own against the kit.
   opened row and page, with its Flag, Project and When, so are "Waiting on…" (`door:<scope>:waiting`) and
   "Brief for a session" (`door:<scope>:brief`), where `scope` is the row's id or `page:<task>`. The row
   whose `state` is `.now`, which is what cannot wait and nothing else, is drawn open with no close button.
-- **What is typed.** The text of "Add or ask", until it is sent; what is typed in a page's search field,
+- **What is typed.** The text of "Add or ask", until it is sent, kept by the screen and not by a drawing
+  of the field (`PaneViewState.typed`): the field is one field, under the day and at the bottom of a page
+  that covers the day, and the page's holds the words that were typed under the day. What is typed in a
+  page's search field,
   which is never sent (the page answers with what it leaves: `ProjectsPage.shown(typed:)`,
   `OpenTasksPage.shown(typed:)`); and what is typed under "Bad suggestion" on a suggested task
   (`SuggestedItem.other`), until its Save. A view sends that Save as `saveSuggested(ids, words:)` with the
@@ -766,7 +769,12 @@ kit's `SubstrateChatUI` (`ChatSessionView`; the kit's README, "A conversation in
   `addOrAsk` and answered in place, on a card over the field (`PanePresentation.answer`): the day stays
   where it is, and no screen opens because something was sent (proposal 111). The screen opens when it is
   asked for: from that card, which ends with "Open the conversation" (`ControlWords.conversation`), and from
-  the button before the field, each with nothing sent. What was asked from the field is in the day's
+  the button before the field, each with nothing sent. That button is the conversation's on every device,
+  and where a drawing has no conversation's screen to open it puts the cursor in the field: a plus there
+  said a second way to add, and there is one field. A page that covers the day draws the field at its own
+  bottom, and the day under it draws none in the meantime (it keeps the field's room, so it stands where it
+  was scrolled): the covered field was still found by a screen reader, a second "Add or ask" with its
+  microphone and its conversation. What was asked from the field is in the day's
   thread, so the screen shows it under everything said earlier in the day. What waits to be finished is
   written first (`Finishing.flush`), so the assistant reads the day as it stands.
 - **The thread is kept by the core.** The screen says the thread it opened or found with

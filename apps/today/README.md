@@ -98,15 +98,20 @@ a routine that is due, else the first thing to act on as it is drawn (the
 plan while it is not saved, the first of Next, and what yesterday left only
 where nothing stands before it).
 
-What is typed into "Add or ask" goes to the assistant, which adds a task
-where the words are one and answers where they ask, and it is answered in
-place, on a card over the field: the day stays where it is. The
-conversation's own screen (one thread a day, read from its start each time)
-opens when it is asked for, from that card or from the button before the
-field, and never because something was sent. While the assistant cannot be
-reached, the words can be kept as a task from the same card. What is said to
-the assistant is a conversation it remembers: the day has one a day, and each
-task, project, person and meeting has its own, for as long as it lives
+What is typed into "Add or ask" goes to the assistant, which adds a task where
+the words are one and answers where they ask, and it is answered in place, on
+a card over the field: the day stays where it is. The conversation's own
+screen (one thread a day, read from its start each time) opens when it is
+asked for, from that card or from the button before the field, and never
+because something was sent. That button is the conversation's on every device;
+nothing before the field says "add", since the field is where a thing is
+added. It is one field wherever the owner is: a page that covers the day has
+it at its bottom with the words that were typed under the day, and the day
+under the page draws none, so one "Add or ask" is on the screen and one is
+read by a screen reader. While the assistant cannot be reached, the words can
+be kept as a task from the same card. What is said to the assistant is a
+conversation it remembers: the day has one a day, and each task, project,
+person and meeting has its own, for as long as it lives
 ([Asking the assistant](docs/seam.md#asking-the-assistant)).
 
 Some things open as [pages](#the-pages); everything else opens in place. An
@@ -704,8 +709,9 @@ Where the day leads with Next:
   stands above Next, Next and its lines, then the priorities, what yesterday
   left and the saved plan under them.
 - **The conversation is no column.** It opens as a card over the last column
-  when it is asked for, and Done gives the column back. "Add or ask" stays
-  under the first column.
+  when it is asked for, and Done gives the column back. "Add or ask" stands
+  under the first column, and steps aside while the card is open: the
+  conversation's own field is then the one field to the assistant.
 - **Leaving the front takes back a send that is counting**, whichever column
   its field is in.
 

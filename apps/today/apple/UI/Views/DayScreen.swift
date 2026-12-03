@@ -60,6 +60,10 @@ struct DayScreen<Notices: View>: View {
     /// The lines of the replies on their way are seen to arrive and to
     /// leave: from the drawing after the one in which the screen settled.
     @State private var linesMove = false
+    /// How tall the day's own field stands at its bottom, with what is
+    /// said over it: the room the day keeps there while a page covers it
+    /// and its field is not drawn (`day`).
+    @State private var fieldRoom: CGFloat = 0
 
     /// A conversation opened from the field or from a thing's box: which,
     /// and the words to send as it opens, until they are sent.
@@ -580,9 +584,11 @@ struct DayScreen<Notices: View>: View {
     /// it is scrolled, what is open in it) through a fold, and the same
     /// order without the clock's part in three (Next with what stands
     /// above it and below it), where the clock has the last column and
-    /// scrolls by itself. The field stays under the first column. The
-    /// page column holds what `PageColumn` says; a page covers the day only
-    /// where the day has the window to itself, as on a phone.
+    /// scrolls by itself. The field stays under the first column, and
+    /// steps aside while a conversation's card is open, whose own field is
+    /// then the one field to the assistant. The page column holds what
+    /// `PageColumn` says; a page covers the day only where the day has the
+    /// window to itself, as on a phone.
     ///
     /// Every column's first card stands at one height: the day's first
     /// card stands under its bar, so the page's card, the clock's first
@@ -611,7 +617,9 @@ struct DayScreen<Notices: View>: View {
             ZStack {
                 HStack(alignment: .top, spacing: 0) {
                     day(
-                        field: true, sections: columns == .three ? PaneSection.besideTheClock : PaneSection.allCases,
+                        // While a conversation's card is open its own field is the one field to the assistant: the
+                        // day's steps aside, and is back when the card is closed.
+                        field: !talking, sections: columns == .three ? PaneSection.besideTheClock : PaneSection.allCases,
                         // Where the clock has a column, what is done today heads it and is not said here.
                         earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered,
                         one: columns == .one, pageCovered: talking && columns == .two
@@ -787,7 +795,8 @@ struct DayScreen<Notices: View>: View {
     ///     shadows (`shadowRoom`); none where the day has no column beside it
     ///     that is a card's neighbour.
     ///   - covered: a page covers the day: the replies on their way are
-    ///     said at that page's bottom, and not here under it.
+    ///     said at that page's bottom, and not here under it, and the
+    ///     page's field is the one field.
     ///   - one: the window has one column for the day and a page.
     ///   - pageCovered: a conversation's card stands over the page column.
     private func day(
@@ -803,7 +812,20 @@ struct DayScreen<Notices: View>: View {
                 if !covered { sendLines(one: one, pageCovered: pageCovered) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if shown { field }
+                if shown {
+                    if covered {
+                        // The page over the day has the one field. The day's own is not kept under it: it was
+                        // found by a screen reader there, a second "Add or ask" with its microphone and its
+                        // conversation. Its room is kept, so the day stands where it was scrolled.
+                        Color.clear.frame(height: fieldRoom).accessibilityHidden(true)
+                    } else {
+                        field.onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.height
+                        } action: { height in
+                            fieldRoom = height
+                        }
+                    }
+                }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if controls { WindowControlsRoom() }

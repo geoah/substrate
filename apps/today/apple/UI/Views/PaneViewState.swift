@@ -5,11 +5,12 @@ import TodayCore
 /// What the views keep to themselves: which lines are opened in place,
 /// which pages are opened and which row of Next is selected, which of a
 /// meeting's points to raise are ticked, which link of a meeting was said
-/// to be not related a moment ago, what is typed under "Bad suggestion" on a
-/// suggested task until its Save, what was finished a moment ago and can
-/// still be taken back, whether what is done is shown, and which projects
-/// and tasks have what they hold folded away. None of it is a record; only
-/// the last two are kept across launches.
+/// to be not related a moment ago, what is typed into "Add or ask" until it
+/// is sent and under "Bad suggestion" on a suggested task until its Save,
+/// what was finished a moment ago and can still be taken back, whether what
+/// is done is shown, and which projects and tasks have what they hold
+/// folded away. None of it is a record; only the last two are kept across
+/// launches.
 @MainActor
 @Observable
 final class PaneViewState {
@@ -28,6 +29,12 @@ final class PaneViewState {
     /// opened when they are back, once.
     private(set) var returnedTo: [String: Date] = [:]
     static let returnedKey = "today.returnedTo"
+    /// What is typed into "Add or ask", until it is sent. The field is one
+    /// field wherever it is drawn (under the day, at the bottom of a page
+    /// that covers the day), so its words are kept here and not in each
+    /// drawing of it: a page opened over the day shows what was typed under
+    /// the day, and only one of the two is ever in the hierarchy.
+    var typed = ""
     /// A field of a card or a page holds the keyboard: the day's own field,
     /// fixed at the bottom, steps aside so it does not cover what is typed.
     var writing = false
