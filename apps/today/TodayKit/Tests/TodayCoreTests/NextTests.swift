@@ -375,8 +375,9 @@ struct NextTests {
         #expect(ids(crowded.rows) == ["d1", "d2", "d3", "d4", "d5", "d6", "session asked"] && ids(crowded.more) == ["d7", "t-lin"])
         #expect(crowded.rows.map { day.rowClaim($0, with: day.nextFacts) }.last == .always)
 
-        // A plan no longer than Next is held whole in it. With one task picked, as on the day this was found,
-        // that task and the session both have rows, and the last two things with no claim are behind the line.
+        // The tasks of a plan no longer than Next take a row with no claim too. With one task picked, as on the
+        // day this was found, that task and the session both have rows, and the last two things with no claim
+        // are behind the line.
         func withPlan(_ records: [Record], picks: [String]) -> DayEngine {
             engine("11:30") { state in
                 only(records)(&state)
