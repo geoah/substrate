@@ -384,7 +384,8 @@ extension DayEngine {
     static func stepEntry(_ step: FirstStep, of name: String = "") -> ButtonPresentation {
         let words = word(in: step.label, of: name)
         return ButtonPresentation(
-            words, role: .quiet, command: step.command, url: step.opensRow ? nil : step.url, said: words == step.label ? nil : step.label)
+            words, role: .quiet, command: step.opensRow ? nil : step.command, url: step.opensRow ? nil : step.url,
+            said: words == step.label ? nil : step.label)
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,
