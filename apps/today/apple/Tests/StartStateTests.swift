@@ -118,21 +118,55 @@ import TodayCore
         #expect(done.addresses.isEmpty)
     }
 
-    /// "Copy and open": the words are on the clipboard before the place
-    /// opens, and the core hears that the owner went. "Copy the brief"
-    /// copies and opens nothing.
-    @Test func copyAndOpenPutsTheWordsOnTheClipboardAndOpensThePlace() throws {
+    /// "Copy and open": what the reply's field holds is put on the
+    /// clipboard before the place opens, and the core hears that the owner
+    /// went. Send sends the same: what the field holds, and nothing a test
+    /// or a view hands it beside the field. "Copy the brief" copies and
+    /// opens nothing.
+    @Test func copyAndOpenCopiesWhatTheFieldHoldsAndSendSendsIt() throws {
         let card = try #require(TodayFixtures.reply("reply-copy"))
         let copy = try #require(card.copy)
-        #expect(copy.button.title == "Copy and open" && card.send == nil)
+        #expect(copy.button.title == "Copy and open" && card.send == nil && card.id == "s-auditor")
+        let state = PaneViewState(showsDone: false)
         let done = Done()
-        actions(done).copy("The review is attached.", then: copy.button) { text in
+        let clipboard: @MainActor (String) -> Void = { text in
             done.copied.append(text)
             done.order.append("copy")
         }
+        // Nothing is typed yet: there is nothing to copy, and the place stays closed.
+        #expect(card.field?.text == "")
+        actions(done).copy(reply: card, from: state, to: clipboard)
+        #expect(done.copied.isEmpty && done.sent.isEmpty && done.addresses.isEmpty)
+        // The owner types into the field, through the binding the field's own view writes in.
+        let field = state.replyField(card.id, kept: card.field?.text ?? "")
+        field.wrappedValue = "The review is attached."
+        actions(done).copy(reply: card, from: state, to: clipboard)
         #expect(done.copied == ["The review is attached."] && done.sent == [.start(.open(task: "s-auditor"))])
         #expect(done.addresses == ["https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c30051"])
         #expect(done.order.first == "copy" && done.order.count == 3)
+        // Typed over, the field's words now are what is copied: never the ones it held a moment before.
+        field.wrappedValue = "The review is attached, signed."
+        actions(done).copy(reply: card, from: state, to: clipboard)
+        #expect(done.copied.last == "The review is attached, signed.")
+
+        // Send, on a reply that can be sent from here. With nothing typed on this screen the field holds what
+        // the core kept of it, and that is what goes.
+        let writing = try #require(TodayFixtures.reply("reply-writing"))
+        let kept = try #require(writing.field?.text)
+        #expect(writing.send != nil && writing.copy == nil && !kept.isEmpty)
+        let sent = Done()
+        actions(sent).send(reply: writing, from: state)
+        #expect(sent.sent == [.start(.send(task: "s-pilot", text: kept))])
+        // Typed here, the field's words go, as they stand.
+        state.replyField(writing.id, kept: kept).wrappedValue = "4.2. The nightly has not passed."
+        actions(sent).send(reply: writing, from: state)
+        #expect(sent.sent.last == .start(.send(task: "s-pilot", text: "4.2. The nightly has not passed.")) && sent.sent.count == 2)
+        #expect(sent.copied.isEmpty && sent.addresses.isEmpty, "Send copies nothing and opens nothing")
+        // Emptied, nothing goes: Send is not ready over nothing.
+        state.replyField(writing.id, kept: kept).wrappedValue = "  "
+        actions(sent).send(reply: writing, from: state)
+        #expect(sent.sent.count == 2)
+
         // A brief's copy has no command and no address: it copies, and nothing else happens.
         let brief = SessionBrief(id: "a", brief: "Look into it.", prompt: "Look into it.\n\nChange nothing.", note: "")
         let quiet = Done()

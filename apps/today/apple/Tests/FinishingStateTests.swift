@@ -108,6 +108,59 @@ import TodayCore
         #expect(sent.commands == [.row(task: "t-wei", .keep), .row(task: "c", .keep)] && state.waiting("task:b") == .done("b"))
     }
 
+    /// A choice of a row's menu that closes the row waits where the row's
+    /// tick is, under the choice's own word, and the control drawn there
+    /// is its way back: taken, nothing is ever written. Each step is what a
+    /// view does: the menu's entry goes through the screen's actions, the
+    /// row hands its tick to its button through `ticking`, the button
+    /// draws the way back for the command that waits under that tick's
+    /// key (`PaneButton`), and its tap is `takeBack` with the same key
+    /// (`FinishingControl`).
+    @Test func aMenuChoiceWaitsInTheTicksPlaceAndItsWayBackWritesNothing() throws {
+        let morning = TodayFixtures.present(TodayFixtures.state(at: "08:20"), at: "08:20")
+        let row = try #require(morning.pane.next.rows.first { $0.id == "heard:t-wei" }).row
+        guard case let .tick(tick) = row.trailing else {
+            Issue.record("the row ends with its tick")
+            return
+        }
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for closing in ["Won't do", "Bad suggestion", "Not mine"] {
+            let entry = try #require(row.menu.first { $0.title == closing })
+            let state = PaneViewState(showsDone: false)
+            let sent = Sent()
+            let actions = PaneActions(send: { command in state.send(command) { sent.commands.append($0) } })
+            state.frozen = began
+            // With nothing waiting the row's button is its own tick.
+            #expect(state.ticking(tick, menu: row.menu) == tick)
+            actions.perform(entry)
+            // The choice stands in the tick's place: its own command, under its own word, and nothing is sent.
+            let standing = state.ticking(tick, menu: row.menu)
+            #expect(standing.command == entry.command && standing.title == closing && sent.commands.isEmpty, "\(closing) waits in the tick's place")
+            // The button drawn there is the way back: the command that waits under its key is its own.
+            let key = try #require(standing.command?.finishing)
+            #expect(key == tick.command?.finishing && state.waiting(key) == standing.command && state.phase(key) == .counting)
+            // Two seconds in, its tap.
+            state.frozen = began.addingTimeInterval(2)
+            state.takeBack(key)
+            #expect(state.ticking(tick, menu: row.menu) == tick, "the tick is the row's own again after \(closing)")
+            #expect(state.waiting(key) == nil && state.phase(key) == nil)
+            // The wait's time comes, and the screen is left: nothing was written.
+            state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
+            state.tick()
+            state.flush()
+            #expect(sent.commands.isEmpty && state.sent == 0, "\(closing), taken back, is never written")
+        }
+        // Left alone, the same choice is written when its time is up: the way back is what kept it from the day.
+        let entry = try #require(row.menu.first { $0.title == "Won't do" })
+        let state = PaneViewState(showsDone: false)
+        let sent = Sent()
+        state.frozen = began
+        PaneActions(send: { command in state.send(command) { sent.commands.append($0) } }).perform(entry)
+        state.frozen = began.addingTimeInterval(Finishing.countdown + Finishing.settle + 1)
+        state.tick()
+        #expect(sent.commands == [.row(task: "t-wei", .wontDo)] && state.sent == 1)
+    }
+
     /// What was typed under "Other" goes with the Save it was typed above,
     /// as before every command went through what the screen keeps.
     @Test func whatWasTypedUnderOtherGoesWithItsSave() {
