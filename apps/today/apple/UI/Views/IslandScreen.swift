@@ -91,6 +91,8 @@ enum IslandPage: Equatable { case chat, settings }
 @MainActor @Observable final class IslandNav {
     static let shared = IslandNav()
     var page: IslandPage?
+    /// The Timeline at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
+    var tab: IslandTab = TodayDebug.value("SUBSTRATE_TODAY_TAB").flatMap(IslandTab.init(rawValue:)) ?? .timeline
     func show(_ page: IslandPage) { self.page = page }
     func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
 }

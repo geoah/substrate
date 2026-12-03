@@ -171,6 +171,9 @@ struct DayScreen<Notices: View>: View {
                 // One ground under every column: the conversation stands on it as a card, as a page does, and
                 // the window is one place from edge to edge.
                 GroundView(ground: app.pane.ground)
+                if island {
+                    islandContent(page)
+                } else {
                 switch arrangement {
                 case .day:
                     let chatWidth = columns.chatWidth(in: proxy.size.width, sizes: sizes)
@@ -201,6 +204,7 @@ struct DayScreen<Notices: View>: View {
                 case .next:
                     parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
                 }
+                }
                 if island, let over = IslandNav.shared.page {
                     islandPage(over).transition(.opacity).zIndex(2)
                 }
@@ -213,7 +217,7 @@ struct DayScreen<Notices: View>: View {
             .overlay(alignment: .bottom) {
                 if island {
                     IslandBar(
-                        tab: IslandNav.shared.page == nil ? IslandTab.of(state.path) : nil, chatting: IslandNav.shared.page == .chat, pick: pickTab,
+                        tab: IslandNav.shared.page == nil ? IslandNav.shared.tab : nil, chatting: IslandNav.shared.page == .chat, pick: pickTab,
                         chat: chatScreen == nil ? nil : { withAnimation(state.motion) { IslandNav.shared.toggle(.chat) } })
                 }
             }
@@ -357,6 +361,25 @@ struct DayScreen<Notices: View>: View {
         reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }
 
+    /// The island's tabs, and a page opened from one over them (IslandTabs.swift).
+    private func islandContent(_ page: PagePresentation?) -> AnyView {
+        AnyView(
+            erasing: ZStack {
+                IslandTabsView(app: app, tab: IslandNav.shared.tab)
+                    .opacity(page == nil ? 1 : 0)
+                    .allowsHitTesting(page == nil)
+                if let route = state.path.last, let page {
+                    PageView(page: page, back: back) { EmptyView() }
+                        .frame(maxWidth: 760)
+                        .frame(maxWidth: .infinity)
+                        .id(route)
+                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                        .zIndex(1)
+                        .environment(\.cardPlace, .page(route))
+                }
+            })
+    }
+
     /// Chat or Settings, as a page of the island's in place of the tabs' content: on the day's ground, its column
     /// no wider than a page's, ending above the island.
     @ViewBuilder private func islandPage(_ over: IslandPage) -> some View {
@@ -390,7 +413,8 @@ struct DayScreen<Notices: View>: View {
         if chatOverPage { asking = nil }
         withAnimation(state.motion) {
             IslandNav.shared.page = nil
-            state.path = tab.route.map { [$0] } ?? []
+            IslandNav.shared.tab = tab
+            state.path = []
         }
     }
 
