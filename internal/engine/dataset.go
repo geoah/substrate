@@ -435,7 +435,7 @@ func (ds *dataset) Head(ctx context.Context) (substrate.ChangelogHead, error) {
 	// The horizon is where forgotten deletions end (compactpass.go): a
 	// resume below it would miss one.
 	err := ds.db.QueryRowContext(ctx, `
-		SELECT coalesce((SELECT max(seq) FROM changelog), 0), coalesce((SELECT horizon FROM compaction_state), 0)`).
+		SELECT `+changelogHeadSQL+`, coalesce((SELECT horizon FROM compaction_state), 0)`).
 		Scan(&head.Seq, &head.Horizon)
 	if err != nil {
 		return substrate.ChangelogHead{}, err

@@ -8,6 +8,12 @@ what happened overnight, and a change the assistant suggests. This writes
 one, dated today on this machine's clock. Every person, project, message and
 health detail in it is made up.
 
+Since version 8 of the today package it also writes what says where each
+thing starts (write_next): how an open task or a suggestion begins and who
+asked, two tasks the owner waits on someone for, two that look done, one
+offered as done that the owner said is still open, three agent sessions and
+two receipts of what was sent in the owner's name.
+
     apps/today/dev/server.sh up          # the dev server and its packages
     apps/today/dev/seed.py               # wipe the day's kinds, then write the day
     apps/today/dev/seed.py --keep        # write over what is there, wiping nothing
@@ -31,6 +37,7 @@ import datetime
 import json
 import pathlib
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,9 +59,21 @@ CONTACT, REQUEST, TRIGGER = f"{S}/core/contact", f"{S}/core/recordpatchrequest",
 EVENT, SERIES, CALENDAR = "~/calendar/event", "~/calendar/series", "~/calendar/calendar"
 
 # What a wipe purges whole: the kinds the day is written into and the app
-# writes into. Contacts and patch requests are purged by the ids below only,
-# because a repository holds others (the owner's own contact).
+# writes into. Patch requests are purged by the ids below only, because a
+# repository holds others. Contacts are left, and written over: once the
+# repository holds a provider that core maps onto contacts (the chat
+# stand-in's, chat.py) the server assigns a new contact's id itself, so a
+# purged one could not be written again under the id the day names it by
+# (write_contacts, which then finds the person by their address instead).
 WIPED = [ADVICE, CORRECTION, DOSSIER, DIGEST, REVIEWMARK, RETURNPOINT, PLAN, PREFERENCE, PREPARATION, RULE, LOG, TASK, LIST, SCHEDULE, MEDICATION, ROUTINE, EVENT, SERIES, CALENDAR]
+
+# What version 8 of the today package adds (write_next, at the foot of this
+# file): agent sessions, what was sent in the owner's name, and a stand-in
+# for a code host's pull requests and reviews, declared by this script in the
+# repository's own namespace as calendar.yaml stands in for a calendar.
+SESSION, RECEIPT = f"{S}/today/session", f"{S}/today/receipt"
+PULL, REVIEW = "~/code/pullrequest", "~/code/review"
+WIPED += [SESSION, RECEIPT, REVIEW, PULL]
 
 NAMESPACE = uuid.UUID("5f6b7a00-0000-4000-8000-746f64617921")
 
@@ -407,7 +426,7 @@ class Server:
         if status != 200:
             raise SystemExit(f"seed: PATCH {kind}/{id}: {status} {json.dumps(body)[:600]}")
 
-    def ids(self, kind: str) -> list[str]:
+    def records(self, kind: str) -> list[dict]:
         out, after = [], None
         while True:
             query = {"filter": json.dumps({"kinds": [kind]}), "first": "500"}
@@ -418,10 +437,20 @@ class Server:
                 return out  # the repository does not hold this kind
             if status != 200:
                 raise SystemExit(f"seed: list {kind}: {status} {json.dumps(body)[:400]}")
-            out += [record["id"] for record in body.get("records") or []]
+            out += body.get("records") or []
             after = body.get("cursor")
             if not after:
                 return out
+
+    def ids(self, kind: str) -> list[str]:
+        return [record["id"] for record in self.records(kind)]
+
+    def create(self, kind: str, properties: dict) -> str:
+        """A record under the id the server assigns it, which is answered."""
+        status, body = self.call("POST", "/api/v1/records", {"kind": kind, "properties": properties})
+        if status not in (200, 201) or not isinstance(body, dict) or not body.get("id"):
+            raise SystemExit(f"seed: POST {kind}: {status} {json.dumps(body)[:600]}")
+        return body["id"]
 
     def purge(self, kind: str, id: str) -> None:
         status, body = self.call("DELETE", f"/api/v1/{kind}/{id}", query={"purge": "true"})
@@ -489,19 +518,72 @@ def wipe(server: Server) -> None:
     for kind in WIPED:
         for id in server.ids(kind):
             server.purge(kind, id)
-    for person in PEOPLE:
-        server.purge(CONTACT, uid("person/" + person))
     for key, *_ in SUGGESTED_FLAGS:
         server.purge(REQUEST, uid("request/" + key))
     print("seed: wiped the day's kinds")
 
 
+def write_contacts(server: Server) -> dict[str, str]:
+    """The day's people as contacts, and the id each one is under.
+
+    A person is written under the id derived from their short name, which is
+    how a second run writes the same record. Where the repository holds a
+    provider that core maps onto contacts (the chat stand-in's, chat.py), the
+    server names every NEW contact itself and refuses a create under a chosen
+    id: a person added to the seed since, or one whose contact was removed.
+    The seed used to stop there, with a day half written. Now the person is
+    found by their address among the contacts the repository holds (the one
+    the provider's member was linked to, or one an earlier run made) and
+    written over; where nobody has that address, the contact is created
+    under the id the server assigns. Either way the day names the person by
+    the id answered here, so a second run leaves the same, correct day."""
+    ids: dict[str, str] = {}
+    held: list[dict] | None = None
+    found = created = 0
+    for person, name in PEOPLE.items():
+        given, _, family = name.partition(" ")
+        properties = {"name": name, "givenName": given, "familyName": family, "emails": [email(person)]}
+        derived = uid("person/" + person)
+        status, body = server.call("PUT", f"/api/v1/{CONTACT}/{derived}", {"properties": properties})
+        if status in (200, 201):
+            ids[person] = derived
+            continue
+        if status != 422 or "server-assigned" not in json.dumps(body):
+            raise SystemExit(f"seed: PUT {CONTACT}/{derived}: {status} {json.dumps(body)[:600]}")
+        if held is None:
+            held = sorted(server.records(CONTACT), key=lambda record: record["id"])
+        match = next((record for record in held if email(person) in addresses(record)), None)
+        if match is None:
+            ids[person] = server.create(CONTACT, properties)
+            held.append({"id": ids[person], "properties": properties})
+            created += 1
+        else:
+            server.patch(CONTACT, match["id"], properties)
+            ids[person] = match["id"]
+            found += 1
+    if found or created:
+        print(f"seed: the server names new contacts itself here: {found} of the day's people were found by their address and written over, "
+              f"and {created} created under the id it assigned")
+    return ids
+
+
+def addresses(record: dict) -> list[str]:
+    """A contact's email addresses, lowercased, whichever shape holds them."""
+    out = []
+    for entry in (record.get("properties") or {}).get("emails") or []:
+        value = entry.get("value") if isinstance(entry, dict) else entry
+        if isinstance(value, str):
+            out.append(value.strip().lower())
+    return out
+
+
 def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> None:
     zone = day.zone.key
 
-    for person, name in PEOPLE.items():
-        given, _, family = name.partition(" ")
-        server.put(CONTACT, uid("person/" + person), {"name": name, "givenName": given, "familyName": family, "emails": [email(person)]})
+    contacts = write_contacts(server)
+
+    def contact(person: str) -> str:
+        return f"{CONTACT}/{contacts[person]}"
 
     for position, (key, name, priority, about) in enumerate(PROJECTS, start=1):
         server.put(LIST, uid("list/" + key), {"name": name, "position": str(position), "description": about, "priority": priority})
@@ -512,7 +594,7 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
 
     def task(key, name, project, priority, people, why, status):
         properties = {"name": name, "description": why, "priority": priority, "status": status,
-                      "people": [path(CONTACT, "person/" + person) for person in people]}
+                      "people": [contact(person) for person in people]}
         if project:
             properties["list"] = uid("list/" + project)
         return properties
@@ -695,7 +777,7 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
                 continue
             item = {"at": stamp(at), "text": text}
             if who:
-                item["people"] = [path(CONTACT, "person/" + who)]
+                item["people"] = [contact(who)]
             items.append(item)
         if not items:
             continue
@@ -728,6 +810,384 @@ def write_day(server: Server, day: Day, assistant: bool, morning_done: bool) -> 
     print(f"seed: wrote {day.day()} ({zone}): {len(PROJECTS)} projects and {len(SUBPROJECTS)} inside them, {len(TASKS)} tasks and {len(STEPS)} steps, "
           f"{len(SUGGESTED)} suggested tasks, "
           f"{len(SCHEDULES) + 1} doses, {len(ROUTINES)} routines, {len(MEETINGS)} meetings")
+
+
+# ---------------------------------------------------------------- today 8
+#
+# What to work on, and where each thing starts (proposal 111). Everything
+# below is written by write_next, after write_day, and touches nothing of
+# write_day's but by adding to it: an advice on an open task, more properties
+# on a suggestion's advice, four tasks of its own, and the preference's two
+# new properties.
+
+# A code host's two kinds, as this dev server needs them: a task that looks
+# done needs a record that shows it, and no provider is connected here. The
+# properties carry the GitHub provider's names (`pullRequestTitle`, `htmlUrl`,
+# `mergedAt`), so what reads a mirrored pull request reads these.
+CODE_KINDS = [
+    {"kind": f"{S}/core/package", "metadata": {"id": "~/code"}, "data": {"authority": "~", "package": "code", "version": 1}},
+    {"kind": f"{S}/core/kind", "metadata": {"id": PULL}, "data": {
+        "authority": "~", "package": "code", "purpose": "supporting",
+        "description": "A pull request, standing in on the dev server for one a code host would mirror.",
+        "names": {"singular": "pullrequest"}, "label": {"singular": "Pull request", "plural": "Pull requests"},
+        "traits": [f"{S}/core/temporal(point)"], "displayTemplate": "#{number} {pullRequestTitle}",
+        "properties": {
+            "number": {"type": "int", "description": "its number in its repository"},
+            "pullRequestTitle": {"type": "string", "description": "what it is called"},
+            "state": {"type": "enum", "values": ["open", "closed"], "description": "whether it is open or closed"},
+            "merged": {"type": "bool", "description": "whether it was merged"},
+            "mergedAt": {"type": "datetime", "description": "when it was merged"},
+            "closedAt": {"type": "datetime", "description": "when it was closed"},
+            "htmlUrl": {"type": "url", "description": "its page"}}}},
+    {"kind": f"{S}/core/kind", "metadata": {"id": REVIEW}, "data": {
+        "authority": "~", "package": "code", "purpose": "supporting",
+        "description": "A review someone left on a pull request, standing in on the dev server for a mirrored one.",
+        "names": {"singular": "review"}, "label": {"singular": "Review", "plural": "Reviews"},
+        "traits": [f"{S}/core/temporal(point)"], "displayTemplate": "{state}",
+        "properties": {
+            "pullRequest": {"type": "reference", "kind": PULL, "required": True, "mustExist": True, "onDelete": "cascade",
+                            "description": "the pull request reviewed"},
+            "state": {"type": "enum", "values": ["approved", "changesrequested", "commented"], "description": "what the review said"},
+            "body": {"type": "markdown", "description": "its words"},
+            "htmlUrl": {"type": "url", "description": "its place on the pull request's page"}}}},
+]
+
+# (key, number, title, opened, merged) with times as (days ago, time of day).
+PULLS = [
+    ("pr-4127", 4127, "Trim the feature flags the image registry no longer reads", (2, "09:40"), None),
+    ("pr-212", 212, "Bastion: read the session timeout from config", (3, "14:00"), (0, "08:15")),
+    ("pr-4201", 4201, "Lockdown policy: deny egress by default in staging", (1, "17:20"), None),
+    ("pr-377", 377, "Retry budget: cap the retries of one request", (4, "11:00"), None),
+    ("pr-388", 388, "Rate limiter: read the burst size from config", (3, "10:00"), (1, "11:30")),
+]
+# The owner's own review: (key, pull request, state, submitted, words).
+REVIEWS = [("rv-4127", "pr-4127", "approved", (1, "16:12"), "Looks right. Ship it once the registry test is green.")]
+
+
+def pull_url(number: int) -> str:
+    return f"https://github.com/example/core/pull/{number}"
+
+
+# Six tasks of this section's own, each open and made from a pull request,
+# but the last, which was answered from the app and is done.
+# (key, name, project, priority, people, why, origin, said)
+NEXT_TASKS = [
+    ("t-pr377", "Review the retry budget change, PR 377", "extapi", "none", ["rahul"], "Rahul asked {when} for a review of the retry budget change.", "pr-377", (4, "11:05")),
+    ("t-pr4127", "Review Tomas's flag cleanup, PR 4127", "lantern", "none", ["tomas"], "Tomas sent the pull request with no words {when}.", "pr-4127", (2, "09:45")),
+    ("t-pr212", "Get the Bastion timeout fix merged, PR 212", "bastion", "none", ["henrik"], "Henrik asked {when} for it to land before the proposal review.", "pr-212", (3, "14:10")),
+    ("t-pr4201", "Check the staging egress policy, PR 4201", "lockdown", "medium", ["patrick"], "Patrick asked {when} whether denying egress breaks the image pulls.", "pr-4201", (1, "17:25")),
+    ("t-pr388", "Get the burst size change out, PR 388", "extapi", "none", ["rahul"], "Rahul asked {when} for the burst size change to reach production.", "pr-388", (3, "10:05")),
+    ("t-karim-room", "Tell Karim the offsite room is booked", None, "none", ["karim"], "Karim asked {when} whether the room is booked.", None, 200),
+]
+
+# The advice on an open task, as the check of version 8 writes it: the verdict
+# with the line it rests on, how it starts (`step`, with a `question` for
+# answer, and `facts` quoted from records this repository holds), who asked
+# and when, and who the owner seems to be waiting on. `{since}`, `{day}` and
+# `{answered}` become dates. A fact's record is ("task", key) or ("meeting",
+# key). No chat is connected, so `quoteFrom` and `holderFrom` name no
+# message.
+#
+# NO ADVICE CARRIES A BRIEF. The step `check` is what tells the app to offer
+# "Start a session" first, and what that session is started with is the
+# app's to compose, from the ask itself, its link and the owner's recipe
+# (RECIPE, below): no check writes one (advise.yaml).
+#
+# WHO THE OWNER SEEMS TO BE WAITING ON IS A SUGGESTION (`holder` and its
+# five properties), for the app to offer on the opened task, and never a
+# state: NO TASK HERE IS HIDDEN BY ONE. `holderWhy` says which of the two
+# shapes it is: the owner asked a named person (`asked`), or someone said
+# they are on it (`taken`). A task is with someone else only by the owner's
+# own word, a correction of it (OWNER_SAID, below).
+NEXT_ADVICE = {
+    "t-vigil": {"verdict": "show", "reason": "Patrick asked you {day} to review the four lockdown pull requests.",
+                "quote": "Can you look at the four lockdown PRs this week? They block the staging rollout.",
+                "waiting": "Patrick Doyle, since {since}", "asker": "Patrick Doyle", "asked": (2, "10:15"), "step": "open",
+                "facts": [(("task", "t-rollout"), "Roll out the lockdown policy to staging")]},
+    "p-vendor": {"verdict": "show", "reason": "You said {day} that you would go over the vendor's claims.", "quote": "I will go over these tomorrow.",
+                 "asked": (2, "18:40"), "step": "check", "facts": [(("task", "t-incident"), "Read the incident write-up")]},
+    "p-feedback": {"verdict": "show", "reason": "Peter asked you {day} for your notes on both interviews.",
+                   "quote": "Can you send me your notes on both interviews?", "waiting": "Peter Lindqvist, since {since}",
+                   "asker": "Peter Lindqvist", "asked": (3, "11:20"), "step": "answer",
+                   "question": "Can you send Peter your notes on both interviews before Friday's debrief?",
+                   "facts": [(("meeting", "debrief"), "Standing hiring debrief"), (("task", "t-lin"), "Enter your score for Lin")]},
+    "t-contrib": {"verdict": "show", "reason": "Milan asked you {day} what goes into the next build.",
+                  "quote": "What makes it into the next build? I would like to know before I rebase.", "waiting": "Milan Petrov, since {since}",
+                  "asker": "Milan Petrov", "asked": (1, "13:30"), "step": "answer", "question": "What goes into the next Tally build?"},
+    "t-henrik": {"verdict": "show", "reason": "Henrik asked {day} for comments on the proposal.", "quote": "Comments welcome before Thursday.",
+                 "waiting": "Henrik Aalto, since {since}", "asker": "Henrik Aalto", "asked": (4, "16:00"), "step": "open",
+                 "facts": [(("meeting", "henrik"), "Henrik / George")]},
+    # The owner said "Waiting on Dana" (OWNER_SAID), and Dana has written
+    # since: the reason says so, which is what tells the app the thing is
+    # theirs again, and she is the one waiting on them once more.
+    "t-followup": {"verdict": "show", "reason": "Dana asked you {day} to book it. Dana answered {answered}.", "quote": "Please book the follow-up when you can.",
+                   "waiting": "Dana Whitlock, since {since}", "asker": "Dana Whitlock", "asked": (6, "08:20"), "step": "answer",
+                   "question": "Which day suits you for the follow-up visit?"},
+    "t-pr4201": {"verdict": "show", "reason": "Patrick asked you {day} whether denying egress breaks the image pulls.",
+                 "quote": "Does denying egress by default break the image pulls in staging?", "waiting": "Patrick Doyle, since {since}",
+                 "asker": "Patrick Doyle", "asked": (1, "17:25"), "step": "check",
+                 "facts": [(("pull", "pr-4201"), "Lockdown policy: deny egress by default in staging")]},
+    # TWO THAT ONLY SUGGEST who you are waiting on, by the last thing said in
+    # the thread; neither has a word of yours, so both are yours and on your
+    # list. ASKED: you asked Ned by name yesterday, in a line of your own, and
+    # nothing was said since. TAKEN: Imran said five days ago that he is
+    # checking and would come back; Patrick, who asked, is still the one
+    # waiting on you, so `waiting` names him and never Imran.
+    "t-proxy": {"verdict": "show", "reason": "You asked Ned {day} to approve the proxy update.", "quote": "A bot approved; it needs a person.",
+                "asked": (2, "09:10"), "step": "none", "holder": "person", "holderName": "Ned Carver", "holderSince": (1, "15:20"), "holderWhy": "asked",
+                "holderQuote": "Ned, can you approve the proxy update today? A bot approved it and it needs a person."},
+    "t-rollout": {"verdict": "show", "reason": "Patrick asked {day} when the policy reaches staging, and Imran said he is checking the window.",
+                  "quote": "When does the lockdown policy reach staging?", "waiting": "Patrick Doyle, since {since}",
+                  "asker": "Patrick Doyle", "asked": (6, "09:30"), "step": "none", "holder": "person", "holderName": "Imran Sheikh",
+                  "holderSince": (5, "11:00"), "holderWhy": "taken",
+                  "holderQuote": "I am checking the staging window with the platform team and will come back to you."},
+    # You said "Waiting on Milan" (OWNER_SAID), and Milan has not written
+    # since: the check suggests nothing again, and writes nobody as waiting
+    # on you.
+    "t-tally": {"verdict": "show", "reason": "App review flagged the build {day}, and you asked Milan to resubmit it.",
+                "quote": "The submission was flagged for the missing privacy label.", "asked": (3, "12:00"), "step": "none"},
+    # Looks done: a review of yours, and the pull request itself merged.
+    "t-pr4127": {"verdict": "settled", "reason": "You approved pull request 4127 {day}.", "asker": "Tomas Varga", "asked": (2, "09:45"),
+                 "evidence": ("review", "rv-4127"), "at": (1, "16:12")},
+    "t-pr212": {"verdict": "settled", "reason": "Pull request 212 was merged {day}.", "asker": "Henrik Aalto", "asked": (3, "14:10"),
+                "evidence": ("pull", "pr-212"), "at": (0, "08:15")},
+    # OFFERED AS DONE, AND THE OWNER SAID IT IS STILL OPEN (STILL_OPEN, below).
+    # Its pull request was merged yesterday, which is what this check rests
+    # on; merged is not out, and the owner said so after the check. A reader
+    # offers it as done no more, and the next check is held to their word:
+    # nothing older than it shows the task done.
+    "t-pr388": {"verdict": "settled", "reason": "Pull request 388 was merged {day}.", "asker": "Rahul Menon", "asked": (3, "10:05"),
+                "evidence": ("pull", "pr-388"), "at": (1, "11:30")},
+}
+# ADVICE FROM BEFORE, WHICH A READER IGNORES. An open task that still carries
+# the advice it got as a suggestion, under version 7 of the package: settled
+# by someone else's word, which settles a suggestion and never a task the
+# owner took on, with the `answer` a suggestion's advice carries and no first
+# step. It is no check of the open task: it does not say `checkedAs: open`.
+# On an open task a reader ignores any advice that does not, and `prepare`
+# asks for a check of it as a task no check ever read (`why: unchecked`),
+# which writes over this.
+# `at` is when the other person wrote, and `checked` when version 7 read it.
+BEFORE_ADVICE = {
+    "t-pr377": {"verdict": "settled", "answer": "done", "reason": "Rahul wrote {day} that Hao had already looked at it.", "at": (3, "16:30"),
+                "checked": (2, "06:40")},
+}
+# What the check adds to the advice of a suggestion that stands: how it
+# starts, and who asked where it was not the owner who said it.
+NEXT_SUGGESTED = {
+    "t-stefan": {"asker": "Stefan Kovac", "step": "answer", "question": "Can you reply on the inventory before Halden and Brightwell on Friday?"},
+    "t-wei": {"asker": "Wei Zhao", "step": "open"},
+    "p-casey": {"step": "answer", "question": "What are the options for renaming the shared account without making a new one?"},
+    "p-dataplatform": {"step": "check", "facts": [(("meeting", "euai"), "EU AI Act, Sprout, checkpoint service")]},
+    "p-ticket": {"step": "open"},
+    "p-kenji": {"step": "none"},
+}
+# WHO HAS A TASK IS THE OWNER'S OWN WORD: a correction of it, "Waiting on
+# <name>" (`waiting`, its text the name as the owner chose it) or "Give it
+# to me" (`withme`), and the newer of the two stands. When a correction was
+# said is when the server wrote it, so each is said now, in this order.
+# (the task, [(reason, text)] as said)
+OWNER_SAID = [
+    # Waiting on Milan, who has not written since.
+    ("t-tally", [("waiting", "Milan")]),
+    # Waiting on Dana, who has answered since: its advice says so.
+    ("t-followup", [("waiting", "Dana")]),
+    # Waiting on Rahul, and then taken back: it is yours again.
+    ("p-vendor", [("waiting", "Rahul"), ("withme", "Give it to me")]),
+]
+# "STILL OPEN" IS THE OWNER'S WORD TOO: a correction of a task offered as
+# done (`stillopen`), which the app writes when the owner says so. It is said
+# after the check that made the offer, which is how a reader tells the offer
+# is the one already answered; `advise` then refuses to offer the task as
+# done again on anything older than it.
+# (the task, the words of the option)
+STILL_OPEN = [("t-pr388", "Still open")]
+
+# The owner's agent sessions, as a reader on their machine writes them. One
+# runs and names the place of an open task in its `links`; one waits with a
+# question and was never looked at; one finished after the owner last looked.
+# A session's times are minutes before now, so they are today's and in order
+# whatever the hour (`when`, below).
+# (key, name, tool, project, state, started, active, visited, settled, last line, question, links)
+SESSIONS = [
+    ("s-egress", "Staging egress policy check", "claude", "cluster-lockdown", "running", 190, 4, 185, None,
+     "Reading the image pull configuration for the six staging pools.", None, [4201]),
+    ("s-vendor", "Vendor endpoint claims", "codex", "external-api", "waiting", 95, 22, None, None,
+     "Two of the three endpoints answer. The third wants a token I do not have.",
+     "The third endpoint needs a token. Shall I ask the vendor for one, or leave that claim unchecked?", []),
+    ("s-notes", "Interview notes for Peter", "claude", "hiring", "finished", 240, 110, 215, 110,
+     "Both sets of notes are in the hiring folder, with one open question on the second candidate.", None, []),
+]
+HOST = "studio"
+
+# What was sent from the app in the owner's name today: one that went, and
+# one whose answer never came, which may have gone.
+# (key, task, to, text, channel, state, minutes ago, error)
+RECEIPTS = [
+    ("r-karim", "t-karim-room", "To Karim Saleh, direct message", "Booked: Room 2 on Friday at 10:00. The invite is out.", "D0KARIM", "sent", 45, None),
+    ("r-peter", "p-feedback", "To Peter Lindqvist, direct message", "Notes on both are in the hiring doc. Short version: yes to Lin, not yet on the second.",
+     "D0PETER", "unknown", 12, "The request timed out after 30 seconds."),
+]
+RECIPE = "Work in a fresh worktree. Read before you run anything. Give the file and line for every claim. Stop and ask before anything that writes."
+SESSION_START = "https://agents.example.com/new?prompt={prompt}"
+
+
+def when(day: Day, at) -> datetime.datetime:
+    """A moment of the story: (days ago, time of day) as the suggestions
+    spell one, or a number of minutes before now, which is never before the
+    day began: what happened today stays today's at any hour."""
+    if isinstance(at, tuple):
+        return day.said(*at)
+    return max(day.at("00:00"), day.now - datetime.timedelta(minutes=at))
+
+
+def write_next(server: Server, day: Day, assistant: bool) -> None:
+    """What version 8 of the today package adds to the day: where each thing
+    starts, who has it, what looks done, the owner's agent sessions, and what
+    was sent in their name."""
+    status, body = server.call("POST", "/api/v1/vocabulary/apply", {"documents": CODE_KINDS})
+    if status != 200:
+        raise SystemExit(f"seed: declare the stand-in code host: {status} {json.dumps(body)[:600]}")
+
+    for key, number, title, opened, merged in PULLS:
+        properties = {"number": number, "pullRequestTitle": title, "state": "closed" if merged else "open", "merged": bool(merged),
+                      "htmlUrl": pull_url(number), "at": stamp(day.said(*opened))}
+        if merged:
+            properties["mergedAt"] = properties["closedAt"] = stamp(day.said(*merged))
+        server.put(PULL, uid("pull/" + key), properties)
+    for key, on, state, at, words in REVIEWS:
+        number = next(n for k, n, *_ in PULLS if k == on)
+        server.put(REVIEW, uid("review/" + key), {"pullRequest": path(PULL, "pull/" + on), "state": state, "body": words,
+                                                   "htmlUrl": pull_url(number) + "#pullrequestreview-1", "at": stamp(day.said(*at))})
+
+    for key, name, project, priority, people, why, origin, said in NEXT_TASKS:
+        at = when(day, said)
+        properties = {"name": name, "description": why.format(when=day.when_words(at)), "priority": priority, "status": "open",
+                      "people": [path(CONTACT, "person/" + person) for person in people], "originAt": stamp(at)}
+        if priority != "none":
+            properties["prioritySetBy"] = "owner"
+        if project:
+            properties["list"] = uid("list/" + project)
+        if origin:
+            properties["origin"] = path(PULL, "pull/" + origin)
+        server.put(TASK, uid("task/" + key), properties)
+    # Answered from the app this morning: closed by the Send that went.
+    server.patch(TASK, uid("task/t-karim-room"), {"status": "done"})
+
+    meetings = {m[0] for m in MEETINGS}
+
+    def record_of(where) -> str:
+        what, key = where
+        if what == "meeting":
+            assert key in meetings and key not in REPEATING, key
+            return f"{EVENT}/{uid('event/' + key)}"
+        return path({"task": TASK, "pull": PULL, "review": REVIEW}[what], what + "/" + key)
+
+    def starts(extra: dict) -> dict:
+        """The properties that say how a thing starts, of the ones given."""
+        out = {name: extra[name] for name in ("step", "question") if name in extra}
+        if "facts" in extra:
+            out["facts"] = [{"record": record_of(where), "quote": quote} for where, quote in extra["facts"]]
+        return out
+
+    # WHEN THESE CHECKS READ. On a day written live that is this moment: after
+    # the records they read were written, and after this version came to the
+    # server. A check dated this morning would be older than both, and
+    # `prepare` would ask for all of it again (a pull request written since
+    # its check has moved, and a check with no first step from before this
+    # version is advice from before). So what `prepare` asks for here is the
+    # one task that carries advice from before. A named day is written whole,
+    # as at its last minute, and keeps the morning.
+    # A stamp holds whole seconds, so the next one: no record written a moment ago is later than it.
+    this_moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
+    checked = stamp(this_moment) if (this_moment - day.now).total_seconds() < 3600 else day.instant("06:40")
+    for key, advice in NEXT_ADVICE.items():
+        asked = day.said(*advice["asked"])
+        at = day.said(*advice["at"]) if "at" in advice else asked
+        # As what it was checked: an open task. Advice that does not say so is no check of one.
+        properties = {"task": path(TASK, "task/" + key), "verdict": advice["verdict"],
+                      "reason": advice["reason"].format(day=day.date_words(at), answered=day.date_words(day.now)),
+                      "checkedAt": checked, "checkedThrough": checked, "quietSince": stamp(asked), "checkedAs": "open"}
+        properties.update(starts(advice))
+        for name in ("quote", "holder", "holderName", "holderQuote", "holderWhy"):
+            if name in advice:
+                properties[name] = advice[name]
+        if "waiting" in advice:
+            properties["waiting"] = advice["waiting"].format(since=day.date_words(asked)[3:])
+        if "asker" in advice:
+            properties.update({"asker": advice["asker"], "askedAt": stamp(asked)})
+        if "holderSince" in advice:
+            properties["holderSince"] = stamp(day.said(*advice["holderSince"]))
+        if "evidence" in advice:
+            properties["evidence"] = record_of(advice["evidence"])
+        server.put(ADVICE, uid("task/" + key), properties)
+
+    for key, advice in BEFORE_ADVICE.items():
+        seen = stamp(day.said(*advice["checked"]))
+        at = day.said(*advice["at"])
+        server.put(ADVICE, uid("task/" + key), {
+            "task": path(TASK, "task/" + key), "verdict": advice["verdict"], "answer": advice["answer"],
+            "reason": advice["reason"].format(day=day.date_words(at)), "checkedAt": seen, "checkedThrough": seen, "quietSince": stamp(at)})
+
+    said = {key: said for key, *_, said in SUGGESTED}
+    for key, extra in NEXT_SUGGESTED.items():
+        properties = dict(starts(extra), checkedAs="proposed")
+        if "asker" in extra:
+            properties.update({"asker": extra["asker"], "askedAt": stamp(day.said(*said[key]))})
+        server.patch(ADVICE, uid("task/" + key), properties)
+
+    for key, words in OWNER_SAID:
+        for reason, text in words:
+            server.put(CORRECTION, uid("correction/%s-%s" % (reason, key)), {"subject": path(TASK, "task/" + key), "reason": reason, "text": text})
+    # THE OWNER'S "STILL OPEN" IS SAID AFTER THE CHECK THAT OFFERED THE TASK AS
+    # DONE. A correction is said when the server writes it, and on a day
+    # written live these checks read a second from the moment this began
+    # (above): what is left of that second is waited out, or their word
+    # would be older than the offer it answers.
+    wait = (this_moment - datetime.datetime.now(datetime.timezone.utc)).total_seconds()
+    if 0 < wait < 5:
+        time.sleep(wait + 0.1)
+    for key, text in STILL_OPEN:
+        server.put(CORRECTION, uid("correction/stillopen-" + key), {"subject": path(TASK, "task/" + key), "reason": "stillopen", "text": text})
+
+    for key, name, tool, project, state, started, active, visited, settled, last, question, links in SESSIONS:
+        properties = {"name": name, "tool": tool, "host": HOST, "project": project, "state": state, "startedAt": stamp(when(day, started)),
+                      "at": stamp(when(day, active)), "lastLine": last, "url": f"https://agents.example.com/sessions/{uid('session/' + key)}",
+                      "links": [pull_url(number) for number in links]}
+        if visited:
+            properties["visitedAt"] = stamp(when(day, visited))
+        if settled:
+            properties["settledAt"] = stamp(when(day, settled))
+        if question:
+            properties["question"] = question
+        server.put(SESSION, f"{HOST}:{uid('session/' + key)}", properties)
+
+    for key, task, to, text, channel, state, at, error in RECEIPTS:
+        sent = when(day, at)
+        properties = {"task": path(TASK, "task/" + task), "act": "reply", "to": to, "text": text, "state": state, "approved": "send", "at": stamp(sent),
+                      "target": {"provider": "providers.substrate.reamde.dev/slack", "channel": channel, "thread": None}}
+        if state == "sent":
+            ts = f"{int(sent.timestamp())}.000200"
+            properties.update({"result": {"ok": True, "channel": channel, "ts": ts},
+                               "url": f"https://example.slack.com/archives/{channel}/p{ts.replace('.', '')}"})
+        if error:
+            properties["error"] = error
+        server.put(RECEIPT, uid("receipt/" + key), properties)
+
+    server.patch(PREFERENCE, "default", {"recipe": RECIPE, "sessionStart": SESSION_START})
+    # No model key here, so a run of the checker would only fail, as the
+    # preparer's would: its trigger is off unless asked for. `prepare` still
+    # writes its preparation records, which is how to read what it would ask.
+    server.patch(TRIGGER, "today-checker-on-preparation", {"enabled": assistant})
+    held = [advice["holderWhy"] for advice in NEXT_ADVICE.values() if advice.get("holder") == "person"]
+    still = {key for key, _ in STILL_OPEN}
+    done = sum(1 for key, advice in NEXT_ADVICE.items() if advice["verdict"] == "settled" and key not in still)
+    last = [words[-1][0] for _, words in OWNER_SAID]
+    print(f"seed: wrote what version 8 adds: {len(NEXT_ADVICE)} open tasks with a check ({len(held)} that suggest who you are waiting on, "
+          f"{held.count('asked')} asked and {held.count('taken')} taken, {done} that look done, {len(still)} offered as done that you said is still open), "
+          f"{len(OWNER_SAID)} with your own word on who has it "
+          f"({last.count('waiting')} waiting on someone, {last.count('withme')} taken back), {len(BEFORE_ADVICE)} with advice from before, "
+          f"{len(NEXT_SUGGESTED)} suggestions with a first step, {len(SESSIONS)} sessions, {len(RECEIPTS)} receipts")
 
 
 def urgent(server: Server, day: Day, states: list[str]) -> None:
@@ -815,6 +1275,8 @@ def main() -> int:
         wipe(server)
     if args.command == "day":
         write_day(server, day, args.assistant, args.morning_done)
+        write_next(server, day, args.assistant)
+        __import__("chat").day_tasks(url, token)  # the tasks made from the chat stand-in's mirrored messages (chat.py)
     return 0
 
 

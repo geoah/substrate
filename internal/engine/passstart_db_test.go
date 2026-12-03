@@ -66,7 +66,7 @@ func TestAnIdlePassSendsNoStatementPerTrigger(t *testing.T) {
 				cursors++
 			case strings.Contains(q, "FROM trigger_schedule WHERE trigger_id"):
 				fireStates++
-			case strings.Contains(strings.ToLower(q), "max(seq)"):
+			case strings.Contains(q, changelogHeadOrNullSQL):
 				heads++
 			}
 		}

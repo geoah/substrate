@@ -1047,7 +1047,7 @@ func archivedRepositories(ctx context.Context, store archive.Store) (map[string]
 
 func tableChangelogHead(ctx context.Context, q dbx) (int64, error) {
 	var head int64
-	if err := q.QueryRowContext(ctx, `SELECT coalesce(max(seq), 0) FROM changelog`).Scan(&head); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT `+changelogHeadSQL).Scan(&head); err != nil {
 		return 0, fmt.Errorf("substrate/engine: read the changelog head: %w", err)
 	}
 	return head, nil

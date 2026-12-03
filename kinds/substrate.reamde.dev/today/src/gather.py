@@ -24,6 +24,10 @@ crafted message can make the agent read is the one meeting it was asked to prepa
 
 A meeting whose end has passed answers {"ended": true} and nothing else.
 
+A CANDIDATE MADE OF A MEETING'S NOTES CARRIES WHEN THAT MEETING BEGAN (today 9): the start of the
+meeting the transcript names (`held_at`), never the transcript's own `at`, which is when its document
+was made. Where no meeting is known it carries no time, and is named by the day its notes were made.
+
 A REPLAY reads the store as it stood at an earlier moment. It is not an argument: the tool card does not
 declare it, and a call's arguments arrive under `args`, so nothing an agent sends can ask for one. A
 harness that runs this body itself hands `{"args": {...}, "replay": {"asOf": "<instant>"}}`, and with
@@ -61,6 +65,11 @@ SUBJECT_READ = 60        # hits of one sort of record that are asked for
 SUBJECT_HITS = 8         # and how many of them are looked at, after the cut by date
 ONE_WORD = 6             # letters a title's only distinctive word needs to be searched for
 BREAK = "[…]"            # between two parts of one record that are not next to each other in it
+# Two clocks: a meeting may start this long after its own notes say they were made and still be theirs.
+STARTS_BEFORE = datetime.timedelta(minutes=5)
+# And notes are made within this long of when their meeting began: another occurrence of the series,
+# a cancelled one of a week before, is not the meeting these notes are of.
+HELD_WITHIN = datetime.timedelta(hours=12)
 MAX_BETWEEN = 1          # tasks open between the owner and the one other person that are shown
 ADVICE_READ = 20         # suggested tasks whose check is read to see whether they are still open
 GONE = ("settled", "merge", "drop")   # verdicts of a check that say a suggestion is no longer open
@@ -425,6 +434,21 @@ def same_people(host, row, emails, cache):
     return bool(theirs) and 2 * len(theirs & emails["others"]) >= len(theirs)
 
 
+def held_at(host, row, cache):
+    """When a meeting's transcript or notes were said, as an instant: the start of the meeting they
+    name (`meeting`), read off that event. Never the record's own `at`, which is when its document
+    was made, some minutes after the meeting or an hour (today 9). None where it names no meeting,
+    where the meeting cannot be read or has no start, and where the meeting is not the one these
+    notes are of: it starts later than the document was made, so it had not begun, or more than
+    twelve hours before it, as another occurrence of its series does."""
+    props = (row or {}).get("properties") or {}
+    held = _get(host, _ref(props.get("meeting")), cache)
+    began, made = _at(host, ((held or {}).get("properties") or {}).get("at")), _at(host, props.get("at"))
+    if began is None or (made is not None and (began > made + STARTS_BEFORE or began < made - HELD_WITHIN)):
+        return None
+    return _iso(began)
+
+
 def previous(host, kinds, slot, title, repeats, emails, cache, as_of, owner_name=""):
     """The last meeting of the same title that left a transcript or notes, and the lines that matter of
     it: its next steps, and wherever the owner is named. A title alone is not a series: for a meeting
@@ -441,8 +465,11 @@ def previous(host, kinds, slot, title, repeats, emails, cache, as_of, owner_name
             continue  # it left nothing: the one before it may have
         if not repeats and not same_people(host, row, emails, cache):
             continue
-        return [{"via": "series", "kind": "previous meeting", "title": "%s, %s" % (title, (props.get("at") or "")[:10]),
-                 "record": row["kind"] + "/" + row["id"], "key": row["kind"] + "/" + row["id"], "url": props.get("externalUrl"), "at": props.get("at"),
+        # It is named by the day it was held, or else by the day its notes were made; and it carries
+        # a time only where the meeting it is of says one.
+        began = held_at(host, row, cache)
+        return [{"via": "series", "kind": "previous meeting", "title": "%s, %s" % (title, (began or props.get("at") or "")[:10]),
+                 "record": row["kind"] + "/" + row["id"], "key": row["kind"] + "/" + row["id"], "url": props.get("externalUrl"), "at": began,
                  "text": excerpt(text, names=[owner_name.split(" ")[0]] if owner_name else ())}]
     return []
 
@@ -499,7 +526,7 @@ def lines_about(text, words, cap=1800):
     return _clean("\n".join(out), cap)
 
 
-def arranged_in_meeting(host, event, others, kinds, owner_name, as_of):
+def arranged_in_meeting(host, event, others, kinds, owner_name, as_of, cache):
     """A meeting held shortly before this one was set up, in which someone in it asked for the time."""
     props = event.get("properties") or {}
     made = _at(host, props.get("created"))
@@ -517,8 +544,9 @@ def arranged_in_meeting(host, event, others, kinds, owner_name, as_of):
         if len(said) < 40:
             continue
         p = row.get("properties") or {}
-        out.append({"via": "arranged", "kind": "an earlier meeting", "title": "%s, %s" % (p.get("title") or "A meeting", (p.get("at") or "")[:10]),
-                    "record": row["kind"] + "/" + row["id"], "key": row["kind"] + "/" + row["id"], "url": p.get("externalUrl"), "at": p.get("at"), "text": said})
+        began = held_at(host, row, cache)
+        out.append({"via": "arranged", "kind": "an earlier meeting", "title": "%s, %s" % (p.get("title") or "A meeting", (began or p.get("at") or "")[:10]),
+                    "record": row["kind"] + "/" + row["id"], "key": row["kind"] + "/" + row["id"], "url": p.get("externalUrl"), "at": began, "text": said})
     return out[:2]
 
 
@@ -591,9 +619,11 @@ def by_subject(host, words, phrase, kinds, since, cache, names, owner, as_of, mi
             spot = (text.lower().find(phrase.lower()) if phrase else -1)
             body = excerpt(text) if spot < 0 else _clean(text[max(0, spot - 300):spot + 1500], 1800)
             # The owner took part where they speak in it. Being named, or invited, is not that.
-            out.append({"via": "subject", "kind": "meeting notes", "title": "%s, %s" % (heading or "A meeting", (props.get("at") or "")[:10]),
-                        "record": path, "key": path, "url": props.get("externalUrl"), "at": props.get("at"), "text": body,
-                        "ownerTookPart": speaks(text, owner.get("name"))})
+            # It carries a time only where its meeting says one; it keeps its place by its own.
+            began = held_at(host, row, cache)
+            out.append({"via": "subject", "kind": "meeting notes", "title": "%s, %s" % (heading or "A meeting", (began or props.get("at") or "")[:10]),
+                        "record": path, "key": path, "url": props.get("externalUrl"), "at": began, "text": body,
+                        "ownerTookPart": speaks(text, owner.get("name")), "_when": began or props.get("at")})
         else:
             # One candidate a mail thread. A mail that names no thread is keyed by itself.
             thread = _ref(props.get("thread")) or props.get("threadId")
@@ -606,8 +636,8 @@ def by_subject(host, words, phrase, kinds, since, cache, names, owner, as_of, mi
                         "messages": [{"at": props.get("at"), "by": sender.get("name") or sender.get("value") or "someone", "text": _clean(text), "path": path}]})
     mine = [c for c in out if c.get("ownerTookPart")]
     rest = [] if mine_only else [c for c in out if not c.get("ownerTookPart")]
-    mine.sort(key=lambda c: c.get("at") or "", reverse=True)
-    rest.sort(key=lambda c: c.get("at") or "", reverse=True)
+    mine.sort(key=lambda c: c.get("_when") or c.get("at") or "", reverse=True)
+    rest.sort(key=lambda c: c.get("_when") or c.get("at") or "", reverse=True)
     return (mine + rest)[:5]
 
 
@@ -742,7 +772,7 @@ def main(input, host):
         # With a few people, what was said with each of them. With more, only with whoever set it up.
         nearby = present if len(present) <= 3 else [p for p in present if p["email"] == organizer_email]
         candidates += arranged(host, event, owner, nearby, cache, names, as_of)
-        candidates += arranged_in_meeting(host, event, present, kinds, owner.get("name") or "", as_of)
+        candidates += arranged_in_meeting(host, event, present, kinds, owner.get("name") or "", as_of, cache)
     emails = {"owner": set(owner["emails"]) | {e["email"] for e in entries if e["mine"]},
               "others": {e["email"] for e in entries if not e["mine"] and not e["role"]}}
     candidates += previous(host, kinds, slot, title, repeats, emails, cache, as_of, owner.get("name") or "")
@@ -765,6 +795,7 @@ def main(input, host):
     for n, c in enumerate(candidates, 1):
         c["n"] = n
         c.pop("_near", None)
+        c.pop("_when", None)
     return {"output": {
         "owner": {"name": owner.get("name") or "the owner", "emails": sorted(owner["emails"])},
         "meeting": {"path": event["kind"] + "/" + event["id"], "stored": stored_path(event), "title": title, "start": props.get("at"), "end": props.get("endsAt"),

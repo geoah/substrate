@@ -566,7 +566,7 @@ func (ds *dataset) List(ctx context.Context, q substrate.Query) (*substrate.Page
 		page.Head = carriedHead
 	} else {
 		var head sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT max(seq) FROM changelog`).Scan(&head); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT `+changelogHeadOrNullSQL).Scan(&head); err != nil {
 			return nil, err
 		}
 		page.Head = head.Int64

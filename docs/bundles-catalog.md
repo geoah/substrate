@@ -1455,19 +1455,22 @@ user token on the `config` record rather than OAuth, and the bundle document
 declares no `oauth2:` block: the host's consent URL emits `scope=`, which
 Slack reads as the bot scope set, and a bot token sees neither DMs nor group
 chats. The sync never posts, reacts or joins; `postmessage` is the one
-write.
+write, and `readmessages` reads one conversation from Slack when it is
+called.
 
 - **Kinds (9)**: `config`, `account`, the mirrors `team`, `user`,
   `conversation`, `message`, `file` and `bot`, and `conversationsync`, the
   connector's own per-conversation cursor row.
-- **Functions (2)**: `slacksync` makes at most one Slack Web API call per
+- **Functions (3)**: `slacksync` makes at most one Slack Web API call per
   invocation, writes what that page carried, and hands the rest of the queue
   to the next invocation. Its phases run in this order: `auth.test`,
   `team.info`, `users.list`, `conversations.list`, `conversations.info`,
   `conversations.history`, `conversations.replies`, `users.info`,
   `files.info`, `bots.info`, `conversations.members`. `postmessage` posts one
   message, at the top level or in a thread; see
-  [writing to Slack](#writing-to-slack).
+  [writing to Slack](#writing-to-slack). `readmessages` reads one
+  conversation or one thread from Slack at the moment it is called; see
+  [reading Slack now](#reading-slack-now).
 - **Triggers (3)**: `slack-messages-on-connect` fires on an account whose
   `enabledMessages` is true and which carries no `lastSyncedAt`;
   `slack-messages-scheduled` fires every 15 minutes and takes the account
@@ -1624,7 +1627,20 @@ channel after its row was filled in is not read again, so its `shares` and
 mirrored conversation's `conversationId`), `text`, and an optional `threadTs`,
 the `ts` of the thread's parent, to reply in that thread. It calls
 `chat.postMessage` with the config's token, under the same origin pin as the
-sync, and answers the `channel` and the new message's `ts`. The pasted token
+sync, and answers the `channel`, the new message's `ts` and its `permalink`.
+The permalink is composed as the sync composes a mirrored message's
+(`https://<workspace host>/archives/<channel>/p<ts>`, with `?thread_ts=` on a
+reply), so it is the link the `message` row carries once a sync reads the
+message back. The host comes from the mirrored `team` row the account points
+at, the one record the function reads. It reads it after Slack has answered,
+and nothing about the link costs the caller that answer: the read is given
+two seconds ([a read's own bound](functions.md#the-sdk)), and a row not read
+by then, a read that fails, a post that took most of the function's thirty
+seconds, or a repository whose workspace no walk has mirrored yet leaves the
+answer without a `permalink`. The message is posted all the same, and the
+server log says why the link was left out. The row is the mirror's, so it is
+as old as the last sync: after a token is changed for another workspace's,
+the link's host is the old workspace's until the next one. The pasted token
 needs Slack's `chat:write` user scope; without it Slack answers
 `missing_scope`, and every refusal (`not_in_channel`, `channel_not_found`)
 fails the call with Slack's own error code. It writes no record: the message
@@ -1635,6 +1651,145 @@ sync reads a first reply when its parent is within a day of the
 conversation's newest message, and misses it otherwise.
 Redirects are refused rather than followed, so the origin pin holds for the
 one request made.
+
+### Reading Slack now
+
+`readmessages` reads one conversation from Slack at the moment it is called,
+as the token's user, and writes no record. It is for a caller that cannot
+wait for a walk, such as one about to post in a thread: the mirror is as old
+as the last sync, and a first reply to a parent more than a day behind its
+conversation's newest message never reaches it. It takes `channel` (a
+mirrored conversation's `conversationId`), an optional `threadTs` to read one
+thread, an optional `message`, an optional `after`, and a `limit` (30 unless
+given, 100 at most). `threadTs` is the `ts` of the thread's first message; a
+reply's `ts` reads the thread the reply is in.
+
+What a read sees depends on which of the two it is given:
+
+- **With `threadTs`**, that one thread: its first message and every reply.
+- **Without `threadTs`**, the conversation's top level and nothing else.
+  Slack keeps a reply in its thread and not in the conversation's history,
+  so a reply in a thread is not answered, whoever wrote it and however new
+  it is. In a direct conversation that matters: someone who asks at the top
+  level and then adds to the question in a thread under their own message
+  has said something this read does not show.
+- **Without `threadTs` and with `message`**, the top level plus the one
+  thread under the message `message` names (a `ts`): that thread's replies
+  later than `after` are answered in order among the top-level messages. A
+  caller answering a message at the top level names that message here. A
+  message that has no thread is not an error, and reads as the top level
+  alone; a reply's `ts` names the thread the reply is in; a `ts` the
+  conversation does not hold is Slack's `thread_not_found`. `message` is not
+  read where `threadTs` is given.
+
+Replies in every other thread stay unread. A top-level message that has
+replies says so on itself, with `replyCount` and `latestReply`, but only a
+top-level message later than `after` is answered at all, so a new reply
+under an older message other than `message` is not seen by this read. The
+mirror holds it after the next sync.
+
+It answers:
+
+```json
+{"messages": [{"ts": "1747659019.940409",
+               "at": "2025-05-19T12:50:19.940409Z",
+               "user": {"id": "U0ADA0WNER1", "name": "Ada"},
+               "mine": true,
+               "text": "@Ben The handover rolls up into the second pass.",
+               "raw": "<@U0BEN0WNER2> The handover rolls up into the second pass.",
+               "threadTs": "1747649835.282909"}],
+ "through": "2025-05-19T12:50:19.940409Z",
+ "more": false}
+```
+
+- `messages` holds the newest `limit` messages strictly later than `after`,
+  oldest first, so the list always ends at the newest message there is. In a
+  thread the first message is one of them, and goes with the rest that are
+  not later than `after`.
+- `at` is the `ts` as an instant, written the way a mirrored message's `at`
+  reads back, so the two are the same text for the same message.
+- `user.name` is the mirrored `user` row's name (the display name, else the
+  real name, else the handle), else the name Slack sends with the message,
+  else the id. A bot's post answers the bot's id and the name the post
+  carried.
+- `mine` is true where the token's user wrote the message.
+- `text` is Slack's mrkdwn with its tags and links read as their names: a
+  person as `@Name`, a channel as `#name`, a link as its label or else its
+  address, and the three characters Slack escapes (`&`, `<`, `>`) as
+  themselves. Text a person typed reads as they typed it. A message with no
+  text of its own answers the summary of its first attachment, else the
+  names of its files.
+- `raw` is the message's text exactly as Slack holds it, with its tags, its
+  link labels and the characters it escapes untouched, and empty for a
+  message with no text of its own.
+  `text` is for a person to read and is not a safe way to tell one message
+  from another: a tag and the same words typed decode alike, and a labelled
+  link loses its address. A caller that wants to know its own post
+  recognises it by `mine` and by where its `ts` falls (later than the
+  newest message it had read, and the `ts` `postmessage` answered where it
+  has one), and compares `raw` with what it sent only as a second check.
+- `threadTs` is on a message that is in a thread, the thread's first message
+  included once it has a reply, and `subtype` on one Slack gave a subtype (a
+  join, a bot's post).
+- `replyCount` and `latestReply` are on a top-level message that has
+  replies: how many, and the `ts` of the last, as a string. Its replies are
+  in the answer only where the read is of that thread.
+- `through` is the newest message's instant. When no message is later than
+  `after` it is `after` itself, as an instant: the read found nothing later,
+  and that is all it knows. With no `after` and no message at all it is five
+  seconds before the `Date` of Slack's answer, which is on Slack's clock as
+  message times are; an answer that carries no `Date` is then refused. It is
+  never this server's clock, which may run ahead of Slack's. A read that
+  names `message` is two requests a moment apart, and `through` never passes
+  a time one of them has not read to (below).
+- `more` is true when older messages later than `after` were left out to
+  keep to the limit.
+
+`after` is a Slack `ts` (`1747659019.940409`) or an RFC 3339 instant with its
+offset. A `ts`, a message's `at` and an answered `through` all cut to the
+microsecond; an instant rounded to milliseconds answers the message it was
+rounded from again.
+
+A thread is read with `conversations.replies`, 200 messages a call and
+`oldest` where `after` is given. Slack answers a thread oldest first, so the
+function follows it to its end, by cursor or, where Slack says `has_more`
+without one, by time, from the newest reply the page carried. That window
+only moves forward: a page that holds no reply later than its start is the
+thread's end, whatever `has_more` says. A thread still not at its end after
+ten calls is refused, since part of a thread is not an answer. A
+conversation's top level is read with `conversations.history`, newest first,
+asking for one message more than the limit and sending no `oldest`: one call
+answers however many messages are later than `after`, and the extra message
+is what says there are more.
+
+With `message`, the top level is read first and the thread after it, and the
+two are merged by `ts`; the thread's first message, which both hold, is
+answered as the request that asked last gave it. They are not one moment: a top-level message said
+after the first request and before the thread's newest reply would stand
+unseen in front of that reply, and a caller asking next for what is later
+than `through` would never be shown it. So where the thread holds something
+newer than the top level does, the top level is read once more. If that
+second read holds something newer still, it is answered too and `through`
+stays at the newest reply's instant, the last time both are known to reach;
+a read after that `through` answers the newer message again. Where the top
+level was cut to keep to the limit, a reply older than the oldest top-level
+message read is left out with what is behind the cut, and `more` is true.
+
+Who the token's user is, is asked of Slack on every call: `auth.test` is the
+function's first request, and `mine` is decided by the user it names. The
+account's `user` is not read for it. A walk writes that reference, so it is
+as old as the last sync, and after a token is changed it names the old
+token's user until the next one, which would answer the owner's own message
+as somebody else's. The only records the function reads are `user` and
+`conversation` rows, for names. The token needs Slack's history scope for
+the conversation (`channels:history`, `groups:history`, `im:history` or
+`mpim:history`). A refusal fails the call with a sentence and Slack's own
+error code (`thread_not_found`, `channel_not_found`), and `missing_scope`
+names the needed and provided scopes. The origin pin is the sync's, and a
+redirect is refused.
+
+It is not named `readthread` because the Google bundle ships a function of
+that name, and no two shipped callables share one.
 
 ## Slack live events
 

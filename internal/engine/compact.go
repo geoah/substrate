@@ -1047,6 +1047,12 @@ func (t *txn) reframedDamage(edits map[int64]*compactEdit, lines map[int64]compa
 	return lowest, nil
 }
 
+// lineBelowTransactionSQL is the newest line at or below $1 that is not of
+// the transaction ending at $1, NULL for none. It is the walk back from $1
+// along the key, written as the newest row and never as max(seq), for the
+// reason changelogHeadSQL gives.
+const lineBelowTransactionSQL = `SELECT (SELECT seq FROM changelog WHERE seq <= $1 AND txn IS DISTINCT FROM $1 ORDER BY seq DESC LIMIT 1)`
+
 // transactionDamage is the lowest line of the transaction that ends at end
 // that does not verify, 0 for none, read a page at a time. A transaction's
 // lines are consecutive seqs ending at its `txn`, so they are the run back
@@ -1055,7 +1061,7 @@ func (t *txn) reframedDamage(edits map[int64]*compactEdit, lines map[int64]compa
 // the damage may have taken its `txn`.
 func (t *txn) transactionDamage(end int64) (int64, error) {
 	var below sql.NullInt64
-	if err := t.row(`SELECT max(seq) FROM changelog WHERE seq <= $1 AND txn IS DISTINCT FROM $1`, end).Scan(&below); err != nil {
+	if err := t.row(lineBelowTransactionSQL, end).Scan(&below); err != nil {
 		return 0, err
 	}
 	if below.Valid {

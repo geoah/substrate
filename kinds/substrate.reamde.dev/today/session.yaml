@@ -1,0 +1,99 @@
+# one of the owner's agent sessions, as the agent host on a machine of theirs
+# has it (today 8). A day planner draws it so that a session that asked the
+# owner something, or finished and was never looked at, is one of the things
+# that need them, and one that still runs is shown as holding the task whose
+# place it names.
+#
+# A READER WRITES IT, NOT THIS PACKAGE. It runs where the host runs, reads
+# the host's own store and upserts one record a session, so nothing here
+# reaches a host and no function of this package writes the kind. The id is
+# the writer's to name: the host's name and the session's own id, so the
+# same session read twice is one record. Only a session the owner opened
+# themselves is written, never a helper one of them started.
+#
+# WHAT IT HOLDS IS A TITLE AND A STATE, NOT A TRANSCRIPT. `lastLine` and
+# `question` are held to 280 characters by their pattern, so a longer value
+# is refused: a reader cuts after it has replaced whatever looks like a key
+# or a token. No prompt is stored.
+#
+# `at` IS WHEN THE SESSION WAS LAST ACTIVE. It is the trait's point, where the
+# session sits on the timeline, and it keeps the trait's own name: a binding
+# may move a temporal point onto `at`, `endsAt` or `dueAt` and no other
+# property (the loader refuses "activeAt", the name the design gave it), so
+# there is no `activeAt` beside it. `links` are the addresses the session
+# names (a pull request, an issue, a thread), which is how a reader tells
+# that a task whose place is one of them is in that session's hands.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/today/session
+data:
+  authority: substrate.reamde.dev
+  package: today
+  description: >-
+    One of your agent sessions, as the agent host on your own machine has
+    it: what it is called, whether it runs, waits for you or has finished,
+    what it last said, and the places it works on.
+  purpose: supporting
+  ids:
+    type: named
+  names:
+    singular: session
+  label:
+    singular: Agent session
+    plural: Agent sessions
+  traits:
+    - substrate.reamde.dev/core/temporal(point)
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      description: what the session is called in its host
+    tool:
+      type: string
+      description: the agent it runs, as its host names it
+    host:
+      type: string
+      description: the machine its host runs on, by its name
+    project:
+      type: string
+      description: the project it works in, as its host names it
+    state:
+      type: enum
+      description: whether it runs, waits for you, or has ended
+      values:
+        - value: running
+          label: Running
+        - value: waiting
+          label: Waiting for you
+        - value: finished
+          label: Finished
+        - value: failed
+          label: Failed
+    startedAt:
+      type: datetime
+      description: when you opened it
+    visitedAt:
+      type: datetime
+      description: when you last looked at it; none where you never did
+    settledAt:
+      type: datetime
+      description: when it finished or failed
+    lastLine:
+      type: string
+      pattern: "^[\\s\\S]{0,280}$"
+      description: the end of what it last said, at most 280 characters, with
+        anything shaped like a key or a token replaced
+    question:
+      type: string
+      pattern: "^[\\s\\S]{0,280}$"
+      description: what it asked you, where it waits for you, at most 280
+        characters
+    url:
+      type: url
+      description: its own address in its host, which opens it
+    links:
+      type: url
+      repeated: true
+      description: the addresses it names, such as a pull request, an issue
+        or a thread

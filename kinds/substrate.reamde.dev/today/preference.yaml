@@ -4,6 +4,13 @@
 # while there is none, so a repository that added the package and never
 # opened an app on it prepares nothing. `prepareAt` is no longer read (today
 # 5): a meeting is prepared when it is new or changed, at no set hour.
+#
+# `recipe` and `sessionStart` (today 8) are the owner's and the app's alone:
+# nothing in this package reads either. The app adds the recipe to every
+# brief it shows, and opens `sessionStart` with the brief in place of
+# `{prompt}`, where the owner's agent host takes a new session from an
+# address. A value without `{prompt}` would open the host with no brief, so
+# the pattern refuses it.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preference
@@ -12,8 +19,9 @@ data:
   package: today
   description: >-
     Your settings for planning the day: your time zone, whether your day is
-    prepared for you, when you last looked, and how long an unchecked urgent
-    mark waits. One record, with the id default.
+    prepared for you, when you last looked, how long an unchecked urgent mark
+    waits, and what a brief for an agent session carries. One record, with
+    the id default.
   purpose: supporting
   ids:
     type: named
@@ -53,6 +61,16 @@ data:
       default: true
       description: whether your assistant prepares the day on its own, such
         as a check of suggested tasks and what belongs on each meeting
+    recipe:
+      type: text
+      description: what you add to every brief for an agent session, in your
+        words; none where you keep none
+    sessionStart:
+      type: string
+      pattern: "\\{prompt\\}"
+      description: the address that starts a new session in your agent host,
+        with {prompt} where the brief goes; none where your host takes no
+        such address, and then a brief can only be copied
     # Pinned at core's lifecycle trait, not at the tasks package's list: this
     # package ships in the binary and tasks is published by an app, so it
     # cannot be required (see today.yaml). A task list binds lifecycle.

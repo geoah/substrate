@@ -194,8 +194,10 @@
   "substrate.reamde.dev/today/plan": "all",
   "substrate.reamde.dev/today/preference": "all",
   "substrate.reamde.dev/today/preparation": "all",
+  "substrate.reamde.dev/today/receipt": "all",
   "substrate.reamde.dev/today/returnpoint": "all",
   "substrate.reamde.dev/today/reviewmark": "all",
   "substrate.reamde.dev/today/rule": "all",
+  "substrate.reamde.dev/today/session": "all",
   "substrate.reamde.dev/today/urgentcheck": "all"
 }

@@ -399,6 +399,15 @@ func (t *txn) flushBulkMarks(b *bulkWrite) error {
 	return nil
 }
 
+// flushBulkEntriesSQL is flushBulkEntries' INSERT: the queued entries at the
+// seqs after the head, in their order.
+const flushBulkEntriesSQL = `
+		INSERT INTO changelog (seq, ts, actor, on_behalf_of, principal, op, record_id, kind, payload, caused_by)
+		SELECT ` + changelogHeadSQL + ` + u.ord, $1, u.actor, u.behalf, u.token, u.op, u.id, u.kind, u.payload::jsonb, NULLIF(u.caused, 0)
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::bigint[]) WITH ORDINALITY
+			AS u(actor, behalf, token, op, id, kind, payload, caused, ord)
+		RETURNING seq, payload::text`
+
 // flushBulkEntries is appendChange's INSERT for every queued entry, at the
 // seqs one append after another would have taken, each recorded as
 // appendChange records it.
@@ -417,12 +426,7 @@ func (t *txn) flushBulkEntries(b *bulkWrite) error {
 		ops, ids, kinds = append(ops, string(e.op)), append(ids, e.recordID), append(kinds, e.kind)
 		payloads, caused = append(payloads, string(e.raw)), append(caused, e.causedBy.Int64)
 	}
-	rows, err := t.query(`
-		INSERT INTO changelog (seq, ts, actor, on_behalf_of, principal, op, record_id, kind, payload, caused_by)
-		SELECT (SELECT coalesce(max(seq), 0) FROM changelog) + u.ord, $1, u.actor, u.behalf, u.token, u.op, u.id, u.kind, u.payload::jsonb, NULLIF(u.caused, 0)
-		FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::bigint[]) WITH ORDINALITY
-			AS u(actor, behalf, token, op, id, kind, payload, caused, ord)
-		RETURNING seq, payload::text`,
+	rows, err := t.query(flushBulkEntriesSQL,
 		t.now, actors, behalf, tokens, ops, ids, kinds, payloads, caused)
 	if err != nil {
 		return fmt.Errorf("substrate/engine: the changelog entries of a bulk put: %w", err)
