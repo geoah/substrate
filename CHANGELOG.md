@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.129.0](https://github.com/geoah/substrate/compare/v0.128.0...v0.129.0) (2026-12-03)
+
+
+### Added
+
+* **today:** one row for a task on every list, and next says when it holds more ([c04a23b](https://github.com/geoah/substrate/commit/c04a23bb4fa9de10f4327df8820fec2f8fb4c342))
+* **today:** the day is three named parts, updates, next and today ([66f6324](https://github.com/geoah/substrate/commit/66f6324e5e33b62e5c0f155121b75b54de2d4f43))
+
+
+### Fixed
+
+* **today:** every example in the tests, comments and documents takes a fixture's invented name ([#1572](https://github.com/geoah/substrate/issues/1572)) ([ecb557d](https://github.com/geoah/substrate/commit/ecb557d8e7a3b1334c59be77dcad59f29ea50035))
+
 ## [0.128.0](https://github.com/geoah/substrate/compare/v0.127.0...v0.128.0) (2026-12-03)
 
 
