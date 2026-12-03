@@ -236,7 +236,7 @@ extension DayEngine {
         let high =
             doneToday.filter { $0.flag == .high }.sorted { ($0.completedAt ?? .distantPast, $0.id) < ($1.completedAt ?? .distantPast, $1.id) }
             + carrying.filter { $0.shownFlag == .high }
-        let others = doneToday.filter { $0.flag != .high }
+        let finished = finishedToday.count
         let saved = day.plan?.wrapSavedAt
         let carry = carrying.map { task -> WrapCard.Carry in
             let pick = day.drafts.carry[task.id] ?? day.notes.carried[task.id] ?? "tomorrow"
@@ -268,7 +268,8 @@ extension DayEngine {
                 WrapCard.Done(
                     id: task.id, title: task.name, time: task.completedAt.map(clock) ?? "open", done: task.status == .done, stripe: Stripe(task.shownFlag))
             },
-            others: others.isEmpty ? nil : "\(Words.things(others.count, "other")): \(Words.list(others.map { Words.low($0.name) })).",
+            // One line for every task done today, by its count: each is a row of "Earlier today", which lists them.
+            others: finished == 0 ? nil : "\(finished) \(finished == 1 ? "task" : "tasks") done today",
             suggested: day.notes.suggestedSavedAt == nil ? nil : savedLine(day.notes.suggestedSaved),
             carry: carry,
             tomorrow: tomorrow.isEmpty ? nil : "First tomorrow: \(Words.list(tomorrow)).",

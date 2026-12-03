@@ -117,7 +117,7 @@ extension HandScenes {
         above: [.priorities(prioritiesAtRest)], empty: "Nothing needs you now",
         lines: [DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 3", opens: .page(.openTasks))],
         clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))],
-        below: [.earlier(EarlierPresentation(count: "9 done", entries: []))])
+        below: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))])
 
     // MARK: Every open task
 

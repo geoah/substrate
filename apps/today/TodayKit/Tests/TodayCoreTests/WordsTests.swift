@@ -1190,3 +1190,77 @@ struct ListOrderTests {
         #expect(labels == ["Show"])
     }
 }
+
+@Suite("Earlier today counts what was finished", .timeLimit(.minutes(10)))
+struct EarlierCountTests {
+    @Test func theCountNamesWhatWasFinishedAndAMeetingThatEndedIsNotCounted() throws {
+        // Named and counted, in digits.
+        #expect(DayEngine.doneCount(tasks: 13, routines: 4, meetings: 9) == "13 tasks and 4 routines done")
+        #expect(DayEngine.doneCount(tasks: 1, routines: 1, meetings: 0) == "1 task and 1 routine done")
+        #expect(
+            DayEngine.doneCount(tasks: 2, routines: 0, meetings: 3) == "2 tasks done"
+                && DayEngine.doneCount(tasks: 0, routines: 1, meetings: 3) == "1 routine done")
+        // With nothing finished it says what it lists, and never that something was done.
+        #expect(
+            DayEngine.doneCount(tasks: 0, routines: 0, meetings: 2) == "2 meetings" && DayEngine.doneCount(tasks: 0, routines: 0, meetings: 1) == "1 meeting")
+        #expect(DayEngine.doneCount(tasks: 0, routines: 0, meetings: 0) == "nothing done yet")
+        // The invented day in the evening: its count is the tasks and the routines among its rows, and the meetings
+        // that ended and the small lines are listed with them and are not counted.
+        let day = engine("22:15")
+        let earlier = try #require(day.earlier)
+        let tasks = earlier.rows.filter { $0.id.hasPrefix("task:") }.count
+        let routines = earlier.rows.filter { $0.glyph == .routine && !$0.id.hasPrefix("y") }
+        let meetings = earlier.entries.filter { if case .meeting = $0 { true } else { false } }.count
+        #expect(tasks > 0 && !routines.isEmpty && meetings > 0 && !earlier.lines.isEmpty)
+        #expect(earlier.count == DayEngine.doneCount(tasks: tasks, routines: routines.count, meetings: meetings))
+        #expect(earlier.count.firstMatch(of: /^\d+ tasks? and \d+ routines? done$/) != nil, "\(earlier.count)")
+        #expect(tasks + routines.count < earlier.entries.count)
+    }
+
+    @Test func aSkippedRoutineIsListedAndIsNotCountedAsDone() async throws {
+        // Every routine of the morning skipped, and nothing else finished: none is said to be done.
+        let skipped = engine("11:30") { state in
+            for (key, record) in state.linked.records where record.kind == TodayKinds.task && record["status"]?.text == "done" {
+                state.linked.records[key] = nil
+            }
+            for (key, record) in state.linked.records where record.kind == TodayKinds.log { state.linked.records[key]?.properties["status"] = "skipped" }
+        }
+        let earlier = try #require(skipped.earlier)
+        let rows = earlier.rows.filter { $0.glyph == .routine && !($0.line ?? "").hasPrefix("From yesterday") }
+        #expect(!rows.isEmpty && rows.allSatisfy { $0.line?.hasPrefix("Skipped at ") == true }, "\(rows.map { $0.line ?? "" })")
+        // They are listed, and the line does not say a routine was done: with meetings that ended it says those.
+        #expect(!earlier.count.contains("routine") && !earlier.count.hasSuffix("done"), "\(earlier.count)")
+        #expect(skipped.todaysRoutines.filter { skipped.doneAt($0) != nil }.allSatisfy { !skipped.wasDone($0) })
+        // Logged as taken or done, all of it, a routine is one of the things done.
+        let day = engine("11:30")
+        let routine = try #require(day.todaysRoutines.first { day.doneAt($0) != nil })
+        let said = try #require(day.earlier).count
+        #expect(day.wasDone(routine) && said.contains("routine"))
+        // Done in part and skipped in part, a row is answered and is not something done.
+        let group = try #require(day.todaysRoutines.first { $0.occurrences.count > 1 && day.doneAt($0) != nil })
+        let part = engine("11:30") { state in
+            state.linked.records[RecordFold.key(TodayKinds.log, group.occurrences[0].id)]?.properties["status"] = "skipped"
+        }
+        let same = try #require(part.todaysRoutines.first { $0.id == group.id })
+        #expect(day.wasDone(group) && part.doneAt(same) != nil && !part.wasDone(same))
+        #expect(part.doneRow(same, at: try #require(part.doneAt(same))).line?.contains("skipped") == true)
+    }
+
+    @Test func theCloseSaysHowManyTasksWereDoneInOneLineAndListsNoneInAParagraph() throws {
+        let day = engine("22:15")
+        let wrap = day.wrapCard
+        // One line, with the count "Earlier today" has: the tasks are its rows, and are not written out again.
+        let count = day.finishedToday.count
+        #expect(count > 1 && wrap.others == "\(count) tasks done today")
+        let earlier = try #require(day.earlier)
+        #expect(earlier.count.hasPrefix("\(count) tasks"))
+        // No paragraph, no name with its capital taken, no sentence joined by ". and".
+        #expect(wrap.others?.contains(":") == false && wrap.others?.contains(". and") == false && wrap.others?.hasSuffix(".") == false)
+        // One task is one task, and a day with none finished has no such line.
+        let one = engine(
+            "22:15",
+            edit: only([task("done", name: "Send Tim the list", status: "done", ["completedAt": .string(TodayFixtures.stamp(TodayFixtures.at("15:00")))])]))
+        #expect(one.wrapCard.others == "1 task done today")
+        #expect(engine("22:15", edit: only([task("open")])).wrapCard.others == nil)
+    }
+}

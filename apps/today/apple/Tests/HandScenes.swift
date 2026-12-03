@@ -152,7 +152,7 @@ enum HandScenes {
     }
 
     static let earlier = EarlierPresentation(
-        count: "16 done",
+        count: "1 task and 1 routine done",
         entries: [
             .row(doneRow("r-morning", .routine, "Morning medication", "Taken at 07:33")),
             .row(doneRow("r-skin", .routine, "Morning skincare", "Skipped at 07:40")),
@@ -743,7 +743,7 @@ enum HandScenes {
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
         lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))],
-        below: [.earlier(EarlierPresentation(count: "8 done", entries: []))])
+        below: [.earlier(EarlierPresentation(count: "5 tasks and 2 routines done", entries: []))])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -822,7 +822,7 @@ enum HandScenes {
                         project: security)),
                 .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
             ],
-            below: [.earlier(EarlierPresentation(count: "22 done", entries: []))])
+            below: [.earlier(EarlierPresentation(count: "12 tasks and 3 routines done", entries: []))])
     }()
 
     static let wrap = WrapCard(
@@ -830,7 +830,7 @@ enum HandScenes {
             WrapCard.Done(id: "d1", title: "Verify the safety vendor endpoint claims", time: "10:40", done: true, stripe: Stripe(.high)),
             WrapCard.Done(id: "d2", title: "Triage the Vigil findings", time: "open", done: false, stripe: Stripe(.high)),
         ],
-        others: "Four others: the proxy update PR, Lin's score, the IT ticket and the form.",
+        others: "6 tasks done today",
         suggested: "Suggested tasks: twelve made tasks and one dismissed.",
         moved: [WrapCard.Titled(id: "m1", title: "Read the incident write-up", line: "To the 16:30 gap, at 14:05")],
         carry: [
@@ -860,7 +860,7 @@ enum HandScenes {
                 Row(
                     id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over", state: .next, body: .wrap(wrap)))
         ],
-        below: [.earlier(EarlierPresentation(count: "31 done", entries: []))])
+        below: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))])
 
     // MARK: Pages
 

@@ -1395,7 +1395,8 @@ struct WriteTests {
                         ButtonPresentation(
                             "Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(String(task.id.dropFirst("task:".count)))))
         )
-        #expect(done.count == "\(done.entries.count) done")
+        // It says what was finished, named and counted: a task and a routine.
+        #expect(done.count == "1 task and 1 routine done" && done.entries.count == 2)
         // Taking the routine back removes every log it has, and it is a row of the day again.
         let before = writes(harness).flatMap(\.entries).count
         await harness.send(.unlogRow(routine.id))

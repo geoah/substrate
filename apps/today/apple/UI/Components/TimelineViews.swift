@@ -205,8 +205,8 @@ struct NightItemView: View {
     }
 }
 
-/// What is done today, as one line that says how many: "Earlier today, 25
-/// done". It starts closed; the line shows or hides what is done, and the
+/// What is done today, as one line that says how many: "Earlier today, 13
+/// tasks and 4 routines done". It starts closed; the line shows or hides what is done, and the
 /// device keeps the choice. Shown, what was finished is a closed row,
 /// crossed out, with a filled tick that takes it back; a meeting that
 /// ended is a dimmed row; the rest are small lines with a time. All in one
