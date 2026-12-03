@@ -772,7 +772,7 @@ import TodayCore
         seen.pane?.chat?(door, nil)
         try await settle(hosting) { seen.conversations == 3 }
 
-        // Three columns: the conversation that is open stays as it is, now over the clock.
+        // Three columns: the conversation that is open stays as it is, now over Today.
         hosting.setFrameSize(CGSize(width: 1180, height: 820))
         window.setContentSize(hosting.frame.size)
         try await settle(hosting) { state.selects == selectable }

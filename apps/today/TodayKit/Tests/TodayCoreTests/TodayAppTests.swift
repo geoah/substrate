@@ -73,8 +73,8 @@ struct OrderTests {
     }
 
     // The day leads with Next (proposal 111): on waking the night is one closed line, and the routine stands
-    // on the clock at its time, not drawn in full in the day's first place.
-    @Test func onWakingTheNightIsOneLineAndTheRoutineIsOnTheClock() {
+    // in Today at its time, not drawn in full in the day's first place.
+    @Test func onWakingTheNightIsOneLineAndTheRoutineIsInToday() {
         let pane = pane("07:05")
         #expect(pane.ground == .waking)
         guard case let .night(night) = pane.above[0] else { return #expect(Bool(false), "the night is first while it is unread") }
@@ -157,7 +157,7 @@ struct OrderTests {
         #expect(page.saved == "Plan saved at 08:44." && !page.save.enabled && page.left.isEmpty)
     }
 
-    // Nothing is folded before a meeting any more: the tasks are in Next and the routines on the clock, so the
+    // Nothing is folded before a meeting any more: the tasks are in Next and the routines in Today, so the
     // line that held "what waits until you are out" is gone, and the meeting stands above Next with Join.
     @Test func aMeetingWithinTenMinutesStandsAboveNextWithJoinAndNothingIsFolded() throws {
         let pane = pane("07:52")
@@ -171,7 +171,7 @@ struct OrderTests {
         #expect(meetings(pane).filter { $0.step != nil }.map(\.id) == ["physio"], "no meeting hours ahead ends with Join")
         // Next is as it was a minute before: nothing waits behind a sentence.
         #expect(pane.next.rows.map(\.id) == TodayCoreTests.pane("07:49").next.rows.map(\.id) && pane.next.rows.count == 7)
-        // A morning routine nobody logged stands on the clock with its own way to log it.
+        // A morning routine nobody logged stands in Today with its own way to log it.
         let unlogged = TodayFixtures.present(TodayFixtures.state(at: "07:52", edit: nothingLogged), at: "07:52").pane
         let routine = try #require(rows(timeline(unlogged)).first { if case .routine = $0.body { true } else { false } })
         #expect(routine.title == "Morning medication")
@@ -1202,9 +1202,9 @@ struct SaveCardTests {
         #expect(await !harness.state.requests.contains { $0.id == "req-keys" }, "a request decided here is hidden until it is read again")
     }
 
-    // The wrap is the last line of the clock, all day as it was the last row of the day, and no longer drawn in
+    // The wrap is the last line of Today, all day as it was the last row of the day, and no longer drawn in
     // full at the close.
-    @Test func theWrapEndsTheClockAndSavesWhereEachThingGoes() async throws {
+    @Test func theWrapEndsTodayAndSavesWhereEachThingGoes() async throws {
         let pane = pane("22:15")
         #expect(pane.ground == .closing && timeline(pane).last?.id == "row:wrap")
         #expect(timeline(TodayCoreTests.pane("11:30")).last?.id == "row:wrap" && timeline(TodayCoreTests.pane("07:05")).last?.id == "row:wrap")
@@ -1310,8 +1310,8 @@ struct UrgentTests {
 
 @Suite("Writes", .timeLimit(.minutes(10)))
 struct WriteTests {
-    // Nothing folds the rows before a meeting any more: a routine is logged from its own row on the clock.
-    @Test func aRoutineBeforeAMeetingIsLoggedFromItsOwnRowOnTheClock() async throws {
+    // Nothing folds the rows before a meeting any more: a routine is logged from its own row in Today.
+    @Test func aRoutineBeforeAMeetingIsLoggedFromItsOwnRowInToday() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:52"), performsEffects: false)
         await load(harness, "07:52", edit: nothingLogged)
         func open() async -> [Row] {
@@ -1331,7 +1331,7 @@ struct WriteTests {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("07:05"), performsEffects: false)
         await load(harness, "07:05")
         let pane = await harness.presentation.pane
-        // The routine stands on the clock, which it leads on waking.
+        // The routine stands in Today's timeline, which it leads on waking.
         let routine = try #require(rows(timeline(pane)).first)
         await harness.send(.log(row: routine.id, done: true))
         let entries = writes(harness).flatMap(\.entries)

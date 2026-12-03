@@ -460,7 +460,7 @@ struct NextTests {
         // A window that selects rows selects it first, then Next's own, then what is behind the line.
         #expect(
             shown.nextRows.map(\.id) == ["task:p-tomas", "task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:o1", "task:o2", "task:o3", "task:o4"])
-        // Eleven minutes before, the meeting is on the clock and the task is a row of Next like any other: the
+        // Eleven minutes before, the meeting is in Today and the task is a row of Next like any other: the
         // sixth of its seven, with three behind the line.
         let before = pane("14:09", edit: only(records))
         #expect(before.next.rows.map(\.row.id) == ["task:d1", "task:d2", "task:d3", "task:d4", "task:d5", "task:p-tomas", "task:o1"])
@@ -1094,7 +1094,7 @@ struct NextTests {
         #expect(before.above.contains { $0.id == "meeting:tomas" } && !timeline(before).contains { $0.id == "meeting:tomas" })
         let tomas = try #require(rows("14:12").first { $0.id == "tomas" })
         #expect(tomas.step?.kind == .join && tomas.step?.title == "Join" && tomas.step?.label == "Join Tomas" && tomas.step?.url != nil)
-        // Eleven minutes before it is on the clock, with no button.
+        // Eleven minutes before it is in Today, with no button.
         #expect(timeline(pane("14:09")).contains { $0.id == "meeting:tomas" } && rows("14:09").allSatisfy { $0.step == nil })
         // While it is on it still ends with Join, and the next one comes to stand under it ten minutes before its start.
         #expect(rows("14:25").filter { $0.step != nil }.map(\.id) == ["tomas"])
@@ -1721,7 +1721,7 @@ struct OverlapChainTests {
         #expect(chosen.filter(\.off).map(\.id) == ["standup", "weekly"] && chosen.allSatisfy { $0.tie?.toChoose == false && $0.tie?.ask == nil })
     }
 
-    @Test func aPairStillAsksAsBeforeAndItsLinesStayTogetherOnTheClock() throws {
+    @Test func aPairStillAsksAsBeforeAndItsLinesStayTogetherInToday() throws {
         let pane = pane("11:30", edit: TodayFixtures.unchosen)
         let rows = timeline(pane).compactMap { item -> MeetingRow? in if case let .meeting(row) = item { row } else { nil } }
         let pair = rows.filter { $0.tie?.id == "ov-henrik+karim" }

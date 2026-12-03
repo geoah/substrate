@@ -1123,7 +1123,7 @@ struct TaskPageOnceTests {
 
 @Suite("Small things in the lists", .timeLimit(.minutes(10)))
 struct ListOrderTests {
-    @Test func theLinesThatStandForMoreAreInOneOrderAndNothingStandsUnderTheClock() {
+    @Test func theLinesThatStandForMoreAreInOneOrderAndNoneStandsInToday() {
         // Under Next's rows, what looks done; at the head of the page of every open task, what is not with the
         // owner and then the suggested tasks.
         let (day, page) = (["looksdone"], ["notwithyou", "suggested"])

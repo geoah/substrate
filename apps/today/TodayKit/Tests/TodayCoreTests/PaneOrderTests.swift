@@ -134,7 +134,7 @@ struct PaneOrderTests {
     }
 
     @Test func whatIsOwedAtAMeetingThatIsOnOrAboutToStartStandsDirectlyAboveIt() throws {
-        // Eleven minutes before, the meeting is on the clock, and what is owed at it is a row of Next like any other.
+        // Eleven minutes before, the meeting is in Today, and what is owed at it is a row of Next like any other.
         let far = pane("14:09")
         let was = try #require(far.next.rows.first { $0.id == "task:p-tomas" }?.row, "open between the owner and Tomas, by the meeting's dossier")
         #expect(!far.above.contains { $0.id == "row:task:p-tomas" } && timeline(far).contains { $0.id == "meeting:tomas" })

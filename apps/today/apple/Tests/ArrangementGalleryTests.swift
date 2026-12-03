@@ -62,8 +62,8 @@ extension GalleryTests {
     /// in dark. A task's row selected by its Answer, with the reply on its
     /// page brought to where it is written; the same reply three seconds
     /// into its ten; the day's conversation over the last column; "Earlier
-    /// today" opened, at the head of the clock's column where the clock
-    /// has one and as the day's first line where it has not; and the other
+    /// today" opened, under Today's head in Today's column where Today
+    /// has one and in the day where it has not; and the other
     /// arrangement once, with the same row opened in place.
     @Test func whereEachThingStartsDrawsBesideThePageColumn() async throws {
         let writing = try #require(TodayFixtures.replyStates.first { $0.name == "reply-writing" })
@@ -187,7 +187,7 @@ extension GalleryTests {
         try await both("arrangement-next-ipad-side-opened", size: side) { arranged(.next, app, path: [.openTasks], selected: second.id) }
         try await write("arrangement-next-ipad-side-project", arranged(.next, app, path: [.project("extapi")]), size: side)
         try await write("arrangement-next-duo-opened", arranged(.next, app, path: [.openTasks], selected: second.id), size: duo)
-        // What opens in place still does, in its own column: a meeting on the clock, what looks done under Next.
+        // What opens in place still does, in its own column: a meeting of Today, what looks done under Next.
         let meeting = app.pane.today.items.compactMap { item -> String? in
             if case let .meeting(row) = item, !row.off, row.tie == nil { "meeting:" + row.id } else { nil }
         }.first
@@ -198,10 +198,10 @@ extension GalleryTests {
         let quiet = try Self.fixture("today-next-empty")
         try await both("arrangement-next-ipad-side-empty", size: side) { arranged(.next, quiet) }
         try await write("arrangement-next-duo-empty", arranged(.next, quiet), size: duo)
-        // A meeting about to start stands above Next with Join, in the first column, and one that is near on
-        // the evening's clock. And the close of the day, on the closing ground, where every card is dark
+        // A meeting about to start stands above Next with Join, in the first column, and one that is near in
+        // the evening. And the close of the day, on the closing ground, where every card is dark
         // whatever the system's mode: the columns, a row selected, a page with its way back, and a conversation
-        // over the clock.
+        // over Today.
         let premeet = try Self.fixture("today-premeet")
         try await write("arrangement-next-ipad-side-premeet", arranged(.next, premeet), size: side)
         try await write("arrangement-next-duo-premeet", arranged(.next, premeet), size: duo)
