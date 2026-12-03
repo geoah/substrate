@@ -345,6 +345,8 @@ extension DayEngine {
             if reply.leads { item.save?.button?.role = .secondary }
         }
         item.session = sessionBrief(task)
+        // A brief drawn in full has the links to the suggestion's source and its record among its own.
+        if item.session?.first == true { item.links = [] }
         if item.session?.first == true, item.session?.start != nil { item.save?.button?.role = .secondary }
         if item.reply?.leads == true, item.session?.start?.role == .primary { item.session?.start?.role = .secondary }
         return item

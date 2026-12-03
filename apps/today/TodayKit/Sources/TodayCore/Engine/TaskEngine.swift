@@ -284,6 +284,9 @@ extension DayEngine {
         card.opened = opened(task)
         card.brief = sessionBrief(task)
         card.holding = holding(task)
+        // A brief drawn in full has the links to the task's source and its record among its own: the card does
+        // not draw them a second time under it.
+        if card.brief?.first == true { card.links = [] }
         // One filled button on a card: the reply's. A brief that is not the first step is tinted already.
         if card.reply?.leads == true, card.brief?.start?.role == .primary { card.brief?.start?.role = .secondary }
     }

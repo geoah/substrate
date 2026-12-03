@@ -152,6 +152,55 @@ struct RowsTests {
         #expect(open.tick == emptyTick("s-pilot"))
     }
 
+    // MARK: The brief
+
+    @Test func aBriefIsItsTextAndTheSameInPartsAViewDraws() throws {
+        let engine = engine()
+        // Someone's ask, quoted by a check, with a first step that is a session.
+        let export = try #require(engine.sessionBrief(task(engine, "s-export")))
+        #expect(export.first && export.opening == DayEngine.briefOpening(.asked))
+        #expect(export.over == ["Priya asked Wed 18 Nov 15:20, in Linear:"])
+        #expect(export.quote == "The nightly export took 41 minutes on Tuesday, up from 12. Can someone find out why?")
+        #expect(export.links.map(\.title) == ["Linear", "Record"])
+        // The text is the parts, in their order, with the marks a plain text needs: nothing is drawn that is
+        // not handed over, and the name the card's title says is in the text alone.
+        let quoted = (export.quote ?? "").split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }
+        let text = [
+            export.opening, (export.over + quoted).joined(separator: "\n"), export.links.map { "\($0.title): \($0.url)" }.joined(separator: "\n"),
+            "Task: Find out why the export job slowed down",
+        ].joined(separator: "\n\n")
+        #expect(export.brief == text && export.prompt.hasPrefix(text))
+        // The card does not draw the same links a second time under a brief drawn in full.
+        #expect(engine.taskCard(task(engine, "s-export")).links.isEmpty)
+        // Behind its line, the card keeps its own.
+        let contract = engine.taskCard(task(engine, "s-contract"))
+        #expect(contract.brief?.first == false && !contract.links.isEmpty && contract.brief?.links.map(\.url).contains(contract.links[0].url) == true)
+    }
+
+    @Test func aBriefOfTheOwnersOwnWordsSaysSoOverItsQuotation() throws {
+        let engine = engine { TodayFixtures.ownWords(&$0) }
+        let brief = try #require(engine.sessionBrief(task(engine, "s-numbers")))
+        #expect(brief.opening == DayEngine.briefOpening(.mine))
+        #expect(brief.over == ["What I said, Wed 18 Nov 17:10, in Slack, #launch:"])
+        #expect(brief.quote == "I will send the load test numbers once the run is in.")
+    }
+
+    @Test func aBriefThatQuotesOnlyTheTasksNameDrawsNoQuotation() throws {
+        // A task with no words of its own and nothing a check quoted: the text quotes its name, said to be the
+        // task as it was written down. The card's title has said the name, so a view draws no quotation of it.
+        let engine = engine { state in
+            let key = RecordFold.key(TodayKinds.task, "s-contract")
+            state.linked.records[key]?.properties["details"] = nil
+            state.linked.records[RecordFold.key(TodayKinds.advice, "s-contract")] = nil
+        }
+        let task = task(engine, "s-contract")
+        let brief = try #require(engine.sessionBrief(task))
+        #expect(brief.brief.contains("The task as it was written down:\n> \(task.name)") && !brief.brief.contains("Task: "))
+        #expect(brief.quote == nil && !brief.over.contains(DayEngine.briefWritten))
+        // What says where it is from stays, where a record says.
+        #expect(brief.over.allSatisfy { $0.hasSuffix(".") } && brief.opening == DayEngine.briefOpening(.task))
+    }
+
     private func fixture(_ name: String) -> TodayPresentation {
         TodayFixtures.all.first { $0.name == name }!.app
     }

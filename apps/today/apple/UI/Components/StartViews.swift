@@ -700,12 +700,20 @@ struct ReplySentView: View {
 
 // MARK: The brief
 
-/// The brief for an agent session: exactly the text the session is
-/// started with, shown before anything is started, with what the owner
-/// adds to every brief marked as theirs under it. "Start a session" opens
-/// a draft at the host with that text in it, and "Copy the brief" puts it
-/// on the clipboard and says so. Nothing runs until the owner sends it
-/// there.
+/// The brief for an agent session: what the session is started with,
+/// shown before anything is started, with what the owner adds to every
+/// brief marked as theirs under it. "Start a session" opens a draft at the
+/// host with that text in it, and "Copy the brief" puts it on the
+/// clipboard and says so. Nothing runs until the owner sends it there.
+///
+/// It is drawn as the content of the card it stands on, in no box of its
+/// own: its opening sentences as words; what the task was made from as a
+/// quotation, under the line that says whose words they are; its links as
+/// the buttons every link is; then what the owner adds to every brief.
+/// What is handed over is the text (`SessionBrief.prompt`), which says the
+/// same and holds the marks a plain text needs, a mark before each quoted
+/// line and each address written out: those are not drawn as words. The
+/// task's name, which the card's title says, is not said again here.
 struct SessionBriefView: View {
     @Environment(\.sizes) private var sizes
     var brief: SessionBrief
@@ -714,7 +722,6 @@ struct SessionBriefView: View {
 
     @Environment(\.copyText) private var copyText
     @Environment(\.pane) private var pane
-    @Environment(\.colorScheme) private var scheme
     @State private var copied: Bool
 
     /// - Parameter copied: the line that says it was copied is drawn, for a gallery.
@@ -725,21 +732,31 @@ struct SessionBriefView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if labelled { SectionLabel(brief.label) }
-            VStack(alignment: .leading, spacing: 10) {
+            if brief.opening.isEmpty {
+                // A brief that names no parts is its words, as they are.
                 words(brief.brief)
-                if let recipe = brief.recipe {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(recipe.label).font(sizes.text.sectionLabel).foregroundStyle(.inkSecond)
-                        words(recipe.text)
+            } else {
+                words(brief.opening)
+                if !brief.over.isEmpty || brief.quote != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(brief.over, id: \.self) { line in
+                            Text(line).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let quote = brief.quote { QuotationView(quote) }
                     }
                 }
+                if !brief.links.isEmpty { SourceLinksView(links: brief.links) }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TodayLook.bed(scheme), in: RoundedRectangle(cornerRadius: sizes.bedRadius, style: .continuous))
+            if let recipe = brief.recipe {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(recipe.label).font(sizes.text.sectionLabel).foregroundStyle(.inkSecond)
+                    words(recipe.text)
+                }
+            }
             WrapLayout(spacing: sizes.betweenButtons) {
                 if let start = brief.start { PaneButton(start) }
                 PaneButton(brief.copy) {
@@ -754,7 +771,7 @@ struct SessionBriefView: View {
         .startPlace(.brief(brief.id), edge: .top)
     }
 
-    /// The text as it is sent: every character, with no Markdown drawn.
+    /// Words of the brief as they are sent: every character, with no Markdown drawn.
     private func words(_ text: String) -> some View {
         Text(verbatim: text)
             .font(sizes.text.body)

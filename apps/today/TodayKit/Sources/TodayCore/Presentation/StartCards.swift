@@ -475,6 +475,14 @@ public struct SendLine: Codable, Equatable, Hashable, Sendable, Identifiable {
 /// source and its record; the task's name; then what the owner adds to
 /// every brief. A view shows all of it before anything is started. Nothing
 /// runs until the owner sends it at the host.
+///
+/// It is one text (`brief`, and `prompt` with the recipe), which is what
+/// is copied and handed over, and the same in parts for a view to draw on
+/// the card it stands on: `opening`, the lines `over` the quotation, the
+/// words quoted (`quote`) and the `links`. A view draws the parts and
+/// never the text: the marks a plain text needs ("> " before a quoted
+/// line, an address written out) are not drawn as words, and the task's
+/// name, which the card's title says, is not said again.
 public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// The owner's own words added to every brief.
     public struct Recipe: Codable, Equatable, Hashable, Sendable {
@@ -499,6 +507,22 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
     public var label: String
     /// The composed text, without the recipe.
     public var brief: String
+    /// Its opening sentences, as the text has them: what is below, what to
+    /// do with it, and that nothing is to be changed.
+    public var opening: String
+    /// The lines over the quotation, as the text has them: whose words
+    /// they are, when and where ("Priya asked Wed 18 Nov 15:20, in
+    /// Linear:"). Empty where nothing is drawn as a quotation and no
+    /// record says where the task is from.
+    public var over: [String]
+    /// What the task was made from, the words alone: a view draws them as
+    /// a quotation. Nil where the text quotes only the task's own name,
+    /// which the card's title has said.
+    public var quote: String?
+    /// The links the text writes out, each a button that leaves the app:
+    /// the task's page at its source, its record, and the place its
+    /// description names where it has no page.
+    public var links: [SourceLink]
     public var recipe: Recipe?
     /// The brief and the recipe as one text: what "Copy the brief" copies,
     /// and what the session starts with.
@@ -513,7 +537,8 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
     public var note: String
 
     public init(
-        id: String, title: String = "Brief for a session", first: Bool = false, label: String = "Brief", brief: String, recipe: Recipe? = nil,
+        id: String, title: String = "Brief for a session", first: Bool = false, label: String = "Brief", brief: String, opening: String = "",
+        over: [String] = [], quote: String? = nil, links: [SourceLink] = [], recipe: Recipe? = nil,
         prompt: String, start: ButtonPresentation? = nil, copy: ButtonPresentation = ButtonPresentation("Copy the brief", role: .quiet),
         copied: String = "Copied.", note: String
     ) {
@@ -522,6 +547,10 @@ public struct SessionBrief: Codable, Equatable, Hashable, Sendable, Identifiable
         self.first = first
         self.label = label
         self.brief = brief
+        self.opening = opening
+        self.over = over
+        self.quote = quote
+        self.links = links
         self.recipe = recipe
         self.prompt = prompt
         self.start = start
