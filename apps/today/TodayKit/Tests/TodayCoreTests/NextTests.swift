@@ -627,22 +627,36 @@ struct NextTests {
         #expect(page.card.why == nil)
     }
 
-    @Test func aTasksRowAlwaysEndsWithItsTickAndItsFirstStepIsAButtonBesideIt() throws {
+    /// The owner, 3 December, of Next's rows: under the task's name the
+    /// project's name "takes up way too much space". The first step's
+    /// button and the project's name were what cost every row a line, and
+    /// Answer and Start a session only opened the row, which a tap on the
+    /// row does. So a closed row has no button for its first step: the
+    /// step stays the row's, the opened row holds it, and the row's menu
+    /// offers it first, in the step's own words.
+    @Test func aTasksRowAlwaysEndsWithItsTickAndItsMenuOffersItsFirstStepFirst() throws {
         let pane = pane("11:30")
         // A task made from a message whose page is read: Open, which leaves the app for that page. It is a task,
-        // so its row still ends with its tick: the button is beside it, on the reason's line, and never in its place.
+        // so its row ends with its tick, and the step is never in the tick's place.
         let marcus = try #require(pane.next.rows.first { $0.id == "task:p-marcus" })
         let open = try #require(marcus.step)
-        // The word drawn is "Open"; a screen reader is told where it goes and which task it is of.
+        // The step's word is "Open"; a screen reader is told where it goes and which task it is of.
         #expect(open.kind == .open && open.title == "Open" && open.label == "Open in Slack: " + marcus.row.title && open.leaves && !open.opensRow)
         // Its tap is remembered for the task, so the row stands opened when the owner comes back.
         #expect(open.url?.hasPrefix("https://example.slack.com/archives/") == true && open.command == .start(.open(task: "p-marcus")))
+        // The first entry of the row's menu is that step in its own words, told to a screen reader as the step is,
+        // and it does all the step's button did: its command, and its address. Then what a task's menu holds.
+        let entry = try #require(marcus.row.menu.first)
+        #expect(entry.title == "Open in Slack" && entry.said == open.label && entry.command == open.command && entry.url == open.url)
+        #expect(marcus.row.stepEntry == entry && marcus.row.menu.map(\.title) == ["Open in Slack", "Done", "Won't do"])
         guard case let .tick(done) = marcus.row.trailing else { return #expect(Bool(false), "a task's row ends with its tick") }
         #expect(done.command == .done("p-marcus") && done.iconOnly && done.glyph == .done && done.role == .secondary)
-        // A task made from nothing has no first step: its row ends with its tick alone, and it opens to the task.
+        // A task made from nothing has no first step: its row ends with its tick alone, it opens to the task, and
+        // its menu is a task's and no more.
         let vendor = try #require(pane.next.rows.first { $0.id == "task:p-vendor" })
         guard case let .tick(tick) = vendor.row.trailing, case .task = vendor.row.body else { return #expect(Bool(false)) }
         #expect(vendor.step == nil && tick.command == .done("p-vendor") && tick.role == .secondary)
+        #expect(vendor.row.stepEntry == nil && vendor.row.menu.map(\.title) == ["Done", "Won't do"])
         // Every task of Next can be marked done from its row, whatever its first step, on every day the fixtures hold.
         for fixture in TodayFixtures.all + TodayFixtures.next {
             for row in fixture.app.pane.next.rows where row.id.hasPrefix("task:") {
@@ -653,28 +667,33 @@ struct NextTests {
                 #expect(button.command == .done(String(row.id.dropFirst("task:".count))))
             }
         }
-        // With where each thing starts: Answer and Start a session are buttons beside the tick too.
+        // With where each thing starts: Answer and Start a session are steps too, taken in the row. Their entry
+        // carries no command, no page and no address: a view opens the row for it, as a tap on the row does.
         let starts = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.starts), at: "11:30").pane
-        let steps = Dictionary(starts.next.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         #expect(starts.next.rows.contains { $0.step?.kind == .answer }, "the invented day has one to answer in Next")
         for row in starts.next.rows where row.id.hasPrefix("task:") {
             guard case .tick = row.row.trailing else { return #expect(Bool(false), "\(row.id) keeps its tick") }
             #expect(row.step.map { $0.kind != .join } ?? true)
+            // A row with a step offers it first, and no other row has such an entry.
+            #expect(row.row.stepEntry == (row.step == nil ? nil : row.row.menu.first), "\(row.id)")
+            guard let step = row.step, step.opensRow, let entry = row.row.stepEntry else { continue }
+            #expect(entry.command == nil && entry.opens == nil && entry.url == nil && entry.spoken == step.label, "\(row.id)")
         }
-        _ = steps
-        // A suggested task ends with a tick too, which answers it "Already done" (below), and its first step is a
-        // button on its reason's line as a task's is. With no page read, neither has a step and both keep their tick.
+        // A suggested task ends with a tick too, which answers it "Already done" (below), and its menu offers its
+        // first step first as a task's does. With no page read, neither has a step and both keep their tick.
         let morning = TodayCoreTests.pane("08:20")
         let stefan = try #require(morning.next.rows.first { $0.id == "heard:t-stefan" })
-        #expect(stefan.step?.kind == .open && stefan.rule == .waiting)
+        #expect(stefan.step?.kind == .open && stefan.rule == .waiting && stefan.row.stepEntry == stefan.row.menu.first)
         guard case .heard = stefan.row.body, case .tick = stefan.row.trailing else { return #expect(Bool(false)) }
         let unread = TodayCoreTests.pane("08:20") { $0.sources = [:] }
         let bare = try #require(unread.next.rows.first { $0.id == "heard:t-stefan" })
         guard case .tick = bare.row.trailing else { return #expect(Bool(false), "a suggested task keeps its tick with no step") }
-        #expect(bare.step == nil && unread.next.rows.first { $0.id == "task:p-marcus" }?.step == nil)
-        // A session is no task: it has no tick, and ends with the arrow of what opens in place.
+        #expect(bare.step == nil && bare.row.stepEntry == nil && unread.next.rows.first { $0.id == "task:p-marcus" }?.step == nil)
+        // A session is no task: it has no tick, and ends with the arrow of what opens in place. Its step is its
+        // own page at its host, and its menu offers that alone.
         for row in starts.next.rows where row.rule == .session {
             #expect(row.row.trailing == .opens && row.step?.kind == .open, "a session has no tick")
+            #expect(row.row.menu.map(\.title) == ["Open the session"] && row.row.menu.first?.url == row.step?.url && row.row.menu.first?.said == nil)
         }
     }
 
@@ -784,9 +803,21 @@ struct NextTests {
         #expect(session.title == "Start a session" && session.label == "Start a session: Find out why the export job slowed down")
         // Another Answer is another's: the two are told apart by ear.
         #expect(try step("s-checklist").label == "Answer Ines: Confirm who owns the launch checklist")
-        // Open says where it goes and its task: `aTasksRowAlwaysEndsWithItsTickAndItsFirstStepIsAButtonBesideIt` holds it.
+        // Open says where it goes and its task: `aTasksRowAlwaysEndsWithItsTickAndItsMenuOffersItsFirstStepFirst` holds it.
         // A session's own Open says what it opens already, and is as it was.
         #expect(FirstStep.open(session: "https://agents.example.com/s/b2").label == "Open the session")
+        // Each step as the first entry of its row's menu: its own words drawn ("Answer Lena", and never "Answer"
+        // alone, which every such row would say), and the step with its task told to a screen reader.
+        func entry(_ id: String) throws -> ButtonPresentation { DayEngine.stepEntry(try step(id), of: try #require(day.day.task(id)).name) }
+        #expect(try entry("s-pilot").title == "Answer Lena" && entry("s-pilot").said == answer.label)
+        #expect(try entry("s-export").title == "Start a session" && entry("s-export").said == session.label)
+        #expect(try entry("s-checklist").title == "Answer Ines")
+        // A session's own step has no task to be told with: its words say it all.
+        let own = DayEngine.stepEntry(.open(session: "https://agents.example.com/s/b2"))
+        #expect(own.title == "Open the session" && own.said == nil && own.url == "https://agents.example.com/s/b2")
+        // The word of what was said with a task's name, and of what was said without one.
+        #expect(DayEngine.word(in: DayEngine.said("Answer Lena", of: " Book the room "), of: "Book the room") == "Answer Lena")
+        #expect(DayEngine.word(in: "Open the session", of: "") == "Open the session" && DayEngine.word(in: "Join Tomas", of: "Tomas") == "Join Tomas")
         // The menu behind a long press: each entry with its task, in the menu's own words.
         let morning = TodayCoreTests.pane("08:20")
         let wei = try #require(morning.next.rows.first { $0.id == "heard:p-marcus" }).row
@@ -811,33 +842,37 @@ struct NextTests {
     @Test func aLongPressOnATasksRowOffersTheRestAndEachEntryWritesWhatItSays() async throws {
         let morning = TodayCoreTests.pane("08:20")
         let stefan = try #require(morning.next.rows.first { $0.id == "heard:t-stefan" }).row
-        #expect(stefan.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        // Its first step first (`aTasksRowAlwaysEndsWithItsTickAndItsMenuOffersItsFirstStepFirst`), then the rest.
+        #expect(stefan.stepEntry == stefan.menu.first)
+        let rest = Array(stefan.menu.dropFirst())
+        #expect(rest.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
         #expect(
-            stefan.menu.map(\.command) == [
+            rest.map(\.command) == [
                 .row(task: "t-stefan", .keep), .done("t-stefan"), .row(task: "t-stefan", .wontDo), .row(task: "t-stefan", .bad),
                 .row(task: "t-stefan", .notMine),
             ])
         // An open task has what applies to it: Done, as its tick, and Won't do.
         let vendor = try #require(morning.next.rows.first { $0.id == "task:p-vendor" }).row
         #expect(vendor.menu.map(\.title) == ["Done", "Won't do"] && vendor.menu.map(\.command) == [.done("p-vendor"), .row(task: "p-vendor", .wontDo)])
-        // Every task's row of Next has it, on every day the fixtures hold; a session's and a routine's have none.
+        // Every task's row of Next has it, on every day the fixtures hold. A session's offers its first step and
+        // nothing that is a task's; a routine's has none.
         for fixture in TodayFixtures.all + TodayFixtures.next {
             for row in fixture.app.pane.next.rows {
                 let task = row.id.hasPrefix("task:") || row.id.hasPrefix("heard:")
-                #expect(row.row.menu.isEmpty != task, "\(fixture.name) \(row.id)")
+                #expect(row.row.menu.filter { $0 != row.row.stepEntry }.isEmpty != task, "\(fixture.name) \(row.id)")
             }
             for case let .row(row) in timeline(fixture.app.pane) { #expect(row.menu.isEmpty, "\(fixture.name) \(row.id)") }
         }
         let starts = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.starts), at: "11:30").pane
-        #expect(starts.next.rows.filter { $0.rule == .session }.allSatisfy { $0.row.menu.isEmpty })
+        #expect(starts.next.rows.filter { $0.rule == .session }.allSatisfy { $0.row.menu == [$0.row.stepEntry].compactMap { $0 } })
         // A repository that keeps no corrections offers neither word about a bad suggestion.
         let bare = TodayCoreTests.pane("08:20") { state in
             var discovery = state.discovery ?? TodayFixtures.discovery
             discovery.present.removeAll { $0 == TodayKinds.correction }
             state.discovery = discovery
         }
-        let unkept = try #require(bare.next.rows.first { $0.id == "heard:t-stefan" }).row.menu.map { $0.title }
-        #expect(unkept == ["Keep as a task", "Done", "Won't do"])
+        let unkept = try #require(bare.next.rows.first { $0.id == "heard:t-stefan" }).row
+        #expect(unkept.menu.filter { $0 != unkept.stepEntry }.map { $0.title } == ["Keep as a task", "Done", "Won't do"])
 
         // What closes the row is a finish under the task, as Done is: one way back for whichever was chosen, and
         // a second choice takes the place of the first. Keep as a task closes nothing, and is done at once.
@@ -906,7 +941,7 @@ struct NextTests {
         await load(day, "11:30")
         let before = await day.presentation.pane
         let vigil = try #require(before.next.rows.first { $0.id == "task:t-vigil" })
-        #expect(vigil.row.menu.map { $0.title } == ["Done", "Won't do"])
+        #expect(vigil.row.menu.filter { $0 != vigil.row.stepEntry }.map { $0.title } == ["Done", "Won't do"])
         await day.send(.row(task: "t-vigil", .wontDo))
         let write = try #require(writes(day).first)
         #expect(writes(day).count == 1 && write.entries.last?.recordID == "t-vigil" && write.entries.count > 1)

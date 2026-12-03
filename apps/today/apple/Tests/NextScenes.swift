@@ -60,11 +60,11 @@ extension HandScenes {
 
     static let reliability = project("api", "External API reliability", "EA")
 
-    /// Seven rows, one for each way a row ends, in Next's order: its tick,
-    /// Answer, a suggestion someone waits for (after the open task someone
-    /// waits for), Open on a task on no project, Start a session beside a
-    /// long project name, a long name cut at two lines, and a plain task
-    /// with no flag and no project.
+    /// Seven rows, one for each kind of row, in Next's order: a task with
+    /// no first step, one to answer, a suggestion someone waits for (after
+    /// the open task someone waits for), one on no project whose step is
+    /// Open, one for a session on a project with a long name, a long name
+    /// cut at two lines, and a plain task with no flag and no project.
     static let nextRows: [NextRow] = [
         next(
             .due,
@@ -138,7 +138,7 @@ extension HandScenes {
             .row(
                 Row(
                     id: "r-evening", glyph: .routine, title: "Evening medication", line: "4 items", state: .next,
-                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
+                    trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: "21:00"))
         ])
 
     /// A day where nothing needs the owner: Next says so under its head,

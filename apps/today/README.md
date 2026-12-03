@@ -40,7 +40,7 @@ to bottom, on one column:
    Join where it has a link, and directly above it **what is owed at that
    meeting**: the things with a reason to be in Next that the meeting's
    dossier ties to it, each as the row Next would hold, with its project, its
-   reason, its first step and its tick. They stand there whatever outranks
+   reason and its tick. They stand there whatever outranks
    them in Next. Such a thing is listed once: it is no row of Next while it
    stands there, nor behind Next's line, and it is back in Next when the
    meeting is over. Meetings that share time are lines tied to each other, so
@@ -242,8 +242,7 @@ over nothing.
 to be in it, the seven are its rows and one line stands directly under them on
 the rows' own surface: "More that needs you, 3". A tap opens it in place to
 the rest, in Next's own order, each the row Next would hold (its project, its
-reason, its first step, its tick and its long press), and a second tap closes
-it. It lists twenty at most and counts what it lists; a task past the
+reason, its tick and its long press), and a second tap closes it. It lists twenty at most and counts what it lists; a task past the
 twentieth is still on the page of every open task, and a session, which is in
 no other list, is never the one left out. Two things keep a row whatever else
 has a reason to be there. A session that asked the owner something always has
@@ -270,19 +269,22 @@ of its own where it is long, and what ends it. A task's row always ends with
 its tick, in the column every tick is in, so it can be marked done from
 where it stands, and a suggested task's is a task's row; a session's ends
 with the arrow of what opens in place, since it has no tick. Under the name
-the row says where it is: the project it is on (its tile and its own name,
-never the path it is inside), and for a session what runs it and where
-("Claude Code on studio"). Then the reason it is there, in two lines at most
-and in all of its words at an accessibility text size. A list under a
+is one paragraph that says where the row is and why it is here: the tile of
+the project it is on, small; the project's own name, in ink (never the path
+it is inside; for a session what runs it and where, "Claude Code on
+studio"); and then the reason it is there, in the quieter ink. It is one
+line where it fits, runs to a second where it must and is cut after two, and
+is drawn in all of its words at an accessibility text size. A list under a
 project's own head (the page of every open task, a project's page) leaves the
-project's line out. A moment is said one way on every row, card and page:
-its real date and its clock time, "Wed 18 Nov 18:55", "Wed 18 Nov" where it
-has no time, and "today 08:05" for one of today; never a weekday alone with a
-time, a day named from today, or today's date beside a time. What a check
-wrote in its own words has its days written the same way ("since Thu 19
-Nov"). A row always names its project, also where its reason happens to
-hold the project's name ("the Lantern standup" in a reason is a meeting, and
-no stand-in for the project Lantern); one on no project shows its reason alone.
+project out, and the row's line is its reason alone. A moment is said one
+way on every row, card and page: its real date and its clock time, "Wed 18
+Nov 18:55", "Wed 18 Nov" where it has no time, and "today 08:05" for one of
+today; never a weekday alone with a time, a day named from today, or today's
+date beside a time. What a check wrote in its own words has its days written
+the same way ("since Thu 19 Nov"). A row always names its project, also
+where its reason happens to hold the project's name ("the Lantern standup"
+in a reason is a meeting, and no stand-in for the project Lantern); one on
+no project shows its reason alone.
 
 The line under a name is a fragment and has no full stop, on every row of
 the day, of a page and of a widget: "5 items", "At 07:45", "3 of 5 logged",
@@ -294,20 +296,29 @@ stop there, and words written as several sentences stay as they were
 written. A sentence that stands by itself in an opened card keeps its stop:
 "Sent at 11:43.", "Read at 11:29.", "Done at 09:20.".
 
-Its first step is a button with a word, there beside the tick and never in
-its place: it ends the line that says where the row is, so the name keeps
-its width. On a phone, and in a column of a phone's width, the project and
-the reason are always two lines: the project, with the button at its end,
-and the reason under it with the row's whole width. So every row of a list
-is one shape, and none is two, three or four lines by what happens to fit. A
-project's name too long for its line is cut at its end where a button ends
-that line, and never wrapped beside the button; where nothing ends the line
-it runs on to a second. A row on no project keeps the shape: its button has
-that line and its reason stands under it, whole. On a row wide enough (an
-iPad's wider columns, a Mac) project, reason and button are one line where
-they fit uncut, and the same two lines where they do not. A tap on the row's
-words opens it in place; beside the page column of a wide window the tap
-selects it instead ([A wide window](#a-wide-window)).
+A closed row has no button for its first step (the owner, 3 December: under
+the task's name the project's name "takes up way too much space"; the
+button and the project's name were what cost every row a line, and Answer
+and Start a session only opened the row, which a tap on the row does). The
+opened row holds the step, and the row's long press offers it first
+([Where a thing starts](#where-a-thing-starts)). And the project's name has
+no line of its own: it leads the reason's, so a row is its name and one line
+wherever the two fit ("Lantern", then "Due today"), on a phone too. The
+words wrap beside the project's tile, a second line starting where the first
+line's words do. Where the paragraph needs a second line and the project's
+name and the reason each fit a line, the reason is that second line, so no
+date is cut in two and no time stands alone; a name or a reason longer than
+a line runs on as words do, where two lines hold it all. Where they do not,
+a name longer than its line is what is cut, at that line's end, and the
+reason keeps the second line: a row never says where it is and not why.
+Where a list gives a task's row a button of its own ("Still open" under
+"Tasks that look done", "Give it to me" on the page of what is not with the
+owner), that button ends the first line under the name. All of the paragraph
+stands beside it there where it fits; where it does not, the project's name
+does, cut at its end before it would wrap beside the button, and the reason
+stands under it with the row's whole width. A tap on the row's words opens
+it in place; beside the page column of a wide window the tap selects it
+instead ([A wide window](#a-wide-window)).
 
 **An opened row keeps what finishes it.** Its tick ends its title's first
 line, as it did closed, and the button that closes the row stands beside it,
@@ -320,8 +331,8 @@ task's glyph stands and its stripe is hollow, and nothing else says it is
 suggested: it carries no pill, and a screen reader is told "Suggested task".
 It ends with a tick in the tick's column. The tick answers it "Done"
 after the three seconds every tick has, and the same control takes that
-back. It has its first step's button, and a tap opens it in place to what
-was said and its answers.
+back. A tap opens it in place to what was said and its answers, and its long
+press offers its first step first, as a task's does.
 
 **A long press on a task's row** opens the system's menu, which a right click
 opens on a Mac and a screen reader offers as the row's actions:
@@ -330,6 +341,11 @@ opens on a Mac and a screen reader offers as the row's actions:
 | ---------------- | -------------------------------------------------------- |
 | An open task     | Done, Won't do                                           |
 | A suggested task | Keep as a task, Done, Won't do, Bad suggestion, Not mine |
+
+A row of Next offers its first step before these, in the step's own words:
+"Answer Lena", "Start a session", "Open in Slack". It does what the step
+does ([Where a thing starts](#where-a-thing-starts)). A session's row, which
+is no task, offers its step alone: "Open the session".
 
 What is done with a suggested task has one set of names, the owner's own,
 wherever it is offered or said: Keep as a task, Done, Won't do, Bad
@@ -352,14 +368,16 @@ tick's place is the countdown and the way back, for two more the row is
 drawn crossed out where it stands, and then it is written. While it waits
 the row's own line says which choice it was ("Won't do", "Bad suggestion",
 "Not mine"), so a row closed from its menu is not read as one ticked done.
-Nothing asks to be confirmed. The same menu is on a task's row on every list
-that draws one: a project's page and a person's, the page of every open
-task, the suggested tasks' page, what looks done and what is not with the
-owner
+Nothing asks to be confirmed. The same menu, without a first step, is on a
+task's row on every other list that draws one: a project's page and a
+person's, the page of every open task, the suggested tasks' page, what looks
+done and what is not with the owner
 ([what each writes](docs/records.md#a-tasks-row-what-its-tick-and-its-menu-write)).
 
-A screen reader goes through a row as the row, then its first step, then
-its tick: the three are one group, in that order, on every list.
+A screen reader goes through a row as the row, then the button its list
+gave it where it has one ("Still open", "Give it to me"), then its tick: one
+group, in that order, on every list. The row's first step is among the
+row's actions, with the rest of its menu.
 
 | Rule | Why it is there                                         | The row says                                                 |
 | ---- | ------------------------------------------------------- | ------------------------------------------------------------ |
@@ -419,26 +437,30 @@ has a reason too there is one row, the task's, with the stronger of the two
 reasons, and a step's reason is said of the step by its name: "Review
 lockdown PR 1 is due today". The page of every open task says the same of
 that task. Where only the step has a reason its row says its task after its
-project, on the project's line: "Security hardening, in Triage the Vigil
-findings". What cannot wait is above the day and not in Next, and neither is
-a task that looks done, one hidden until later, or one that is not with the
-owner now.
+project, in the row's paragraph: "Security hardening, in Triage the Vigil
+findings", and then the reason. What cannot wait is above the day and not in
+Next, and neither is a task that looks done, one hidden until later, or one
+that is not with the owner now.
 
 ### Where a thing starts
 
-The first step is the one button a row ends its second line with:
+A thing of Next has one first step, or none. A closed row draws no button
+for it: a tap on the row opens it, where the step is taken, and the row's
+long press offers the step as its first entry, in the step's own words. A
+meeting's Join is no row's step, and stays the button its line ends with.
 
-| Step                | When                                                                                                                 | What the button does                                                    |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Answer**          | The task was made from a chat message whose provider can post and read a thread now, and the check judged no other   | Opens the row to the reply                                              |
-| **Start a session** | The check judged that something must be looked up first                                                              | Opens the row to the brief                                              |
-| **Open**            | Anything else with a place: a pull request, a document, a mail, a session                                            | Opens the place, and remembers the owner went                           |
-| **Join**            | A meeting that is on, or starts within ten minutes, with a link                                                      | Opens the link                                                          |
-| none                | Nothing above                                                                                                        | The row opens to the task                                               |
+| Step                | When                                                                                                                 | Where it is taken                                              | Its entry of the row's menu |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------- |
+| **Answer**          | The task was made from a chat message whose provider can post and read a thread now, and the check judged no other   | In the opened row: the reply, its field and Send               | "Answer Lena", which opens the row |
+| **Start a session** | The check judged that something must be looked up first                                                              | In the opened row: the brief, and "Start a session"            | "Start a session", which opens the row |
+| **Open**            | Anything else with a place: a pull request, a document, a mail, a session                                            | At its place: the opened row has the links there, and a session's its "Open the session" | "Open in Slack", "Open the session": opens the place, and remembers the owner went |
+| **Join**            | A meeting that is on, or starts within ten minutes, with a link                                                      | The button its line ends with opens the link                   | none: a meeting has no menu |
+| none                | Nothing above                                                                                                        | The row opens to the task                                      | none                        |
 
-Beside the page column of a wide window, Answer and Start a session select
-the row and bring the reply's field or the brief into view on its page; Open
-and Join leave the app as they do everywhere.
+Beside the page column of a wide window, the entries of Answer and Start a
+session select the row and bring the reply's field or the brief into view on
+its page; Open and Join leave the app as they do everywhere. Chosen on a row
+that stands open already, they bring the reply or the brief into view there.
 
 **The reply** is drawn in the opened row and on the task's page, in the order
 the owner acts: the ask as a quotation, with who said it and when and the way
@@ -553,8 +575,8 @@ says, is not said again there. What is handed over is the text, unchanged:
 the brief" copies it. Nothing runs until the owner sends it there. It is the first step where the check judged so, and stands behind one
 line, "Brief for a session", on every other task that has a place.
 
-**Coming back.** "Open" opens the place and keeps a return point for the
-task. Back in the app that row stands opened, with "You opened this at 11:42"
+**Coming back.** "Open in Slack", from the row's menu, opens the place and
+keeps a return point for the task. Back in the app that row stands opened, with "You opened this at 11:42"
 and its tick. Beside the page column it is selected, and its page says so.
 
 **Not with you now** is one line at the head of the page of every open
@@ -684,6 +706,15 @@ The rules are the engine's, and a test pins each:
 - **Routines are one row a group a day.** The occurrences of one local day
   whose series share a group are one row and one tap, in slot order; one
   reminder a day at the first slot, whose words name no medicine.
+- **One column of times.** A routine's line of Today has when it is due
+  before its name, where a meeting's line has its start: glyph, time, name,
+  one grid down the day's list ("07:30", then "Morning medication"). What it
+  holds stays under it ("5 items", "3 of 5 logged", a dose), and its tick
+  ends its name's line at every text size; at an accessibility text size the
+  time stands over the name, as a meeting's does. Opened, the row is as it
+  was, and one thing alone says when it is due under its name ("At 07:45"),
+  as its line in a widget does. What is done today says when it was done,
+  and has no time before its name.
 - **No durations.** Only real times: when something starts, how long until it.
 - **A step goes with its task.** A task's steps stand under it in its card
   and on its page, "2 of 5 steps", and fold away; the device keeps the fold.
@@ -909,9 +940,10 @@ Where the day leads with Next:
   sent, its ten seconds count and are stopped, a send that was taken back
   says why, and "Open the thread" and "Copy and open" open their place.
 - **The row's own controls act where they are.** Its tick ticks and its long
-  press opens its menu. Open and Join open their place. Answer and Start a
-  session select the row and bring the reply's field or the brief into view
-  on its page. None selects by accident, and no two targets meet.
+  press opens its menu. From that menu, Open leaves the app for its place,
+  and Answer and Start a session select the row and bring the reply's field
+  or the brief into view on its page. A meeting's Join opens its link. None
+  selects by accident, and no two targets meet.
 - **A session's row has no page**, so it opens in place, in columns too.
 - **A row of updates opens in place in every column.** It has no page of its
   own, so a tap selects nothing. The page of every update, behind the

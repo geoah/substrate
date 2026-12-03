@@ -88,6 +88,8 @@ struct OrderTests {
         // One row and one tap for a group: five items, named inside the app only.
         let routine = rows(timeline(pane))[0]
         #expect(routine.title == "Morning medication" && routine.line == "5 items" && routine.state == .next)
+        // When it is due is a field of its own, which a view draws in the column the meetings' times stand in.
+        #expect(routine.time == "07:30")
         guard case let .routine(card) = routine.body else { return #expect(Bool(false)) }
         #expect(card.items.map(\.name).sorted() == ["Magnesium", "Omega-3", "Probiotic", "Vitamin D", "Zinc"])
         #expect(card.done?.title == "All taken" && card.done?.command == .log(row: routine.id, done: true))
@@ -2376,7 +2378,38 @@ struct ReadTests {
         let pane = pane("07:38")
         let skin = try #require(rows(pane).first { $0.title == "Skincare" })
         guard case let .routine(card) = skin.body else { return #expect(Bool(false)) }
-        #expect(card.items.isEmpty && skin.line == "At 07:35")
+        // It has nothing to say of itself under its name: when it is due is the row's time.
+        #expect(card.items.isEmpty && skin.line == nil && skin.time == "07:35")
+    }
+
+    /// The day has one column of times (the owner's third review of the
+    /// day: a routine stood on a card of its own, "At 07:30" under its
+    /// name, apart from the meetings). A routine's row of Today has
+    /// when it is due as a field of its own, written as a meeting's line
+    /// writes its start, and does not say it under its name; what it
+    /// holds stays there. Where no time is drawn before the name (the row
+    /// opened, a widget) one thing alone still says when. A row where
+    /// there are no times has none: what is done today.
+    @Test func aRoutinesRowOfTodayHasItsTimeAsAMeetingsLineHasItsStart() throws {
+        let morning = engine("07:05")
+        let group = try #require(morning.todaysRoutines.first { $0.title == "Morning medication" })
+        let row = try #require(rows(timeline(morning.pane)).first { $0.id == group.id })
+        #expect(row.time == "07:30" && row.time == morning.clock(group.slot))
+        #expect(row.line == "5 items" && row.lineWithTime == "5 items", "what it holds stays under its name")
+        // One thing with nothing to say of it: its time, and no line.
+        let skin = try #require(rows(pane("07:38")).first { $0.title == "Skincare" })
+        #expect(skin.time == "07:35" && skin.line == nil && skin.lineWithTime == "At 07:35")
+        // A meeting's line writes its start by the same clock, so the two are one column.
+        let meeting = try #require(morning.todaysMeetings.first)
+        #expect(timeline(morning.pane).contains { if case let .meeting(line) = $0 { line.start == morning.clock(meeting.start) } else { false } })
+        // A widget draws no time column, and says what it said.
+        let glance = GlancePresenter.item(skin, engine("07:38"))
+        #expect(glance.line == "At 07:35")
+        // What is done today says when it was done, and has no time before its name.
+        let later = engine("11:30")
+        let finished = try #require(later.todaysRoutines.first { later.doneAt($0) != nil })
+        let done = later.doneRow(finished, at: try #require(later.doneAt(finished)))
+        #expect(done.time == nil && done.line != nil && done.lineWithTime == done.line)
     }
 
     @Test func amountsAreWrittenAsPeopleWriteThem() {

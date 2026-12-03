@@ -33,10 +33,10 @@ second app draws them.
 | Buttons             | `TodayButtonStyle`, `IconButton`, `PaneButton`                          |
 | Option list         | `OptionListView`, `DoorView` (its head alone is `DoorHead`), `FlagOptionsView` |
 | A page's filter and field | `FilterDoor`, a `DoorView` that closes after a choice, and `SearchFieldView`: the one way a page is narrowed (every open task, the projects, a project's tasks, the suggested tasks) |
-| Rows                | One head for a task's row wherever it is a line of a list, `RowHead`: its mark, its title cut at two lines with what ends the row on the first, where it is (`ProjectMark`, or a session's place) with the row's one button at that line's end, and why it is here. `RowView` is a row of the day, closed and opened, and draws a suggested task's row on the suggested tasks' page too; `TaskRowLine` is the same row on every other list (the page of every open task, what is not with the owner, what looks done, a project's page and a person's through `TaskLineView`); `MeetingRowView` is a meeting's. A row ends its first line with its tick (a task's, and a suggested task's, which is a task's row led by the assistant's mark) or the arrow of what opens in place (a session's), in an `EndRoom`; its first step is a `StepButton` in a `FirstLineControl`. An opened row keeps its tick, with the button that closes it beside it. A task's row has its menu behind a long press (`rowMenu`, and `rowActions` for a screen reader), closed and opened. A row of Next whose page stands beside the day is drawn as selected by `SelectedLine` |
+| Rows                | One head for a task's row wherever it is a line of a list, `RowHead`: its mark, its title cut at two lines with what ends the row on the first, and under it one paragraph that says where it is and why it is here: the project's tile at a chip's size, its name in ink (or a session's place) and the reason in the second ink, as one run of words beside the tile. A routine's line of Today's timeline has its time before its title, where a meeting's line has its start (`RowHead.clock`, from `Row.time`). `RowView` is a row of the day, closed and opened, and draws a suggested task's row on the suggested tasks' page too; `TaskRowLine` is the same row on every other list (the page of every open task, what is not with the owner, what looks done, a project's page and a person's through `TaskLineView`); `MeetingRowView` is a meeting's. A row ends its first line with its tick (a task's, and a suggested task's, which is a task's row led by the assistant's mark) or the arrow of what opens in place (a session's), in an `EndRoom`. Its first step is no button of the closed row: the opened row holds it, and the row's menu offers it first. Where a list gives a task's row a button of its own ("Still open", "Give it to me"; a session's Open, a `StepButton`, on the page of what is not with the owner), it ends the line that says where the row is, in a `FirstLineControl`. An opened row keeps its tick, with the button that closes it beside it. A task's row has its menu behind a long press (`rowMenu`, and `rowActions` for a screen reader), closed and opened, and a row of Next acts on its first entry as the step's button did (`RowView.perform`). A row of Next whose page stands beside the day is drawn as selected by `SelectedLine` |
 | The line that says now | `NowLineView`: one thin rule across the column, on the ground between two surfaces, with the time on it in the column the meetings' times stand in, in ink; one accessibility element ("Now, 13:04") |
-| A part's head       | `PartHeadView`: the part's name on the ground, and at the line's end its one door, a quiet button with the arrow of what opens a page ("All tasks, 80" on Next's, "Plan" on Today's). Every named part of the day is headed by it and by nothing else (`PanePlace.Kind.head`) |
-| A line that stands for more | In the day, `DayLineView` over `LineFace` ("Tasks that look done, 3"); at the head of a page, `PageLines` over `PageLineView`, on the page's card and its list's grid ("Not with you now, 2" and "Suggested tasks, 4" over every open task, "Priorities, 4" over the list of projects). In the day, with `LooksDoneRowView` for a task that looks done, a task's row (`TaskRowLine`) with "Still open" at the end of its project's line, which opens in place to the line the check quotes and what it rests on; `EarlierView` is such a line over what is done, the day's first under the bar; `NoteLineView` is one quiet line of what is still being read |
+| A part's head       | `PartHeadView`: the part's name on the ground, and at the line's end its one door, a quiet button with the arrow of what opens a page ("All updates, 12" on Updates', "All tasks, 80" on Next's, "Plan" on Today's). Every named part of the day is headed by it and by nothing else (`PanePlace.Kind.head`) |
+| A line that stands for more | In the day, `DayLineView` over `LineFace` ("Tasks that look done, 3"); at the head of a page, `PageLines` over `PageLineView`, on the page's card and its list's grid ("Not with you now, 2" and "Suggested tasks, 4" over every open task, "Priorities, 4" over the list of projects). In the day, with `LooksDoneRowView` for a task that looks done, a task's row (`TaskRowLine`) with "Still open" at the end of its project's line, which opens in place to the line the check quotes and what it rests on; `EarlierView` is such a line over what is done, a line of Today's list; `NoteLineView` is one quiet line of what is still being read |
 | Where a thing starts | `StartViews`: `ReplyCardView` (the ask, `ReplySinceView`, which folds what follows the owner's own reply in a conversation behind one line, `ReplyFoundView`, `ReplyFieldView` with dictation, `ReplySendView` whose Send becomes `SendCountdownView`, `ReplyAnswersView`, `ReplyDoubtView`, `ReplySentView`); `SessionBriefView`, which draws the brief's parts as the card's own content and in no box, and `SessionBriefDoor` where the brief is not the first step; `OpenedMarkView`; `HoldingLineView`; `SessionCardView` and `HeldTasksView`; `SentSectionView` in the close. The part a step is taken in is named for the scroll view around it (`startPlace`, over `ScrollPlace`), which brings it into view and keeps it there while its field has the keyboard; what is typed under "Bad suggestion" is kept in view with its Save the same way (`keptInView`) |
 | A send, wherever the owner is | `SendLines`: `SendLinesView` (the lines on one surface at the bottom of the window, a hairline between two) over `SendLineView` (where it goes with `SendCountdownView`, "Sending…", or why it did not go with "Open the reply" and "Close"); `SendLinesOver` is the same as a bar at the bottom of a sheet; a card says it shows its send with `showsSend(of:notice:)`, and what covers a card says so with `covered(_:)` |
 | What is not with the owner | `NotWithYouPageView`: `WaitingRowView` and `SessionLineView`, each a `TaskRowLine`: a task's row with "Give it to me" (a `LineEndButton`) at the end of its project's line and its tick, and a session's with Open (a `StepButton`) at the end of the line that says what runs it |
@@ -80,19 +80,27 @@ The rules the guide gives hold in the views, not in each screen:
   task, `PageDoor`, `PageLineView`, and after the word of the door on a part's head). An open card's close button is the same arrow up, and "Show all" has the arrow of what
   opens in place after its words. A line of a list of things (a task, a project, a step, a meeting) opens that
   thing's page and draws no arrow for it: its end is its own control's, a tick, its fold's arrow, its count or
-  the button of a first step, and two arrows at one end would say two things. No system disclosure is used:
+  a meeting's Join, and two arrows at one end would say two things. No system disclosure is used:
   its arrow points right for what opens in place.
 - A closed row is its title, cut at two lines of its own, and what stands under it. What ends it stands at the
   middle of the title's first line, and ends where every other row's does (`PaneSizes.DayRow`). What is under
   the title has the row's whole width: the title's first line keeps the control's room (`RowHead.end`), and
   the control is laid over it, beside the row's own button and not inside it. A task's row says where it is
-  and why it is here there, and its first step is a button at the end of the line that says where it is, low
-  (`TodayButtonStyle.Kind.step`, 28 points) and laid over the room the head keeps for it (`StepRoom`). On a
-  row of a phone's width the two are always two lines, the project's name cut before it wraps beside the
-  button; on a wider row they share one line where they fit
-  ([the grid](../docs/seam.md#the-grid-a-closed-line-stands-on)). Under a tick the button's target hangs
-  below its shape (`HangingTarget`), so the two never share a touch. A screen reader goes through a row as
-  one group (`rowGroup`): the row, its first step, its tick.
+  and why it is here there, in one paragraph (`RowHead.under`): the project's tile at its leading edge, at
+  the middle of its first line, then the project's name in ink and the reason in the second ink, one run
+  of words that wraps beside the tile. It is one line where it fits, on a phone too; where it needs two
+  and the name and the reason each fit a line, the reason is the second, so no date is cut in two; else
+  it runs on, where two lines hold it; else a name longer than its line is cut and the reason keeps the
+  second line (`RowHead.held`); and at an accessibility text size nothing is cut
+  ([the grid](../docs/seam.md#the-grid-a-closed-line-stands-on)). The row has no button for its first
+  step: a tap opens the row, where the step is taken, and the row's menu offers it first. Where a list
+  gives the row a button of its own ("Still open", "Give it to me"), it ends the first line under the
+  title, low (`TodayButtonStyle.Kind.step`, 28 points) and laid over the room the head keeps for it
+  (`ButtonRoom`): the paragraph stands beside it on that line where all of it fits, and else the
+  project's name does, cut before it would wrap beside the button, with the reason under it at the row's
+  whole width. Under a tick that button's target hangs below its shape (`HangingTarget`), so the two
+  never share a touch. A screen reader goes through a row as one group (`rowGroup`): the row, that
+  button where it has one, its tick.
 - What starts a thing is drawn on the card it is opened in, in the order it is used, and in no box of its own:
   a field and an option list have their bed, a quotation its rule, and nothing else is framed. A send's ten
   seconds are drawn as a finish's three are, a fill draining under the button's word, and say in words that
@@ -111,6 +119,11 @@ The rules the guide gives hold in the views, not in each screen:
   microphone's own tick ends the listening first. A field that is locked on a send listens to nothing.
 - The arrow of a link that opens elsewhere stands after its word on every button that leaves the app
   (`ButtonWord`, `StepButton`, `SourceLinksView`).
+- A step is taken in the opened row. A closed row of Next has no button for its first step, so the row a
+  tap opens is where it is taken: Answer in the reply, Start a session in the brief, and Open by the
+  card's own link to the step's place, which does what the step does and tells the core the owner went
+  (`rowStep`, which `RowBodyView` hands down and `SourceLinksView` reads); where no link of the card goes
+  there, the step is a button before the links (`TaskCardView`).
 - A button does all it says (`PaneActions.perform`): it sends its command, opens its page and opens its
   address. "Open the thread", on a reply that may have gone, is one button that opens the thread and tells
   the core the owner went; "Copy and open" puts the words on the clipboard first (`PaneActions.copy`).
@@ -134,7 +147,8 @@ The rules the guide gives hold in the views, not in each screen:
   the reply's field with its notice, where the words go and Send. While the field has the keyboard, the
   scroll view brings that part into view when its room shrinks, when the part grows by a line, and once the
   keyboard is up, moving no further than shows it whole, and where the room is too low, its end. The same
-  name is what a first step taken beside the page column asks its page for (`PaneViewState.sought`).
+  name is what a first step taken from a row's menu beside the page column asks its page for
+  (`PaneViewState.sought`).
 - Every line of the day stands on one grid: the bar's date, the name over a part, a row's
   glyph, a line's mark and the tile of a project's updates start on one edge, their words on another, and
   what ends them (a tick, a button, an arrow, a count, the bar's buttons, a part's door) ends on a third.
@@ -170,7 +184,8 @@ The rules the guide gives hold in the views, not in each screen:
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
 - A control whose word is the same on every row says whose it is to a screen reader, and draws its word
   alone: a button reads `ButtonPresentation.spoken` (`PaneButton`, `SendCountdownView`, `said(_:)` on a
-  menu's entry and `rowActions`), a first step its `label` (`StepButton`). What a send did is announced
+  menu's entry and `rowActions`), a first step its `label` (its entry of the row's menu; a meeting's Join
+  and a session's Open, `StepButton`). What a send did is announced
   (`PaneViewState.followed(sends:after:reply:)`), and the seconds of its countdown are marked as text that
   updates often.
 - Colour is `TodayLook`'s and nothing else names one. The mock-up is light only; the dark values are
@@ -190,9 +205,9 @@ two from 900 and never three. Where the day leads with Next (`NextColumns`), two
 what is selected in Next, and three are Next (with what stands above it), that page and
 Today, whole under its head; a conversation opens as a card over the last of
 them, and the day's own field steps aside while it is open. A task's row of Next is selected by
-a tap, and by a step that is taken in it, which asks its page for the reply or the brief
-(`PaneViewState.take`); it is drawn with a quiet fill and an outline (`SelectedLine`). Its tick, its menu
-and a step that leaves the app act where they are, and a
+a tap, and by a step that is taken in it (Answer, Start a session, from its menu), which asks its page for
+the reply or the brief (`PaneViewState.take`); it is drawn with a quiet fill and an outline
+(`SelectedLine`). Its tick and its menu act where they are, and a
 session's row, which has no page, opens in place. In the other arrangement (`DayColumns`), two are the day
 and the conversation, and three are
 the day, a page or the projects, and the conversation; a screen with no conversation to show (a drawing with
@@ -273,8 +288,8 @@ other arrangement (`updates-columns-…`). The component sheet `guide-updates` h
 
 Where each thing starts is drawn from the core's own day by `Tests/StartGalleryTests.swift` (`start-…`),
 each scene at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark: the day
-with each way a row ends (a task's tick with Answer, Start a session or Open under it, a session's row), at
-the narrowest phone too; Today while the calendar is read; the reply in each of
+with each kind of thing that starts somewhere (a task to answer, one for a session, one with a place, a
+session's row), none with a button for its step, at the narrowest phone too; Today while the calendar is read; the reply in each of
 `TodayFixtures.replyStates`, in its opened row and on its task's page, the ten seconds drawn three seconds
 in; the reply in a short frame, as over a keyboard, and the page and the opened row brought to where a
 keyboard brings them, in a frame 480 points high that holds the field with two lines of words, where they
@@ -301,18 +316,32 @@ sends have a line, that a card in view takes its line away and one below the fol
 a conversation's card does not, and that a notice is said until the owner has had it.
 
 One row for a task, everywhere, is drawn by `Tests/RowsGalleryTests.swift` (`rows-…`), from the core's own
-day: a project's name too long for its line beside a button, on a phone, at the narrowest phone, in a
-column of a phone's width and on wide rows, where project, reason and button share a line; a row opened
-with its tick, the tick counting on the opened row, and a task's page with its tick at its title; the
-suggested tasks' page with a row closed, opened, ticked and closed from its menu, and narrowed to one
-project; what looks done and what is not with the owner under long names, and a looks-done row opened in
-place; a direct message's "Since then" folded and opened; the field under "Bad suggestion" with its Save;
-and the priorities' page and the list of projects with a long name inside another.
+day: Next with a row of each kind (`rows-kinds-…`: a task with a short title on a project, one with a long
+title on a project with a long name and a long reason, one on no project, a step of a task, a session, a
+suggested task and one flagged High), each with its paragraph and none with a button for its step, at
+each size, at the narrowest phone, at a large text size and beside the page column; the same day with a
+row opened to its brief and to its reply, on the page of every open task and on a project's page, and
+with a tick counting, a row closed as "Won't do" and what is done today; a project's name too long for
+its line, on a phone, at the narrowest phone, in a column of a phone's width and on wide rows, where
+project and reason share a line; a routine's line among the lines of Today (`rows-routine-times-…`),
+with its time in the meetings' column, opened, not read yet, and at a large text size, where the time
+stands over the name; a row opened with its tick, the tick counting on the opened row, and a task's page
+with its tick at its title; the suggested tasks' page with a row closed, opened, ticked and closed from
+its menu, and narrowed to one project; what looks done and what is not with the owner under long names,
+and a looks-done row opened in place; a direct message's "Since then" folded and opened; the field under
+"Bad suggestion" with its Save; and the priorities' page and the list of projects with a long name inside
+another.
 `Tests/RowLayoutTests.swift` holds the row's own layout by what is drawn: that a title never gives way to
-the line under it, that a narrow row's project and reason are always two lines and a wide row's one where
-they fit, that a long name is cut beside a button, that a reason runs to two lines and to all of them at
-an accessibility size, that a project's counts end its name's first line and no word of the name is broken
-for them; and what the screen keeps of a row.
+the line under it; that where a row is and why it is here are one paragraph, one line where they fit, on
+a narrow row as on a wide one; that the paragraph runs to a second line beside its tile and is cut after
+two; that it breaks between the project's name and the reason where each then fits its line; that where
+it must be cut the reason keeps its line and the name is what is cut; that a button of the list's own
+ends the first line under the title, with a long name cut beside it and the reason under it; that a
+reason is drawn whole at an accessibility size; that a closed row draws no button for its first step and
+keeps no room for one; that a routine's time and name are drawn where a meeting's start and title are,
+point for point, with what it holds under its time, and that at an accessibility size the time stands
+over the name and the tick ends the name's line; that a project's counts end its name's first line and no
+word of the name is broken for them; and what the screen keeps of a row.
 
 The day in its named parts is drawn by `Tests/PartsGalleryTests.swift` (`parts-…`), from the core's own
 day: the day at four moments (waking, with nothing of what came in read, the plan not saved and a routine yesterday

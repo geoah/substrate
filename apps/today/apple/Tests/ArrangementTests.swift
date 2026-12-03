@@ -885,10 +885,10 @@ import TodayCore
         #expect(state.opened.isEmpty)
     }
 
-    /// The first step's button of a row beside the page column: Answer and
-    /// Start a session select the row and ask its page for where the step
-    /// is taken; Open is taken outside the app and asks for nothing. In one
-    /// column the same button opens the row in place, as before.
+    /// A row's first step, from its menu, beside the page column: Answer
+    /// and Start a session select the row and ask its page for where the
+    /// step is taken; Open is taken outside the app and asks for nothing.
+    /// In one column the same entry opens the row in place.
     @Test func aStepTakenInARowSelectsItAndAsksItsPageForWhereItIsTaken() throws {
         let app = GalleryTests.startDay()
         func row(_ task: String) throws -> Row { try #require(app.pane.next.rows.first { $0.row.id == "task:" + task }).row }
@@ -915,7 +915,7 @@ import TodayCore
         #expect(state.selected == "row:task:s-export" && state.sought == nil)
         state.take(.brief("s-export"), in: "row:task:s-export")
         #expect(state.sought == .brief("s-export"))
-        // In one column the button opens its row in place, and nothing is asked of a page.
+        // In one column the step opens its row in place, and nothing is asked of a page.
         state.selecting([])
         state.take(.reply("s-pilot"), in: "row:task:s-pilot")
         #expect(state.isOpen("row:task:s-pilot") && state.selected == "row:task:s-export" && state.picked == 4)
@@ -1048,8 +1048,8 @@ import TodayCore
         scrollViews(in: hosting, of: hosting).first { $0.frame.minX <= x && x <= $0.frame.maxX }.map { $0.view.contentView.bounds.origin.y }
     }
 
-    /// Answer, pressed in a row beside the page column, in a window too
-    /// low for the page: the row is selected and its page stands scrolled
+    /// Answer, chosen from the menu of a row beside the page column, in a
+    /// window too low for the page: the row is selected and its page stands scrolled
     /// to where the reply is written, with the request spent. A tap on the
     /// row's words shows the same page from its top.
     @Test func answerBringsTheRepliesFieldIntoViewOnItsPage() async throws {

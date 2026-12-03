@@ -413,7 +413,8 @@ enum HandScenes {
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
-    /// the project it is on and its first step.
+    /// the project it is on and its first step, which a closed row draws
+    /// no button for.
     static func next(_ rule: NextRule, _ row: Row, step: FirstStep? = nil, project: ProjectChip? = nil) -> NextRow {
         var row = row
         if let step { row.step = step }
@@ -470,7 +471,8 @@ enum HandScenes {
                         body: .routine(
                             RoutineCard(
                                 items: [], done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-walk", done: true)),
-                                skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-walk", done: false)))))),
+                                skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-walk", done: false)))),
+                        time: "13:30")),
                 .meeting(
                     meeting(
                         "tomas", "14:20", "14:40", "Tomas", people: ["TV"],
@@ -495,7 +497,8 @@ enum HandScenes {
                 : ButtonPresentation("Undo", glyph: .done, iconOnly: true, role: .primary, command: .unlog(id)))
     }
 
-    /// The morning's group of medication: a line of Today's timeline, which opens to its items.
+    /// The morning's group of medication: a line of Today's timeline at
+    /// its time, which opens to its items.
     static let morningRoutine = Row(
         id: "r-morning", glyph: .routine, title: "Morning medication", line: "5 items", state: .next,
         trailing: .tick(ButtonPresentation("All taken", glyph: .done, iconOnly: true, role: .secondary, command: .log(row: "r-morning", done: true))),
@@ -507,7 +510,8 @@ enum HandScenes {
                 ],
                 done: ButtonPresentation("All taken", role: .primary, wide: true, command: .log(row: "r-morning", done: true)),
                 skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-morning", done: false)),
-                notLogged: "Not logged since Sat 17 Oct.")))
+                notLogged: "Not logged since Sat 17 Oct.")),
+        time: "07:30")
 
     /// 07:05: waking. The plan is not saved yet, so its row leads Next.
     static let wake = pane(
@@ -550,7 +554,8 @@ enum HandScenes {
                                 RoutineCard.Item(id: "s3", name: "Sunscreen", detail: "SPF 50"),
                             ],
                             done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
-                            skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))))),
+                            skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))),
+                    time: "07:35")),
             .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda", until: "in 55 min")),
         ])
 

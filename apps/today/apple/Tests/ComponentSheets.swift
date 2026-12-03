@@ -361,16 +361,24 @@ enum ComponentSheets {
                 ])
             }
             Case(caption: "The line that says now: above it what was due and is still open, under it what comes after", carded: false) {
-                PaneItemsView(items: [
-                    .row(
-                        Row(
-                            id: "r-late", glyph: .routine, title: "Meditate", line: "At 07:45", state: .next,
-                            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true)),
-                            body: .routine(RoutineCard(items: [], done: nil, skip: nil)))),
-                    .now(NowLine(time: "13:04", said: "Now, 13:04")),
-                    .meeting(h.meeting("m3", "14:20", "14:40", "Tomas", people: ["TV"], line: nil)),
-                    .meeting(h.meeting("m4", "14:40", "15:00", "Viktor", people: ["VL"], line: nil)),
-                ])
+                PaneItemsView(
+                    items: [
+                        .row(
+                            Row(
+                                id: "r-late", glyph: .routine, title: "Meditate", state: .next,
+                                trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true)),
+                                body: .routine(RoutineCard(items: [], done: nil, skip: nil)), time: "07:45")),
+                        .now(NowLine(time: "13:04", said: "Now, 13:04")),
+                        .meeting(h.meeting("m3", "14:20", "14:40", "Tomas", people: ["TV"], line: nil)),
+                        .meeting(h.meeting("m4", "14:40", "15:00", "Viktor", people: ["VL"], line: nil)),
+                    ], named: true)
+            }
+            Case(caption: "A routine among meetings: its time stands in their column, and what it holds under it", carded: false) {
+                PaneItemsView(
+                    items: [
+                        .row(h.morningRoutine),
+                        .meeting(h.meeting("m3", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda")),
+                    ], named: true)
             }
             Case(caption: "Two meetings that share time: two lines, tied, and marked while no choice is made", carded: false) {
                 PaneItemsView(items: [.meeting(h.meeting("m2", "14:40", "15:00", "Viktor", people: ["VL"], line: nil))] + h.tied(toChoose: true))

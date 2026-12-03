@@ -325,7 +325,8 @@ extension DayEngine {
     /// the repository keeps the owner's corrections, and Not mine where
     /// they can say why. Nothing for a task that is closed. Each entry
     /// names its task to a screen reader (`ButtonPresentation.said`): the
-    /// menu's words alone do not say which row they are of.
+    /// menu's words alone do not say which row they are of. A row of Next
+    /// offers its first step before these (`stepEntry`).
     func rowMenu(_ task: TaskItem) -> [ButtonPresentation] {
         func entry(_ title: String, _ command: TodayCommand) -> ButtonPresentation {
             ButtonPresentation(title, role: .quiet, command: command, said: DayEngine.said(title, of: task.name))
@@ -356,6 +357,34 @@ extension DayEngine {
     static func said(_ word: String, of name: String) -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? word : "\(word): \(name)"
+    }
+
+    /// The word alone of what `said(_:of:)` wrote with a task's name:
+    /// "Answer Lena" of "Answer Lena: Tell Lena which build goes to the
+    /// pilot". What was said without the name is its word already.
+    static func word(in said: String, of name: String) -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, said.hasSuffix(": " + name) else { return said }
+        return String(said.dropLast(name.count + 2))
+    }
+
+    /// A row's first step as the first entry of its menu, in the step's
+    /// own words: "Answer Lena", "Start a session", "Open in Slack", "Open
+    /// the session". A closed row draws no button for its step: a tap on
+    /// the row opens it, where the step is taken, and a long press offers
+    /// the step first. A screen reader is told the step with its task, as
+    /// it was told the button (`FirstStep.label`).
+    ///
+    /// The entry does what the button did. A step that leaves the app
+    /// (Open) sends the step's command and opens its address, as any
+    /// button does. One that is taken in the row (Answer, Start a session)
+    /// carries neither: a view opens the row for it (`Row.stepEntry`).
+    /// - Parameter name: the name of the task the step is of, which its
+    ///   label ends with; empty for a session's own step.
+    static func stepEntry(_ step: FirstStep, of name: String = "") -> ButtonPresentation {
+        let words = word(in: step.label, of: name)
+        return ButtonPresentation(
+            words, role: .quiet, command: step.command, url: step.opensRow ? nil : step.url, said: words == step.label ? nil : step.label)
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,

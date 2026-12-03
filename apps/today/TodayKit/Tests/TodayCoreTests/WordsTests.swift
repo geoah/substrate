@@ -464,17 +464,19 @@ struct AnswerNameTests {
         let pane = day.pane
         // A suggested task's row of Next: its menu behind a long press, in the order drawn, and its tick's name.
         let row = try #require(pane.next.rows.first { $0.id.hasPrefix("heard:") }?.row)
-        #expect(row.menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
+        // After its first step, where it has one, which a row of Next offers first.
+        let menu = row.menu.filter { $0 != row.stepEntry }
+        #expect(menu.map(\.title) == ["Keep as a task", "Done", "Won't do", "Bad suggestion", "Not mine"])
         guard case let .tick(tick) = row.trailing, case let .heard(item) = row.body else { return #expect(Bool(false)) }
-        #expect(tick.title == "Done" && tick.command == row.menu[1].command)
+        #expect(tick.title == "Done" && tick.command == menu[1].command)
         // Opened, its list: the same five names. What each writes is as it was.
         #expect(item.options.rows.map(\.name) == ["Keep as a task", "Done", "Won't do", "Not mine", "Bad suggestion"])
         #expect(item.options.rows.map(\.id) == ["task", "done", "dismiss", "notmine", "other"])
-        #expect(Set(item.options.rows.map(\.name)) == Set(row.menu.map(\.title)))
+        #expect(Set(item.options.rows.map(\.name)) == Set(menu.map(\.title)))
         // The page of every open task draws the same row: the same menu, the same tick.
         guard case let .openTasks(open) = day.page(.openTasks) else { return #expect(Bool(false)) }
         let listed = try #require(open.groups.flatMap(\.rows).first { $0.suggested })
-        #expect(listed.menu.map(\.title) == row.menu.map(\.title) && listed.tick.title == "Done")
+        #expect(listed.menu.map(\.title) == menu.map(\.title) && listed.tick.title == "Done")
         // The suggested tasks' page: what Moss would do, in the same words, and every row's list.
         let page = day.suggestedPage
         let advised = Set(page.items.compactMap(\.advised))
@@ -1017,13 +1019,16 @@ struct FragmentTests {
     }
 
     @Test func aRoutinesRowItsItemsAndItsFinishedRowAreFragmentsAndItsCardKeepsItsSentence() throws {
-        // A group of several says how many it holds, and one thing alone says when.
+        // A group of several says how many it holds. One thing alone has nothing to say under its name: when it
+        // is due is the row's time, and where no time is drawn before the name it says when there.
         let morning = engine("07:05")
         let group = try #require(morning.todaysRoutines.first { $0.occurrences.count > 1 })
         #expect(morning.row(group, state: .next).line == "\(group.occurrences.count) items")
         let alone = try #require(
             morning.todaysRoutines.first { $0.occurrences.count == 1 && morning.day.series[$0.occurrences[0].series].flatMap(morning.detail) == nil })
-        #expect(morning.row(alone, state: .next).line == "At \(morning.clock(alone.slot))")
+        let single = morning.row(alone, state: .next)
+        #expect(single.line == nil && single.lineWithTime == "At \(morning.clock(alone.slot))")
+        #expect(Words.fragment(single.lineWithTime ?? "") == single.lineWithTime)
         // Finished, its row of what is done is a fragment, and the sentence in its opened card keeps its stop.
         let done = engine("11:30")
         let finished = try #require(done.todaysRoutines.first { done.doneAt($0) != nil })

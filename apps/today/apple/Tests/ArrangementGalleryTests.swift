@@ -57,9 +57,9 @@ extension GalleryTests {
     }
 
     /// Where each thing starts, beside the page column: the day whose rows
-    /// say their project, end with their tick and have their first step as
-    /// a button, at each size the arrangements are looked at, in light and
-    /// in dark. A task's row selected by its Answer, with the reply on its
+    /// say their project and end with their tick, at each size the
+    /// arrangements are looked at, in light and in dark. A task's row
+    /// selected by its Answer, from its menu, with the reply on its
     /// page brought to where it is written; the same reply three seconds
     /// into its ten; the day's conversation over the last column; "Earlier
     /// today" opened, under Today's head in Today's column where Today

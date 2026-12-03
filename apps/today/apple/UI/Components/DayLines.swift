@@ -2,25 +2,22 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-// What ends a row of Next, and the lines of the day that stand for more
-// than they show: what looks done, every open task, what is done today and
-// the suggested tasks.
+// A step as a button that ends a line, and the lines of the day that
+// stand for more than they show: what looks done, every open task, what is
+// done today and the suggested tasks.
 
-/// The first step of a thing, as the one button its closed line ends with.
-/// Open leaves the app for the place the thing lives, and says so with the
-/// arrow of a link that opens elsewhere; Join opens a meeting's link, and
-/// is filled, being what the moment asks for; Answer and Start a session
-/// open the row, where the step is taken.
+/// A step as the one button a closed line ends with, where a line has one:
+/// a meeting that is on or about to start ends with Join, which opens its
+/// link and is filled, being what the moment asks for; a session's line on
+/// the page of what is not with the owner ends with Open, which leaves the
+/// app for the session's own page and says so with the arrow of a link
+/// that opens elsewhere. A row of Next ends with no such button: its first
+/// step is taken in the opened row, and its menu offers it first
+/// (`Row.stepEntry`).
 struct StepButton: View {
     @Environment(\.sizes) private var sizes
     var step: FirstStep
-    /// It stands under a tick: its target hangs below it and leaves the
-    /// room over it to the tick.
-    var below = false
-    /// The row's page stands beside the day: a step taken in the row is
-    /// taken on that page, and a screen reader is told so.
-    var beside = false
-    /// Opens the row the button ends, for a step that is taken inside it.
+    /// Opens the line the button ends, for a step that is taken inside it.
     var open: () -> Void
 
     @Environment(\.pane) private var pane
@@ -34,9 +31,9 @@ struct StepButton: View {
                 }
             }
         }
-        .buttonStyle(TodayButtonStyle(kind: step.kind == .join ? .stepPrimary : .step, hangs: below))
+        .buttonStyle(.today(step.kind == .join ? .stepPrimary : .step))
         .accessibilityLabel(step.label)
-        .accessibilityHint(step.opensRow ? (beside ? "Shows it on its page, beside the day" : "Opens it in place") : "")
+        .accessibilityHint(step.opensRow ? "Opens it in place" : "")
     }
 
     private func act() {

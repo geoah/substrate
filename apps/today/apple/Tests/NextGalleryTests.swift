@@ -198,7 +198,7 @@ extension GalleryTests {
         var body: some View {
             ComponentSheets.Sheet {
                 ComponentSheets.Case(
-                    caption: "A row of Next: its title and its tick, where it is with its first step at that line's end, and why it is here",
+                    caption: "A row of Next: its title and its tick, where it is, and why it is here. No button for its first step",
                     carded: false
                 ) {
                     PaneItemsView(items: h.nextRows.map { .row($0.row) })

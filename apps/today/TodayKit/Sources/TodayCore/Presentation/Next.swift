@@ -2,11 +2,10 @@ import Foundation
 
 // Next: what to work on, and where each thing starts (proposal 111). Its
 // head, with the door to every open task. "Plan the day" first, while the
-// plan is not saved. At most seven open things, each
-// with the reason it is there and its first step as a button; under them,
-// where more things have a reason to be there, one line that opens in
-// place to them; and then the line of what looks done, which opens in
-// place too.
+// plan is not saved. At most seven open things, each with the reason it is
+// there and its first step; under them, where more things have a reason to
+// be there, one line that opens in place to them; and then the line of
+// what looks done, which opens in place too.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -41,11 +40,13 @@ public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable
     public static func < (lhs: NextRule, rhs: NextRule) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// The first real step of a thing, as the one button its closed line ends
-/// with, by the design's table (proposal 111). `open` and `join` leave the
-/// app for the place the thing lives; `answer` and `session` open the row,
-/// where the step is taken. A thing with none has no such button: its row
-/// ends with its tick, and opens to the task as it always did.
+/// The first real step of a thing, by the design's table (proposal 111).
+/// `open` and `join` leave the app for the place the thing lives; `answer`
+/// and `session` are taken in the opened row. A meeting's line ends with
+/// its Join as a button. A row of Next draws no button for its step: a tap
+/// opens the row, where the step is taken, and the row's menu offers the
+/// step first (`Row.menu`). A thing with none opens to the task as it
+/// always did.
 public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
         /// The owner's own line, sent on an explicit Send: it opens the row
@@ -103,7 +104,7 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     /// a link that opens elsewhere.
     public var leaves: Bool { kind == .open }
 
-    /// Whether a tap opens the row it ends, in place.
+    /// Whether it is taken in the opened row: taking it opens the row.
     public var opensRow: Bool { kind == .answer || kind == .session }
 }
 
@@ -178,7 +179,7 @@ public struct NextPresentation: Codable, Equatable, Sendable {
 /// line says what they are and then how many, as every line that stands
 /// for items does ("More that needs you, 3"), and opens in place to them:
 /// each is the row Next would hold, in Next's own order, with its project,
-/// its reason, its first step and what ends it. Twenty at most, and the
+/// its reason and what ends it. Twenty at most, and the
 /// line counts the ones it lists. What is owed at a meeting that is on or
 /// about to start stands above that meeting and is not among them.
 public struct NextMore: Codable, Equatable, Sendable {
@@ -194,17 +195,18 @@ public struct NextMore: Codable, Equatable, Sendable {
 
 /// One thing in Next: an open task, a suggested one, or an agent session
 /// that needs the owner. Its row is a row of the day: its title, its
-/// project and the reason it is here, its first step as a button on that
-/// line, and what ends it: a task's tick, always, so it can be marked
-/// done; the arrow of what opens in place on a suggestion and a session.
-/// A suggestion is led by the assistant's mark and its stripe is hollow.
+/// project and the reason it is here as one paragraph under it, and what
+/// ends it: a task's tick, and a suggested task's, always, so it can be
+/// marked done; the arrow of what opens in place on a session. Its first
+/// step is the opened row's, and the first entry of the row's menu. A
+/// suggestion is led by the assistant's mark and its stripe is hollow.
 public struct NextRow: Codable, Equatable, Sendable, Identifiable {
     /// The rule that put it here.
     public var rule: NextRule
     public var row: Row
 
     public var id: String { row.id }
-    /// Its first step, where it has one: a button on its reason's line.
+    /// Its first step, where it has one.
     public var step: FirstStep? { row.step }
 
     public init(rule: NextRule, row: Row) {

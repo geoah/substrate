@@ -45,12 +45,13 @@ struct RowsTests {
         // A session that asked something is a row of Next (rule 4), whatever else the day's seven hold.
         let asked = engine.nextRow(try #require(engine.sessionsNeeding.first { $0.id == "studio-b2" })).row
         #expect(asked.id == "session:studio-b2")
-        // Its name; what runs it and where, once, on the line a task's project has; why it is here; and Open.
+        // Its name; what runs it and where, once, where a task's project stands; why it is here; and its step, Open.
         #expect(asked.title == "Draft the migration plan" && asked.project == nil)
         #expect(asked.place == "Claude Code on studio")
         #expect(asked.line == "Asked you something Tue 17 Nov 12:29" && asked.step?.title == "Open")
-        // It is no task: it has no tick and no menu, and ends with the arrow of what opens in place.
-        #expect(asked.trailing == .opens && asked.menu.isEmpty)
+        // It is no task: it has no tick, and ends with the arrow of what opens in place. A long press offers its
+        // step and nothing that is a task's.
+        #expect(asked.trailing == .opens && asked.menu.map(\.title) == ["Open the session"] && asked.stepEntry == asked.menu.first)
         // A task's row says no place: its project is where it is.
         let first = try #require(day.pane.next.rows.first { $0.row.project != nil }).row
         #expect(first.place == nil)
@@ -129,14 +130,15 @@ struct RowsTests {
             #expect(item.project?.id == engine.day.list(task.list)?.id)
         }
         #expect(page.items.contains { $0.project != nil })
-        // The row in Next and the row here are one thing: the same tick, the same menu.
+        // The row in Next and the row here are one thing: the same tick, and the same menu after the first step a
+        // row of Next offers first.
         let next = try #require(
             engine.nextThings.compactMap { thing -> Row? in
                 if case let .task(entry) = thing, entry.task.isProposed { engine.nextRow(entry).row } else { nil }
             }.first)
         let same = try #require(page.items.first { "heard:" + $0.id == next.id })
         let tick = try #require(same.tick)
-        #expect(next.trailing == .tick(tick) && next.menu == same.menu && next.project == same.project)
+        #expect(next.trailing == .tick(tick) && next.menu.filter { $0 != next.stepEntry } == same.menu && next.project == same.project)
     }
 
     @Test func narrowedToOneProjectASuggestedRowDoesNotSayItsProject() throws {
