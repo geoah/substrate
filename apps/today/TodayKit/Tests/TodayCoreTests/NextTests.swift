@@ -740,7 +740,7 @@ struct NextTests {
         // say "the Lantern standup" name a meeting, and are no stand-in for the project Lantern.
         let named = TodayCoreTests.engine(
             "11:30",
-            edit: only([task("named", list: "lantern"), waiting("named", "Newell, who asked in the Lantern standup, since Wednesday 18 November")]))
+            edit: only([task("named", list: "lantern"), waiting("named", "Corin, who asked in the Lantern standup, since Wednesday 18 November")]))
         let entry = try #require(named.nextEntries.first)
         let row = named.nextRow(entry).row
         #expect(row.line?.contains("Lantern standup") == true && row.project?.name == "Lantern" && named.rowProject(entry.task)?.id == "lantern")

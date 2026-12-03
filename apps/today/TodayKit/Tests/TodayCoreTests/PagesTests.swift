@@ -397,8 +397,8 @@ struct ProjectsListTests {
         // Three deep, two flags in one branch: each stands under the nearest listed above it.
         let deep = try projects(.flagged, edit: TodayFixtures.thirty)
         let nested = Dictionary(uniqueKeysWithValues: deep.lines.map { ($0.id, $0) })
-        #expect(nested["reflection"]?.nesting.depth == 0 && nested["applications"]?.nesting.under == ["project:reflection"])
-        #expect(nested["onboarding"]?.nesting.under == ["project:reflection", "project:applications"] && nested["onboarding"]?.compact == true)
+        #expect(nested["redwood"]?.nesting.depth == 0 && nested["applications"]?.nesting.under == ["project:redwood"])
+        #expect(nested["onboarding"]?.nesting.under == ["project:redwood", "project:applications"] && nested["onboarding"]?.compact == true)
         #expect(nested["platform"] == nil, "a project with no flag is not among the flagged, whatever it is inside")
         // The suggested tasks order by the same priorities: a flagged project's first, at any depth.
         let page = present("08:30") { state in
@@ -454,8 +454,8 @@ struct ProjectsListTests {
         // Typed: every project whose path holds each word, in any order, without case or accents, whatever the
         // filter lists. Each stands on its own, named with its path.
         #expect(page.shown(typed: "kit").map(\.name) == ["Home › Kitchen renovation", "Home › Kitchen renovation › Appliances"])
-        #expect(page.shown(typed: "onboard REFLECT").map(\.name) == ["Reflection › Applications › Onboarding flow"])
-        #expect(page.shown(typed: "plat").map(\.name) == ["Platform hiring", "Reflection › Platform"])
+        #expect(page.shown(typed: "onboard REDWO").map(\.name) == ["Redwood › Applications › Onboarding flow"])
+        #expect(page.shown(typed: "plat").map(\.name) == ["Platform hiring", "Redwood › Platform"])
         #expect(page.shown(typed: "kit").allSatisfy { !$0.compact && $0.nesting == .none })
         // A closed project that still holds work is found too.
         #expect(page.shown(typed: "office").map(\.id) == ["officemove"])
@@ -500,7 +500,7 @@ struct ProjectPageTests {
         #expect(brief.more.contains(","), "\(brief.more)")
         // Its opening is one paragraph, long enough for four lines of the widest page: a view cuts it to four.
         #expect(!brief.text.contains("\n") && brief.text.count <= Words.descriptionOpeningLimit + 1 && brief.text.count > 300)
-        #expect(brief.text.hasPrefix("The part of **Reflection** that people outside the team use") && brief.text.hasSuffix("\u{2026}"))
+        #expect(brief.text.hasPrefix("The part of **Redwood** that people outside the team use") && brief.text.hasSuffix("\u{2026}"))
         // Markdown is drawn, never shown as written: no heading mark, no list mark, no rule, in the opening or in all of it.
         for text in [all, brief.text] {
             #expect(!text.contains("#") && !text.contains("---") && !text.split(separator: "\n").contains { $0.hasPrefix("- ") || $0.hasPrefix("* ") })
@@ -510,7 +510,7 @@ struct ProjectPageTests {
             !all.hasPrefix("**Applications**") && all.contains("**Where it stands**")
                 && all.contains("\u{2022} An application is **never rejected by a rule alone**"))
         // A link stays a link, a box to tick is drawn as one, and a numbered line keeps its number.
-        #expect(all.contains("[working notes](https://example.com/reflection/applications/notes)"))
+        #expect(all.contains("[working notes](https://example.com/redwood/applications/notes)"))
         #expect(all.contains("\u{2610} Write down who owns each field") && all.contains("\u{2611} Remove the fields nobody could explain"))
         #expect(all.split(separator: "\n").contains { $0.hasPrefix("1. **19 November**") })
 
@@ -626,7 +626,7 @@ struct ProjectPageTests {
     @Test func belowItsTasksOneLineEachAndOnlyWhereThereIsSomething() throws {
         let page = try project("applications") { TodayFixtures.thirty(&$0) }
         // Where it is, above its name: the projects it is inside, as the way to the nearest.
-        #expect(page.within?.title == "Reflection \u{203A}" && page.within?.opens == .project("reflection") && page.name == "Applications")
+        #expect(page.within?.title == "Redwood \u{203A}" && page.within?.opens == .project("redwood") && page.name == "Applications")
         #expect(page.more == "20 more open" && page.suggested?.title == "3 suggested, Lena is waiting" && page.inside == "2 projects inside")
         #expect(page.projects.map(\.id) == ["onboarding", "reviewtool"] && page.projects.map(\.line) == ["2 open", "1 open"])
         // The filter over its tasks is there because some are done: a project with nothing done has none to choose between.
@@ -670,7 +670,7 @@ struct ProjectPageTests {
                 &state, TodayKinds.task, "k-tiles",
                 ["name": "Pick the tiles", "status": "proposed", "list": .string("\(TodayKinds.list)/onboarding"), "priority": "none"])
         }
-        let path = "Reflection › Applications › Onboarding flow"
+        let path = "Redwood › Applications › Onboarding flow"
         // The search, the suggested tasks' filter, the priorities and a task's choice of project say the whole path.
         guard case let .projects(list) = app.page(.projects) else { return #expect(Bool(false)) }
         #expect(list.everything.contains { $0.name == path })

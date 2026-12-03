@@ -1909,7 +1909,7 @@ someone for once something is said in its thread after their word, and the reaso
 - **Inside rule 2** the order is by who waits and not by a flag: `status: open` before `proposed`, then
   the oldest first by the advice's `askedAt`, else the task's `originAt`, else its `createdAt`; a task that is
   back because something was said in its thread stands by when that was said. A task under rule 2 whose
-  `dueDay` is tomorrow, or whose `dueAt` is within tomorrow, says its day and who waits: "Due Thu 3 Dec, Tim
+  `dueDay` is tomorrow, or whose `dueAt` is within tomorrow, says its day and who waits: "Due Fri 20 Nov, Tomas
   is waiting".
 - **A suggestion** (`status: proposed`) is in Next only by rule 2, at most three, the ones that have waited
   longest, and never one its advice would drop or one the owner answered in words.

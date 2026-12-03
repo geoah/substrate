@@ -135,8 +135,8 @@ has no time, and "today 08:05" for one of today; never a weekday alone with a
 time, a day named from today, or today's date beside a time. What a check
 wrote in its own words has its days written the same way ("since Thu 19
 Nov"). A row always names its project, also where its reason happens to
-hold the project's name ("the Lethe standup" in a reason is a meeting, and
-no stand-in for the project Lethe); one on no project shows its reason alone.
+hold the project's name ("the Lantern standup" in a reason is a meeting, and
+no stand-in for the project Lantern); one on no project shows its reason alone.
 
 The line under a name is a fragment and has no full stop, on every row of
 the day, of a page and of a widget: "5 items", "At 07:45", "3 of 5 logged",
@@ -243,7 +243,7 @@ recent. His flags are his words and a rule is the assistant's reading, so the
 flag wins. Where someone is waiting (rule 2) the order inside the rule is
 theirs and no flag's: the tasks the owner took on before the suggested ones,
 and of each whoever has waited longest first. A task someone waits for that
-is due within a day says both, the day first: "Due Thu 3 Dec, Tim is
+is due within a day says both, the day first: "Due Fri 20 Nov, Tomas is
 waiting". A thing is listed once, under its first rule. Suggestions take at
 most three rows and only by rule 2: the three that have waited longest.
 
@@ -370,7 +370,7 @@ words, said to be the task's); the links to its source and its record; the
 task's name; then what the owner adds to every brief. A quotation holds the
 words that were said and none of the marks of where they were written, in
 the brief as it is drawn, copied and handed over, and on every card: no
-bold marks, a record link as the name it was written under ("Clarin Cerf"),
+bold marks, a record link as the name it was written under ("Ilse Brandt"),
 and a chat's id for a person as the name written with it, else
 "@someone".
 The opened row shows exactly that text before anything is started, with

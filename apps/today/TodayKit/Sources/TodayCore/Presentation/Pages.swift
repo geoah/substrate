@@ -214,7 +214,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
     public var tile: Tile
     public var name: String
     /// The projects it is inside, above its name, as a quiet button that
-    /// opens the nearest: "Reflection ›", "Reflection › Platform ›". With
+    /// opens the nearest: "Redwood ›", "Redwood › Platform ›". With
     /// the name under it, it reads as the path. Nil for a project at the top.
     public var within: ButtonPresentation?
     /// Its flag, changed from the page's bar: the three options, with none

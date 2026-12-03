@@ -883,7 +883,7 @@ struct FirstStepTests {
         // words nor an ask anyone is named for, so the brief says where it is from and no more.
         let other = TodayCoreTests.engine {
             TodayFixtures.ownWords(&$0)
-            set(&$0, TodayKinds.task, "s-numbers", ["description": "You said to Andrei on Wednesday 18 November: \"yes. Yes.\""])
+            set(&$0, TodayKinds.task, "s-numbers", ["description": "You said to Andrei on Wednesday 18 November: \"fine. Fine.\""])
             set(&$0, TodayKinds.advice, "s-numbers", ["quote": "[Someone in the room] Load test: send the numbers to Andrei."])
         }
         let notes = try brief("s-numbers", in: other)
@@ -908,7 +908,7 @@ struct FirstStepTests {
 
     @Test func theOwnersOwnWordsAreReadFromTheSentenceATaskWasMadeWith() {
         #expect(DayEngine.ownWords(in: "You said on Tuesday: \u{201C}I will go over these tomorrow.\u{201D}") == "I will go over these tomorrow.")
-        #expect(DayEngine.ownWords(in: "You said to Amr on Wednesday 2 December: \"yes. Yes.\"") == "yes. Yes.")
+        #expect(DayEngine.ownWords(in: "You said to Andrei on Wednesday 18 November: \"fine. Fine.\"") == "fine. Fine.")
         #expect(DayEngine.ownWords(in: "You said at 09:30: \u{201C}Back at 11:00: start without me\u{201D}.") == "Back at 11:00: start without me")
         // It says the owner said something and quotes nothing; someone else asked; it only describes the task.
         #expect(DayEngine.ownWords(in: "You said you would find the relevant docs before this call.") == nil)

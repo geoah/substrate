@@ -479,7 +479,7 @@ the assistant's answer and its option carries the Suggested pill.
 
 `ProjectPage`, in the order a view draws it, each part only where it has something:
 
-1. `within`, its path above its name ("Reflection ›"), which opens the project it is inside, then its tile
+1. `within`, its path above its name ("Redwood ›"), which opens the project it is inside, then its tile
    and name with the flag's stripe. The flag is changed from the page's bar: the button there opens the
    three options (`flag`) at the top of the page.
 2. `summary`, its description, drawn as Markdown: emphasis, links that open, a record it names as that
