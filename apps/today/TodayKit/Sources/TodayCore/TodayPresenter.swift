@@ -52,6 +52,7 @@ public enum TodayPresenter {
         out.moss = TodaySettings.moss(day)
         out.briefs = TodaySettings.briefs(day)
         out.writing = state.exchanges.contains { $0.state == .writing }
+        out.runs = engine.agentRuns
         return out
     }
 

@@ -22,19 +22,17 @@ struct MossBoxView: View {
         Button {
             if let chat = pane.chat, let door = box.chat { chat(door, nil) }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: sizes.row.controlGap) {
-                Text(box.title)
-                    .font(sizes.text.bodyStrong)
-                    .foregroundStyle(.ink)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                FirstLineMark(width: sizes.row.chevron, font: sizes.text.bodyStrong) { RowChevron(turn: .page) }
-            }
-            .frame(minHeight: sizes.target)
-            .contentShape(Rectangle())
+            Label(box.title, systemImage: "sparkles")
+                .font(sizes.text.footnote.weight(.semibold))
+                .foregroundStyle(.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .fixedSize()
         .accessibilityHint("Opens the conversation")
     }
 }

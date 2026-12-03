@@ -103,6 +103,7 @@ public extension TodayApp {
             next.threads[scope] = MossThread(thread: thread, at: at)
         case let .answer(id, part):
             guard let index = next.exchanges.firstIndex(where: { $0.id == id }) else { break }
+            guard next.exchanges[index].stoppedByOwner != true else { break }
             switch part {
             case let .thread(thread):
                 // The thread the question went into is the conversation's from here on: the next one continues it.
@@ -131,8 +132,16 @@ public extension TodayApp {
             guard let index = next.exchanges.firstIndex(where: { $0.id == id }) else { break }
             next.exchanges[index].text = "Added as a task. Moss did not see it."
             next.exchanges[index].state = .done
+        case .stopRequested: break
+        case let .stopFailed(words): next.problem = words
+        case let .runStopped(id):
+            if let index = next.exchanges.firstIndex(where: { $0.id == id }) {
+                next.exchanges[index].state = .done
+                next.exchanges[index].stoppedByOwner = true
+            }
         case .stopped:
-            for index in next.exchanges.indices where next.exchanges[index].state == .waiting || next.exchanges[index].state == .writing {
+            for index in next.exchanges.indices
+            where next.exchanges[index].actionTitle.isEmpty && (next.exchanges[index].state == .waiting || next.exchanges[index].state == .writing) {
                 next.exchanges[index].state = .done
                 if next.exchanges[index].text.isEmpty { next.exchanges[index].text = "Stopped." }
             }

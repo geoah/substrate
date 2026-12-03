@@ -36,6 +36,9 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// view moves what changes in the day, and not what changes with every
     /// word: while this is true it draws each change at once.
     public var writing = false
+    /// Active and recent background agent runs, shown both inline on their
+    /// originating record cards and in the Island Activity Tray.
+    public var runs: [AgentRunPresentation] = []
 
     public init(
         pane: PanePresentation, pages: PageSource = PageSource(), notices: [NoticeLine] = [], problem: ProblemPresentation? = nil,

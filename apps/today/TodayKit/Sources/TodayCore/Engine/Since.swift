@@ -205,12 +205,17 @@ extension DayEngine {
         func entry(_ item: Digest.Item, read: Bool) -> (at: Date, item: UpdateItem) {
             var id = "\(project.key)-\(Int(item.at.timeIntervalSince1970))"
             while !named.insert(id).inserted { id += "+" }
+            let originPath = origin(item)
+            let sourceText = day.source(of: originPath).map { $0 + "." }
+            let links = day.links(for: originPath)
+            let enriched = updateEnrichment(
+                item, id: id, projectName: name(of: project.key), originPath: originPath, source: sourceText, links: links)
             return (
                 item.at,
                 UpdateItem(
-                    id: id, time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
+                    id: id, time: clock(item.at), text: item.text, source: sourceText,
                     // The button under it is named for where it goes, as every link is.
-                    read: read, links: day.links(for: origin(item)))
+                    read: read, links: links, recordPath: originPath, recordKind: enriched.kind, actions: enriched.actions)
             )
         }
         // Whose they are is asked where the row lists something that came in, and of the item the digest's reason names.

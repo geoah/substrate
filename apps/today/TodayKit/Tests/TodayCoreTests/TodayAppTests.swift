@@ -1927,6 +1927,26 @@ struct ConversationTests {
         #expect(kept.exchanges.contains { $0.id == first.exchange.id && $0.text == "Three steps." && $0.thread == "t-vendor" })
     }
 
+    @Test func backgroundActionsOnOneRecordHaveIndependentThreadsAndStops() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        for action in ["Review PR", "Check CI"] {
+            await harness.send(
+                .runAgent(
+                    agent: TodayKinds.architect, agentName: "Architect", title: "Vendor",
+                    actionTitle: action, subject: .task("p-vendor"), prompt: action, context: []))
+        }
+        let runs = await harness.presentation.runs
+        #expect(runs.count == 2 && Set(runs.map(\.scope)).count == 2)
+        let run = try #require(runs.first)
+        await harness.deliver(.answer(run.id, .thread("thread-a")))
+        await harness.send(.stopRun(run.id))
+        #expect(harness.effects.contains(.stopRun(run.id, thread: "thread-a")))
+        await harness.deliver(.runStopped(run.id))
+        let active = await harness.presentation.runs.filter(\.isRunning)
+        #expect(active.count == 1 && active.first?.id != run.id)
+    }
+
     @Test func aQuestionAskedBeforeTheFirstIsAnsweredJoinsItAndFindsItsThreadByItsMessage() async throws {
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30")

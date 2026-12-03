@@ -393,6 +393,8 @@ struct MeetingCardView: View {
     var card: MeetingCard
     /// What keeps this card's ticked points and open lines apart from another's.
     var scope: String
+    /// When false, the parent (`RecordActionBar`) draws links and Moss actions.
+    var showFooter = true
 
     @Environment(PaneViewState.self) private var state
 
@@ -446,9 +448,9 @@ struct MeetingCardView: View {
             }
             if let held = card.held { heldLine(held) }
             if let join = card.join { PaneButton(join) }
-            if !card.links.isEmpty { SourceLinksView(links: card.links) }
+            if showFooter, !card.links.isEmpty { SourceLinksView(links: card.links) }
             if let checked = card.checked { NoteText(checked) }
-            if let moss = card.moss { MossBoxView(box: moss) }
+            if showFooter, let moss = card.moss { MossBoxView(box: moss) }
         }
     }
 

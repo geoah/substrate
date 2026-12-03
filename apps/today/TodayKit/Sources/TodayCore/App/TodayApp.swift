@@ -55,6 +55,9 @@ public struct TodayApp: LinkedRecordsApp {
         /// card says so in place.
         case kept(String)
         case stopped
+        case stopRequested(String, thread: String)
+        case stopFailed(String)
+        case runStopped(String)
         case later(ReminderPlan)
         case usage([AreaUsage])
         case offered(String?)
@@ -88,6 +91,7 @@ public struct TodayApp: LinkedRecordsApp {
         case ask(Exchange, message: String, context: [String], thread: String?, after: String?)
         /// Stops reading the answer in one conversation, by its scope.
         case stopAsking(String)
+        case stopRun(String, thread: String)
         case saveMoss(MossKept)
         case readUsage
         case readPermission

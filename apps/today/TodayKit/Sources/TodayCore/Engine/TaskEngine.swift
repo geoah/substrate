@@ -132,12 +132,13 @@ extension DayEngine {
             case .project: "Ask Moss about this project"
             case .meeting: "Ask Moss about this meeting"
             case .person: "Ask Moss about \(label)"
+            case .update: "Ask Moss about this update"
             case .day: "Ask Moss"
             }
         return MossBox(
             subject: subject, title: line,
             asks: day.reachable ? asks.map { ButtonPresentation($0, glyph: .moss, role: .secondary, command: .ask(subject, $0)) } : [],
-            exchanges: day.exchanges.filter { $0.subject == subject }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
+            exchanges: day.exchanges.filter { $0.subject == subject && $0.actionTitle.isEmpty }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
             unreachable: day.reachable ? nil : "Moss cannot be reached right now.",
             chat: ChatDoor(
                 scope: scope, agent: TodayKinds.assistant, thread: day.threads[scope]?.thread, name: name, sends: day.reachable,
@@ -258,6 +259,9 @@ extension DayEngine {
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)
+        let enriched = taskEnrichment(task, moss: card.moss)
+        card.originKind = enriched.originKind
+        card.actions = enriched.actions
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
         if !task.isProposed { start(&card, task) }
         return card

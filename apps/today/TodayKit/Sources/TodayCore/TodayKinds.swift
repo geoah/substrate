@@ -45,10 +45,15 @@ public enum TodayKinds {
     public static let instruction = "\(authority)/llm/instruction"
     /// One message of a thread with the assistant: the row a question the
     /// app sent is written under, which names its thread.
+    public static let thread = "\(authority)/llm/thread"
     public static let message = "\(authority)/llm/message"
 
-    /// The assistant.
+    /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"
+    public static let architect = "\(authority)/assistant/architect"
+    public static let librarian = "\(authority)/assistant/librarian"
+    public static let secretary = "\(authority)/assistant/secretary"
+    public static let designer = "\(authority)/assistant/designer"
 
     /// The kinds read whole and followed through the watch, where the
     /// repository holds them; the series kinds join them once discovered.

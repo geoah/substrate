@@ -443,6 +443,7 @@ public struct Meeting: Equatable, Sendable {
     public var join: String?
     /// The event's own page in its calendar.
     public var page: String?
+    public var external = false
     public var count: Int
     /// The ids of the same event as other calendars hold it, and of a
     /// "Busy" block that only shadows it: a page, a dossier or a choice
@@ -474,6 +475,15 @@ public struct Meeting: Equatable, Sendable {
             let written = Words.personName(name: value["displayName"]?.text ?? value["name"]?.text, given: nil, family: nil, title: nil, nickname: nil)
             guard let name = written ?? email.map(Words.handleName) else { return nil }
             return Person(name: name, email: email, contact: value["contact"]?.referencePath)
+        }
+        func domain(_ email: String?) -> String? {
+            guard let email, let separator = email.lastIndex(of: "@") else { return nil }
+            let domain = email[email.index(after: separator)...].lowercased()
+            return domain.isEmpty ? nil : domain
+        }
+        let owner = attendees.first { $0["self"]?.bool == true }
+        if let ownerDomain = domain(owner?["email"]?.text ?? owner?["value"]?.text) {
+            external = people.compactMap { domain($0.email) }.contains { $0 != ownerDomain }
         }
         count = attendees.count
         join = record["hangoutLink"]?.text ?? record["url"]?.text

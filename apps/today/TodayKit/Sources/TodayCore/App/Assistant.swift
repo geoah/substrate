@@ -48,7 +48,8 @@ enum Assistant {
     }
 
     static func request(
-        _ client: SubstrateClient, message: String, context: [String], timezone: String, messageID: String, thread: String? = nil
+        _ client: SubstrateClient, message: String, context: [String], timezone: String, messageID: String, thread: String? = nil,
+        agent: String = TodayKinds.assistant
     ) throws -> URLRequest {
         try client.request(
             "POST", "api/v1/substrate.reamde.dev/core/agent/\(segment(agent))/chat",
@@ -106,7 +107,7 @@ enum Assistant {
     ///     under that id.
     static func ask(
         _ client: SubstrateClient, message: String, context: [String], timezone: String, messageID: String, thread: String? = nil,
-        after: String? = nil, opening: String? = nil, app: String
+        after: String? = nil, opening: String? = nil, agent: String = TodayKinds.assistant, app: String
     ) -> AsyncStream<AssistantEvent> {
         AsyncStream { continuation in
             let task = Task {
@@ -124,7 +125,7 @@ enum Assistant {
                     }
                     func send(_ thread: String?, _ id: String) async throws -> LineStream {
                         try await client.transport.lines(
-                            for: request(client, message: message, context: context, timezone: timezone, messageID: id, thread: thread))
+                            for: request(client, message: message, context: context, timezone: timezone, messageID: id, thread: thread, agent: agent))
                     }
                     var lines = try await send(thread, id)
                     // The opening's id was taken between the read and the send: another device opened the conversation, or
@@ -174,7 +175,7 @@ enum Assistant {
         case let .person(path): return day.person(path) == nil ? [] : [path]
         // A meeting's occurrence is computed and holds no row of its own:
         // the question names it in words instead.
-        case .meeting, .day: return []
+        case .meeting, .update, .day: return []
         }
     }
 
