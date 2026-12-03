@@ -37,6 +37,11 @@ extension DayEngine {
         return out
     }
 
+    /// A filter's choices as its list offers them: one that holds nothing
+    /// is not listed ("Closed projects, 0"), since choosing it would show
+    /// nothing. The one that is chosen stays, whatever it holds.
+    static func choices(_ rows: [OptionRow]) -> [OptionRow] { rows.filter { $0.selected || $0.count != "0" } }
+
     func passes(_ task: TaskItem, _ filter: OpenTasksFilter, with facts: NextFacts) -> Bool {
         switch filter {
         case .all: true
@@ -139,11 +144,12 @@ extension DayEngine {
         let open = listedTasks
         var listed: [OpenTasksFilter: [TaskItem]] = [:]
         for filter in OpenTasksFilter.allCases { listed[filter] = open.filter { passes($0, filter, with: facts) } }
-        let rows = OpenTasksFilter.allCases.map { filter in
-            OptionRow(
-                id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed[filter]?.count ?? 0),
-                command: .filter(.openTasks(filter)))
-        }
+        let rows = DayEngine.choices(
+            OpenTasksFilter.allCases.map { filter in
+                OptionRow(
+                    id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed[filter]?.count ?? 0),
+                    command: .filter(.openTasks(filter)))
+            })
         let standing = nextStanding(with: facts)
         let everything = openGroups(open, with: facts, standing: standing)
         let shown = listed[chosen] ?? []

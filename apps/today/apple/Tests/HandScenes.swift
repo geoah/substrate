@@ -420,7 +420,7 @@ enum HandScenes {
                         chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true),
                     step: .open(links[0])),
             ],
-            lines: [looksDoneLine, openTasksLine],
+            lines: [looksDoneLine, openTasksLine, suggestedLine],
             clock: [
                 .row(
                     Row(
@@ -442,7 +442,7 @@ enum HandScenes {
                         id: "wrap", glyph: .night, title: "Close the day", line: "What got done, what carries over, and what is first tomorrow",
                         state: .next, body: .wrap(wrap))),
             ],
-            below: [.earlier(earlier), .line(suggestedLine)], answer: answer)
+            below: [.earlier(earlier)], answer: answer)
     }
 
     /// One item of a medication group, open with its tick or taken.
@@ -497,7 +497,7 @@ enum HandScenes {
             // Here for its flag alone: its stripe says so, and it has no reason line.
             next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
         ],
-        lines: [openTasksLine],
+        lines: [openTasksLine, suggestedLine],
         clock: [
             .row(morningRoutine),
             .row(
@@ -513,8 +513,7 @@ enum HandScenes {
                             done: ButtonPresentation("Done", role: .primary, wide: true, command: .log(row: "r-skin", done: true)),
                             skip: ButtonPresentation("Skip", role: .quiet, command: .log(row: "r-skin", done: false)))))),
             .meeting(meeting("physio", "08:00", "08:30", "Physiotherapy call", people: ["DW"], line: "The booking came with no agenda", until: "in 55 min")),
-        ],
-        below: [.line(suggestedLine)])
+        ])
 
     /// - Parameter project: nil inside a project's group, whose header names it.
     static func suggestedItem(
@@ -666,7 +665,7 @@ enum HandScenes {
     /// and what it would drop is the last group, closed.
     static let suggestedPage = SuggestedPage(
         filter: Door(
-            id: "project", label: "Project", value: "All projects",
+            id: "project", label: "Show", value: "All projects",
             options: OptionList(
                 .round,
                 [
@@ -743,11 +742,8 @@ enum HandScenes {
                     "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
-        lines: [openTasksLine],
-        below: [
-            .earlier(EarlierPresentation(count: "8 done", entries: [])),
-            .line(DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))),
-        ])
+        lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))],
+        below: [.earlier(EarlierPresentation(count: "8 done", entries: []))])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -858,13 +854,13 @@ enum HandScenes {
         .closing,
         above: [.priorities(prioritiesAtRest)],
         empty: "Nothing needs you now",
-        lines: [openTasksLine],
+        lines: [openTasksLine, suggestedLine],
         clock: [
             .row(
                 Row(
                     id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over", state: .next, body: .wrap(wrap)))
         ],
-        below: [.earlier(EarlierPresentation(count: "31 done", entries: [])), .line(suggestedLine)])
+        below: [.earlier(EarlierPresentation(count: "31 done", entries: []))])
 
     // MARK: Pages
 
@@ -932,7 +928,7 @@ enum HandScenes {
         id: "api", tile: tile("EA"), name: "External API reliability", flag: flagControl(.high),
         summary: "For 35 minutes overnight about one request in five failed. A release was rolled back and it has been steady since.",
         filter: Door(
-            id: "tasks", label: "Tasks", value: "Open",
+            id: "tasks", label: "Show", value: "Open",
             options: OptionList(
                 .round,
                 [

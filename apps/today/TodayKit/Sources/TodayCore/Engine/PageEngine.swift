@@ -203,11 +203,12 @@ extension DayEngine: PageMaking {
     var projectsPage: ProjectsPage {
         let facts = projectFacts()
         let chosen = projectsFilter
-        let rows = ProjectsFilter.allCases.map { filter in
-            OptionRow(
-                id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed(filter, in: facts).count),
-                command: .filter(.projects(filter)))
-        }
+        let rows = DayEngine.choices(
+            ProjectsFilter.allCases.map { filter in
+                OptionRow(
+                    id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(listed(filter, in: facts).count),
+                    command: .filter(.projects(filter)))
+            })
         let shown = listed(chosen, in: facts)
         let reach = listed(.all, in: facts) + listed(.closed, in: facts)
         let empty: String? =
@@ -331,14 +332,15 @@ extension DayEngine: PageMaking {
             done.isEmpty && chosen == .open
             ? nil
             : Door(
-                id: "tasks", label: "Tasks", value: chosen.name,
+                id: "tasks", label: "Show", value: chosen.name,
                 options: OptionList(
                     .round,
-                    TasksFilter.allCases.map { filter in
-                        OptionRow(
-                            id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(sizes[filter] ?? 0),
-                            command: .filter(.tasks(project: list.id, filter)))
-                    }))
+                    DayEngine.choices(
+                        TasksFilter.allCases.map { filter in
+                            OptionRow(
+                                id: filter.rawValue, name: filter.name, selected: filter == chosen, count: String(sizes[filter] ?? 0),
+                                command: .filter(.tasks(project: list.id, filter)))
+                        })))
         let empty: String? =
             !shown.isEmpty ? nil : filter == nil ? "No task here yet." : chosen == .done ? "Nothing is done here yet." : "Nothing is open here."
         let described = description(list)

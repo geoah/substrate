@@ -1115,3 +1115,78 @@ struct TaskPageOnceTests {
         #expect(open.tick == nil && open.eyebrow == nil && open.card.done != nil)
     }
 }
+
+@Suite("Small things in the lists", .timeLimit(.minutes(10)))
+struct ListOrderTests {
+    @Test func theLinesUnderNextAreOneGroupInOneOrderAndNothingStandsUnderTheClock() {
+        let order = ["looksdone", "notwithyou", "opentasks", "suggested"]
+        var seen: Set<String> = []
+        var scenes = (TodayFixtures.all + TodayFixtures.next).map(\.app.pane)
+        // A morning with what looks done, a session that runs and suggestions that wait.
+        scenes.append(
+            engine("08:20") { state in
+                TodayFixtures.heavy(&state)
+                TodayFixtures.starts(&state)
+            }.pane)
+        for pane in scenes {
+            let ids = pane.next.lines.map(\.id)
+            #expect(ids == order.filter(ids.contains), "\(ids)")
+            #expect(pane.below.isEmpty)
+            seen.formUnion(ids)
+        }
+        #expect(seen == Set(order), "every line is drawn somewhere in the scenes: \(seen)")
+        // Each says what it stands for and then how many, in digits.
+        let morning = engine("08:20").pane.next.lines.map(\.title)
+        #expect(morning.last == "Suggested tasks, 10" && morning.allSatisfy { $0.firstMatch(of: /, \d+$/) != nil })
+    }
+
+    @Test func theWrapsDoneTodayIsInTheOrderItWasDone() throws {
+        let wrap = engine("22:15").wrapCard
+        let done = wrap.done.filter(\.done)
+        #expect(done.count > 1 && done.map(\.time) == done.map(\.time).sorted(), "\(done.map(\.time))")
+        // What is flagged High and still open follows what was finished.
+        #expect(wrap.done.map(\.done) == wrap.done.map(\.done).sorted { $0 && !$1 })
+    }
+
+    @Test func earlierTodayHoldsNoLineOfTheNightBeingRead() throws {
+        for clock in ["08:30", "11:30", "22:15"] {
+            let day = engine(clock)
+            #expect(day.nightReadAt != nil, "the night was read by \(clock)")
+            let earlier = try #require(day.earlier)
+            #expect(!earlier.lines.contains { $0.id == "night" || $0.text.contains("night") }, "\(clock)")
+        }
+        // What the owner did there is still said: the plan saved, the suggested tasks saved.
+        #expect(try #require(engine("11:30").earlier).lines.contains { $0.text == "Plan saved." })
+    }
+
+    @Test func aFilterOffersNoChoiceThatHoldsNothingAndIsNamedShowEverywhere() throws {
+        func row(_ id: String, _ count: String, selected: Bool = false) -> OptionRow {
+            OptionRow(id: id, name: id, selected: selected, count: count, command: .filter(.openTasks(.all)))
+        }
+        // One that holds nothing is not offered; the one chosen stays, whatever it holds.
+        #expect(DayEngine.choices([row("all", "8", selected: true), row("closed", "0"), row("flagged", "3")]).map(\.id) == ["all", "flagged"])
+        #expect(DayEngine.choices([row("all", "8"), row("closed", "0", selected: true)]).map(\.id) == ["all", "closed"])
+        // Every page's filter, on every day the fixtures hold.
+        var labels: Set<String> = []
+        for fixture in TodayFixtures.all + TodayFixtures.next + TodayFixtures.pages {
+            var doors: [Door] = []
+            for route in fixture.routes + [.projects, .openTasks, .suggested] {
+                switch fixture.app.page(route) {
+                case let .projects(page): doors.append(page.filter)
+                case let .openTasks(page): doors.append(page.filter)
+                case let .project(page): doors += [page.filter].compactMap { $0 }
+                case let .suggested(page): doors += [page.filter].compactMap { $0 }
+                default: break
+                }
+            }
+            for door in doors {
+                labels.insert(door.label)
+                // The suggested tasks' filter lists a project only where it has a suggestion, as before.
+                #expect(
+                    door.options.rows.allSatisfy { $0.selected || $0.count != "0" },
+                    "\(fixture.name) \(door.id): \(door.options.rows.map { "\($0.name), \($0.count ?? "")" })")
+            }
+        }
+        #expect(labels == ["Show"])
+    }
+}

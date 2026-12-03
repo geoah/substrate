@@ -232,7 +232,10 @@ extension DayEngine {
 
     var wrapCard: WrapCard {
         let doneToday = day.tasks.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
-        let high = doneToday.filter { $0.flag == .high } + carrying.filter { $0.shownFlag == .high }
+        // What was finished in the order it was finished, then what is flagged High and still open.
+        let high =
+            doneToday.filter { $0.flag == .high }.sorted { ($0.completedAt ?? .distantPast, $0.id) < ($1.completedAt ?? .distantPast, $1.id) }
+            + carrying.filter { $0.shownFlag == .high }
         let others = doneToday.filter { $0.flag != .high }
         let saved = day.plan?.wrapSavedAt
         let carry = carrying.map { task -> WrapCard.Carry in

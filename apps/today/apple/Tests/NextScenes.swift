@@ -96,7 +96,7 @@ extension HandScenes {
     static let full = pane(
         .working,
         above: [.priorities(priorities(suggesting: false)), .row(planRow), .happening(happening())],
-        next: nextRows, lines: [looksDoneLine, openTasksLine],
+        next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
         clock: [
             .meeting(
                 meeting(
@@ -108,7 +108,7 @@ extension HandScenes {
                     id: "r-evening", glyph: .routine, title: "Evening medication", line: "4 items", state: .next,
                     trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
         ],
-        below: [.earlier(earlier), .line(suggestedLine)])
+        below: [.earlier(earlier)])
 
     /// A day where nothing needs the owner: no name over an empty Next, and
     /// one line for the three tasks that are open.

@@ -57,7 +57,8 @@ own against the kit.
   keeps the folds across launches, and everything starts shown
   ([below](#projects-inside-projects-and-a-tasks-steps)).
 - **Which part goes where.** The day is four named parts (`PanePresentation.above`, `next`, `clock`,
-  `below`). One column draws them in that order as one list of places, so a thing that moves from one part to
+  `below`; `below` holds nothing since the suggested tasks' line is the last of `next.lines`, which are in the
+  order drawn: what looks done, what is not with the owner, every open task, the suggested tasks). One column draws them in that order as one list of places, so a thing that moves from one part to
   another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A window that
   gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above` and
   `next` in its first column and `clock` and `below` in its last, and nothing is made again for it. What is
@@ -318,8 +319,9 @@ take you to a new page. Up/down mean they expand/collapse."
 Four pages list more than a screen holds, and each is narrowed the same way.
 
 - **The filter** is a `Door` on the page (`OpenTasksPage.filter`, `ProjectsPage.filter`, `ProjectPage.filter`,
-  `SuggestedPage.filter`): its `label` ("Show", "Tasks", "Project"), the `value` chosen, and its options as
-  one round list, each row with how many it lists at its trailing edge (`OptionRow.count`). A row sends
+  `SuggestedPage.filter`): its `label`, "Show" on every page, the `value` chosen, and its options as
+  one round list, each row with how many it lists at its trailing edge (`OptionRow.count`). A choice that
+  holds nothing is not among them ("Closed projects, 0"), unless it is the one chosen (`DayEngine.choices`). A row sends
   `filter(_:)` with its `PageFilter`. The core keeps the choice (`Drafts.filters`), writes nothing, and makes
   the page again; a filter nobody chose is its page's first.
 - **A view draws it with `FilterDoor`**: the door's line, which opens its list in place with the arrow of what

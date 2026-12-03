@@ -235,7 +235,7 @@ struct SuggestedRowsTests {
         let filter = try #require(page.filter)
         // One line that says what is shown, opening to one list of round rows: every project that has a suggestion,
         // the flagged ones first, then the rest by name, then what is on no project, each with how many.
-        #expect(filter.label == "Project" && filter.value == "All projects" && filter.options.mark == .round)
+        #expect(filter.label == "Show" && filter.value == "All projects" && filter.options.mark == .round)
         #expect(
             filter.options.rows.map(\.name) == [
                 "All projects", "EU AI Act", "Lantern", "Hiring", "Northfield bring-up", "Security hardening", "Tally", "On no project",
@@ -322,11 +322,13 @@ struct SuggestedRowsTests {
 
 @Suite("The list of projects", .timeLimit(.minutes(10)))
 struct ProjectsListTests {
-    @Test func theFilterIsOneListOfFiveAndStartsAtWhatNeedsYou() async throws {
+    @Test func theFilterIsOneListAndStartsAtWhatNeedsYou() async throws {
         let page = try projects()
         #expect(page.title == "Projects" && page.filter.label == "Show" && page.filter.value == "Needs you" && page.filter.options.mark == .round)
-        #expect(page.filter.options.rows.map(\.name) == ["Needs you", "With open tasks", "Flagged", "All", "Closed with open work"])
-        #expect(page.filter.options.rows.map(\.count) == ["3", "12", "7", "15", "0"] && page.filter.options.selected?.id == "needs")
+        // Five choices, of which one that holds nothing is not offered: no closed project holds open work here.
+        #expect(ProjectsFilter.allCases.map(\.name) == ["Needs you", "With open tasks", "Flagged", "All", "Closed with open work"])
+        #expect(page.filter.options.rows.map(\.name) == ["Needs you", "With open tasks", "Flagged", "All"])
+        #expect(page.filter.options.rows.map(\.count) == ["3", "12", "7", "15"] && page.filter.options.selected?.id == "needs")
         #expect(page.filter.options.rows[3].command == .filter(.projects(.all)))
         // What needs you: something due today on two, and someone waiting on the third.
         #expect(page.lines.map(\.id) == ["extapi", "lantern", "security"] && page.empty == nil)
@@ -577,7 +579,7 @@ struct ProjectPageTests {
         // Thirty open: the first ten are listed, each with its steps, and one line says how many more.
         let top = page.tasks.filter { $0.nesting.depth == 0 }
         #expect(top.count == 10 && page.more == "20 more open" && page.rest.filter { $0.nesting.depth == 0 }.count == 20)
-        #expect(page.filter?.label == "Tasks" && page.filter?.value == "Open" && page.filter?.options.rows.map(\.name) == ["Open", "Done", "All"])
+        #expect(page.filter?.label == "Show" && page.filter?.value == "Open" && page.filter?.options.rows.map(\.name) == ["Open", "Done", "All"])
         #expect(page.filter?.options.rows.map(\.count) == ["30", "6", "36"] && page.empty == nil)
         // High first, then Medium, Low and none; within a flag what is due first, then the oldest.
         let all = (page.tasks + page.rest).filter { $0.nesting.depth == 0 }

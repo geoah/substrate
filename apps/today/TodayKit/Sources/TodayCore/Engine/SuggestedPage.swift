@@ -228,7 +228,7 @@ extension DayEngine {
 
     func suggestedKey(_ task: TaskItem) -> String { day.list(task.list)?.id ?? DayEngine.noProject }
 
-    /// "Project": every project that has a suggestion, the flagged ones
+    /// "Show": every project that has a suggestion, the flagged ones
     /// first in flag order, then the rest by name, then what is on no
     /// project, each with how many it has. The one chosen stays listed
     /// when its last suggestion is answered.
@@ -256,7 +256,7 @@ extension DayEngine {
         // A project that is gone, or one the filter never named, reads as every project.
         if !rows.contains(where: \.selected) { rows[0].selected = true }
         let selected = rows.first(where: \.selected)
-        return Door(id: "project", label: "Project", value: selected?.name ?? "All projects", icon: selected?.icon, options: OptionList(.round, rows))
+        return Door(id: "project", label: "Show", value: selected?.name ?? "All projects", icon: selected?.icon, options: OptionList(.round, rows))
     }
 
     // MARK: The page

@@ -265,8 +265,9 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
 /// hides it, and the device keeps that choice. What was finished is a row
 /// (`Row.State.done`): a routine done or skipped, a task done, each with a
 /// filled tick that takes it back. A meeting that ended is its own dimmed
-/// row. What is only bookkeeping (the night read, the plan saved) is a
-/// small line with its time. All of it is in one order, by when it happened.
+/// row. What the owner did that is no task (the plan saved, the suggested
+/// tasks saved) is a small line with its time; that the night was read is
+/// not one. All of it is in one order, by when it happened.
 public struct EarlierPresentation: Codable, Equatable, Sendable {
     public enum Entry: Codable, Equatable, Sendable, Identifiable {
         case row(Row)
