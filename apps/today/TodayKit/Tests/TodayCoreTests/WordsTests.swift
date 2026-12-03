@@ -1131,7 +1131,9 @@ struct ListOrderTests {
         for pane in scenes {
             let ids = pane.next.lines.map(\.id)
             #expect(ids == order.filter(ids.contains), "\(ids)")
-            #expect(pane.below.isEmpty)
+            // No such line stands anywhere else: not below Next, and not under the clock, which ends the day.
+            #expect(!(pane.above + pane.below + pane.clock).contains { if case .line = $0 { true } else { false } })
+            #expect(pane.clock.isEmpty || pane.items.last == pane.clock.last)
             seen.formUnion(ids)
         }
         #expect(seen == Set(order), "every line is drawn somewhere in the scenes: \(seen)")

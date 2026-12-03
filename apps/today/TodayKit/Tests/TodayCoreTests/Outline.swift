@@ -3,7 +3,7 @@ import Foundation
 @testable import TodayCore
 
 /// A pane as indented text: what a reader checks a moment's order by. Its
-/// four parts, each under its name.
+/// four parts, each under its name, in the order drawn.
 func outline(_ pane: PanePresentation) -> String {
     var out: [String] = ["ground: \(pane.ground.rawValue), lead: \(pane.lead ?? "-")", "bar: \(pane.bar.dateShort), \(pane.bar.projects.title)"]
     func item(_ item: PaneItem) -> String {
@@ -60,9 +60,9 @@ func outline(_ pane: PanePresentation) -> String {
     out.append("next: \(pane.next.empty ?? "")")
     for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }
     out += pane.next.lines.map { "  " + item(.line($0)) }
-    out.append("clock:")
-    out += pane.clock.map { "  " + item($0) }
     out.append("below:")
     out += pane.below.map { "  " + item($0) }
+    out.append("clock:")
+    out += pane.clock.map { "  " + item($0) }
     return out.joined(separator: "\n")
 }

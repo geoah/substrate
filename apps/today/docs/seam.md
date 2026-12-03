@@ -61,14 +61,23 @@ own against the kit.
   or not, the same wherever the record is drawn: in the day, on a project's page, on the task's own. The device
   keeps the folds across launches, and everything starts shown
   ([below](#projects-inside-projects-and-a-tasks-steps)).
-- **Which part goes where.** The day is four named parts (`PanePresentation.above`, `next`, `clock`,
-  `below`; `below` holds nothing since the suggested tasks' line is the last of `next.lines`, which are in the
-  order drawn: what looks done, what is not with the owner, every open task, the suggested tasks). One column draws them in that order as one list of places, so a thing that moves from one part to
-  another (a meeting that comes within ten minutes, a task that is finished) is seen to move. A window that
-  gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above` and
-  `next` in its first column and `clock` and `below` in its last, and nothing is made again for it. What is
-  done today is of `above`; there it heads the clock's column instead, and the first column draws `above`
-  without it (`EarlierPlace`).
+- **Which part goes where.** The day is four named parts, in the order drawn (`PanePresentation.above`,
+  `next`, `below`, `clock`; `PaneSection` in a view). The day leads with Next, so `above` holds only what
+  comes before working: the night while unread and what is done today, one closed line each; what cannot
+  wait; a meeting that is on or starts within ten minutes, with what is owed at it directly above it;
+  "Plan the day" while today's plan is not saved; and what is happening, directly above Next. `next` is its
+  rows and its lines, which are in the order drawn: what looks done, what is not with the owner, every open
+  task, the suggested tasks. `below` is what is looked up and not worked from: the priorities, what
+  yesterday left, and "Today's plan" once it is saved. `clock` is the day's last part. One column draws
+  them in that order as one list of places, so a thing that moves from one part to another is seen to move:
+  a meeting that comes within ten minutes, a task that is finished, the plan's row, which keeps its id
+  from above Next to below it as the plan is saved, and what is owed at a meeting, which is a row of Next
+  until that meeting is near and the same row above it from then on (`PanePresentation.nextRows` is those
+  rows and Next's, in the order drawn: what a window that selects rows selects among). A window that
+  gives Next and the clock a column each ([below](#next-a-page-the-clock)) draws the pane twice, `above`,
+  `next` and `below` in its first column (`PaneSection.besideTheClock`) and `clock` in its last, and
+  nothing is made again for it. What is done today is of `above`; there it heads the clock's column
+  instead, and the first column draws `above` without it (`EarlierPlace`).
   No part draws a name over nothing: "Next" is said over its rows, and over none `NextPresentation.empty` is
   said in their place.
 
@@ -180,7 +189,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | Type                                                         | Draws                                                                                                   |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `TodayPresentation`                                          | The root: `pane`, `page(_:)`, the kit's notices, problem, settings, storage and about, and `writing`    |
-| `PanePresentation`                                           | The day: `bar`, then its four parts, each in the order drawn (`above`, `next`, `clock`, `below`; `items` is all of them as one column has them), `ground`, `composer`, `answer`, and `lead`, what a widget says first |
+| `PanePresentation`                                           | The day: `bar`, then its four parts, each in the order drawn (`above`, `next`, `below`, `clock`; `items` is all of them as one column has them, and `nextRows` the rows of the things to work on wherever each stands), `ground`, `composer`, `answer`, and `lead`, what a widget says first: what cannot wait, a meeting that is on or about to start, a routine that is due, else the first thing to act on in the order drawn (the plan while it is not saved, the first of Next, what yesterday left) |
 | `PaneItem`                                                   | One thing of the day: night, priorities, earlier, happening, row, meeting, unfinished, line, note. A `note` is one quiet line: the clock's "Reading the calendar…" while the day's meetings are not read |
 | `BarPresentation`                                            | The bar: the date, long and short, and "Projects". A view puts Settings at its end where the system gives the app no menu for it |
 | `PrioritiesPresentation`, `PriorityLine`                     | The priorities: one line a flagged project, and the edit icon button that opens their page. The ones that ask something of the owner are first (a thing of Next is on the project, or it has a `suggestion`), then the rest in flag order. `lines` are the ones drawn, four at most where there are more than five; `rest` are behind `more` ("3 more projects"), the card's last line, which a view opens in place (`priorities:more`). A line is the stripe, the tile, the project's own name alone (`context` and `needsYou` are not set by the day: no path after a name, and no "needs you", which Next says), and how many tasks are open on it (`standing`: "9 open", nil where none is). What the assistant suggests is `suggestion`, the flag alone ("Low", "High"), which a view draws after the assistant's mark on every line that has one |
@@ -289,6 +298,13 @@ between them. On the clock they stay together, in order of their start.
 A meeting that is on now or starts within ten minutes stands above Next (`PanePresentation.above`), not on
 the clock, and the lines it is tied to come with it. Where it has a link and the owner goes to it, its
 `step` is Join, which the line ends with in place of its arrow. A meeting that has ended has none.
+
+What is owed at such a meeting stands directly above its line: the things in Next that the meeting's
+dossier ties to it (`DayEngine.owed(of:at:)`, from `NextFacts.owed`), whatever rule each stands in Next
+under, in Next's order. Each is the row Next would hold, a `.row` of `above`, and is not among
+`next.rows` as well, so it is listed once; `next.empty` is not said while one stands there. What is
+owed at one of several lines tied to each other stands above the first of them, so no row parts the
+lines. A task's row and a meeting's line are two runs (`PaneRun`): each keeps its own surface.
 
 `MeetingRow.until` is set on the next fixed point only within the hour before it: hours ahead, its time says
 enough.
@@ -850,10 +866,11 @@ chosen.
   `DayColumns.fit` as where there is a conversation to show, so the two cannot drift apart.
 - **Two columns** are the day and the page column. The day is one view, as one column has it, so it keeps
   how far it is scrolled and what is open in it when a fold is opened and closed.
-- **Three columns** are Next, the page column and the clock. The first is the pane with `above` and `next`
-  (`PaneView(sections:)`), under the day's one bar and over the field. The last is the pane with `clock`
-  and `below`, and no bar. Each scrolls by itself. Going between two columns and three keeps what is
-  selected and what is open, and may lose how far the day was scrolled.
+- **Three columns** are Next, the page column and the clock. The first is the pane with `above`, `next`
+  and `below` (`PaneView(sections:)` with `PaneSection.besideTheClock`): the one column's order without the
+  clock's part, under the day's one bar and over the field. The last is the pane with `clock`, and no
+  bar. Each scrolls by itself. Going between two columns and three keeps what is selected and what is
+  open, and may lose how far the day was scrolled.
 - **What is done today heads the clock's column.** "Earlier today" is the day's first line under the bar
   in one column and in two, where the day is whole. Where the clock has a column of its own, what is done
   belongs with it: the clock's column draws it first, as a part of its own that joins nothing under it
@@ -868,7 +885,9 @@ chosen.
 - **The page column** holds what `PageColumn.of(path:selected:entries:)` says, in this order: the page
   that was opened, whatever it is (the page of every open task, the suggested tasks, a project, what is
   not with the owner); the page of the row of Next that was selected; the page of the first row of Next
-  that has one; and where Next holds nothing with a page, the list of projects. A row's page is its task's
+  that has one (what is owed above a meeting counts as a row of Next here, and comes first:
+  `PageColumn.entries(of:)` reads `PanePresentation.nextRows`); and where none has a page, the list of
+  projects. A row's page is its task's
   (`Row.page`), a suggested task's too. A session's row has none, so it is no entry of the column
   (`PageColumn.entries`): a tap opens it in place where it stands, in columns as in one. A page that was
   opened has the way back to what stood there, in the bar's row above its card, and a row's page has
@@ -1062,8 +1081,10 @@ A home-screen widget draws a second, much smaller value: `GlanceDay`, the day at
 `TodayKit/Sources/TodayGlance/` (Foundation alone, so the widget extension links it without the kit).
 `GlancePresenter` makes it from the pane the engine makes at that instant, and works nothing out a second
 time: what leads is `PanePresentation.lead` (what cannot wait, else a meeting that is on or about to
-start, else a routine that is due, else the first thing to act on in the order drawn), the order is the
-order of `items`, the tasks are Next's, and a meeting's real instants are the day's own. A row of the day
+start, else a routine that is due, else the first thing to act on in the order drawn: the plan while it is
+not saved, the first of Next, and what yesterday left where nothing stands before it), the order is the
+order of `items`, the tasks are Next's with what is owed at a meeting about to start before them, as it
+stands above that meeting, and a meeting's real instants are the day's own. A row of the day
 has no chips, so a task's project is read from its card. Every word a widget shows is in the value, "and 3 more" included.
 
 | Type                             | Holds                                                                                               |
@@ -1102,7 +1123,8 @@ What `GlancePresenter` keeps to:
   the owner goes to, in the pane's order, without what leads; `next` is among them, in its own place. The
   saved plan's row is not a thing ahead, and nor are the night's line, the priorities, what is happening and
   the lines that stand for more.
-- **`tasks.items`** are the pane's task rows, which are Next's, and something urgent, in its order.
+- **`tasks.items`** are the pane's task rows, which are Next's, what is owed above a meeting about to start,
+  and something urgent, in the order drawn.
   **`left`** and **`tasks.standing`** say how the day stands, and count over the day and never over those
   rows, which are seven at most: what is left is every task of today (`DayEngine.tasksAhead`: what the plan
   picked, what is due, what was typed or moved to today, and what cannot wait, each once), and what is done

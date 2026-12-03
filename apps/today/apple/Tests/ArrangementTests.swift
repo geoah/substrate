@@ -785,9 +785,11 @@ import TodayCore
 
     /// What is done today is the day's first line where the day has one
     /// column, and beside a page. Where the clock has a column, it heads
-    /// that column, and the first column draws the day without it. The two
-    /// columns hold every place of the day once. "Reading the calendar…"
-    /// is the clock's first line wherever the clock stands.
+    /// that column, and the first column draws the day without it: the
+    /// same order without the clock's part, so what stands below Next
+    /// (the priorities, the saved plan) stays under Next. The two columns
+    /// hold every place of the day once. "Reading the calendar…" is the
+    /// clock's first line wherever the clock stands.
     @Test func whatIsDoneHeadsTheClocksColumnWhereTheClockHasOne() throws {
         func ids(_ pane: PanePresentation, _ sections: [PaneSection], _ earlier: EarlierPlace = .day) -> [String] {
             PanePlace.places(of: pane, in: sections, earlier: earlier, open: [], showsDone: false).map(\.id)
@@ -795,21 +797,24 @@ import TodayCore
         let pane = GalleryTests.startDay().pane
         let day = ids(pane, PaneSection.allCases)
         #expect(day.first == "earlier" && day.filter { $0 == "earlier" }.count == 1)
-        let first = ids(pane, [.above, .next], .elsewhere)
-        let clock = ids(pane, [.clock, .below], .heads)
+        let first = ids(pane, PaneSection.besideTheClock, .elsewhere)
+        let clock = ids(pane, [.clock], .heads)
         #expect(!first.contains("earlier") && clock.first == "earlier" && clock.filter { $0 == "earlier" }.count == 1)
+        // The first column ends with what stands below Next, and the clock's holds nothing of it.
+        #expect(first.contains("priorities") && !clock.contains("priorities") && first.last == pane.below.last?.id)
+        #expect(try #require(first.firstIndex(of: "priorities")) > (try #require(first.lastIndex { $0.hasPrefix("line:") })))
         #expect(first.count + clock.count == day.count && Set(first + clock) == Set(day))
         // The rest of each column is in the day's own order.
         #expect(first == day.filter { first.contains($0) } && Array(clock.dropFirst()) == day.filter { clock.dropFirst().contains($0) })
         // At its head it is a part of its own: nothing joins it, opened or closed.
         for shown in [false, true] {
-            let places = PanePlace.places(of: pane, in: [.clock, .below], earlier: .heads, open: [], showsDone: shown)
+            let places = PanePlace.places(of: pane, in: [.clock], earlier: .heads, open: [], showsDone: shown)
             #expect(places.first?.id == "earlier" && places.first?.joined == false && places.dropFirst().first?.joined == false)
         }
         // With the night's line: the night stays in the first column, and what is done heads the clock's.
         let waking = GalleryTests.startDay("08:00").pane
         #expect(Array(ids(waking, PaneSection.allCases).prefix(2)) == ["night", "earlier"])
-        #expect(ids(waking, [.above, .next], .elsewhere).first == "night" && ids(waking, [.clock, .below], .heads).first == "earlier")
+        #expect(ids(waking, PaneSection.besideTheClock, .elsewhere).first == "night" && ids(waking, [.clock], .heads).first == "earlier")
         // While the calendar is read the clock says so first: under what is done in its own column, and where the
         // clock begins in one column.
         let reading = GalleryTests.startDay { state in
@@ -819,13 +824,14 @@ import TodayCore
         }.pane
         let note = "note:calendar"
         #expect(reading.clock.first?.id == note)
-        #expect(Array(ids(reading, [.clock, .below], .heads).prefix(2)) == ["earlier", note])
+        #expect(Array(ids(reading, [.clock], .heads).prefix(2)) == ["earlier", note])
         let whole = ids(reading, PaneSection.allCases)
-        #expect(whole.first == "earlier" && whole.firstIndex(of: note) == whole.count - reading.clock.count - reading.below.count)
+        #expect(whole.first == "earlier" && whole.firstIndex(of: note) == whole.count - reading.clock.count, "the clock is the day's last part")
         // A day with nothing done yet: the clock's column begins with the clock.
         var none = reading
         none.above.removeAll { $0.id == "earlier" }
-        #expect(ids(none, [.clock, .below], .heads).first == note && ids(none, [.above, .next], .elsewhere) == ids(none, [.above, .next]))
+        #expect(ids(none, [.clock], .heads).first == note)
+        #expect(ids(none, PaneSection.besideTheClock, .elsewhere) == ids(none, PaneSection.besideTheClock))
     }
 
     // MARK: The screen, with where each thing starts

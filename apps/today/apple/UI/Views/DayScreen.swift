@@ -126,7 +126,7 @@ struct DayScreen<Notices: View>: View {
     var body: some View {
         let page = state.path.last.map { app.page($0) }
         // What the page column holds where the arrangement leads with Next, whatever the window's columns.
-        let entries = arrangement == .next ? PageColumn.entries(of: app.pane.next) : []
+        let entries = arrangement == .next ? PageColumn.entries(of: app.pane) : []
         let column = arrangement == .next ? PageColumn.of(path: state.path, selected: state.selected, entries: entries) : PageColumn()
         let beside = column.route.map { app.page($0) }
         GeometryReader { proxy in
@@ -343,7 +343,7 @@ struct DayScreen<Notices: View>: View {
         if ["row:task:" + task, "row:heard:" + task].contains(where: state.inPlace.contains) { return true }
         if state.path.last == .task(task) { return true }
         guard arrangement == .next else { return false }
-        return PageColumn.of(path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane.next)).route == .task(task)
+        return PageColumn.of(path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane)).route == .task(task)
     }
 
     /// A sheet stands over the window: the conversation's, or the one
@@ -392,7 +392,8 @@ struct DayScreen<Notices: View>: View {
         var chatBeside = false
         /// That place is over the page column.
         var chatOverPage = false
-        /// The rows of Next a tap selects, as the day names them.
+        /// The rows of the things to work on a tap selects, as the day
+        /// names them: Next's, and what is owed above a meeting.
         var selects: [String] = []
         /// The page on the screen, which the core is told of.
         var onScreen: TodayRoute?
@@ -552,9 +553,10 @@ struct DayScreen<Notices: View>: View {
     ///
     /// The first column is the day in one view whatever the columns: the
     /// whole day in one column and in two, so it keeps its place (how far
-    /// it is scrolled, what is open in it) through a fold, and Next with
-    /// what stands above it in three, where the clock has the last column
-    /// and scrolls by itself. The field stays under the first column. The
+    /// it is scrolled, what is open in it) through a fold, and the same
+    /// order without the clock's part in three (Next with what stands
+    /// above it and below it), where the clock has the last column and
+    /// scrolls by itself. The field stays under the first column. The
     /// page column holds what `PageColumn` says; a page covers the day only
     /// where the day has the window to itself, as on a phone.
     ///
@@ -584,7 +586,7 @@ struct DayScreen<Notices: View>: View {
             ZStack {
                 HStack(alignment: .top, spacing: 0) {
                     day(
-                        field: true, sections: columns == .three ? [.above, .next] : PaneSection.allCases,
+                        field: true, sections: columns == .three ? PaneSection.besideTheClock : PaneSection.allCases,
                         // Where the clock has a column, what is done today heads it and is not said here.
                         earlier: columns == .three ? .elsewhere : .day, controls: false, shadowRoom: gutter, covered: covered,
                         one: columns == .one, pageCovered: talking && columns == .two
@@ -689,12 +691,11 @@ struct DayScreen<Notices: View>: View {
     /// today heads it, since what is done belongs with the clock: "Earlier
     /// today", the day's first line where the day has one column. Under it
     /// the rest of today's meetings, the routines and the wrap, which say
-    /// first that the calendar is being read while it is, and then the
-    /// suggested tasks. It has no bar and no field, which are the first
-    /// column's, and its first line stands where every column's first card
-    /// does.
+    /// first that the calendar is being read while it is. It has no bar
+    /// and no field, which are the first column's, and its first line
+    /// stands where every column's first card does.
     private func clockColumn(lead: CGFloat, shadowRoom: CGFloat) -> some View {
-        PaneView(pane: app.pane, sections: [.clock, .below], earlier: .heads, bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
+        PaneView(pane: app.pane, sections: [.clock], earlier: .heads, bar: false, lead: lead).edgeFade(.top).shadowRoom(shadowRoom)
     }
 
     // MARK: The day and its page

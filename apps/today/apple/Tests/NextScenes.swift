@@ -96,8 +96,9 @@ extension HandScenes {
     /// clock with a chain still to choose.
     static let full = pane(
         .working,
-        above: [.priorities(priorities(suggesting: false)), .row(planRow), .happening(happening())],
+        above: [.earlier(earlier), .happening(happening())],
         next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
+        below: [.priorities(priorities(suggesting: false)), .row(planRow)],
         clock: [
             .meeting(
                 meeting(
@@ -108,17 +109,16 @@ extension HandScenes {
                 Row(
                     id: "r-evening", glyph: .routine, title: "Evening medication", line: "4 items", state: .next,
                     trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
-        ],
-        below: [.earlier(earlier)])
+        ])
 
     /// A day where nothing needs the owner: no name over an empty Next, and
     /// one line for the three tasks that are open.
     static let quiet = pane(
         .working,
-        above: [.priorities(prioritiesAtRest)], empty: "Nothing needs you now",
+        above: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))], empty: "Nothing needs you now",
         lines: [DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 3", opens: .page(.openTasks))],
-        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))],
-        below: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))])
+        below: [.priorities(prioritiesAtRest)],
+        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))])
 
     // MARK: Every open task
 

@@ -2,30 +2,37 @@ import Foundation
 
 /// The pane: the day, from top to bottom. The bar, then four parts, each
 /// in the order it is drawn: what stands above Next, Next with its lines,
-/// the clock, and what is below. On one column they follow each other
-/// (`items`); a window with the room may draw Next and the clock side by
-/// side, and reads the parts for it. Then the field, and over it what is
-/// said wherever the owner is: the assistant's answer, and the replies on
-/// their way (`sends`).
+/// what stands below it, and the clock. The day leads with Next: only
+/// what comes before working stands above it, and what is looked up
+/// (the priorities, the saved plan) is below it. On one column the parts
+/// follow each other (`items`); a window with the room may draw Next and
+/// the clock side by side, and reads the parts for it. Then the field,
+/// and over it what is said wherever the owner is: the assistant's
+/// answer, and the replies on their way (`sends`).
 public struct PanePresentation: Codable, Equatable, Sendable {
     /// The bar: the date and "Projects". A view puts Settings at its end
     /// where the system gives the app no menu for it.
     public var bar: BarPresentation
-    /// What stands above Next: the night while it holds something unread,
-    /// what cannot wait, the priorities, a meeting that is on or starts
-    /// within ten minutes, what yesterday left, the plan's row, and what
-    /// is happening, directly above the next thing to act on.
+    /// What stands above Next, and nothing else does: the night while it
+    /// holds something unread and what is done today, one closed line
+    /// each; what cannot wait; a meeting that is on or starts within ten
+    /// minutes, with what is owed at it directly above it, as the rows
+    /// Next would have held; "Plan the day" while today's plan is not
+    /// saved; and what is happening, directly above the next thing to act
+    /// on.
     public var above: [PaneItem]
     /// Next: at most seven things to work on, each with why, and one line
-    /// for each thing that stands for more.
+    /// for each thing that stands for more. What is owed at a meeting
+    /// that is on or about to start is not among its rows: it stands above
+    /// that meeting (`above`), and is listed once.
     public var next: NextPresentation
+    /// What stands below Next, between it and the clock: the priorities,
+    /// what yesterday left, and "Today's plan" once it is saved.
+    public var below: [PaneItem]
     /// The clock: the rest of today's meetings, each its own line, the
     /// routines still to log at the time each is due, and the wrap at the
-    /// close.
+    /// close. The day's last part.
     public var clock: [PaneItem]
-    /// What is below: what is done, closed, and the suggested tasks as
-    /// one line.
-    public var below: [PaneItem]
     public var ground: Ground
     public var composer: ComposerPresentation
     /// The answer to what was typed into the field, in place over it.
@@ -44,15 +51,15 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     public var empty: String?
 
     public init(
-        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), clock: [PaneItem] = [], below: [PaneItem] = [],
+        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), below: [PaneItem] = [], clock: [PaneItem] = [],
         ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
         empty: String? = nil, sends: [SendLine] = []
     ) {
         self.bar = bar
         self.above = above
         self.next = next
-        self.clock = clock
         self.below = below
+        self.clock = clock
         self.ground = ground
         self.composer = composer
         self.answer = answer
@@ -62,9 +69,27 @@ public struct PanePresentation: Codable, Equatable, Sendable {
     }
 
     /// Every thing of the day in the one order it is drawn in on one
-    /// column: what is above, Next's rows and its lines, the clock, what
-    /// is below.
-    public var items: [PaneItem] { above + next.items + clock + below }
+    /// column: what is above Next, Next's rows and its lines, what is
+    /// below it, the clock.
+    public var items: [PaneItem] { above + next.items + below + clock }
+
+    /// The rows of the things to work on, in the order drawn, wherever
+    /// each stands: what is owed at a meeting that is on or about to
+    /// start, which stands above that meeting, and then Next's own. A
+    /// window that shows a row's page beside the day selects among these.
+    /// Above Next no other row is a task's or a suggested one's that
+    /// opens where it stands: what cannot wait is drawn in full
+    /// (`Row.State.now`), and the plan's row opens its page.
+    public var nextRows: [Row] {
+        let owed = above.compactMap { item -> Row? in
+            guard case let .row(row) = item, row.state == .next else { return nil }
+            switch row.body {
+            case .task, .heard: return row
+            default: return nil
+            }
+        }
+        return owed + next.rows.map(\.row)
+    }
 }
 
 /// One thing of the day.

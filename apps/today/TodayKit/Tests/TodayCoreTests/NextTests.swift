@@ -758,9 +758,10 @@ struct NextTests {
         // It is a thing of what stands above Next, and of no other part.
         for part in [working.next.items, working.clock, working.below] { #expect(!part.contains { $0.id == "earlier" }) }
         #expect(working.items.filter { $0.id == "earlier" }.count == 1)
-        // While the night holds something unread, the night's line is first and this one follows it, before the priorities.
+        // While the night holds something unread, the night's line is first and this one follows it, before
+        // everything else of the day.
         let waking = pane("07:55")
-        #expect(Array(waking.above.map(\.id).prefix(3)) == ["night", "earlier", "priorities"])
+        #expect(Array(waking.above.map(\.id).prefix(2)) == ["night", "earlier"] && waking.items.filter { $0.id == "earlier" }.count == 1)
         // What cannot wait stands under it as under the night.
         let urgent = TodayFixtures.all.first { $0.name == "today-interrupt" }?.app.pane
         let ids = urgent?.above.map(\.id) ?? []
@@ -1028,23 +1029,24 @@ struct NextTests {
         let numbers = counts.flatMap { $0.split(whereSeparator: { !$0.isNumber }).map(String.init) }
         #expect(numbers == ["3", "80", "3", "3"], "three look done, eighty open, three tasks and three routines done; no suggestion waits at 11:30")
         // The plan's row and the priorities say none of them again.
-        let said = pane.above.flatMap { item -> [String] in
+        let said = (pane.above + pane.below).flatMap { item -> [String] in
             switch item {
             case let .row(row): [row.title, row.line ?? ""]
             case let .priorities(priorities): priorities.all.compactMap(\.standing)
             default: []
             }
         }
-        #expect(!said.contains { $0.contains("80") || $0.contains("look done") })
+        #expect(!said.isEmpty && !said.contains { $0.contains("80") || $0.contains("look done") })
     }
 
     @Test func theSuggestedTasksAreTheLastLineUnderNextAndWhatIsDoneIsTheDaysFirst() throws {
         let pane = pane("08:20")
         // The lines that stand for more are one group under Next, in one order; the suggested tasks' is the last
-        // of them, and nothing stands under the clock.
+        // of them, and nothing stands under the clock: the clock is the day's last part.
         let suggested = try #require(pane.next.lines.last)
         #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
-        #expect(pane.next.lines.map(\.id) == ["opentasks", "suggested"] && pane.below.isEmpty)
+        #expect(pane.next.lines.map(\.id) == ["opentasks", "suggested"] && !(pane.below + pane.clock).contains { $0.id == "line:suggested" })
+        #expect(pane.items.last == pane.clock.last && !pane.clock.isEmpty)
         let started = TodayCoreTests.pane("11:30") { state in
             TodayFixtures.heavy(&state)
             TodayFixtures.starts(&state)
@@ -1069,14 +1071,14 @@ struct NextTests {
         #expect(line(["p-casey", "p-kenji"])?.title == "Suggested tasks, 1" && line([]) == nil)
         // With no suggestion waiting and nothing done, the day ends with the clock: no empty section, no heading.
         let bare = TodayCoreTests.pane("07:05", edit: only([]))
-        #expect(bare.below.isEmpty && bare.next.lines.isEmpty && bare.next.rows.isEmpty)
+        #expect(bare.next.lines.isEmpty && bare.next.rows.isEmpty && !bare.items.contains { if case .line = $0 { true } else { false } })
     }
 
     // MARK: The priorities
 
     @Test func thePrioritiesAreOneLineAFlaggedProject() throws {
         let pane = pane("11:30", edit: TodayFixtures.heavy)
-        guard case let .priorities(priorities)? = pane.above.first(where: { $0.id == "priorities" }) else { return #expect(Bool(false)) }
+        guard case let .priorities(priorities)? = pane.below.first(where: { $0.id == "priorities" }) else { return #expect(Bool(false)) }
         #expect(priorities.title == "Priorities" && priorities.empty == nil && priorities.edit.opens == .priorities)
         // The ones a thing of Next is on first, then the rest, each in flag order and then by name.
         #expect(
@@ -1097,12 +1099,12 @@ struct NextTests {
         // A project is its own name alone, one inside another too: its path is on its own page and in the list of projects.
         #expect(priorities.all.last?.name == "Kitchen renovation" && priorities.all.allSatisfy { $0.context == nil })
         // With nothing open on it and nothing of Next's, a line is its name alone.
-        guard case let .priorities(quiet)? = TodayCoreTests.pane("11:30", edit: TodayFixtures.quiet).above.first(where: { $0.id == "priorities" }) else {
+        guard case let .priorities(quiet)? = TodayCoreTests.pane("11:30", edit: TodayFixtures.quiet).below.first(where: { $0.id == "priorities" }) else {
             return #expect(Bool(false))
         }
         #expect(quiet.all.first { $0.name == "Lantern" }?.standing == nil && quiet.all.first { $0.name == "Hiring" }?.standing == "1 open")
         // What the assistant suggests is said on the line it is about, and a project it would add is a line of its own.
-        guard case let .priorities(morning)? = TodayCoreTests.pane("08:20").above.first(where: { $0.id == "priorities" }) else {
+        guard case let .priorities(morning)? = TodayCoreTests.pane("08:20").below.first(where: { $0.id == "priorities" }) else {
             return #expect(Bool(false))
         }
         // The flag it suggests is the flag alone, the same on both, and each still says how many tasks are open on it.
@@ -1116,13 +1118,13 @@ struct NextTests {
             for (key, record) in state.linked.records where record.kind == TodayKinds.list { state.linked.records[key]?.properties["priority"] = nil }
             for (key, record) in state.linked.records where record.kind == TodayKinds.patchRequest { state.linked.records[key] = nil }
         }
-        guard case let .priorities(none)? = unflagged.above.first(where: { $0.id == "priorities" }) else { return #expect(Bool(false)) }
+        guard case let .priorities(none)? = unflagged.below.first(where: { $0.id == "priorities" }) else { return #expect(Bool(false)) }
         #expect(none.lines.isEmpty && none.empty == "No project is flagged. Flag the ones that matter." && none.more == nil)
     }
 
     @Test func thePrioritiesDrawFourLinesAndFoldTheRest() throws {
         func priorities(_ clock: String, edit: @escaping (inout TodayApp.State) -> Void) throws -> PrioritiesPresentation {
-            let found = pane(clock, edit: edit).above.compactMap { item -> PrioritiesPresentation? in
+            let found = pane(clock, edit: edit).below.compactMap { item -> PrioritiesPresentation? in
                 if case let .priorities(priorities) = item { priorities } else { nil }
             }
             return try #require(found.first)

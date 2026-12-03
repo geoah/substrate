@@ -41,6 +41,29 @@ extension GalleryTests {
         }
     }
 
+    /// The morning that had the most above Next before the day led with
+    /// it: the night unread, something done, what yesterday left still
+    /// to answer, the plan not saved. At an iPhone's size Next's rows are
+    /// on the first screen, under the two closed lines and "Plan the
+    /// day"; the priorities and what yesterday left are below Next.
+    @Test func theHeaviestMorningLeadsWithNextOnAPhone() async throws {
+        let app = Self.heaviestMorning()
+        #expect(app.pane.above.map(\.id) == ["night", "earlier", "row:plan"])
+        #expect(app.pane.below.map(\.id) == ["priorities", "row:yesterday"] && app.pane.next.rows.count == 7)
+        try await gallery.both("next-heaviest-morning-phone", size: OffscreenDrawing.phone) { DayScreen(app: app) }
+        try await gallery.write("next-long-heaviest-morning", DayScreen(app: app), size: CGSize(width: 393, height: 2900))
+    }
+
+    /// 08:20 on the invented day, with yesterday's routine never answered.
+    static func heaviestMorning() -> TodayPresentation {
+        TodayFixtures.present(
+            TodayFixtures.state(at: "08:20") { state in
+                for (key, record) in state.linked.records where record.kind == TodayKinds.log && record.id.hasPrefix("b12_") {
+                    state.linked.records[key] = nil
+                }
+            }, at: "08:20")
+    }
+
     /// The same moments drawn long at an iPhone's width, so what is below
     /// the fold is seen: the whole day, and the whole page.
     @Test func theDayThatLeadsWithNextBelowTheFold() async throws {
@@ -137,7 +160,7 @@ extension GalleryTests {
             button: ButtonPresentation("Close", role: .quiet, command: .closeAnswer("a1")))
         // The day has a conversation, and the app the chat's own screen: the card offers the way to it, and the
         // button before the field opens it.
-        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, answer: asked)
+        var answered = h.pane(.working, above: h.full.above, next: h.nextRows, lines: h.full.next.lines, below: h.full.below, answer: asked)
         answered.composer.chat = ChatDoor(scope: "day:2026-11-19", agent: TodayKinds.assistant, name: "Thursday 19 November", sends: true)
         try await gallery.both("next-hand-answer") {
             DayScreen(app: h.app(answered))

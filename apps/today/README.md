@@ -1,7 +1,7 @@
 # Substrate Today
 
-One pane for the day, on iPhone, iPad and Mac: what to work on next under the
-projects you flagged, the clock under that, with the assistant on every
+One pane for the day, on iPhone, iPad and Mac: what to work on next first,
+the projects you flagged and the clock under it, with the assistant on every
 item. It is built on the kit (`apps/kit`) and drawn from records: every
 screen is a presentation TodayKit makes, and the SwiftUI views draw it and
 send commands, nothing else
@@ -29,7 +29,9 @@ never fails because one is missing.
 
 ## The pane
 
-The day leads with Next (proposal 111). From top to bottom, on one column:
+The day leads with Next (proposal 111): above it stands only what is one
+closed line, what interrupts, and planning while the plan is not made. From
+top to bottom, on one column:
 
 1. **The bar**: the date, "Projects", and Settings where the system gives the
    app no menu for it (an iPhone, an iPad).
@@ -42,42 +44,57 @@ The day leads with Next (proposal 111). From top to bottom, on one column:
    line under the bar, after the night's where there is one.
 4. **What cannot wait**: an urgent task that was checked, drawn in full above
    everything else that is to do.
-5. **Priorities**, one line a flagged project: its own name, alone, and how
-   many tasks are open on it, "9 open" (nothing where none is). No line says
-   "needs you": Next, which stands with them, says what does. A flag the
-   assistant suggests is the flag after its mark, "✨ Low", "✨ High", on the
-   project's own line and on a project it would add alike. The ones that ask
-   something of the owner stand first (a thing of Next is on the project, or
-   the assistant suggests a flag for it), then the rest in flag order. Four
-   are drawn at most where there are more than five, and the card's last
-   line, "3 more projects", opens in place to the rest. The edit button over them
-   opens the page where they are set.
-6. **A meeting that is on now or starts within ten minutes**, which ends with
-   Join where it has a link.
-7. **What yesterday left**, and the plan's row.
-8. **What is happening** since the last look, directly above Next.
-9. **Next**: at most seven things to work on, each with why it is there and
+5. **A meeting that is on now or starts within ten minutes**, which ends with
+   Join where it has a link, and directly above it **what is owed at that
+   meeting**: the things of Next the meeting's dossier ties to it, each as
+   the row Next would hold, with its project, its reason, its first step and
+   its tick. Such a thing is listed once: it is no row of Next while it
+   stands there, and it is back in Next when the meeting is over. Meetings
+   that share time are lines tied to each other, so what is owed at any of
+   them stands above the first of their lines.
+6. "Plan the day", only while today's plan is not saved: planning comes
+   before working.
+7. **What is happening** since the last look, directly above Next.
+8. **Next**: at most seven things to work on, each with why it is there and
    where it starts.
-10. One line for each thing that stands for more, only when it has something,
-    as one group in one order: "Tasks that look done, 3", "Not with you now,
-    2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
-    for and then says how many, in digits. The last counts the suggested
-    tasks to answer: what the assistant would drop is not counted, and where
-    nothing else waits the line says so, "Moss would drop 3 suggestions".
-11. **The clock**: the rest of today's meetings, each its own line, the routines
+9. One line for each thing that stands for more, only when it has something,
+   as one group in one order: "Tasks that look done, 3", "Not with you now,
+   2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
+   for and then says how many, in digits. The last counts the suggested
+   tasks to answer: what the assistant would drop is not counted, and where
+   nothing else waits the line says so, "Moss would drop 3 suggestions".
+10. **Priorities**, one line a flagged project: its own name, alone, and how
+    many tasks are open on it, "9 open" (nothing where none is). No line says
+    "needs you": Next, over them, says what does. A flag the assistant
+    suggests is the flag after its mark, "✨ Low", "✨ High", on the project's
+    own line and on a project it would add alike. The ones that ask something
+    of the owner stand first (a thing of Next is on the project, or the
+    assistant suggests a flag for it), then the rest in flag order. Four are
+    drawn at most where there are more than five, and the card's last line,
+    "3 more projects", opens in place to the rest. The edit button over them
+    opens the page where they are set.
+11. **What yesterday left**, and "Today's plan" once the plan is saved: the
+    same row that stood above Next as "Plan the day", which is the way back
+    into the plan from then on.
+12. **The clock**: the rest of today's meetings, each its own line, the routines
     still to log at the time each is due, and the wrap as its last line. While
     the day's meetings have not been read yet it says so first, in one quiet
     line, "Reading the calendar…".
-12. "Add or ask", fixed at the bottom.
+13. "Add or ask", fixed at the bottom.
 
-Those are four parts (what stands above Next, Next with its lines, the clock,
-and what is below, which holds nothing since the suggested tasks' line stands
-with the lines under Next), and a view draws them by name: one column draws them in
-this order, and a window with the room gives Next and the clock a column
-each with nothing made again ([A wide window](#a-wide-window)). "Earlier
-today" is in the first of the four, which it heads after the night; where the
-clock has a column of its own it heads that column instead, since what is
-done belongs with the clock.
+Those are four parts (what stands above Next, 2 to 7; Next with its lines, 8
+and 9; what stands below it, 10 and 11; and the clock), and a view draws
+them by name: one column draws them in this order, and a window with the room
+gives the clock a column of its own with nothing made again: its first
+column is then the same order without the clock's part
+([A wide window](#a-wide-window)). "Earlier today" is in the first of the
+four, which it heads after the night; where the clock has a column of its
+own it heads that column instead, since what is done belongs with the
+clock. What leads the day, which a widget says first, follows the same
+order: what cannot wait, else a meeting that is on or about to start, else
+a routine that is due, else the first thing to act on as it is drawn (the
+plan while it is not saved, the first of Next, and what yesterday left only
+where nothing stands before it).
 
 What is typed into "Add or ask" goes to the assistant, which adds a task
 where the words are one and answers where they ask, and it is answered in
@@ -445,7 +462,7 @@ The rules are the engine's, and a test pins each:
 - **What yesterday left is part of the plan.** A task that was due and is
   still open is the first section of the plan page, by name, with its own
   list and nothing chosen for the owner. Saved, the plan keeps a row in the
-  day that opens it again.
+  day that opens it again, below Next.
 - **A routine yesterday left says what it left.** A routine of several
   things lists the ones not logged, each with a tick of its own, over two
   options that answer what is still open ("Took the rest yesterday",
@@ -634,7 +651,7 @@ place there.
 
 | Arrangement                                                        | Two columns                   | Three columns                                                                                     |
 | ------------------------------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it; the page column; what is done today, the clock and what is below  |
+| **Next, a page, the clock**, which a device that never chose draws | The day, and the page column  | Next with what stands above it and below it; the page column; what is done today and the clock    |
 | **The day, a page, the conversation**                              | The day, and the conversation | The day; a page or the projects; the conversation                                                 |
 
 Where the day leads with Next:
@@ -652,13 +669,19 @@ Where the day leads with Next:
   on its page. None selects by accident, and no two targets meet.
 - **A session's row has no page**, so it opens in place, in columns too.
 - **With nothing selected** the page column holds the page of the first row
-  of Next that has one, and the list of projects where none has.
+  of Next that has one, and the list of projects where none has. What is
+  owed at a meeting about to start stands above that meeting and is a row
+  like Next's: a tap selects it, and it is the first of them while it is
+  there.
 - **A page that is opened stands in the page column**, with the way back to
   what stood there: the page of every open task, the suggested tasks, a
   project, what is not with the owner, and every other page.
 - **"Earlier today"** is the day's first line in one column and in two. In
   three it heads the clock's column and the first column does not draw it.
   "Reading the calendar…" is the clock's first line in every arrangement.
+- **The first of three columns is the day's order without the clock**: what
+  stands above Next, Next and its lines, then the priorities, what yesterday
+  left and the saved plan under them.
 - **The conversation is no column.** It opens as a card over the last column
   when it is asked for, and Done gives the column back. "Add or ask" stays
   under the first column.
@@ -687,7 +710,7 @@ stands.
 | Widget | Kind | Draws |
 | --- | --- | --- |
 | Now and next | `today.now` | the day in its order: what leads it (what cannot wait, a meeting about to start, a routine that is due, else the first thing to act on), heavier, then what follows, tasks, routines and meetings alike. The next meeting the owner goes to is always among the rows: where it would fall below the last one, the rows before it give way to "and 4 more". Under them, "3 tasks and 2 meetings left" |
-| Tasks | `today.tasks` | the tasks of Next in its order, at most seven, each with its flag as a stripe, and at the end of its row why it is there or its project. Under them, "2 of 6 tasks done", which counts every task of today and not those rows alone |
+| Tasks | `today.tasks` | the tasks of Next in the order the day draws them (what is owed at a meeting about to start first, as it stands above that meeting), at most seven, each with its flag as a stripe, and at the end of its row why it is there or its project. Under them, "2 of 6 tasks done", which counts every task of today and not those rows alone |
 | Meetings | `today.meetings` | the meetings of the rest of today, each with its start and its end: the one in progress is heavier and says "now", the ones that share time and wait for a choice (two, or a chain of more) stand on one band, and one the owner does not go to is struck through. Under them, "5 meetings left" |
 
 The count to the next meeting is in minutes, "in 12 min", as the app says it, and

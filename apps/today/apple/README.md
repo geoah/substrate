@@ -121,9 +121,14 @@ The rules the guide gives hold in the views, not in each screen:
   (`PaneSizes.CardList`): a flag's stripe at the card's own edge, the box of what leads the line (a tile, a
   glyph) after the stripe's room, the words 8 points after it, and what ends the line in a column a whole
   target wide at the card's other edge. A panel inside a card is one more box to read.
-- The day is drawn by part (`PaneSection`: above Next, Next, the clock, below). `PaneSectionsView` draws the
-  parts it is given as one list of places, so one column draws all four, and a window that gives Next and the
-  clock a column each draws two lists side by side (`PaneView(sections:)`); no part draws a name over nothing.
+- The day is drawn by part, and leads with Next (`PaneSection`, in the order drawn: above Next, Next, below
+  it, the clock). Above Next stand only the night's line and "Earlier today", what cannot wait, a meeting that
+  is on or about to start with what is owed at it directly above it, "Plan the day" while the plan is not
+  saved, and what is happening; the priorities, what yesterday left and the saved plan's row are below Next,
+  over the clock. `PaneSectionsView` draws the parts it is given as one list of places, so one column draws
+  all four and a thing that changes part is seen to move (the plan's row as the plan is saved), and a window
+  that gives the clock a column of its own draws two lists side by side (`PaneView(sections:)`: every part
+  but the clock, `PaneSection.besideTheClock`, and the clock); no part draws a name over nothing.
 - A button with a word draws no tick before it (`ButtonPresentation.wordGlyph`): what is finished is said by a
   tick's box, filled, and by the line that follows a Save.
 - A flag is drawn by `StripeView` alone, and its word is given to VoiceOver as the row's value.
@@ -146,8 +151,9 @@ The rules the guide gives hold in the views, not in each screen:
 A window with the room draws columns, in the arrangement the device chose in Settings (`Arrangement`): two
 from 660 points and three from 1,100, each scaled by a Mac's text size, and in a window under 500 points high
 two from 900 and never three. Where the day leads with Next (`NextColumns`), two are the day and the page of
-what is selected in Next, and three are Next, that page and the clock, which what is done today then heads
-(`EarlierPlace`); a conversation opens as a card over the last of them. A task's row of Next is selected by
+what is selected in Next, and three are Next (with what stands above it and below it), that page and the
+clock, which what is done today then heads (`EarlierPlace`); a conversation opens as a card over the last of
+them. A task's row of Next is selected by
 a tap, and by a step that is taken in it, which asks its page for the reply or the brief
 (`PaneViewState.take`); its tick, its menu and a step that leaves the app act where they are, and a
 session's row, which has no page, opens in place. In the other arrangement (`DayColumns`), two are the day
@@ -188,10 +194,12 @@ whole day drawn long (`long-…`), the wide layout at an iPad's and a Mac's size
 invented day does not reach, from values made by hand in `Tests/HandScenes.swift` (`hand-…`). The day that
 leads with Next is drawn by the same suite from `Tests/NextGalleryTests.swift` (`next-…`): a full Next over
 eighty open tasks, with four of seven priorities drawn and the rest folded, an empty one, a morning, a
-meeting about to start, the evening and the page of every open task, each at an iPhone's size, an iPad's
-upright and on its side, and a Mac's, in light and in dark; the same drawn long, with what looks done
-opened, a row opened, a row opened with its steps, a chain of four meetings to choose between and a cold
-open; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
+meeting about to start with what is owed at it directly above it, the evening and the page of every open
+task, each at an iPhone's size, an iPad's upright and on its side, and a Mac's, in light and in dark; the
+same drawn long, with what looks done opened, a row opened, a row opened with its steps, a chain of four
+meetings to choose between and a cold open; the morning that had the most above Next before the day led
+with it (the night unread, what yesterday left, the plan not saved: `next-heaviest-morning-…`), where four
+whole rows of Next are on an iPhone's first screen; the page narrowed, searched and at the narrowest phone; and each way a row ends, from
 `Tests/NextScenes.swift`. The two arrangements of a wide window are drawn from
 `Tests/ArrangementGalleryTests.swift`, at an iPhone Duo opened and held upright (669 points wide), an iPad
 upright and on its side, and a Mac, in light and in dark. Over the day of eighty open tasks

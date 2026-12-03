@@ -373,13 +373,14 @@ enum HandScenes {
 
     // MARK: Scenes
 
-    /// A hand-made day, in its four parts.
+    /// A hand-made day, in its four parts, in the order drawn: what stands
+    /// above Next, Next with its lines, what stands below it, the clock.
     static func pane(
-        _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], clock: [PaneItem] = [],
-        below: [PaneItem] = [], answer: AnswerCard? = nil
+        _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], below: [PaneItem] = [],
+        clock: [PaneItem] = [], answer: AnswerCard? = nil
     ) -> PanePresentation {
         PanePresentation(
-            bar: bar, above: above, next: NextPresentation(rows: next, empty: empty, lines: lines), clock: clock, below: below, ground: ground,
+            bar: bar, above: above, next: NextPresentation(rows: next, empty: empty, lines: lines), below: below, clock: clock, ground: ground,
             answer: answer)
     }
 
@@ -401,7 +402,7 @@ enum HandScenes {
     static func focus(marked: Bool = false, answer: AnswerCard? = nil) -> PanePresentation {
         pane(
             .working,
-            above: [.priorities(priorities(suggesting: false)), .row(planRow), .happening(happening(marked: marked))],
+            above: [.earlier(earlier), .happening(happening(marked: marked))],
             next: [
                 next(
                     .due,
@@ -421,6 +422,7 @@ enum HandScenes {
                     step: .open(links[0])),
             ],
             lines: [looksDoneLine, openTasksLine, suggestedLine],
+            below: [.priorities(priorities(suggesting: false)), .row(planRow)],
             clock: [
                 .row(
                     Row(
@@ -442,7 +444,7 @@ enum HandScenes {
                         id: "wrap", glyph: .night, title: "Close the day", line: "What got done, what carries over, and what is first tomorrow",
                         state: .next, body: .wrap(wrap))),
             ],
-            below: [.earlier(earlier)], answer: answer)
+            answer: answer)
     }
 
     /// One item of a medication group, open with its tick or taken.
@@ -471,8 +473,18 @@ enum HandScenes {
     /// 07:05: waking.
     static let wake = pane(
         .waking,
-        above: [
-            .night(nightUnread), .priorities(priorities(suggesting: true)),
+        above: [.night(nightUnread)],
+        next: [
+            next(
+                .due,
+                taskRow(
+                    "t-vendor", "Verify the safety vendor endpoint claims", "Was due Wed 18 Nov", flag: .high, state: .next, chips: Chips(project: security))),
+            // Here for its flag alone: its stripe says so, and it has no reason line.
+            next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
+        ],
+        lines: [openTasksLine, suggestedLine],
+        below: [
+            .priorities(priorities(suggesting: true)),
             .row(
                 Row(
                     id: "y-b12", glyph: .routine, title: "Not logged yesterday", line: "Vitamin B12", state: .next,
@@ -489,15 +501,6 @@ enum HandScenes {
                                         ]))
                             ])))),
         ],
-        next: [
-            next(
-                .due,
-                taskRow(
-                    "t-vendor", "Verify the safety vendor endpoint claims", "Was due Wed 18 Nov", flag: .high, state: .next, chips: Chips(project: security))),
-            // Here for its flag alone: its stripe says so, and it has no reason line.
-            next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
-        ],
-        lines: [openTasksLine, suggestedLine],
         clock: [
             .row(morningRoutine),
             .row(
@@ -721,7 +724,7 @@ enum HandScenes {
     static let gate = pane(
         .planning,
         above: [
-            .priorities(priorities(suggesting: true)),
+            .earlier(EarlierPresentation(count: "5 tasks and 2 routines done", entries: [])),
             .row(
                 Row(
                     id: "plan", glyph: .plan, title: "Plan the day",
@@ -743,7 +746,7 @@ enum HandScenes {
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
         lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))],
-        below: [.earlier(EarlierPresentation(count: "5 tasks and 2 routines done", entries: []))])
+        below: [.priorities(priorities(suggesting: true))])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -770,11 +773,12 @@ enum HandScenes {
         pane(
             .urgent,
             above: [
+                .earlier(earlier),
                 .row(
                     Row(
                         id: "t-api", glyph: .urgent, title: "External API is failing again", state: .now,
                         body: .urgent(urgent(unchecked: unchecked, chosen: chosen)))),
-                .priorities(priorities(suggesting: false)), .happening(happening()),
+                .happening(happening()),
             ],
             next: [
                 next(
@@ -786,17 +790,24 @@ enum HandScenes {
                     .planned,
                     taskRow("t-it", "File the IT ticket for the stopped VMs", "On today's plan", flag: .high, state: .next, chips: Chips(project: security))),
             ],
-            lines: [openTasksLine], below: [.earlier(earlier)])
+            lines: [openTasksLine], below: [.priorities(priorities(suggesting: false))])
     }
 
-    /// 14:12: a meeting is about to start, and stands above Next with Join.
+    /// 14:12: a meeting is about to start, and stands above Next with Join, with what is owed at it directly
+    /// above it.
     static let premeet: PanePresentation = {
         var tomas = meeting("tomas", "14:20", "14:40", "Tomas", people: ["TV"], line: nil, until: "in 8 min")
         tomas.step = .join("https://example.com/meet", meeting: "Tomas")
         return pane(
             .meeting,
             above: [
-                .priorities(priorities(suggesting: false)), .meeting(tomas),
+                .earlier(EarlierPresentation(count: "12 tasks and 3 routines done", entries: [])),
+                // Owed at the meeting: the row Next would have held, directly above the meeting's line.
+                .row(
+                    taskRow(
+                        "t-budget", "Bring the tooling budget numbers", "For your 14:20 with Tomas", flag: .medium, state: .next,
+                        chips: Chips(project: lantern))),
+                .meeting(tomas),
                 .happening(
                     HappeningPresentation(line: "Two more people accepted your 19:30 call. Eight are coming.", time: "13:05", tile: tile("EU"))),
             ],
@@ -808,6 +819,7 @@ enum HandScenes {
                         chips: Chips(project: security)))
             ],
             lines: [openTasksLine],
+            below: [.priorities(priorities(suggesting: false))],
             clock: [
                 .unfinished(
                     UnfinishedCard(
@@ -821,8 +833,7 @@ enum HandScenes {
                             ]),
                         project: security)),
                 .meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern)),
-            ],
-            below: [.earlier(EarlierPresentation(count: "12 tasks and 3 routines done", entries: []))])
+            ])
     }()
 
     static let wrap = WrapCard(
@@ -853,15 +864,15 @@ enum HandScenes {
     /// 22:15: the day closing. The wrap is the last line of the clock.
     static let closing = pane(
         .closing,
-        above: [.priorities(prioritiesAtRest)],
+        above: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))],
         empty: "Nothing needs you now",
         lines: [openTasksLine, suggestedLine],
+        below: [.priorities(prioritiesAtRest)],
         clock: [
             .row(
                 Row(
                     id: "wrap", glyph: .night, title: "Close the day", line: "Two things carry over", state: .next, body: .wrap(wrap)))
-        ],
-        below: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))])
+        ])
 
     // MARK: Pages
 
