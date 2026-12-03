@@ -366,7 +366,8 @@ find it in. They are one part now, under one name, and a row of it is one projec
 - **The decision** (`UpdateDecision`) is the project's, since the digest's `needsOwner` is: its `question`
   (nil where it is the sentence of the item it stands under) and one round list of two options, "Take
   it" and "Not mine", each sending `answerNight(project:option:)` at once. "Take it" makes a task named as
-  the row's first item reads (`DayEngine.leading`).
+  the row's first item reads (`DayEngine.leading`), and its line goes on naming the item the task was made
+  of when a newer one leads the row (`DayEngine.taken`).
 - **Which rows, in which order** (`DayEngine.projectUpdates`, `order`): a project with something marked
   urgent that waits; the ones that may be the owner's, are not answered and hold something new; what holds
   something new before what is read; then the flagged projects in flag order, then the rest, the newest

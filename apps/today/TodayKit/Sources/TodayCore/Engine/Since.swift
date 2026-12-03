@@ -131,6 +131,17 @@ extension DayEngine {
         return items.first { isNew($0, in: digest) } ?? items.first
     }
 
+    /// The item a "Take it" made a task of today, where it did: the task
+    /// is among what was added today, on the digest's project, and named
+    /// as the item reads. The option's line goes on naming that item when
+    /// a newer one leads the row.
+    func taken(_ digest: Digest) -> Digest.Item? {
+        guard day.notes.night[digest.key] == "take" else { return nil }
+        let added = Set(day.notes.added)
+        let names = Set(day.tasks.filter { added.contains($0.id) && (day.list($0.list)?.id ?? TodayKinds.unfiled) == digest.key }.map(\.name))
+        return digest.items.first { names.contains(DayEngine.taskName(of: $0)) }
+    }
+
     /// What a task made of an item is named: the item's words, to a length
     /// a name holds.
     static func taskName(of item: Digest.Item) -> String { String(item.text.prefix(140)) }
@@ -191,6 +202,8 @@ extension DayEngine {
         if let digest = project.digest, digest.needsOwner, let lead = shown.first, let under = first {
             let chosen = day.notes.night[project.key]
             let asked = digest.needsOwnerReason ?? "This may be yours."
+            // The task is, or was, made of one item: its line names that one.
+            let subject = taken(digest) ?? lead
             decision = UpdateDecision(
                 under: under,
                 // Where the question is the item's own sentence it is not said a second time.
@@ -199,7 +212,7 @@ extension DayEngine {
                     .round,
                     [
                         OptionRow(
-                            id: "take", name: "Take it", line: "A task on \(list?.name ?? "no project"): \(lead.text)",
+                            id: "take", name: "Take it", line: "A task on \(list?.name ?? "no project"): \(subject.text)",
                             selected: chosen == "take", command: .answerNight(project: project.key, option: "take")),
                         OptionRow(
                             id: "no", name: "Not mine", line: "Nothing is made. It stays in the timeline as what happened.", selected: chosen == "no",

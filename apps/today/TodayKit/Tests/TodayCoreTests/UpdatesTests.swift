@@ -263,7 +263,7 @@ struct UpdatesTests {
         #expect(page(day).groups.map(\.label) == ["Yours to decide"] && page(answered).groups.map(\.label) == ["The rest"])
     }
 
-    @Test func takeItMakesATaskOfTheItemItsLineNames() async throws {
+    @Test func takeItMakesATaskOfTheItemItsLineNamesAndGoesOnNamingIt() async throws {
         let items = [(at("06:00"), "Ninety findings were filed."), (at("09:00"), "Nobody has taken the findings.")]
         let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
         await load(harness, "11:30", edit: only([digest("tally", needsOwner: Self.asked, items)]))
@@ -272,6 +272,19 @@ struct UpdatesTests {
         let made = try #require(writes(harness).flatMap(\.entries).first { $0.kind == TodayKinds.task })
         #expect(made.properties?["name"] == "Nobody has taken the findings." && made.properties?["list"] == TodayWrites.reference("\(TodayKinds.list)/tally"))
         #expect(await harness.state.notes?.night["tally"] == "take")
+        // Later a newer thing leads the row: the chosen option goes on naming what the task was made of.
+        let later = items + [(at("11:00"), "A scanner was added.")]
+        let day = engine(
+            "11:30",
+            only([digest("tally", needsOwner: Self.asked, later)]) { state in
+                state.notes?.night["tally"] = "take"
+                state.notes?.added.append("made")
+                let task = TodayFixtures.task("made", "Nobody has taken the findings.", list: "tally", created: at("10:00"))
+                state.linked.records[RecordFold.key(task.kind, task.id)] = task
+            })
+        let after = try #require(day.updates?.rows.first)
+        #expect(after.items.first?.text == "A scanner was added." && after.decision?.under == after.items.first?.id)
+        #expect(after.decision?.options.selected?.line == "A task on Tally: Nobody has taken the findings.")
     }
 
     // MARK: Something marked urgent that waits
