@@ -729,6 +729,18 @@ struct IslandFlow: Layout {
 }
 
 #if os(macOS)
+/// The menu bar's Size menu: ⌘1 iPhone, ⌘2 iPad portrait, ⌘3 iPad landscape.
+public struct IslandSizeCommands: Commands {
+    public init() {}
+    public var body: some Commands {
+        CommandMenu("Size") {
+            ForEach(IslandSizes.sizes, id: \.0) { name, size, key in
+                Button("\(name), \(Int(size.width)) × \(Int(size.height))") { IslandSizes.resize(size) }.keyboardShortcut(key, modifiers: .command)
+            }
+        }
+    }
+}
+
 /// The window at an iPhone's, an iPad's held upright and an iPad's turned size: ⌘1, ⌘2, ⌘3.
 struct IslandSizes: View {
     static let sizes: [(String, CGSize, KeyEquivalent)] = [
@@ -740,7 +752,7 @@ struct IslandSizes: View {
     var body: some View {
         Menu {
             ForEach(Self.sizes, id: \.0) { name, size, key in
-                Button("\(name), \(Int(size.width)) × \(Int(size.height))") { Self.resize(size) }.keyboardShortcut(key, modifiers: .command)
+                Button("\(name), \(Int(size.width)) × \(Int(size.height))") { Self.resize(size) }
             }
         } label: {
             Label("Size", systemImage: "rectangle.3.group")

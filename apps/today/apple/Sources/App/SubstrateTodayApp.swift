@@ -21,6 +21,7 @@ struct SubstrateTodayApp: App {
             .commands {
                 UpdateCommands(updates: updates)
                 TextSizeCommands()
+                IslandSizeCommands()
             }
         Settings {
             SettingsView()
@@ -43,7 +44,7 @@ struct SubstrateTodayApp: App {
                 .onOpenURL { Today.open($0) }
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                 #if os(macOS)
-            .frame(minWidth: 520, minHeight: 420)
+            .frame(minWidth: 360, minHeight: 420)
                 #endif
         }
         #if os(macOS)
