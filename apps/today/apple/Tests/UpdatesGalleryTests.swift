@@ -138,24 +138,28 @@ extension GalleryTests {
         try await gallery.write("updates-columns-three-urgent", arranged(.next, Self.day(nil, marked: true), opened: ["update:lantern"]), size: side)
     }
 
-    /// From the core's own day: on waking, with nothing read; at work, with
-    /// a row opened; in the afternoon, with something marked urgent that
-    /// waits; just after all of it was read, the part's head alone; and the
-    /// page of every update, unread and at work.
+    /// From the core's own day: on waking, with nothing read, and with the
+    /// two rows that may be the owner's opened, one whose question is one
+    /// of its items and one whose question is about the project; at work,
+    /// with a row opened; in the afternoon, with something marked urgent
+    /// that waits; just after all of it was read, the part's head alone;
+    /// and the page of every update, unread and at work.
     @Test func updatesDrawFromTheCoresOwnDay() async throws {
         func app(_ clock: String) -> TodayPresentation { TodayFixtures.present(TodayFixtures.state(at: clock), at: clock) }
         let tall = CGSize(width: 393, height: 1700)
         try await gallery.both("updates-core-waking") { DayScreen(app: app("07:05"), showsDone: false) }
-        try await gallery.write("updates-core-waking-open", DayScreen(app: app("07:05"), opened: ["update:security"], showsDone: false), size: tall)
+        try await gallery.both("updates-core-waking-open", size: CGSize(width: 393, height: 2000)) {
+            DayScreen(app: app("07:05"), opened: ["update:northfield", "update:security"], showsDone: false)
+        }
         try await gallery.both("updates-core-working", size: tall) { DayScreen(app: app("11:30"), opened: ["update:security"], showsDone: false) }
         try await gallery.both("updates-core-urgent", size: tall) { DayScreen(app: app("16:35"), opened: ["update:lantern"], showsDone: false) }
         try await gallery.write("updates-core-read", DayScreen(app: app("08:30"), showsDone: false), size: OffscreenDrawing.phone)
-        let rows = Set(["security", "extapi", TodayKinds.unfiled].map(UpdatesGroupView.openID))
-        try await gallery.both("updates-core-page-waking", size: CGSize(width: 393, height: 2900)) {
+        let rows = Set(["northfield", "security", "extapi", TodayKinds.unfiled].map(UpdatesGroupView.openID))
+        try await gallery.both("updates-core-page-waking", size: CGSize(width: 393, height: 3500)) {
             DayScreen(app: app("07:05"), path: [.updates], opened: rows)
         }
         try await gallery.write(
-            "updates-core-page-working", DayScreen(app: app("11:30"), path: [.updates], opened: rows), size: CGSize(width: 393, height: 3300))
+            "updates-core-page-working", DayScreen(app: app("11:30"), path: [.updates], opened: rows), size: CGSize(width: 393, height: 3900))
         try await gallery.write("updates-core-page-read", DayScreen(app: app("08:30"), path: [.updates]), size: CGSize(width: 393, height: 1700))
         try await gallery.both("updates-core-columns-three", size: CGSize(width: 1376, height: 1032)) {
             arranged(.next, app("11:30"), opened: ["update:security"])
