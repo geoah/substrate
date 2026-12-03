@@ -63,7 +63,8 @@ extension DayEngine {
             text += ", from \(article(kindDisplayName(reference.kind).lowercased()))"
         }
         if let person = task.people.first.flatMap(day.person) { text += ", with \(person.short)" }
-        return text + "."
+        // The line under a suggestion's name: a fragment, as every such line is.
+        return text
     }
 
     func article(_ noun: String) -> String {
@@ -337,6 +338,9 @@ extension DayEngine {
                     if !waiting.isEmpty, waiting.allSatisfy({ DayEngine.sameName($0, who) }) { item.waiting = nil }
                 }
             }
+            // With no quotation, who asked and when stands over nothing: the suggestion's own line says them, where it
+            // came from on its page and who waits on its row, and the reply does not say them a second time.
+            if reply.ask.quote == nil { item.reply?.ask.line = nil }
             // One filled button: the reply's. The suggestion's own Save stands under its options, tinted.
             if reply.leads { item.save?.button?.role = .secondary }
         }

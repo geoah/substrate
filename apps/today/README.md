@@ -381,7 +381,10 @@ back. "All open tasks, 80" opens their page ([below](#the-pages)).
 
 **The close** says how many tasks were done in one line, "13 tasks done
 today", the count "Earlier today" has: they are that list's rows, and are not
-written out a second time. It says what went out from here: "Sent from Today in your name,
+written out a second time. No line lowers the first letter of a name to fit
+it into a sentence: a task's name, a routine's and Moss's are written as they
+are ("From yesterday: Verify the vendor claims, moved to today.", "Set by
+Moss"). It says what went out from here: "Sent from Today in your name,
 2", each with its words, where it went, "You pressed Send at 11:43", how it stands,
 and the way to the message.
 

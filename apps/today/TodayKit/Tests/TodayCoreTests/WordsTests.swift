@@ -161,7 +161,7 @@ struct MomentTests {
         let day = engine { TodayFixtures.starts(&$0) }
         // Heard and suggested, as a suggestion's own line says them.
         let kenji = try #require(day.day.task("p-kenji"))
-        #expect(day.origin(kenji) == "Heard Wed 18 Nov 21:37, from a message, with Kenji.")
+        #expect(day.origin(kenji) == "Heard Wed 18 Nov 21:37, from a message, with Kenji")
         #expect(day.askedLine(kenji).line == "Heard Wed 18 Nov 21:37, with Kenji")
         // Done: a clock time of today, as "Sent at 11:43." is, and the moment for one of another day.
         var done = try #require(day.day.task("t-lin"))
@@ -1246,6 +1246,28 @@ struct EarlierCountTests {
         #expect(part.doneRow(same, at: try #require(part.doneAt(same))).line?.contains("skipped") == true)
     }
 
+    @Test func noLineLowersAName() throws {
+        // A task named after a person, done yesterday's way and today's: its name keeps its capital in every line.
+        let name = "Shruti asked for the cluster list"
+        let day = engine("11:30") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "p-vendor")]?.properties["name"] = .string(name)
+            state.linked.records[RecordFold.key(TodayKinds.task, "p-kenji")]?.properties["name"] = .string(name)
+        }
+        // What yesterday left, answered, as a line of what is done.
+        let earlier = try #require(day.earlier)
+        #expect(earlier.lines.contains { $0.text == "From yesterday: \(name), moved to today." }, "\(earlier.lines.map(\.text))")
+        // What was finished, on its project's page.
+        let all = try everyWord(day)
+        #expect(all.contains("finished: \(name).") && !all.contains("shruti"))
+        // Who marked a task urgent is said inside a sentence, and Moss keeps its name there.
+        let moss = engine("11:40") { state in
+            state.linked.records[RecordFold.key(TodayKinds.task, "inc-2")]?.properties["prioritySetBy"] = "assistant"
+        }
+        let urgent = try #require(moss.day.task("inc-2"))
+        #expect(moss.flagDoor(urgent).value == "Set by Moss")
+        #expect(engine("11:40").flagDoor(try #require(engine("11:40").day.task("inc-2"))).value == "Set by an automation")
+    }
+
     @Test func theCloseSaysHowManyTasksWereDoneInOneLineAndListsNoneInAParagraph() throws {
         let day = engine("22:15")
         let wrap = day.wrapCard
@@ -1321,6 +1343,33 @@ struct SaidOnceMoreTests {
         #expect(carry.options.rows.map(\.id) == ["tomorrow", "nextweek", "drop"])
         guard case let .plan(plan) = engine("08:40").page(.plan) else { return #expect(Bool(false)) }
         #expect(plan.left.first?.options.rows.map(\.name) == ["Today", "Tomorrow, Fri 20 Nov", "Won't do"])
+    }
+
+    @Test func aSuggestedTasksOwnPageSaysWhereItCameFromOnce() throws {
+        let day = engine("08:20")
+        // Stefan asked on Tuesday at 11:00, which is when the suggestion's words were heard, and it was heard with
+        // Stefan: the line over the quoted ask says who and when, so no line under the title says them again.
+        guard case let .task(stefan) = day.page(.task("t-stefan")) else { return #expect(Bool(false)) }
+        #expect(stefan.suggestion?.reply?.ask.line == "Stefan, Tue 17 Nov 11:00" && stefan.suggestion?.reply?.ask.quote != nil)
+        #expect(stefan.suggestion?.origin == "")
+        // One with no quoted ask says where it came from under its title: a fragment, as every such line is.
+        var plain: [String] = []
+        for task in day.day.tasks where task.isProposed {
+            guard case let .task(page) = day.page(.task(task.id)), let suggestion = page.suggestion, suggestion.told == nil else { continue }
+            let quoted = suggestion.reply?.ask.quote != nil && suggestion.reply?.ask.line != nil
+            if !quoted {
+                #expect(suggestion.origin == day.origin(task) && !suggestion.origin.isEmpty && !suggestion.origin.hasSuffix("."), "\(task.id)")
+                plain.append(task.id)
+            }
+        }
+        #expect(!plain.isEmpty, "the morning holds a suggestion with no quoted ask")
+        // With no quotation to stand over, who asked and when is not said a second time under that line.
+        guard case let .task(farid) = day.page(.task("o-farid")) else { return #expect(Bool(false)) }
+        #expect(farid.suggestion?.origin == "Heard Wed 11 Nov 10:00, from a message, with Farid")
+        #expect(farid.suggestion?.reply != nil && farid.suggestion?.reply?.ask.quote == nil && farid.suggestion?.reply?.ask.line == nil)
+        // On the page of the suggested tasks a row says it in its own line, as before.
+        guard case let .suggested(page) = day.page(.suggested) else { return #expect(Bool(false)) }
+        #expect(page.items.first { $0.id == "t-stefan" }?.asked == "Stefan is waiting since Tue 17 Nov")
     }
 
     @Test func anOptionHasNoLineThatRepeatsItsName() throws {

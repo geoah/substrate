@@ -85,7 +85,8 @@ extension DayEngine {
         var value = control.word
         if task.urgent {
             pills.append(.urgent)
-            value = "Set by \(Words.low(setter(task)))"
+            // Inside the sentence: "an automation", "the API", "you, in another app", and Moss by its name.
+            value = "Set by \(task.setBy == .assistant ? setter(task) : Words.low(setter(task)))"
         } else if control.stripe.suggested {
             pills.append(.suggested)
         }

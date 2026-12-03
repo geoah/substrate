@@ -413,7 +413,7 @@ extension DayEngine: PageMaking {
         }
         for task in done {
             guard let at = task.completedAt else { continue }
-            entries.append((at, TimelineLine(id: "t-" + task.id, time: clock(at), who: "You", text: "finished: \(Words.low(task.name)).")))
+            entries.append((at, TimelineLine(id: "t-" + task.id, time: clock(at), who: "You", text: "finished: \(task.name).")))
         }
         entries.sort { ($0.at, $0.line.id) > ($1.at, $1.line.id) }
         var last: Date?
@@ -487,6 +487,15 @@ extension DayEngine: PageMaking {
         let told = task.isProposed ? toldItem(task, alone: true) : nil
         // What was said about the suggestion is drawn with its answer once: not again in the box under it.
         if let answered = told?.told?.answer { card.moss?.exchanges.removeAll { $0.id == answered.id } }
+        var suggestion = task.isProposed ? told ?? start(suggestedItem(task, own: true, whole: true), task) : nil
+        // Where it came from is said once. The line over its quoted ask says who and when: where that is the
+        // moment its words were heard and the person they were heard with, no line under the title says so again.
+        if let ask = suggestion?.reply?.ask, ask.quote != nil, ask.line != nil, let who = asker(task), let at = askedAt(task),
+            task.originAt.map({ dateTime($0) == dateTime(at) }) ?? true,
+            task.people.first.flatMap(day.person).map({ DayEngine.sameName($0.short, who) }) ?? true
+        {
+            suggestion?.origin = ""
+        }
         // A step is added where the repository's tasks can hold one, to a task still open.
         if task.isOpen, day.discovery.steps, day.discovery.holds(TodayKinds.task) { card.addStep = StepField(task: task.id) }
         return TaskPage(
@@ -496,6 +505,6 @@ extension DayEngine: PageMaking {
             id: task.id, eyebrow: eyebrow, glyph: .task, title: task.name, line: line, stripe: stripe(task),
             tick: task.status == .done ? tick(task) : nil,
             within: parent(of: task).map { ButtonPresentation("In \($0.name)", role: .quiet, opens: .task($0.id)) }, card: card,
-            suggestion: task.isProposed ? told ?? start(suggestedItem(task, own: true, whole: true), task) : nil)
+            suggestion: suggestion)
     }
 }

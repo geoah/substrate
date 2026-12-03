@@ -300,7 +300,9 @@ extension DayEngine {
     }
 
     /// One answered thing as a line of what is done: "From yesterday:
-    /// vitamin B12, taken."
+    /// Vitamin B12, taken." A name is written as it is: lowered to fit a
+    /// sentence, one that begins with a person's name would lose its
+    /// capital.
     func yesterdayAnswer(_ item: Left) -> String? {
         let name: String
         switch item.kind {
@@ -308,7 +310,7 @@ extension DayEngine {
         case let .task(task): name = task.name
         }
         guard let answer = yesterdayWords(item) else { return nil }
-        return "From yesterday: \(Words.low(name)), \(answer)."
+        return "From yesterday: \(name), \(answer)."
     }
 
     /// A routine yesterday left, once it is answered, as a row of what is
@@ -331,7 +333,7 @@ extension DayEngine {
         }
         guard !named.isEmpty else { return nil }
         return Row(
-            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.cap(Words.list(named.map(Words.low))), state: state,
+            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.list(named), state: state,
             body: .yesterday(yesterdayCard(routines)))
     }
 

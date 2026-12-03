@@ -242,8 +242,11 @@ struct TaskPageView: View {
         }
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
-            Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                .fixedSize(horizontal: false, vertical: true)
+            // Not drawn where the line over its quoted ask says the same.
+            if !suggestion.origin.isEmpty {
+                Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let quote = suggestion.quote { QuoteText(quote, whole: true) }
             SuggestedProofView(item: suggestion)
             if let told = suggestion.told {
