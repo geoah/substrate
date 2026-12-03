@@ -361,7 +361,9 @@ struct DayScreen<Notices: View>: View {
         // Every row a tap selects, as the screen's body has them: what is owed above a meeting, Next's own, and
         // what the line under them opens to.
         var places = ScreenPlaces.of(
-            arrangement, one: one, path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane))
+            arrangement, one: one, path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane),
+            // What is behind the line that says Next holds more is drawn only while that line is open.
+            behind: app.pane.behindTheLine)
         if pageCovered { places.pages = [] }
         return places
     }
@@ -371,7 +373,9 @@ struct DayScreen<Notices: View>: View {
     /// screen. Not whether the card is in view or under something, which
     /// only the card can say.
     private func mayShow(reply task: String) -> Bool {
-        if ["row:task:" + task, "row:heard:" + task].contains(where: state.inPlace.contains) { return true }
+        // A row behind the line that says Next holds more is drawn only while that line is open.
+        let behind = state.isOpen(PanePlace.moreID) ? [] : app.pane.behindTheLine
+        if ["row:task:" + task, "row:heard:" + task].contains(where: { state.inPlace.contains($0) && !behind.contains($0) }) { return true }
         if state.path.last == .task(task) { return true }
         guard arrangement == .next else { return false }
         return PageColumn.of(path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane)).route == .task(task)
@@ -898,6 +902,12 @@ extension View {
 }
 
 extension PanePresentation {
+    /// The rows behind the line that says Next holds more, as the day
+    /// names them ("row:task:t-vendor"). They are on the screen only while
+    /// that line is open (`ScreenPlaces.behind`), and a row opened there
+    /// is closed with the line (`PaneViewState.toggle(_:holding:)`).
+    var behindTheLine: Set<String> { Set(next.more?.rows.map { PaneItem.row($0.row).id } ?? []) }
+
     /// What in the day can still be finished, as a finish names it
     /// (`TodayCommand.finishing`): every row that is not done, each item
     /// of a routine that is not logged, each step not done of a task, each

@@ -90,7 +90,10 @@ own against the kit.
   the rows' own surface (`PanePlace.Kind.more`, drawn by `MoreLineView`): the line's words where a row's
   title starts, and the arrow of what opens in place where a row's tick ends. Whether it is open is view
   state under `PanePlace.moreID`. Open, the rows it holds follow it as places of the same list, each a
-  `RowView` as Next's own are, and the lines that stand for more come after them, apart as before. They are
+  `RowView` as Next's own are, and the lines that stand for more come after them, apart as before. What it
+  holds is on the screen only while it is open: a row opened in place behind it is closed with it
+  (`PaneViewState.toggle(_:holding:)`), so it is a closed line where it is drawn next, and a card on such a
+  row counts as drawn only while the line is open (`ScreenPlaces.behind`). They are
   no `items` of the pane, so one column draws none of them while the line is closed and a widget lists
   none; `PanePresentation.nextRows` has them after Next's own, so a window that selects rows selects among
   them, and `unfinished` has them, so a tick behind the line counts down and is taken back as every tick is.
@@ -140,7 +143,8 @@ own against the kit.
   a sheet). And a card counts only while its place is on the screen: whoever draws a card says where it
   stands (`cardPlace`: a page by its route, a row opened in place, the day), and the screen works out what
   it draws now from what it keeps (`ScreenPlaces.of`: the page that covers the day on one column, the page
-  beside it, the page column's page; `PaneViewState.inPlace` for the rows), in the same drawing as a tap
+  beside it, the page column's page; `PaneViewState.inPlace` for the rows, and for a row behind the line
+  that says Next holds more, that line being open as well), in the same drawing as a tap
   changes it. A page that is replaced in its column tells its views only once they have finished leaving,
   most of a second later and on some systems never, and a send whose card went that way had no Stop on the
   screen for that long (found on a simulator on 3 December: sent from the page column, another row of Next

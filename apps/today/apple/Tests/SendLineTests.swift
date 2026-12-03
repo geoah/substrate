@@ -2,6 +2,7 @@
 import AppKit
 import Foundation
 import SubstrateCore
+import SubstrateLocal
 import SubstrateRuntime
 import SubstrateUI
 import SwiftUI
@@ -262,6 +263,54 @@ import TodayCore
         #expect(unplaced.lines(of: [pilot], on: ScreenPlaces(day: false)).isEmpty)
     }
 
+    /// A row behind the line that says Next holds more is on the screen
+    /// only while that line is open. A reply counted on such a row's card,
+    /// the line was closed, and the row stayed marked open: its card still
+    /// counted as on the screen, so the send had no line, and no Stop
+    /// anywhere, until the card's view said it had gone. The screen says
+    /// it in the drawing that closes the line, and the row is closed with
+    /// the line, so it is a closed line where it is drawn next.
+    @Test func aRowBehindTheLineThatSaysNextHoldsMoreIsOnTheScreenOnlyWhileThatLineIsOpen() {
+        let task = Self.checklist
+        let row = "row:task:" + task
+        let counting = line(.counting, of: task)
+        let state = PaneViewState(showsDone: false)
+        func lines() -> [SendLine] {
+            state.lines(of: [counting], on: .of(.next, one: true, path: state.path, selected: state.selected, entries: [], behind: [row]))
+        }
+        // The line is opened, a row behind it is opened in place, and the reply on its card counts: one Stop, the card's.
+        state.toggle(PanePlace.moreID, holding: [row])
+        state.toggle(row)
+        state.shows(send: task, on: UUID(), in: .row(row), true, seen: true)
+        #expect(state.isOpen(PanePlace.moreID) && state.isOpen(row) && lines().isEmpty)
+        // The line is closed, as its tap closes it. With no word from the card's view the send has its line.
+        state.toggle(PanePlace.moreID, holding: [row])
+        #expect(!state.isOpen(PanePlace.moreID))
+        #expect(lines() == [counting], "nothing behind a closed line is on the screen")
+        // The row was closed with its line: opened again the line shows it closed, and it does not arrive
+        // opened where it later is one of Next's seven.
+        #expect(!state.isOpen(row) && !state.inPlace.contains(row))
+        state.toggle(PanePlace.moreID, holding: [row])
+        #expect(state.isOpen(PanePlace.moreID) && !state.isOpen(row))
+
+        // The screen's places say it by themselves too. A row that stood open among Next's seven with its reply
+        // counting goes behind the line, which is closed (another thing took its row): nothing of it is drawn.
+        let moved = PaneViewState(showsDone: false)
+        moved.toggle(row)
+        moved.shows(send: task, on: UUID(), in: .row(row), true, seen: true)
+        let among = ScreenPlaces.of(.next, one: true, path: [], selected: nil, entries: [])
+        let behind = ScreenPlaces.of(.next, one: true, path: [], selected: nil, entries: [], behind: [row])
+        #expect(moved.lines(of: [counting], on: among).isEmpty, "one of the seven, opened in place: its card shows the send")
+        #expect(moved.lines(of: [counting], on: behind) == [counting], "behind the closed line it is not drawn")
+        #expect(among.holds(.row(row), open: moved.inPlace) && !behind.holds(.row(row), open: moved.inPlace))
+        // The screen forgets a card whose place is gone, as for every place: one that comes later is another.
+        moved.keep(on: behind)
+        #expect(!moved.showsSend(of: task, on: nil))
+        // Any other row's card is as it was: only what is behind the line waits on the line.
+        #expect(behind.holds(.row("row:task:" + Self.pilot), open: ["row:task:" + Self.pilot]))
+        #expect(behind.holds(.row(row), open: [row, PanePlace.moreID]) && !behind.holds(.row(row), open: [PanePlace.moreID]))
+    }
+
     /// The same on a screen that is drawn, with the real card saying
     /// where it stands: the reply's page in the page column in three
     /// columns and in two, and on a phone a row opened in place and a
@@ -332,6 +381,47 @@ import TodayCore
         #expect(pushed() == [Self.pilot], "a page over the day: the line stands at once")
         try await row.until("the line is drawn over the page's field") { row.state.lineStands(of: Self.pilot) }
         row.close()
+
+        // A phone: the same reply counting on a row behind the line that says Next holds more, opened in place
+        // there; and the line is closed, as its tap closes it.
+        let crowded = Self.crowded(counting.edit)
+        let behind = crowded.pane.behindTheLine
+        #expect(behind.contains(Self.row) && !crowded.pane.next.rows.contains { "row:" + $0.id == Self.row })
+        let more = Hosted(crowded, .next, size: tall) { $0.opened = [PanePlace.moreID, Self.row] }
+        func closed() -> [String] {
+            let places = ScreenPlaces.of(.next, one: true, path: more.state.path, selected: nil, entries: entries, behind: behind)
+            return more.state.lines(of: crowded.pane.sends, on: places).map(\.id)
+        }
+        try await more.until("the card of the row behind the line shows the send") { more.state.seesSend(of: Self.pilot) }
+        #expect(closed().isEmpty)
+        more.state.toggle(PanePlace.moreID, holding: Array(behind))
+        #expect(closed() == [Self.pilot], "the line is closed: the send's line stands at once")
+        #expect(!more.state.isOpen(Self.row), "and the row is closed with it")
+        try await more.until("the line is drawn over the day's field") { more.state.lineStands(of: Self.pilot) }
+        more.close()
+    }
+
+    /// The day where each thing starts with seven more tasks due today:
+    /// they are Next's seven, and the tasks someone asked about are behind
+    /// the line that says Next holds more.
+    private static func crowded(_ edit: @escaping (inout TodayApp.State) -> Void) -> TodayPresentation {
+        let due = (1 ... 7).map { "x-due-\($0)" }
+        let state = TodayFixtures.state(at: "11:30") { state in
+            edit(&state)
+            for id in due {
+                state.linked.records[RecordFold.key(TodayKinds.task, id)] = Record(
+                    id: id, kind: TodayKinds.task,
+                    properties: ["name": .string("Due today, \(id)"), "priority": "none", "status": "open", "dueDay": "2026-11-19"], version: 1)
+            }
+            let kept = GalleryTests.startTasks.union(due)
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task && record["status"]?.text == "open" && !kept.contains(record.id) {
+                state.linked.records[key] = nil
+            }
+            // Someone is waiting for the reply's task, as its check would say: it has a reason to be in Next.
+            state.linked.records[RecordFold.key(TodayKinds.advice, pilot)]?.properties["waiting"] = "Lena Fischer, since Wednesday 18 November"
+        }
+        return TodayFixtures.present(state, at: "11:30")
     }
 
     /// The day's screen kept on a window of the test's own, far off every
