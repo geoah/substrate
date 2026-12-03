@@ -1111,9 +1111,10 @@ data:
                 room = next(label for label in labels if room_of(label, rooms) is not None)
                 return "The transcript gives these words to \"%s\", a room, not you by name: who in it spoke cannot be told." % room
         if SOMEONE_IN in _flat(quote) and not named:
-            # The room the quote names first, by the label the record gives it.
+            # The room the quote names first, by the label the record gives it; where it names a place
+            # the record labels nobody by ("someone in finance"), the sentence claims no room.
             said = sorted((_flat(quote).find(SOMEONE_IN + bare(room).lower()), room) for room in rooms if SOMEONE_IN + bare(room).lower() in _flat(quote))
-            return "%s give this to %s, not you by name." % (notes, "\"Someone in %s\"" % said[0][1] if said else "someone in a room")
+            return "%s give this to %s, not you by name." % (notes, "\"Someone in %s\"" % said[0][1] if said else "someone they do not name")
         if verdict == "show" and not named:
             claims = [claim for claim in (packet.get("task") or {}).get("quoted") or [] if isinstance(claim, dict)]
             if any(claim.get("room") for claim in claims) and not any(claim.get("mine") for claim in claims):
