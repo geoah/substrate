@@ -118,10 +118,20 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
     public var state: AnswerCard.State
     public var thread: String?
     public var at: Date
+    /// Which Substrate agent is running this exchange (defaults to Moss).
+    public var agent: String = TodayKinds.assistant
+    /// Human-readable agent name ("Moss", "Architect", "Librarian", "Secretary").
+    public var agentName: String = "Moss"
+    /// Target record title shown in the Background Activity Tray.
+    public var title: String = ""
+    public var stoppedByOwner: Bool?
+    /// Action label that started this run ("Prep 1:1", "Review PR", etc.).
+    public var actionTitle: String = ""
 
     public init(
         id: String, subject: MossSubject, scope: String = "", question: String, text: String = "", state: AnswerCard.State = .waiting,
-        thread: String? = nil, at: Date
+        thread: String? = nil, at: Date, agent: String = TodayKinds.assistant, agentName: String = "Moss", title: String = "",
+        actionTitle: String = ""
     ) {
         self.id = id
         self.subject = subject
@@ -131,6 +141,10 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
         self.state = state
         self.thread = thread
         self.at = at
+        self.agent = agent
+        self.agentName = agentName
+        self.title = title
+        self.actionTitle = actionTitle
     }
 
     public init(from decoder: any Decoder) throws {
@@ -143,6 +157,11 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
         state = try container.decode(AnswerCard.State.self, forKey: .state)
         thread = try container.decodeIfPresent(String.self, forKey: .thread)
         at = try container.decode(Date.self, forKey: .at)
+        agent = try container.decodeIfPresent(String.self, forKey: .agent) ?? TodayKinds.assistant
+        agentName = try container.decodeIfPresent(String.self, forKey: .agentName) ?? "Moss"
+        title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        stoppedByOwner = try container.decodeIfPresent(Bool.self, forKey: .stoppedByOwner)
+        actionTitle = try container.decodeIfPresent(String.self, forKey: .actionTitle) ?? ""
     }
 }
 

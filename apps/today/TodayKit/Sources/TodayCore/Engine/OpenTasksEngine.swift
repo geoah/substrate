@@ -77,10 +77,12 @@ extension DayEngine {
         let tick =
             task.isProposed
             ? suggestedTick(task) : ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))
+        let enriched = taskEnrichment(task)
         return OpenTasksPage.Row(
             id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts, standing: standing),
             context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
-            menu: rowMenu(task))
+            menu: rowMenu(task), originKind: enriched.originKind, details: task.details, links: day.links(for: task.origin),
+            related: enriched.related, actions: enriched.actions)
     }
 
     /// The filter of the page, as the device holds it: every open task

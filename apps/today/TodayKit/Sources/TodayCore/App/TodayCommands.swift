@@ -518,11 +518,25 @@ public extension TodayApp {
             out.append(.kept(id))
         case let .ask(subject, text):
             ask(subject, text)
+        case let .runAgent(agent, agentName, title, actionTitle, subject, prompt, extraContext):
+            let question = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !question.isEmpty else { break }
+            let runID = context.mint().uuidString.lowercased()
+            let scope = subject.scope(on: day.today) + ":run:" + runID
+            let exchange = Exchange(
+                id: runID, subject: subject, scope: scope, question: question, at: now, agent: agent,
+                agentName: agentName, title: title, actionTitle: actionTitle)
+            let records = Array(Set(Assistant.context(subject, day: day) + extraContext)).sorted()
+            out.append(.asked(exchange, message: Assistant.message(subject, question, day: day), context: records))
         case let .chatThread(scope, thread):
             guard !scope.isEmpty, !thread.isEmpty, state.threads[scope]?.thread != thread else { break }
             out.append(.threadKept(scope: scope, thread: thread, at: now))
         case let .closeAnswer(id):
             out.append(.answerClosed(id))
+        case let .stopRun(id):
+            if let exchange = day.exchanges.first(where: { $0.id == id && ($0.state == .waiting || $0.state == .writing) }), let thread = exchange.thread {
+                out.append(.stopRequested(id, thread: thread))
+            }
         case .stopAnswer:
             out.append(.stopped)
         case let .send(id):

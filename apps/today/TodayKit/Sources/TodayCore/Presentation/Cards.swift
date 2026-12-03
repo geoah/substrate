@@ -260,10 +260,17 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
     /// What it was written from, as buttons that leave the app: its page at
     /// the source once that is read, and the record itself.
     public var links: [SourceLink]
+    /// The underlying Substrate record path when known.
+    public var recordPath: String? = nil
+    /// The classified record kind (Episode, Summary, Slack, Email, GitHub PR, etc.).
+    public var recordKind: RecordKind = .summary
+    /// Contextual action buttons for this update record.
+    public var actions: [RecordAction] = []
 
     public init(
         id: String, time: String, day: String? = nil, text: String, source: String? = nil, read: Bool = false, pill: Pill? = nil,
-        marked: MarkedBlock? = nil, links: [SourceLink] = []
+        marked: MarkedBlock? = nil, links: [SourceLink] = [], recordPath: String? = nil, recordKind: RecordKind = .summary,
+        actions: [RecordAction] = []
     ) {
         self.id = id
         self.time = time
@@ -274,6 +281,9 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
         self.pill = pill
         self.marked = marked
         self.links = links
+        self.recordPath = recordPath
+        self.recordKind = recordKind
+        self.actions = actions
     }
 }
 
@@ -866,6 +876,14 @@ public struct MeetingCard: Codable, Equatable, Sendable {
     public var moss: MossBox?
     /// The event's own page in its calendar, as a button that leaves the app.
     public var links: [SourceLink] = []
+    /// Detected meeting subtype (1:1, Interview, External, Standup, etc.).
+    public var subtype: MeetingSubtype? = nil
+    /// Full attendee names for display when expanded.
+    public var attendeeNames: [String] = []
+    /// Live fallback related records when a dossier is absent or sparse.
+    public var liveRelated: [RelatedRecord] = []
+    /// Contextual action buttons tailored to the meeting subtype.
+    public var actions: [RecordAction] = []
     /// The label over each part.
     public var labels = MeetingLabels()
 
@@ -982,6 +1000,10 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// from nothing (the owner typed it), and where its reply or its brief,
     /// drawn in full, carries the same links.
     public var links: [SourceLink] = []
+    /// Classified origin record kind when the task came from a PR, Slack, Email, Linear, etc.
+    public var originKind: RecordKind? = nil
+    /// Contextual action buttons for this task.
+    public var actions: [RecordAction] = []
     /// Its steps, under the label `stepsLabel`; nil where it has none.
     public var steps: Steps?
     /// "Steps".

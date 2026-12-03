@@ -1,9 +1,10 @@
+import SubstrateUI
 import SwiftUI
 import TodayCore
 
-// The island's three tabs (proposal 112), each made of IslandKit's parts
-// alone: a head, the projects panel where the tab is about projects, then
-// folding sections of rows on cards.
+// The island's three tabs (proposal 112), each made of IslandKit + RecordKit
+// parts: a head, the projects panel where the tab is about projects, then
+// folding sections of typed record rows on cards with uniform action bars.
 
 /// The tab the island has chosen, drawn in one column.
 struct IslandTabsView: View {
@@ -15,11 +16,11 @@ struct IslandTabsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: sizes.gap * 1.5) {
                 switch tab {
-                case .timeline: IslandTimelineTab(pane: app.pane)
+                case .timeline: IslandTimelineTab(pane: app.pane, runs: app.runs)
                 case .tasks:
-                    if case let .openTasks(page) = app.page(.openTasks) { IslandTasksTab(page: page) }
+                    if case let .openTasks(page) = app.page(.openTasks) { IslandTasksTab(page: page, runs: app.runs) }
                 case .updates:
-                    if case let .updates(page) = app.page(.updates) { IslandUpdatesTab(page: page) }
+                    if case let .updates(page) = app.page(.updates) { IslandUpdatesTab(page: page, runs: app.runs) }
                 }
             }
             .padding(.horizontal, sizes.side)
@@ -59,20 +60,29 @@ extension IslandTabHead where Trailing == EmptyView {
 
 // MARK: - Timeline
 
-/// The day in time order: what is done folded at the top, a line that says
-/// now, then the meetings and routines ahead, and Close the day. No task:
-/// tasks are the Tasks tab's.
+/// The day in time order: what is done folded at the top, then the meetings
+/// and routines ahead, and Close the day. No task: tasks are the Tasks tab's.
 struct IslandTimelineTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     @Environment(PaneViewState.self) private var state
     var pane_: PanePresentation
+    var runs: [AgentRunPresentation] = []
 
-    init(pane: PanePresentation) { pane_ = pane }
+    init(pane: PanePresentation, runs: [AgentRunPresentation] = []) {
+        pane_ = pane
+        self.runs = runs
+    }
 
     var body: some View {
         let items = (pane_.above + pane_.today.items)
         IslandTabHead(title: "Today", line: pane_.bar.date)
+        if !runs.isEmpty {
+            let active = runs.filter(\.isRunning)
+            IslandSection(id: "timeline:activity", title: "Agent activity", count: "\(active.count) running") {
+                InlineAgentRunsView(runs: active + runs.filter { !$0.isRunning })
+            }
+        }
         if let earlier = items.compactMap(\.earlier).first {
             let done = earlier.entries.filter(Self.keeps)
             if !done.isEmpty {
@@ -140,10 +150,12 @@ struct IslandTimelineTab: View {
     private func meetingRow(_ m: MeetingRow, done: Bool = false) -> some View {
         let id = "island:meeting:" + m.id
         var parts = ["\(m.start)–\(m.end)"]
+        if let subtype = m.card.subtype, subtype != .team { parts.append(subtype.label) }
         if !m.people.isEmpty { parts.append(m.people.count == 1 ? "1 person" : "\(m.people.count) people") }
         if let until = m.until, !done { parts.append(until) }
+        let matchingRuns = runs.filter { $0.subject == .meeting(m.id) }
         return IslandRow(
-            title: m.title, line: parts.joined(separator: ", "), tap: .expand, open: IslandNav.shared.isOpen(id), dim: done,
+            title: m.title, line: parts.joined(separator: " · "), tap: .expand, open: IslandNav.shared.isOpen(id), dim: done,
             action: { IslandNav.shared.flip(id) }
         ) {
             GlyphView(glyph: .meeting)
@@ -151,10 +163,26 @@ struct IslandTimelineTab: View {
             if let join = m.card.join, !done, m.live || m.leads { IslandAction(button: join).padding(.leading, 8) }
         } opened: {
             VStack(alignment: .leading, spacing: 10) {
-                if !m.people.isEmpty {
-                    HStack(spacing: 4) { ForEach(Array(m.people.prefix(8).enumerated()), id: \.offset) { BadgeView(badge: $0.element) } }
+                // Context strip: detected meeting subtype + full attendee names.
+                if m.card.subtype != nil || !m.card.attendeeNames.isEmpty {
+                    WrapLayout(spacing: 6) {
+                        if let subtype = m.card.subtype { MeetingSubtypeBadge(subtype: subtype) }
+                        ForEach(Array(zip(m.people, m.card.attendeeNames).prefix(6).enumerated()), id: \.offset) { _, pair in
+                            HStack(spacing: 5) {
+                                BadgeView(badge: pair.0)
+                                Text(pair.1).font(sizes.font(.caption, weight: .medium)).foregroundStyle(.ink).lineLimit(1)
+                            }
+                            .padding(.trailing, 8)
+                            .background(.inkQuiet.opacity(0.10), in: Capsule())
+                        }
+                    }
                 }
-                MeetingCardView(card: m.card, scope: m.id)
+                MeetingCardView(card: m.card, scope: m.id, showFooter: false)
+                if !m.card.liveRelated.isEmpty {
+                    RelatedRecordsView(heading: "Linked to this meeting", records: m.card.liveRelated)
+                }
+                InlineAgentRunsView(runs: matchingRuns)
+                RecordActionBar(actions: m.card.actions, links: m.card.links)
             }
             .padding(.leading, sizes.leadBox + sizes.gap)
         }
@@ -170,7 +198,8 @@ struct IslandTimelineTab: View {
             GlyphView(glyph: done ? .done : row.glyph)
         } accessory: {
             if !done, case let .tick(tick) = row.trailing {
-                TickButton(label: tick.title, done: false) { pane.perform(tick) }
+                // PaneButton wires FinishingControl so top-level checkboxes get the countdown & undo animation.
+                PaneButton(tick)
             }
         } opened: {
             RowBodyView(row: row).padding(.leading, sizes.leadBox + sizes.gap)
@@ -187,11 +216,13 @@ extension PaneItem {
 // MARK: - Tasks
 
 /// Every open task: the projects panel as the filter, then one folding
-/// section a project, its tasks as rows that open their page.
+/// section a project, its tasks as expandable record rows with animated
+/// top-level checkboxes, contextual actions, and full-page drill-in.
 struct IslandTasksTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     var page: OpenTasksPage
+    var runs: [AgentRunPresentation] = []
     @AppStorage("island.tasks.scope") private var scope: IslandScope = .important
     @State private var picked: String?
 
@@ -219,11 +250,7 @@ struct IslandTasksTab: View {
         ForEach(groups) { group in
             IslandSection(id: "tasks:" + group.id, tile: group.tile, title: IslandProject.short(group.name), count: "\(group.rows.count)") {
                 IslandList(items: group.rows) { row in
-                    IslandRow(title: row.title, line: row.line ?? row.context, tap: .page, action: { pane.open(row.opens) }) {
-                        GlyphView(glyph: row.suggested ? .moss : .task)
-                    } accessory: {
-                        TickButton(label: row.tick.title, done: false) { pane.perform(row.tick) }
-                    }
+                    taskRow(row)
                 }
             }
         }
@@ -231,16 +258,57 @@ struct IslandTasksTab: View {
             Text(page.empty ?? "No open task here.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
     }
+
+    private func taskRow(_ row: OpenTasksPage.Row) -> some View {
+        let id = "island:task:" + row.id
+        let matchingRuns = runs.filter { $0.subject == .task(row.id) }
+        var metaParts: [String] = []
+        if let kind = row.originKind { metaParts.append(kind.label) }
+        if let line = row.line ?? row.context, !line.isEmpty { metaParts.append(line) }
+        return IslandRow(
+            title: row.title, line: metaParts.isEmpty ? nil : metaParts.joined(separator: " · "), tap: .expand,
+            open: IslandNav.shared.isOpen(id), action: { IslandNav.shared.flip(id) }
+        ) {
+            if let kind = row.originKind {
+                Image(systemName: kind.symbol).font(sizes.font(.callout, weight: .medium)).foregroundStyle(.inkSecond)
+            } else {
+                GlyphView(glyph: row.suggested ? .moss : .task)
+            }
+        } accessory: {
+            // PaneButton wires FinishingControl so top-level task checkboxes animate with countdown & undo.
+            PaneButton(row.tick)
+        } opened: {
+            VStack(alignment: .leading, spacing: 10) {
+                if row.originKind != nil || row.pill != nil || row.suggested {
+                    WrapLayout(spacing: 6) {
+                        if let kind = row.originKind { RecordKindBadge(kind: kind) }
+                        if row.suggested { RecordKindBadge(kind: .suggestedTask) }
+                        if let pill = row.pill { PillView(pill) }
+                    }
+                }
+                if let details = row.details, !details.isEmpty {
+                    DetailsText(details).lineLimit(6)
+                }
+                if !row.related.isEmpty {
+                    RelatedRecordsView(records: row.related)
+                }
+                InlineAgentRunsView(runs: matchingRuns)
+                RecordActionBar(actions: row.actions, links: row.links, openPage: row.opens)
+            }
+            .padding(.leading, sizes.leadBox + sizes.gap)
+        }
+    }
 }
 
 // MARK: - Updates
 
-/// What came in: the projects panel as the filter, then one folding
-/// section a project, its items as rows that open their source.
+/// What came in: typed records (Episodes, Summaries, Slack, Email, GitHub PRs,
+/// Linear, Notion) grouped by project, expanding with contextual actions.
 struct IslandUpdatesTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     var page: UpdatesPage
+    var runs: [AgentRunPresentation] = []
     @AppStorage("island.updates.scope") private var scope: IslandScope = .important
     @State private var picked: String?
 
@@ -260,13 +328,12 @@ struct IslandUpdatesTab: View {
             if let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
         .task(id: shown.count) {
-            // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown, =ask asks Moss about it too.
-            guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update" || peek == "ask", let row = shown.first,
-                  let item = (row.items + row.earlier).first
+            // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown.
+            guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update", let row = shown.first,
+                let item = (row.items + row.earlier).first
             else { return }
             IslandNav.peeked = true
-            if peek == "update" || peek == "ask" { IslandNav.shared.flip("island:update:" + item.id) }
-            if peek == "ask" { try? await Task.sleep(for: .seconds(2)); ask(item, in: row) }
+            IslandNav.shared.flip("island:update:" + item.id)
         }
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
         ForEach(shown) { row in
@@ -275,21 +342,7 @@ struct IslandUpdatesTab: View {
                 if let gotIt = row.gotIt { IslandAction(button: gotIt) }
             } content: {
                 IslandList(items: items) { item in
-                    let id = "island:update:" + item.id
-                    IslandRow(
-                        title: item.text, line: [item.day, item.time, item.source].compactMap(\.self).joined(separator: ", "), lines: 3,
-                        tap: .expand, open: IslandNav.shared.isOpen(id), action: { IslandNav.shared.flip(id) }
-                    ) {
-                        IslandNewDot(fresh: !item.read)
-                    } opened: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            if let pill = item.pill { PillView(pill) }
-                            if !item.links.isEmpty { SourceLinksView(links: item.links, quiet: true) }
-                            if let marked = item.marked { MarkedBlockView(block: marked) }
-                            IslandAskMoss { ask(item, in: row) }
-                        }
-                        .padding(.leading, sizes.leadBox + sizes.gap)
-                    }
+                    updateRow(item, in: row)
                 }
             }
         }
@@ -299,17 +352,34 @@ struct IslandUpdatesTab: View {
         if let quiet = page.quiet { Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12) }
     }
 
-    /// The chat slides up about this one update: its project, when, where
-    /// from and its words go before what is asked, so Moss reads it as it is.
-    private func ask(_ item: UpdateItem, in row: UpdateRow) {
-        guard let chat = pane.chat else { return }
-        let when = [item.day, item.time].compactMap(\.self).joined(separator: " ")
-        var lead = "About this update in \(IslandProject.short(row.name)), \(when)"
-        if let source = item.source { lead += " (\(source.trimmingCharacters(in: CharacterSet(charactersIn: "."))))" }
-        lead += ": \(item.text)"
-        if !item.links.isEmpty { lead += "\nLinks: " + item.links.map(\.url).joined(separator: ", ") }
-        let name = item.text.count > 48 ? String(item.text.prefix(46)) + "…" : item.text
-        chat(ChatDoor(scope: "update:" + item.id, agent: TodayKinds.assistant, name: name, lead: lead), nil)
+    private func updateRow(_ item: UpdateItem, in row: UpdateRow) -> some View {
+        let id = "island:update:" + item.id
+        let matchingRuns = runs.filter { $0.subject == .update(item.id) }
+        let meta = [item.recordKind.label, item.day, item.time, item.source].compactMap(\.self).joined(separator: " · ")
+        return IslandRow(
+            title: item.text, line: meta, lines: 3, tap: .expand, open: IslandNav.shared.isOpen(id),
+            action: { IslandNav.shared.flip(id) }
+        ) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: item.recordKind.symbol)
+                    .font(sizes.font(.callout, weight: .medium))
+                    .foregroundStyle(item.read ? .inkQuiet : .ink)
+                if !item.read {
+                    Circle().fill(TodayLook.ink.color).frame(width: 6, height: 6).offset(x: 4, y: -3)
+                }
+            }
+        } opened: {
+            VStack(alignment: .leading, spacing: 10) {
+                WrapLayout(spacing: 6) {
+                    RecordKindBadge(kind: item.recordKind)
+                    if let pill = item.pill { PillView(pill) }
+                }
+                if let marked = item.marked { MarkedBlockView(block: marked) }
+                InlineAgentRunsView(runs: matchingRuns)
+                RecordActionBar(actions: item.actions, links: item.links)
+            }
+            .padding(.leading, sizes.leadBox + sizes.gap)
+        }
     }
 }
 
@@ -329,7 +399,14 @@ struct IslandTaskPage: View {
         if page.suggestion != nil {
             TaskPageView(page: page, head: false)
         } else {
-            TaskCardView(card: page.card, scope: "page:" + page.id).padding(14).islandCard()
+            VStack(alignment: .leading, spacing: 12) {
+                TaskCardView(card: page.card, scope: "page:" + page.id)
+                if !page.card.actions.isEmpty {
+                    RecordActionBar(actions: page.card.actions)
+                }
+            }
+            .padding(14)
+            .islandCard()
         }
     }
 }
@@ -342,6 +419,14 @@ struct IslandMeetingPage: View {
 
     var body: some View {
         IslandDetailHeader(back: back, place: page.eyebrow, glyph: .meeting, title: page.title, line: page.card.meta) { EmptyView() }
-        MeetingCardView(card: page.card, scope: "page:" + page.id).padding(14).islandCard()
+        VStack(alignment: .leading, spacing: 12) {
+            MeetingCardView(card: page.card, scope: "page:" + page.id, showFooter: false)
+            if !page.card.liveRelated.isEmpty {
+                RelatedRecordsView(heading: "Linked to this meeting", records: page.card.liveRelated)
+            }
+            RecordActionBar(actions: page.card.actions, links: page.card.links)
+        }
+        .padding(14)
+        .islandCard()
     }
 }

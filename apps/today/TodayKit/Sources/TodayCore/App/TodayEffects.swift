@@ -92,8 +92,13 @@ public extension TodayApp {
             // answer, does not open a second conversation.
             let before = kept == nil && !exchange.scope.isEmpty ? previous.exchanges.last { $0.scope == exchange.scope }?.id : nil
             out.append(.ask(exchange, message: message, context: context, thread: kept, after: before))
+        case let .stopRequested(id, thread): out.append(.stopRun(id, thread: thread))
+        case let .runStopped(id):
+            if let exchange = previous.exchanges.first(where: { $0.id == id }) {
+                out.append(.stopAsking(exchange.scope))
+            }
         case .stopped:
-            let asking = previous.exchanges.filter { $0.state == .waiting || $0.state == .writing }.map(\.scope)
+            let asking = previous.exchanges.filter { $0.actionTitle.isEmpty && ($0.state == .waiting || $0.state == .writing) }.map(\.scope)
             for scope in Set(asking).sorted() { out.append(.stopAsking(scope)) }
         case let .later(plan):
             out.append(.remind(plan))
@@ -180,6 +185,7 @@ public extension TodayApp {
         case .saveMoss: "moss.save"
         // One answer is read at a time in a conversation, and the conversations do not wait on each other.
         case let .ask(exchange, _, _, _, _): "ask:" + exchange.scope
+        case let .stopRun(id, _): "stop:" + id
         case let .stopAsking(scope): "ask:" + scope
         case .readUsage: "usage"
         case .readPermission, .askPermission: "permission"
@@ -279,9 +285,19 @@ public extension TodayApp {
                 }
                 for await event in Assistant.ask(
                     client, message: message, context: context, timezone: timeZone.identifier, messageID: exchange.id, thread: thread, after: after,
-                    opening: ChatDoor.opening(exchange.scope), app: Self.appName)
+                    opening: ChatDoor.opening(exchange.scope), agent: exchange.agent, app: Self.appName)
                 {
                     continuation.yield(.answer(exchange.id, event))
+                }
+            }
+        case let .stopRun(id, thread):
+            return .once {
+                guard let client = await source.current() else { return .stopFailed("Sign in to stop the run.") }
+                do {
+                    try await client.send("POST", "api/v1/\(TodayKinds.thread)/\(segment(thread))/stop", timeout: 45)
+                    return .runStopped(id)
+                } catch {
+                    return .stopFailed("Could not stop the run. " + error.localizedDescription)
                 }
             }
         case .stopAsking:

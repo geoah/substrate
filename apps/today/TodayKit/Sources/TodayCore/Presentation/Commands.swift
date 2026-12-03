@@ -39,6 +39,7 @@ public enum MossSubject: Codable, Hashable, Sendable {
     case project(String)
     case person(String)
     case meeting(String)
+    case update(String)
     /// The day itself: a question typed into "Add or ask".
     case day
 }
@@ -54,6 +55,7 @@ public extension MossSubject {
         case let .project(id): "project:" + id
         case let .person(path): "person:" + path
         case let .meeting(id): "meeting:" + id
+        case let .update(id): "update:" + id
         case .day: "day:" + day.description
         }
     }
@@ -281,6 +283,9 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case addUnanswered(String)
     /// A question or an instruction about one thing, from its box.
     case ask(MossSubject, String)
+    /// Dispatch a contextual background agent run (Moss or a specialized
+    /// subagent like Architect, Librarian, Secretary) on a record.
+    case runAgent(agent: String, agentName: String, title: String, actionTitle: String, subject: MossSubject, prompt: String, context: [String])
     /// The chat's screen says the thread a conversation is in (`ChatDoor`):
     /// kept under its scope, so whatever is asked there next, from that
     /// screen or from a box, continues it.
@@ -289,6 +294,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     case closeAnswer(String)
     /// The answer still being written is stopped.
     case stopAnswer
+    case stopRun(String)
 
     // MARK: Messages
 
