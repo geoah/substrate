@@ -55,13 +55,15 @@ top to bottom, on one column:
 6. "Plan the day", only while today's plan is not saved: planning comes
    before working.
 7. **What is happening** since the last look, directly above Next.
-8. **Next**: at most seven things to work on, each with why it is there and
+8. **Next**, under its head: its name, and at the end of the name's line
+   the door to every open task, "All tasks, 80", which says how many there
+   are. Then at most seven things to work on, each with why it is there and
    where it starts. Where more things have a reason to be in Next than it
    has rows, one line under the seventh says so, "More that needs you, 3",
    and opens in place to them ([Next](#next)).
 9. One line for each thing that stands for more, only when it has something,
    as one group in one order: "Tasks that look done, 3", "Not with you now,
-   2", "All open tasks, 80", "Suggested tasks, 4". Each names what it stands
+   2", "Suggested tasks, 4". Each names what it stands
    for and then says how many, in digits. The last counts the suggested
    tasks to answer: what the assistant would drop is not counted, and where
    nothing else waits the line says so, "Moss would drop 3 suggestions".
@@ -111,9 +113,9 @@ person and meeting has its own, for as long as it lives
 Some things open as [pages](#the-pages); everything else opens in place. An
 arrow says what a tap does, the same on the day, on every page and in
 Settings: what opens or folds in place ends its line with an arrow down while
-closed and up while open, and a line that stands for a page ("All open
-tasks, 80", "Suggested tasks, 4", a project's "1 suggested, Lena is
-waiting") ends with an arrow right. A line of a list of things (a task, a
+closed and up while open, and what stands for a page ends with an arrow
+right: a line ("Suggested tasks, 4", a project's "1 suggested, Lena is
+waiting") and the door on a part's head ("All tasks, 80"). A line of a list of things (a task, a
 project, a meeting) opens that thing's page and draws no arrow for it: its
 end is its own control's, a tick, its fold's arrow or its count. No button
 with a word carries a tick before it is pressed.
@@ -123,6 +125,16 @@ with a word carries a tick before it is pressed.
 A row of Next is an open task, a suggested one, or an agent session that
 waits on the owner. Nothing is in Next without a reason, so it may hold fewer
 than seven, and with none it says "Nothing needs you now".
+
+**Next's head says how many tasks there are.** The part's name stands on a
+line of its own, on the ground, and the line ends with the part's one door,
+a quiet button with the arrow of what opens a page: "All tasks, 80". It
+counts what the page of every open task lists and opens that page, so the
+seven rows are never read as all there is. The head is drawn wherever Next
+has a door or rows: also over "Nothing needs you now", which is said of
+what has a reason to be in Next and not of every task that is open. With
+no task open and nothing in Next there is no door, and no name is drawn
+over nothing.
 
 **Next says when it holds more.** Where more than seven things have a reason
 to be in it, the seven are its rows and one line stands directly under them on
@@ -477,7 +489,7 @@ after the countdown every tick has; "Still open" says it is not done, and it
 is then not offered as done again until a later check finds it so. Nothing is ticked
 for the owner. A task that is not with the owner now is not offered here as
 well: it is said once, where it is held, and is offered as done when it is
-back. "All open tasks, 80" opens their page ([below](#the-pages)).
+back.
 
 **The close** says how many tasks were done in one line, "13 tasks done
 today", the count "Earlier today" has: they are that list's rows, and are not
@@ -615,8 +627,9 @@ then the mark of what the line is, its words, and what ends it.
   of flag (another flag for a flagged project, or a flag for one that has
   none) the line is led by the assistant's mark, and nothing changes until
   the owner chooses on that page.
-- **Every open task is one tap away.** "All open tasks, 80"
-  (`substrate-today://tasks`) lists every open task grouped by project: the
+- **Every open task is one tap away.** The door on Next's head, "All tasks,
+  80", opens their page (`substrate-today://tasks`), "All open tasks", which
+  lists every open task grouped by project: the
   flagged projects first, then the others by name, then what is on no
   project, then a closed project that still holds one. A row is a task's
   row as Next has it: the task's mark, its name in a row's own type, its
@@ -626,8 +639,8 @@ then the mark of what the line is, its words, and what ends it.
 - **The suggested tasks that wait are on that page too.** Each stands after
   its project's open tasks, as a task's row with the assistant's mark, its
   tick and the same long press, and its line says who asked or who waits.
-  The page's count and the day's line count them ("All open tasks, 86"), and
-  "Suggested" narrows the page to them. What the assistant would drop is
+  The page's count and the door on Next's head count them ("All tasks, 86"),
+  and "Suggested" narrows the page to them. What the assistant would drop is
   not there: it stays on the suggested tasks' page.
 - **The suggested tasks are one row each.** A row is a suggested task's row
   as Next has it: the assistant's mark, the suggestion's name, its project

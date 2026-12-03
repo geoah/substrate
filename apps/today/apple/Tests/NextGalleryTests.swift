@@ -205,11 +205,14 @@ extension GalleryTests {
                 ComponentSheets.Case(caption: "A session's row stands on a task's grid, and has no tick", carded: false) {
                     PaneItemsView(items: [.row(h.nextRows[1].row), .row(h.sessionRow.row)])
                 }
+                ComponentSheets.Case(caption: "Next's head: its name, and the door to every open task, which says how many", carded: false) {
+                    PartHeadView(head: PartHead("Next", door: h.door(80)))
+                }
                 ComponentSheets.Case(caption: "The lines under Next, closed: what a tap does is the arrow at their end", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)])
+                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.suggestedLine)])
                 }
                 ComponentSheets.Case(caption: "What looks done, open: each a task's row, with \"Still open\" on its project's line", carded: false) {
-                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.openTasksLine)]).environment(ComponentSheets.opened("line:looksdone"))
+                    PaneItemsView(items: [.line(h.looksDoneLine), .line(h.suggestedLine)]).environment(ComponentSheets.opened("line:looksdone"))
                 }
                 ComponentSheets.Case(caption: "One of them opened in place: the line quoted and what it rests on, with its tick kept", carded: false) {
                     PaneItemsView(items: [.line(h.looksDoneLine)])

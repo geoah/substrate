@@ -50,7 +50,7 @@ func outline(_ pane: PanePresentation) -> String {
     }
     out.append("above:")
     out += pane.above.map { "  " + item($0) }
-    out.append("next: \(pane.next.empty ?? "")")
+    out.append("next: \(pane.next.empty ?? "")\(pane.next.door.map { " [\($0.title)]" } ?? "")")
     for row in pane.next.rows { out.append("  (\(row.rule)) " + item(.row(row.row))) }
     out += pane.next.lines.map { "  " + item(.line($0)) }
     out.append("below:")

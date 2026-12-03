@@ -674,8 +674,8 @@ extension DayEngine {
     }
 
     /// "Tasks that look done, 3": one line under Next, which opens in
-    /// place to them. It names its noun, as "All open tasks, 80" does.
-    /// Nil where none does.
+    /// place to them. It names its noun, as every line that stands for
+    /// items does. Nil where none does.
     var looksDoneLine: DayLine? {
         let tasks = lookDone
         guard !tasks.isEmpty else { return nil }

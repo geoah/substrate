@@ -14,7 +14,7 @@ enum Words {
     static func num(_ n: Int) -> String { numbers.indices.contains(n) ? numbers[n] : String(n) }
 
     /// A line that stands for items, wherever one is drawn: what they are,
-    /// then how many, in digits. "Tasks that look done, 3", "All open tasks, 80",
+    /// then how many, in digits. "Tasks that look done, 3", "All tasks, 80",
     /// "Not with you now, 2", "Suggested tasks, 4". Never the number first
     /// ("3 look done"), and never a number with no noun.
     static func counted(_ noun: String, _ count: Int) -> String { "\(noun), \(count)" }

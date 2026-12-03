@@ -334,8 +334,8 @@ struct NextTests {
         // that selects rows selects among them, after Next's own.
         #expect(!shown.items.contains { $0.id == "row:task:t8" } && shown.next.items.count == shown.next.rows.count + shown.next.lines.count)
         #expect(shown.nextRows.map(\.id) == (1 ... 10).map { "task:t\($0)" })
-        // The lines that stand for more are as they were: the page of every open task still counts all ten.
-        #expect(shown.next.lines.map(\.title) == ["All open tasks, 10"])
+        // The door on Next's head still counts all ten: what is behind the line is among every open task.
+        #expect(shown.next.lines.isEmpty && shown.next.door?.title == "All tasks, 10")
         // With seven things or fewer nothing is behind a line, and the eighth is one.
         #expect(pane("11:30", edit: only(Array(records.prefix(7)))).next.more == nil)
         #expect(pane("11:30", edit: only(Array(records.prefix(8)))).next.more?.title == "More that needs you, 1")
@@ -573,8 +573,12 @@ struct NextTests {
     @Test func anEmptyNextSaysSoAndACountsNothing() {
         let quiet = pane("11:30", edit: TodayFixtures.quiet)
         #expect(quiet.next.rows.isEmpty && quiet.next.empty == "Nothing needs you now" && quiet.next.title == "Next")
-        // Three tasks are open that no rule names: they are one line away.
-        #expect(quiet.next.lines.map(\.title) == ["All open tasks, 3"])
+        // Three tasks are open that no rule names: they are one door away, on the head that stands over what
+        // Next says in its rows' place.
+        #expect(quiet.next.lines.isEmpty && quiet.next.door == ButtonPresentation("All tasks, 3", role: .quiet, opens: .openTasks))
+        #expect(quiet.next.head == PartHead("Next", door: quiet.next.door))
+        // With no task open and no suggested one waiting there is no page to open, and no door.
+        #expect(pane("11:30", edit: only([])).next.door == nil)
         #expect(quiet.lead == nil, "nothing leads a day with nothing to act on")
         // With rows it says nothing in their place.
         #expect(pane("11:30").next.empty == nil)
@@ -1258,13 +1262,14 @@ struct NextTests {
 
     @Test func theLinesStandForMoreAndEachSaysItsCountOnce() throws {
         let pane = pane("11:30", edit: TodayFixtures.heavy)
-        // Under Next: what looks done, then every open task. A line another part adds stands between the two, and
-        // the suggested tasks' line, where any wait, is the last.
-        #expect(pane.next.lines.map(\.id) == ["looksdone", "opentasks"])
-        #expect(pane.next.lines.map(\.title) == ["Tasks that look done, 3", "All open tasks, 80"])
-        #expect(pane.next.lines[1].opens == .page(.openTasks))
+        // Under Next: what looks done, and the suggested tasks' line, where any wait, is the last. Every open task
+        // is no line: it is the door on Next's head, which says how many there are and opens their page.
+        #expect(pane.next.lines.map(\.id) == ["looksdone"])
+        #expect(pane.next.lines.map(\.title) == ["Tasks that look done, 3"])
+        let door = try #require(pane.next.door)
+        #expect(door.title == "All tasks, 80" && door.opens == .openTasks && door.role == .quiet && door.command == nil)
         // No count stands twice on one screen: every line of the day says its own, and no other thing says it.
-        var counts: [String] = pane.next.lines.map(\.title)
+        var counts: [String] = pane.next.lines.map(\.title) + [door.title]
         for item in pane.below + pane.above {
             if case let .line(line) = item { counts.append(line.title) }
             if case let .earlier(earlier) = item { counts.append("\(earlier.title), \(earlier.count)") }
@@ -1288,13 +1293,13 @@ struct NextTests {
         // of them, and nothing stands under the clock: the clock is the day's last part.
         let suggested = try #require(pane.next.lines.last)
         #expect(suggested.id == "suggested" && suggested.title == "Suggested tasks, 10" && suggested.opens == .page(.suggested))
-        #expect(pane.next.lines.map(\.id) == ["opentasks", "suggested"] && !(pane.below + pane.clock).contains { $0.id == "line:suggested" })
+        #expect(pane.next.lines.map(\.id) == ["suggested"] && !(pane.below + pane.clock).contains { $0.id == "line:suggested" })
         #expect(pane.items.last == pane.clock.last && !pane.clock.isEmpty)
         let started = TodayCoreTests.pane("11:30") { state in
             TodayFixtures.heavy(&state)
             TodayFixtures.starts(&state)
         }
-        #expect(started.next.lines.map(\.id).filter { $0 != "suggested" } == ["looksdone", "notwithyou", "opentasks"])
+        #expect(started.next.lines.map(\.id).filter { $0 != "suggested" } == ["looksdone", "notwithyou"])
         // What is done, closed, is the day's first line under the night's, and no longer its last.
         guard case let .earlier(earlier)? = pane.above.first(where: { $0.id == "earlier" }) else { return #expect(Bool(false)) }
         #expect(earlier.title == "Earlier today" && earlier.count.hasSuffix("done"))
@@ -1384,9 +1389,9 @@ struct OpenTasksTests {
         #expect(page.filter.label == "Show" && page.filter.value == "All" && page.filter.options.selected?.count == "80" && page.empty == nil)
         // Most say nothing: no date, nobody waiting, and a flag is its stripe and no words.
         #expect(rows.filter { $0.line == nil }.count == 52)
-        // Next still holds seven, and the day's line says how many are open.
+        // Next still holds seven, and the door on its head says how many are open.
         let pane = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.heavy), at: "11:30").pane
-        #expect(pane.next.rows.count == 7 && pane.next.lines.last?.title == "All open tasks, 80")
+        #expect(pane.next.rows.count == 7 && pane.next.door?.title == "All tasks, 80")
     }
 
     @Test func itIsGroupedByProjectTheFlaggedFirst() throws {
@@ -1474,9 +1479,10 @@ struct OpenTasksTests {
             #expect(marks == marks.filter { !$0 } + marks.filter { $0 }, "\(group.name)")
         }
         #expect(page.groups.contains { group in group.rows.contains { $0.suggested } && group.rows.contains { !$0.suggested } })
-        // The page's count and the day's line count them; the suggested tasks' own line still says how many wait.
+        // The page's count and the door on Next's head count them; the suggested tasks' own line still says how
+        // many wait.
         #expect(page.filter.options.selected?.count == String(rows.count) && rows.count == open.count + 10)
-        #expect(app.pane.next.lines.first { $0.id == "opentasks" }?.title == "All open tasks, \(rows.count)")
+        #expect(app.pane.next.door?.title == "All tasks, \(rows.count)")
         #expect(app.pane.next.lines.last?.title == "Suggested tasks, 10")
         // The filter has "Suggested", which lists them alone, in their groups; the search finds one by its name.
         let option = try #require(page.filter.options.rows.first { $0.id == "suggested" })
@@ -1494,7 +1500,7 @@ struct OpenTasksTests {
         let after = await harness.presentation
         guard case let .openTasks(fewer) = after.page(.openTasks) else { return #expect(Bool(false)) }
         #expect(!fewer.groups.flatMap(\.rows).contains { $0.id == one.id } && fewer.groups.flatMap(\.rows).count == rows.count - 1)
-        #expect(after.pane.next.lines.first { $0.id == "opentasks" }?.title == "All open tasks, \(rows.count - 1)")
+        #expect(after.pane.next.door?.title == "All tasks, \(rows.count - 1)")
         // With none to answer the option counts none, and chosen it says so.
         let none = try self.page(edit: { state in
             TodayFixtures.heavy(&state)
@@ -1604,9 +1610,9 @@ struct OpenTasksTests {
         #expect(TodayLinks.route(try #require(URL(string: "substrate-today://tasks"))) == .openTasks)
         // A task's own link is not confused with it.
         #expect(TodayLinks.route("substrate-today://task/p-vendor") == .task("p-vendor"))
-        // The day's line opens the same page.
+        // The door on Next's head opens the same page.
         let pane = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30").pane
-        #expect(pane.next.lines.last?.opens == .page(.openTasks) && pane.next.lines.last?.title == "All open tasks, 27")
+        #expect(pane.next.door?.opens == .openTasks && pane.next.door?.title == "All tasks, 27")
     }
 
     @Test func tickingARowFinishesTheTaskAndItLeavesThePage() async throws {
@@ -1615,7 +1621,7 @@ struct OpenTasksTests {
         await harness.send(.done("h-photos"))
         guard case let .openTasks(page) = await harness.presentation.page(.openTasks) else { return #expect(Bool(false)) }
         #expect(page.filter.options.selected?.count == "79" && !page.groups.flatMap(\.rows).contains { $0.id == "h-photos" })
-        #expect(await harness.presentation.pane.next.lines.last?.title == "All open tasks, 79")
+        #expect(await harness.presentation.pane.next.door?.title == "All tasks, 79")
     }
 }
 

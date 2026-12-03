@@ -1433,7 +1433,7 @@ struct HolderTests {
         // The one line under Next says how many, and opens the page.
         let line = try #require(engine().notWithYouLine)
         #expect(page.count == 2 && line.title == "Not with you now, 2" && line.opens == .page(.notWithYou) && line.glyph == .away)
-        #expect(engine().pane.next.lines.map(\.id) == ["notwithyou", "opentasks"])
+        #expect(engine().pane.next.lines.map(\.id) == ["notwithyou"])
         // The page of every open task says who has a task on its row.
         guard case let .openTasks(open) = engine().page(.openTasks) else { return #expect(Bool(false)) }
         let rows = Dictionary(open.everything.flatMap(\.rows).map { ($0.id, $0.line) }, uniquingKeysWith: { first, _ in first })

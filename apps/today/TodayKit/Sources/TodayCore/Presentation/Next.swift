@@ -1,10 +1,10 @@
 import Foundation
 
-// Next: what to work on, and where each thing starts (proposal 111). At
-// most seven open things, each with the reason it is there and its first
-// step as a button; under them, where more things have a reason to be
-// there, one line that opens in place to them; and then one line for each
-// thing that stands for more: what looks done, and every open task.
+// Next: what to work on, and where each thing starts (proposal 111). Its
+// head, with the door to every open task. At most seven open things, each
+// with the reason it is there and its first step as a button; under them,
+// where more things have a reason to be there, one line that opens in
+// place to them; and then one line for each thing that stands for more.
 
 /// Why a thing is in Next. The rules run in this order: a thing is listed
 /// once, under the first that holds for it, and says that rule's reason as
@@ -105,11 +105,14 @@ public struct FirstStep: Codable, Equatable, Hashable, Sendable {
     public var opensRow: Bool { kind == .answer || kind == .session }
 }
 
-/// Next: its rows in their order, and the lines under them.
+/// Next: its head, its rows in their order, and the lines under them.
 public struct NextPresentation: Codable, Equatable, Sendable {
-    /// "Next": said over the rows, and not at all where there is none.
+    /// "Next": the part's name, on its head.
     public var title: String
-    /// The door at the end of the name's line, where there is one.
+    /// The door at the end of the name's line: "All tasks, 80", which
+    /// opens the page of every open task and says how many there are, so
+    /// the seven rows are never read as all of them. Nil where no task is
+    /// open and no suggested one waits.
     public var door: ButtonPresentation?
     /// At most seven. What is owed at a meeting that is on or about to
     /// start is not among them while it stands above that meeting
@@ -121,7 +124,7 @@ public struct NextPresentation: Codable, Equatable, Sendable {
     /// above a meeting for the owner.
     public var empty: String?
     /// One line each, only where it has something: what looks done, what
-    /// is not with the owner now, and every open task.
+    /// is not with the owner now, and the suggested tasks.
     public var lines: [DayLine]
     /// What else has a reason to be in Next and no row among `rows`:
     /// behind one line directly under the rows, which opens in place to
@@ -140,7 +143,11 @@ public struct NextPresentation: Codable, Equatable, Sendable {
         self.more = more
     }
 
-    /// The part's head: its name, with its door.
+    /// The part's head: its name, with its door. A view draws it wherever
+    /// the part has a door or rows, also over what Next says in their
+    /// place (`empty`): "Nothing needs you now" is said of what has a
+    /// reason to be in Next, and the door still leads to every task that
+    /// is open.
     public var head: PartHead { PartHead(title, door: door) }
 
     /// The rows and the lines as things of the day, in the order drawn.
@@ -189,12 +196,12 @@ public struct NextRow: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One line of the day that stands for more than it shows: it opens a
-/// page, or opens in place to what it holds. Its mark stands where a row's
-/// does, and its words say what and then how many, once, in digits
-/// (`Words.counted`): "Tasks that look done, 3", "Not with you now, 2",
-/// "All open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss
-/// would drop 3 suggestions" where only such wait).
+/// One line that stands for more than it shows, in the day or at the head
+/// of a page: it opens a page, or opens in place to what it holds. Its
+/// mark stands where a row's does, and its words say what and then how
+/// many, once, in digits (`Words.counted`): "Tasks that look done, 3",
+/// "Not with you now, 2", "Suggested tasks, 4" (the ones to answer; "Moss
+/// would drop 3 suggestions" where only such wait), "Priorities, 4".
 public struct DayLine: Codable, Equatable, Sendable, Identifiable {
     public enum Opens: Codable, Equatable, Sendable {
         /// A page: the line ends with an arrow right.

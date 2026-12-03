@@ -216,14 +216,14 @@ struct PaneItemsView: View {
     }
 }
 
-/// One place down a column of the day: a thing of the day, the name over
-/// Next's rows, what Next says in their place, or the line under its rows
-/// that says it holds more.
+/// One place down a column of the day: a thing of the day, the head of a
+/// named part, what Next says in its rows' place, or the line under its
+/// rows that says it holds more.
 struct PanePlace: Identifiable {
     enum Kind {
         case slot(PaneSlot)
-        /// A part's head over its rows: its name, "Next", and its door.
-        /// Not drawn over none.
+        /// A part's head: its name, "Next", and its door, "All tasks, 80".
+        /// Drawn wherever the part has a door or rows.
         case head(PartHead)
         /// Said in a part's place when it holds nothing: "Nothing needs you now".
         case quiet(String)
@@ -255,12 +255,12 @@ struct PanePlace: Identifiable {
         }
         for section in sections {
             if section == .next {
-                // No empty part draws a name: over rows the name, over none what it says in their place.
-                if let empty = pane.next.empty {
-                    out.append(PanePlace(id: "next:empty", kind: .quiet(empty)))
-                } else if !pane.next.rows.isEmpty || pane.next.more != nil {
+                // The part's head, wherever it has a door or rows: the door to every open task stands over what
+                // Next says in its rows' place too. A part with neither draws no name over nothing.
+                if pane.next.door != nil || !pane.next.rows.isEmpty || pane.next.more != nil {
                     out.append(PanePlace(id: "next:head", kind: .head(pane.next.head)))
                 }
+                if let empty = pane.next.empty { out.append(PanePlace(id: "next:empty", kind: .quiet(empty))) }
                 if let more = pane.next.more {
                     out += next(pane.next, more: more, open: open, showsDone: showsDone)
                     continue

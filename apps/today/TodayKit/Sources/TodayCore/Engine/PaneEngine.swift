@@ -190,7 +190,7 @@ extension DayEngine {
         // 5. What is happening, directly above the next thing to act on.
         if let happening { above.append(.happening(happening)) }
 
-        // 6. Next, and one line for each thing that stands for more.
+        // 6. Next, under its head with the door to every open task, and one line for each thing that stands for more.
         let rows = things.map(nextRow)
         // Nothing needs the owner only where nothing stands above a meeting for it either.
         let quiet = rows.isEmpty && moved.isEmpty
@@ -198,10 +198,11 @@ extension DayEngine {
         // stands above its meeting was taken out before the rows were counted, so it is none of these either.
         let more = parts.more.isEmpty ? nil : NextMore(title: Words.counted(DayEngine.moreTitle, parts.more.count), rows: parts.more.map(nextRow))
         let nextPart = NextPresentation(
-            rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
+            // The door on its head says how many tasks are open in all, and opens their page.
+            door: openTasksDoor, rows: rows, empty: quiet ? (day.read ? DayEngine.nothingNeedsYou : DayEngine.reading) : nil,
             // The lines that stand for more are one group, in one order: what looks done, what is not with the owner,
-            // every open task, and the suggested tasks.
-            lines: [looksDoneLine, notWithYouLine, openTasksLine, suggestedLine].compactMap { $0 }, more: more)
+            // and the suggested tasks.
+            lines: [looksDoneLine, notWithYouLine, suggestedLine].compactMap { $0 }, more: more)
 
         // 7 and 8. Below Next, what is looked up and not worked from: what yesterday left, and the plan's row once
         // the plan is saved, the way back into it. The priorities are no thing of the day: the list of projects

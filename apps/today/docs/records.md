@@ -1873,7 +1873,7 @@ which the same control takes it back and two more drawn finished, and leaving th
 - **The page of every open task lists the suggested tasks that wait for an answer** with the open ones:
   each task in `proposed` that the owner has not answered in words and that its `today/advice` would not
   drop (a `verdict` of `show` or `unsure`, or no advice yet). It stands after its `list`'s open tasks, its
-  line says who asked or who waits, and the page's count and the day's line ("All open tasks, 86") count
+  line says who asked or who waits, and the page's count and the door on Next's head ("All tasks, 86") count
   it. The page's filter has "Suggested" for them alone. One its advice would drop (`merge`, `settled`,
   `drop`) is on the suggested tasks' page alone. A project's own count of what is open ("9 open") is of
   open tasks, as before.

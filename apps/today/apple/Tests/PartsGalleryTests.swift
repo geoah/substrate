@@ -39,5 +39,22 @@ extension GalleryTests {
             try await gallery.both("parts-projects-beside-\(name)", size: size) { DayScreen(app: working) }
         }
     }
+
+    /// Next's head: its name, and at the end of the name's line the door
+    /// to every open task, which says how many there are. Over seven rows
+    /// of eighty, and over "Nothing needs you now" on a quiet day, where
+    /// three tasks are open that no rule names; on a phone in light and
+    /// in dark, at the narrowest phone and at a large text size.
+    @Test func nextsHeadHasTheDoorToEveryOpenTask() async throws {
+        let full = try Self.fixture("today-next-full")
+        let quiet = try Self.fixture("today-next-empty")
+        #expect(full.pane.next.door?.title == "All tasks, 80" && quiet.pane.next.door?.title == "All tasks, 3")
+        #expect(quiet.pane.next.rows.isEmpty && quiet.pane.next.empty == "Nothing needs you now")
+        try await gallery.both("parts-next-head-phone") { DayScreen(app: full) }
+        try await gallery.both("parts-next-head-quiet-phone") { DayScreen(app: quiet) }
+        try await gallery.write("parts-next-head-narrow", DayScreen(app: full), size: CGSize(width: 320, height: 852))
+        try await gallery.write(
+            "parts-next-head-large-text", DayScreen(app: full).environment(\.dynamicTypeSize, .accessibility2), size: CGSize(width: 393, height: 1500))
+    }
 }
 #endif

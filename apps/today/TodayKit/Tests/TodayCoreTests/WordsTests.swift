@@ -329,9 +329,10 @@ struct FlagReasonTests {
 @Suite("A line that stands for items", .timeLimit(.minutes(10)))
 struct CountLineTests {
     @Test func aLineThatStandsForItemsIsItsNounThenItsCountInDigits() throws {
-        #expect(Words.counted("All open tasks", 80) == "All open tasks, 80" && Words.counted("Suggested tasks", 1) == "Suggested tasks, 1")
-        // What looks done, what is not with the owner, every open task, and the suggested tasks: each line of the
-        // day that stands for items names them and then says how many, in digits.
+        #expect(Words.counted("All tasks", 80) == "All tasks, 80" && Words.counted("Suggested tasks", 1) == "Suggested tasks, 1")
+        // What looks done, what is not with the owner and the suggested tasks: each line of the day that stands
+        // for items names them and then says how many, in digits. So does the door on Next's head, of every
+        // open task.
         let day = engine { state in
             TodayFixtures.settled(&state)
             TodayFixtures.starts(&state)
@@ -340,7 +341,7 @@ struct CountLineTests {
         var titles: [String: String] = [:]
         for item in pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
         #expect(titles["looksdone"] == "Tasks that look done, 3" && titles["notwithyou"] == "Not with you now, 2")
-        #expect(titles["opentasks"]?.firstMatch(of: /^All open tasks, \d+$/) != nil)
+        #expect(pane.next.door?.title.firstMatch(of: /^All tasks, \d+$/) != nil && titles["opentasks"] == nil)
         // In the morning, before the suggested tasks are answered, their line counts the ones to answer.
         for item in engine("08:20").pane.items { if case let .line(line) = item { titles[line.id] = line.title } }
         #expect(titles["suggested"] == "Suggested tasks, 10")
@@ -1121,7 +1122,7 @@ struct TaskPageOnceTests {
 @Suite("Small things in the lists", .timeLimit(.minutes(10)))
 struct ListOrderTests {
     @Test func theLinesUnderNextAreOneGroupInOneOrderAndNothingStandsUnderTheClock() {
-        let order = ["looksdone", "notwithyou", "opentasks", "suggested"]
+        let order = ["looksdone", "notwithyou", "suggested"]
         var seen: Set<String> = []
         var scenes = (TodayFixtures.all + TodayFixtures.next).map(\.app.pane)
         // A morning with what looks done, a session that runs and suggestions that wait.

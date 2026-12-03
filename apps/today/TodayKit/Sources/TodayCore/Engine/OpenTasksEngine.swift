@@ -1,7 +1,7 @@
 import Foundation
 import SubstrateCore
 
-// Every open task: the page, and the line in the day that opens it.
+// Every open task: the page, and the door on Next's head that opens it.
 
 extension DayEngine {
     /// Said in place of the groups when a filter lists none.
@@ -147,11 +147,16 @@ extension DayEngine {
             empty: shown.isEmpty ? DayEngine.openEmpty[chosen] : nil)
     }
 
-    /// "All open tasks, 80": one line under Next, which opens their page.
-    /// It counts what the page lists: the open tasks, and the suggested
-    /// ones that wait for an answer. Nil where there is neither.
-    var openTasksLine: DayLine? {
+    /// "All tasks, 80": the door on Next's head, which opens the page of
+    /// every open task. Next lists seven at most, and its head says how
+    /// many there are in all: it counts what the page lists, the open
+    /// tasks and the suggested ones that wait for an answer. Nil where
+    /// there is neither.
+    var openTasksDoor: ButtonPresentation? {
         let count = listedTasks.count
-        return count == 0 ? nil : DayLine(id: "opentasks", glyph: .task, title: Words.counted("All open tasks", count), opens: .page(.openTasks))
+        return count == 0 ? nil : ButtonPresentation(Words.counted(DayEngine.allTasks, count), role: .quiet, opens: .openTasks)
     }
+
+    /// The door's words before its count.
+    static let allTasks = "All tasks"
 }

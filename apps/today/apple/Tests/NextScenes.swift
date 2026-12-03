@@ -51,7 +51,6 @@ extension HandScenes {
             step: .open(session: "https://agents.example.com/s/audit"), place: "Claude Code on studio"))
 
     static let looksDoneLine = DayLine(id: "looksdone", glyph: .moss, title: "Tasks that look done, 3", opens: .looksDone(looksDone))
-    static let openTasksLine = DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 80", opens: .page(.openTasks))
     static let suggestedLine = DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 4", opens: .page(.suggested))
 
     // MARK: Next
@@ -125,7 +124,7 @@ extension HandScenes {
     static let full = pane(
         .working,
         above: [.earlier(earlier), .happening(happening())],
-        next: nextRows, lines: [looksDoneLine, openTasksLine, suggestedLine],
+        next: nextRows, lines: [looksDoneLine, suggestedLine],
         below: [.row(planRow)],
         clock: [
             .meeting(
@@ -139,13 +138,12 @@ extension HandScenes {
                     trailing: .tick(emptyTick("r-evening")), body: .routine(RoutineCard(items: [], done: nil, skip: nil))))
         ])
 
-    /// A day where nothing needs the owner: no name over an empty Next, and
-    /// one line for the three tasks that are open.
+    /// A day where nothing needs the owner: Next says so under its head,
+    /// whose door leads to the three tasks that are open.
     static let quiet = pane(
         .working,
         above: [.earlier(EarlierPresentation(count: "6 tasks and 2 routines done", entries: []))], empty: "Nothing needs you now",
-        lines: [DayLine(id: "opentasks", glyph: .task, title: "All open tasks, 3", opens: .page(.openTasks))],
-        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))])
+        clock: [.meeting(meeting("viktor", "14:40", "15:00", "Viktor", people: ["VL"], line: "Weekly 1:1", project: lantern))], open: 3)
 
     // MARK: Every open task
 

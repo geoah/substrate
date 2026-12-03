@@ -338,15 +338,20 @@ enum HandScenes {
 
     // MARK: Scenes
 
+    /// The door on Next's head, as the core makes it: every open task, and how many there are.
+    static func door(_ open: Int) -> ButtonPresentation { ButtonPresentation("All tasks, \(open)", role: .quiet, opens: .openTasks) }
+
     /// A hand-made day, in its four parts, in the order drawn: what stands
     /// above Next, Next with its lines, what stands below it, the clock.
+    /// - Parameter open: how many tasks are open, which the door on Next's
+    ///   head says; nil is a day with none, and no door.
     static func pane(
         _ ground: Ground, above: [PaneItem] = [], next: [NextRow] = [], empty: String? = nil, lines: [DayLine] = [], below: [PaneItem] = [],
-        clock: [PaneItem] = [], answer: AnswerCard? = nil
+        clock: [PaneItem] = [], answer: AnswerCard? = nil, open: Int? = 80
     ) -> PanePresentation {
         PanePresentation(
-            bar: bar, above: above, next: NextPresentation(rows: next, empty: empty, lines: lines), below: below, clock: clock, ground: ground,
-            answer: answer)
+            bar: bar, above: above, next: NextPresentation(door: open.map(door), rows: next, empty: empty, lines: lines), below: below,
+            clock: clock, ground: ground, answer: answer)
     }
 
     /// A thing of Next: a task's row whose line is why it is there, with
@@ -404,7 +409,7 @@ enum HandScenes {
                         chips: Chips(project: lantern, people: [PersonChip(id: "marcus", label: "for Marcus", badge: badge("MB"))]), suggested: true),
                     step: .open(links[0])),
             ],
-            lines: [looksDoneLine, openTasksLine, suggestedLine],
+            lines: [looksDoneLine, suggestedLine],
             below: [.row(planRow)],
             clock: [
                 .row(
@@ -465,7 +470,7 @@ enum HandScenes {
             // Here for its flag alone: its stripe says so, and it has no reason line.
             next(.flagged, taskRow("t-vigil", "Triage the Vigil findings and review the four lockdown PRs", nil, flag: .high, state: .next)),
         ],
-        lines: [openTasksLine, suggestedLine],
+        lines: [suggestedLine],
         below: [
             .row(
                 Row(
@@ -734,7 +739,7 @@ enum HandScenes {
                     "t-marcus", "Go through Marcus's list of alert gaps", "Marcus is waiting since Tue 17 Nov", flag: .medium, state: .next,
                     chips: Chips(project: lantern), suggested: true), step: .open(links[0])),
         ],
-        lines: [openTasksLine, DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))])
+        lines: [DayLine(id: "suggested", glyph: .moss, title: "Suggested tasks, 13", opens: .page(.suggested))])
 
     static func urgent(unchecked: Bool = false, chosen: Bool = false) -> UrgentCard {
         UrgentCard(
@@ -777,8 +782,7 @@ enum HandScenes {
                 next(
                     .planned,
                     taskRow("t-it", "File the IT ticket for the stopped VMs", "On today's plan", flag: .high, state: .next, chips: Chips(project: security))),
-            ],
-            lines: [openTasksLine])
+            ])
     }
 
     /// 14:12: a meeting is about to start, and stands above Next with Join, with what is owed at it directly
@@ -806,7 +810,6 @@ enum HandScenes {
                         "t-vigil", "Triage the Vigil findings and review the four lockdown PRs", "Was due Wed 18 Nov", flag: .high, state: .next,
                         chips: Chips(project: security)))
             ],
-            lines: [openTasksLine],
             clock: [
                 .unfinished(
                     UnfinishedCard(
@@ -853,7 +856,7 @@ enum HandScenes {
         .closing,
         above: [.earlier(EarlierPresentation(count: "13 tasks and 4 routines done", entries: []))],
         empty: "Nothing needs you now",
-        lines: [openTasksLine, suggestedLine],
+        lines: [suggestedLine],
         clock: [
             .row(
                 Row(
