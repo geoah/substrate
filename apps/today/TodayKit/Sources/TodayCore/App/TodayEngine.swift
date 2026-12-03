@@ -156,7 +156,11 @@ public extension TodayApp {
                 let today = CivilDay(at, in: Self.calendar(zone))
                 if next.notes?.day != today { next.notes = Self.rolled(next.notes, at: at, today: today) }
             }
+        case let .start(event):
+            applyStart(event, to: &next, from: previous)
         }
+        followStart(event, to: &next, from: previous)
+        remember(event, in: &next, from: previous)
         // The pages of what the tasks were made from and the digests were
         // written from, a few at a time and one batch at once: the next is
         // named when the last has answered.
@@ -199,7 +203,10 @@ public extension TodayApp {
         // What a dossier's links quote and what an advice rests on: read as a task's origin is, for the way out to it.
         var cited: Set<String> = []
         var proposed: Set<String> = []
+        var open: Set<String> = []
         var rests: [String: [String]] = [:]
+        // Where each task's check quoted from: its page says who wrote the words a quotation holds.
+        var quoted: [String: String] = [:]
         // Of each digest, by its project: the first record each item names whose page is not known, and when
         // the item happened. An item whose page is known costs a look-up and no more, since this is asked at
         // every change of the records.
@@ -211,6 +218,7 @@ public extension TodayApp {
                 let status = record["status"]?.text ?? "open"
                 if status == "open" || status == "proposed", let path = record["origin"]?.referencePath { origins.insert(path) }
                 if status == "proposed" { proposed.insert(record.id) }
+                if status == "open" { open.insert(record.id) }
             case TodayKinds.dossier:
                 // One checked against its sources (today 5); a link with a page of its own, or to a task, needs no read.
                 guard record["checkedAt"]?.text != nil else { break }
@@ -224,6 +232,13 @@ public extension TodayApp {
                 let task = record["task"]?.referenceID ?? record.id
                 rests[task] = [record["evidence"]?.referencePath].compactMap { $0 }.filter { path in
                     RecordReference(path: path).map { $0.kind != TodayKinds.task } ?? false
+                }
+                // Only the quote of an ask is drawn as what was said (`askQuote`): one that settles a task is not.
+                let verdict = record["verdict"]?.text.flatMap(Advice.Verdict.init(rawValue:))
+                if verdict == nil || verdict == .show, let from = record["quoteFrom"]?.referencePath,
+                    RecordReference(path: from).map({ $0.kind != TodayKinds.task }) ?? false
+                {
+                    quoted[task] = from
                 }
             case TodayKinds.digest:
                 let items = (record["items"]?.array ?? []).compactMap { item -> (at: Date, path: String)? in
@@ -239,6 +254,7 @@ public extension TodayApp {
         }
         func newestFirst(_ items: [(at: Date, path: String)]) -> [String] { items.sorted { ($0.at, $1.path) > ($1.at, $0.path) }.map(\.path) }
         want(origins.sorted())
+        for (task, path) in quoted where open.contains(task) || proposed.contains(task) { cited.insert(path) }
         for (task, paths) in rests where proposed.contains(task) { cited.formUnion(paths) }
         want(cited.sorted())
         if let shown = state.projectsOpened.last { want(newestFirst(unknown[shown] ?? [])) }
@@ -261,11 +277,14 @@ public extension TodayApp {
     /// Whether a record's page needs no read: it was read, it names none,
     /// or its read failed and waits for the app to come back. A Slack
     /// message's page that says no channel is one an earlier build kept,
-    /// or one whose channel has no name: it is read once more.
+    /// or one whose channel has no name: it is read once more. So is a
+    /// message's page that does not say whether the owner wrote it: an
+    /// earlier build kept it without, or the records did not say.
     static func sourceKnown(_ path: String, in state: State) -> Bool {
         if state.sourcesNone.contains(path) || state.sourcesFailed.contains(path) { return true }
         guard let page = state.sources[path] else { return false }
-        return page.group != nil || state.sourcesChecked.contains(path) || !SourcePages.namesGroup(path)
+        if state.sourcesChecked.contains(path) { return true }
+        return (page.group != nil || !SourcePages.namesGroup(path)) && (page.mine != nil || !SourcePages.namesAuthor(path))
     }
 
     /// The day's notes after a look: the same day's with the look kept, or

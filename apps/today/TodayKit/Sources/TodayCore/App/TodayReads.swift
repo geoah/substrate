@@ -44,6 +44,7 @@ enum TodayReads {
         var found = Discovery()
         found.known = TodayKinds.linkable
         found.at = now
+        found.correctionWaiting = false
         try await withThrowingTaskGroup(of: (String, Record?).self) { group in
             for kind in TodayKinds.linkable {
                 group.addTask { (kind, try await declaration(client, kind)) }
@@ -57,7 +58,12 @@ enum TodayReads {
                     found.taskParent = properties["parent"] != nil
                 }
                 if kind == TodayKinds.list { found.listPriority = properties["priority"] != nil }
-                if kind == TodayKinds.correction { found.correctionReason = properties["reason"] != nil && properties["link"] != nil }
+                if kind == TodayKinds.correction {
+                    found.correctionReason = properties["reason"] != nil && properties["link"] != nil
+                    let reasons = Discovery.values(of: properties["reason"])
+                    found.correctionWithMe = reasons.contains(Correction.withMe)
+                    found.correctionWaiting = reasons.contains(Correction.waiting)
+                }
             }
         }
         found.present.sort()
@@ -74,6 +80,13 @@ enum TodayReads {
             for kind in (try? await client.implementors(of: trait)) ?? [] where Discovery.isRange(kind.definition) { calendars.insert(kind.identity) }
         }
         found.calendars = calendars.sorted()
+        // The provider functions a reply goes through. Only the server's own not-found says the repository does
+        // not hold one, which the read answers as no record. Any other failure fails the whole of this, as a
+        // declaration's failed read does: it is then asked again, and one lost connection is never kept for six
+        // hours as "this repository cannot send", which would make every Send a "Copy and open".
+        var functions: [String] = []
+        for function in ReplyPlaces.functions where try await client.record(TodayKinds.function, function) != nil { functions.append(function) }
+        found.functions = functions
         return found
     }
 
@@ -142,11 +155,13 @@ enum TodayReads {
 
     /// The page at its source of each record named: read, with what is
     /// read beside it (`SourcePages.related`): what a page is composed from
-    /// where the record names none, and a Slack message's conversation,
-    /// for the channel's name. A record that is gone, or that the app may
-    /// not read, names no page; a read that fails otherwise is asked again
-    /// later. A record beside it that the app may not read is left out, so
-    /// a message keeps its page where its channel's name cannot be read.
+    /// where the record names none, a Slack message's conversation, for
+    /// the channel's name, and who wrote a message and whose account it
+    /// came through, for whose words it holds. A record that is gone, or
+    /// that the app may not read, names no page; a read that fails
+    /// otherwise is asked again later. A record beside it that the app may
+    /// not read is left out, so a message keeps its page where its
+    /// channel's name, or its author's, cannot be read.
     static func sources(_ client: SubstrateClient, _ paths: [String]) async -> (found: [String: SourcePage], none: [String], failed: [String]) {
         enum Read: Sendable {
             case record(Record)

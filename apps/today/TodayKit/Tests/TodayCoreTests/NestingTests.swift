@@ -26,6 +26,11 @@ private func rows(_ pane: PanePresentation) -> [Row] {
     pane.items.compactMap { if case let .row(row) = $0 { row } else { nil } }
 }
 
+/// The priorities' lines.
+private func priorityLines(_ pane: PanePresentation) -> [PriorityLine] {
+    pane.below.flatMap { item -> [PriorityLine] in if case let .priorities(priorities) = item { priorities.all } else { [] } }
+}
+
 /// A task or a list laid into the day, or changed in it.
 private func put(_ state: inout TodayApp.State, _ kind: String, _ id: String, _ properties: [String: JSONValue]) {
     let key = RecordFold.key(kind, id)
@@ -112,12 +117,17 @@ struct TreeTests {
 @Suite("Projects inside projects", .timeLimit(.minutes(10)))
 struct ProjectTreeTests {
     @Test func theProjectsPageIsATreeAndEachProjectStandsOnce() throws {
-        guard case let .projects(page) = present("11:30").page(.projects) else { return #expect(Bool(false)) }
-        // The flagged ones at the top first, in flag order, then the rest by name, each followed by what is inside it.
-        #expect(page.priorities.map(\.id) == ["euai", "extapi", "lantern", "security", "lockdown", "hiring", "ghorgs"])
-        #expect(page.others.map(\.id) == ["bastion", "home", "kitchen", "appliances", "garden", "northfield", "admin", "tally"])
-        #expect(page.othersTitle == "Other projects")
-        let all = page.priorities + page.others
+        guard case let .projects(page) = present("11:30", edit: { $0.drafts.filters.projects = .all }).page(.projects) else {
+            return #expect(Bool(false))
+        }
+        // The flagged ones first, in flag order, then the rest by name, each followed by what is inside it. A flag
+        // counts wherever in a branch it is: Home, with a flagged project inside it, stands before the rest.
+        #expect(
+            page.lines.map(\.id) == [
+                "euai", "extapi", "lantern", "security", "lockdown", "hiring", "ghorgs", "home", "kitchen", "appliances", "garden", "bastion",
+                "northfield", "admin", "tally",
+            ])
+        let all = page.lines
         #expect(Set(all.map(\.id)).count == all.count)
         let home = try #require(all.first { $0.id == "home" })
         #expect(home.nesting.under.isEmpty)
@@ -125,25 +135,27 @@ struct ProjectTreeTests {
             home.nesting.disclosure
                 == Disclosure(
                     key: "project:home", count: "Two projects inside", show: "Show projects inside", hide: "Hide projects inside", short: "2"))
-        // A project at the top keeps its line, but says nothing where nothing is on today.
-        #expect(!home.compact && home.line == "0 of 1 done")
-        #expect(all.first { $0.id == "admin" }.map { $0.line == nil && !$0.compact } == true)
+        // A project at the top keeps its row, and says how many of its tasks are open, or nothing where none is.
+        #expect(!home.compact && home.line == "1 open")
+        #expect(all.first { $0.id == "northfield" }.map { $0.line == nil && !$0.compact } == true)
         // A flagged project inside one with no flag stands under it, with its stripe: first among its siblings.
-        // A project inside another is one compact line: its name and its tally, no line under it.
+        // A project inside another is one compact line: its name and what it holds open, nothing under it.
         let kitchen = try #require(all.first { $0.id == "kitchen" })
         #expect(kitchen.nesting.under == ["project:home"] && kitchen.stripe.flag == .low && kitchen.nesting.disclosure?.short == "1")
-        #expect(kitchen.compact && kitchen.line == nil && kitchen.news == nil && kitchen.tally == nil)
+        #expect(kitchen.compact && kitchen.line == "1 open" && kitchen.pressing == nil && kitchen.name == "Kitchen renovation")
         let lockdown = try #require(all.first { $0.id == "lockdown" })
-        #expect(lockdown.compact && lockdown.tally == nil)
+        #expect(lockdown.compact && lockdown.line == "1 open")
         let appliances = try #require(all.first { $0.id == "appliances" })
         #expect(appliances.nesting.under == ["project:home", "project:kitchen"] && appliances.nesting.disclosure == nil)
         // Folded, what is inside is not drawn, at any depth.
-        #expect(page.others.shown(folded: ["project:home"]).map(\.id) == ["bastion", "home", "northfield", "admin", "tally"])
-        #expect(page.others.shown(folded: ["project:kitchen"]).map(\.id) == ["bastion", "home", "kitchen", "garden", "northfield", "admin", "tally"])
+        let others = Array(page.lines.drop { $0.id != "home" })
+        #expect(others.shown(folded: ["project:home"]).map(\.id) == ["home", "bastion", "northfield", "admin", "tally"])
+        #expect(others.shown(folded: ["project:kitchen"]).map(\.id) == ["home", "kitchen", "garden", "bastion", "northfield", "admin", "tally"])
     }
 
     @Test func aClosedProjectIsNotDrawnAndWhatIsInsideItStandsWhereItWould() throws {
         let page = present("11:30") { state in
+            state.drafts.filters.projects = .all
             // Home is closed; a project names a parent that is gone; two name each other.
             put(&state, TodayKinds.list, "home", ["status": "done"])
             put(&state, TodayKinds.list, "orphan", ["name": "Orphan", "status": "active", "parent": .string("\(TodayKinds.list)/gone")])
@@ -151,28 +163,37 @@ struct ProjectTreeTests {
             put(&state, TodayKinds.list, "ring-a", ["name": "Ring A", "status": "active", "parent": .string("\(TodayKinds.list)/ring-b")])
         }.page(.projects)
         guard case let .projects(projects) = page else { return #expect(Bool(false)) }
-        // Kitchen renovation, flagged, is at the top now, with what is inside it.
-        #expect(projects.others.map(\.id) == ["bastion", "garden", "northfield", "orphan", "admin", "ring-a", "ring-b", "tally"])
-        #expect(projects.others.first { $0.id == "ring-b" }?.nesting.under == ["project:ring-a"])
-        #expect(projects.priorities.suffix(2).map(\.id) == ["kitchen", "appliances"])
-        #expect(projects.priorities.first { $0.id == "kitchen" }?.nesting.under == [])
-        // Its path still says where it is: "In Home" names the project it is inside, closed or not.
-        let strip = present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane.strip
-        #expect(strip.entries.first { $0.id == "kitchen" }?.context == "In Home")
+        // Kitchen renovation, flagged, is at the top now, with what is inside it; Garden is at the top by its name.
+        #expect(
+            projects.lines.map(\.id) == [
+                "euai", "extapi", "lantern", "security", "lockdown", "hiring", "ghorgs", "kitchen", "appliances", "bastion", "garden", "northfield",
+                "orphan", "admin", "ring-a", "ring-b", "tally",
+            ])
+        #expect(projects.lines.first { $0.id == "ring-b" }?.nesting.under == ["project:ring-a"])
+        let kitchen = try #require(projects.lines.first { $0.id == "kitchen" })
+        // At the top of the list, its name says where it is: the projects it is inside, the closed one too.
+        #expect(kitchen.nesting.under == [] && kitchen.name == "Home › Kitchen renovation")
+        #expect(projects.lines.first { $0.id == "garden" }?.name == "Home › Garden")
+        // The closed project itself is among the closed ones that still hold open work, and opens its page.
+        guard case let .projects(closed) = present("11:30", edit: { put(&$0, TodayKinds.list, "home", ["status": "done"]) }).page(.projects) else {
+            return #expect(Bool(false))
+        }
+        #expect(closed.filter.options.rows.last?.name == "Closed with open work" && closed.filter.options.rows.last?.count == "1")
+        // Among the priorities it is its own name alone, as every project is there.
+        let lines = priorityLines(present("11:30") { put(&$0, TodayKinds.list, "home", ["status": "done"]) }.pane)
+        #expect(lines.first { $0.id == "kitchen" }?.name == "Kitchen renovation" && lines.first { $0.id == "kitchen" }?.context == nil)
     }
 
     @Test func aProjectsPageHoldsTheProjectsInsideItWithTheirOpenTasks() throws {
         guard case let .project(home) = present("11:30").page(.project("home")) else { return #expect(Bool(false)) }
-        #expect(home.projects.map(\.id) == ["kitchen", "appliances", "garden"])
-        // One compact line each; the tally says how today stands where anything is on it.
-        #expect(home.projects.allSatisfy { $0.compact && $0.line == nil })
+        #expect(home.projects.map(\.id) == ["kitchen", "appliances", "garden"] && home.inside == "2 projects inside")
+        // One compact line each, which says how many of its tasks are open where any is.
+        #expect(home.projects.allSatisfy { $0.compact && $0.pressing == nil })
+        #expect(home.projects.map(\.line) == ["1 open", "1 open", nil])
         #expect(home.projects.map(\.nesting.under) == [[], ["project:kitchen"], []])
-        guard case let .project(planned) = present("11:30", edit: { put(&$0, TodayKinds.task, "t-worktop", ["dueDay": "2026-11-19"]) }).page(.project("home"))
-        else { return #expect(Bool(false)) }
-        #expect(planned.projects.first { $0.id == "kitchen" }?.tally == Tally(shown: "0/1", said: "0 of 1 done"))
-        #expect(home.projects.allSatisfy { $0.opens == .project($0.id) } && home.labels.projects == "Projects inside")
+        #expect(home.projects.allSatisfy { $0.opens == .project($0.id) })
         guard case let .project(appliances) = present("11:30").page(.project("appliances")) else { return #expect(Bool(false)) }
-        #expect(appliances.projects.isEmpty)
+        #expect(appliances.projects.isEmpty && appliances.inside == nil)
     }
 
     @Test func aNestedProjectIsNamedWithItsPathWhereItStandsAlone() throws {
@@ -184,18 +205,20 @@ struct ProjectTreeTests {
             put(&state, TodayKinds.task, "m-typed", ["name": "Call the plumber", "status": "open", "priority": "none"])
             state.notes?.added.append("m-typed")
         }
-        // The strip says where it is, in full, above its name.
-        let kitchen = try #require(app.pane.strip.entries.first { $0.id == "kitchen" })
-        #expect(kitchen.name == "Kitchen renovation" && kitchen.context == "In Home")
-        #expect(app.pane.strip.entries.first { $0.id == "security" }?.context == nil)
+        // Its line among the priorities is its own name alone: the path is not said after it there.
+        let kitchen = try #require(priorityLines(app.pane).first { $0.id == "kitchen" })
+        #expect(kitchen.name == "Kitchen renovation" && kitchen.context == nil)
+        #expect(priorityLines(app.pane).first { $0.id == "security" }?.context == nil)
+        // The suggested tasks' filter names it with its path, and so does its own page, above its name.
         guard case let .suggested(suggested) = app.page(.suggested) else { return #expect(Bool(false)) }
-        #expect(suggested.groups.first { $0.id == "kitchen" }?.name == "Home › Kitchen renovation")
+        #expect(suggested.filter?.options.rows.first { $0.id == "kitchen" }?.name == "Home › Kitchen renovation")
+        guard case let .project(own) = app.page(.project("appliances")) else { return #expect(Bool(false)) }
+        #expect(own.within?.title == "Home › Kitchen renovation ›" && own.within?.opens == .project("kitchen") && own.name == "Appliances")
         guard case let .plan(plan) = app.page(.plan) else { return #expect(Bool(false)) }
         #expect(plan.groups.first { $0.id == "appliances" }?.name == "Home › Kitchen renovation › Appliances")
         // Choosing a task's project: the projects as a tree, each with its path.
-        let typed = try #require(rows(app.pane).first { $0.id == "task:m-typed" })
-        guard case let .task(card) = typed.body else { return #expect(Bool(false)) }
-        let door = try #require(card.doors.first { $0.id == "project" })
+        guard case let .task(typed) = app.page(.task("m-typed")) else { return #expect(Bool(false)) }
+        let door = try #require(typed.card.doors.first { $0.id == "project" })
         let names: [String] = door.options.rows.map(\.name)
         let home = try #require(names.firstIndex(of: "Home"))
         #expect(Array(names[home ... home + 3]) == ["Home", "Home › Kitchen renovation", "Home › Kitchen renovation › Appliances", "Home › Garden"])
@@ -221,7 +244,7 @@ struct StepTests {
         // A done step is crossed out, which says enough: no line under it.
         #expect(sort.done && sort.tick.command == .reopen("s-sort") && sort.tick.role == .primary && sort.line == nil)
         let first = steps.items[1]
-        #expect(!first.done && first.tick.command == .done("s-pr1") && first.tick.command?.finishing == "task:s-pr1" && first.line == "Due today.")
+        #expect(!first.done && first.tick.command == .done("s-pr1") && first.tick.command?.finishing == "task:s-pr1" && first.line == "Due today")
         #expect(first.opens == .task("s-pr1"))
         // Folded, none is drawn; with one step folded, what is under it is not.
         #expect(steps.items.shown(folded: ["task:s-pr4"]).map(\.id) == ["s-sort", "s-pr1", "s-pr2", "s-pr3", "s-pr4"])
@@ -230,12 +253,31 @@ struct StepTests {
         #expect(rows(present("11:30").pane).first { $0.id == "task:p-vendor" }?.steps == nil)
     }
 
-    @Test func aStepInTheDayIsItselfAndSaysItsTask() throws {
-        let row = try #require(rows(present("11:30").pane).first { $0.id == "task:s-pr1" })
-        #expect(row.context == "In \(Self.vigil)" && row.title == "Review lockdown PR 1")
-        #expect(rows(present("11:30").pane).first { $0.id == "task:t-vigil" }?.context == nil)
+    @Test func aStepAndItsTaskAreOneRowOfTheDay() throws {
+        // The step that is due today and its task both have a reason to be in Next: there is one row, the task's,
+        // and it says the stronger of the two reasons, the step's, of the step by its name.
+        let day = rows(present("11:30").pane)
+        let vigil = try #require(day.first { $0.id == "task:t-vigil" })
+        #expect(vigil.title == Self.vigil && vigil.line == "Review lockdown PR 1 is due today" && vigil.context == nil)
+        #expect(vigil.project?.name == "Security hardening")
+        #expect(!day.contains { $0.id == "task:s-pr1" }, "the same work is not listed twice")
+        // The tick is the task's, and the step is still a step of it on its opened row.
+        guard case let .tick(tick) = vigil.trailing else { return #expect(Bool(false)) }
+        #expect(tick.command == .done("t-vigil") && vigil.steps?.items.contains { $0.id == "s-pr1" && $0.line == "Due today" } == true)
         // A step is planned with its task: the plan does not offer it on its own.
         #expect(!engine("08:30").candidates.contains { $0.id == "s-pr1" })
+    }
+
+    @Test func aStepWhoseTaskIsNotInTheDayIsItselfAndSaysItsTaskAfterItsProject() throws {
+        // The task was moved to later today, so it is not in Next: its step that is due today is, as itself.
+        let alone = rows(present("11:30") { put(&$0, TodayKinds.task, "t-vigil", ["notBefore": "2026-11-19T16:00:00Z"]) }.pane)
+        #expect(!alone.contains { $0.id == "task:t-vigil" })
+        let row = try #require(alone.first { $0.id == "task:s-pr1" })
+        #expect(row.title == "Review lockdown PR 1" && row.line == "Due today")
+        // Its task is said after its project, on the project's line, in full: the closed row has no line of its own
+        // for it, where it was cut. The opened row's head says it (`context`).
+        #expect(row.project?.name == "Security hardening, in \(Self.vigil)" && row.project?.id == "security")
+        #expect(row.context == "In \(Self.vigil)")
     }
 
     @Test func aDroppedOrSuggestedStepIsNotOne() {
@@ -261,7 +303,7 @@ struct StepTests {
                 }
             ).page(.project("bastion"))
         else { return #expect(Bool(false)) }
-        let lines: [TaskLine] = page.tasks + page.notToday
+        let lines: [TaskLine] = page.tasks
         let ring: [String] = lines.map(\.id).filter { $0 == "c-one" || $0 == "c-two" }
         #expect(ring == ["c-one", "c-two"])
         #expect(lines.first { $0.id == "c-two" }?.nesting.under == ["task:c-one"])
@@ -269,19 +311,23 @@ struct StepTests {
 
     @Test func aProjectsPageDrawsEachTaskWithItsStepsUnderIt() throws {
         guard case let .project(security) = present("11:30").page(.project("security")) else { return #expect(Bool(false)) }
-        #expect(security.tasks.map(\.id) == ["t-vigil", "s-sort", "s-pr1", "s-pr2", "s-pr3", "s-pr4", "s-egress", "p-ticket"])
+        #expect(security.tasks.map(\.id) == ["t-vigil", "s-sort", "s-pr1", "s-pr2", "s-pr3", "s-pr4", "s-egress", "p-ticket", "p-origin"])
         let vigil = try #require(security.tasks.first)
         #expect(vigil.nesting.disclosure?.count == "1 of 5 steps" && vigil.nesting.under.isEmpty)
         // Under its task a step says nothing of it: where it stands says so.
         #expect(security.tasks.allSatisfy { $0.context == nil })
-        #expect(security.tasks.first { $0.id == "s-sort" }?.glyph == .done && security.tasks.first { $0.id == "s-egress" }?.nesting.depth == 2)
+        // A done step is crossed out by its filled tick: no second tick leads its line.
+        #expect(security.tasks.first { $0.id == "s-sort" }?.done == true && security.tasks.first { $0.id == "s-egress" }?.nesting.depth == 2)
         // A step says only what dates it or flags it: PR 1 is due today; the done one and the rest say nothing.
-        #expect(security.tasks.filter { $0.nesting.depth > 0 }.map(\.line) == [nil, "Today.", nil, nil, nil, nil])
-        // Under "Not today" a step's line that only says so is left out, as its task's is.
+        #expect(security.tasks.filter { $0.nesting.depth > 0 }.map(\.line) == [nil, "Due today", nil, nil, nil, nil])
+        // Every line ends with its tick, a step's too: open, it finishes it; filled, on one that is done, it takes that back.
+        #expect(security.tasks.allSatisfy { $0.tick != nil })
+        #expect(security.tasks.first { $0.id == "s-sort" }?.tick?.command == .reopen("s-sort") && vigil.tick?.command == .done("t-vigil"))
+        // A task that is on no day says nothing of it: no line only says so.
         guard case let .project(admin) = present("11:30").page(.project("admin")) else { return #expect(Bool(false)) }
-        let passport = try #require(admin.notToday.firstIndex { $0.id == "t-passport" })
-        #expect(admin.notToday[passport + 1 ... passport + 3].map(\.id) == ["s-photo", "s-oldpassport", "s-appointment"])
-        #expect(admin.notToday.allSatisfy { $0.line != "Not today." })
+        let passport = try #require(admin.tasks.firstIndex { $0.id == "t-passport" })
+        #expect(admin.tasks[passport + 1 ... passport + 3].map(\.id) == ["s-photo", "s-oldpassport", "s-appointment"])
+        #expect(admin.tasks.allSatisfy { $0.line?.contains("Not today") != true })
         // On its own, a step says its task.
         guard
             case let .person(patrick) = present("11:30", edit: { put(&$0, TodayKinds.task, "s-pr2", ["people": [.string(TodayFixtures.person("patrick"))]]) })
@@ -573,6 +619,9 @@ struct StepWriteTests {
         // What a correction can say (today 5) was not looked for either.
         #expect(fresh.stale(at: Date()) && fresh.correctionReason == nil && !fresh.reasons)
         fresh.correctionReason = true
+        // Nor whether one can say the owner is waiting on someone (today 8).
+        #expect(fresh.stale(at: Date()) && fresh.correctionWaiting == nil)
+        fresh.correctionWaiting = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

@@ -2,89 +2,39 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// The assistant, about one thing: what it can be asked here as buttons,
-/// the exchanges so far, and a field with a send button. The box is in the
-/// assistant's hue and nothing else on the card is. It prepares and waits:
-/// nothing leaves until the owner presses Send. Where the app has the
-/// chat's own screen, what is asked here opens the thing's conversation
-/// there with those words sent, and the button before the field opens it
-/// with nothing sent; what was answered in place before stays drawn here.
+/// The assistant, about one thing: one line that opens the thing's
+/// conversation in the chat's own screen, with nothing sent ("Ask Moss
+/// about this task"). It is a button in the assistant's hue, and nothing
+/// else on the card is. What is asked and answered is the conversation's:
+/// it is drawn there, once, and not in a box here as well. Where the app
+/// has no such screen (a drawing, a fixture) it opens nothing.
 struct MossBoxView: View {
     @Environment(\.sizes) private var sizes
-    @Environment(\.words) private var words
     var box: MossBox
 
     @Environment(\.pane) private var pane
-    @State private var text = ""
-    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sizes.gap) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: Glyph.moss.systemName).font(sizes.font(.subheadline, weight: .semibold))
-                    .accessibilityHidden(true)
-                Text(box.title).font(sizes.text.button).multilineTextAlignment(.leading)
-            }
-            .foregroundStyle(.mossWords)
-            if !box.asks.isEmpty {
-                WrapLayout(spacing: sizes.betweenButtons) {
-                    ForEach(box.asks, id: \.self) { ask in
-                        PaneButton(ask, onTint: true, instead: sending.map { chat in { chat(ask.title) } })
-                    }
+        Button {
+            if let chat = pane.chat, let door = box.chat { chat(door, nil) }
+        } label: {
+            Text(box.title)
+                .font(sizes.text.button)
+                .foregroundStyle(.mossWords)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(minHeight: sizes.target)
+                .background {
+                    // A button's shape: its ends are round however many lines its words take. Its edge is the
+                    // outline a path draws, as an outlined button's is.
+                    Capsule().fill(.mossFill).overlay(CapsuleOutline().strokeBorder(TodayLook.moss.color.opacity(0.35), lineWidth: 1))
                 }
-            }
-            ForEach(box.exchanges) { AnswerCardView(answer: $0, inBox: true) }
-            if let unreachable = box.unreachable {
-                NoteText(unreachable)
-            } else {
-                HStack(spacing: 6) {
-                    if let chat = pane.chat, let door = box.chat {
-                        IconButton(Symbol.chat, label: words.conversation) {
-                            focused = false
-                            chat(door, nil)
-                        }
-                    }
-                    TextField(box.placeholder, text: $text, axis: .vertical)
-                        .font(sizes.text.body)
-                        .lineLimit(1 ... 4)
-                        .textFieldStyle(.plain)
-                        .focused($focused)
-                        .writes(focused)
-                        .onSubmit(send)
-                        .submitLabel(.send)
-                        .padding(.leading, pane.chat != nil && box.chat != nil ? 0 : 14)
-                        .frame(minHeight: sizes.target)
-                    IconButton(Symbol.send, label: words.send, look: .filled, action: send)
-                }
-                .background(.card, in: Capsule())
-            }
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            shape.fill(.mossFill).overlay(shape.strokeBorder(TodayLook.moss.color.opacity(0.35), lineWidth: 1))
-        }
-    }
-
-    private func send() {
-        let asked = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !asked.isEmpty else {
-            focused = true
-            return
-        }
-        if let sending { sending(asked) } else { pane.ask(box.subject, asked) }
-        text = ""
-        focused = false
-    }
-
-    /// Sends words into the thing's conversation in the chat's screen,
-    /// where the app has that screen and the assistant can be reached;
-    /// nil where they are asked from the core and answered in place.
-    private var sending: ((String) -> Void)? {
-        guard let chat = pane.chat, let door = box.chat, door.sends else { return nil }
-        return { words in chat(door, words) }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the conversation")
     }
 }
 
@@ -92,9 +42,13 @@ struct MossBoxView: View {
 /// arrives, with what it was answered from.
 struct AnswerCardView: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.words) private var words
     var answer: AnswerCard
     /// Inside the assistant's box: on its fill, with no surface of its own.
     var inBox = false
+    /// Opens the conversation the exchange is part of, where the card
+    /// stands over the field and the app has the chat's own screen.
+    var conversation: (() -> Void)?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -120,9 +74,13 @@ struct AnswerCardView: View {
                     ForEach(answer.sources, id: \.self) { PillView(Pill(.neutral, $0)) }
                 }
             }
-            if answer.button != nil || answer.keep != nil {
-                HStack(spacing: 8) {
+            if answer.button != nil || answer.keep != nil || conversation != nil {
+                // On two lines where the three do not fit on one, at a large text size or in a narrow column.
+                WrapLayout(spacing: 8) {
                     if let keep = answer.keep { PaneButton(keep, onTint: inBox, small: true) }
+                    if let conversation {
+                        Button(action: conversation) { ButtonWord(text: words.conversation) }.buttonStyle(.today(.small))
+                    }
                     if let button = answer.button { PaneButton(button, onTint: inBox, small: true) }
                 }
             }

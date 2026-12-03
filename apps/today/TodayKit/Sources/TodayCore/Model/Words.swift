@@ -13,6 +13,12 @@ enum Words {
     /// "Three", or "23" past fifteen.
     static func num(_ n: Int) -> String { numbers.indices.contains(n) ? numbers[n] : String(n) }
 
+    /// A line that stands for items, wherever one is drawn: what they are,
+    /// then how many, in digits. "Tasks that look done, 3", "All open tasks, 80",
+    /// "Not with you now, 2", "Suggested tasks, 4". Never the number first
+    /// ("3 look done"), and never a number with no noun.
+    static func counted(_ noun: String, _ count: Int) -> String { "\(noun), \(count)" }
+
     /// "Three things", "One thing".
     static func things(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(num(n)) \(n == 1 ? one : many ?? one + "s")" }
 
@@ -47,10 +53,6 @@ enum Words {
     /// longer than this is cut to `excerptLimit` with the rest behind
     /// "Show all".
     static let excerptWholeLimit = 200
-    /// The same pair for the current item's description, which has a
-    /// card's width and is what the owner is doing now.
-    static let leadWholeLimit = 240
-    static let leadExcerptLimit = 160
 
     /// A description as it is drawn: its Markdown, less what is not for
     /// reading. A record's path in brackets ("(source: <path>)") is where
@@ -113,6 +115,67 @@ enum Words {
         out += rest
         for mark in ["**", "__", "`"] { out = out.replacingOccurrences(of: mark, with: "") }
         return out
+    }
+
+    /// What was said, as a quotation holds it wherever it is drawn, copied
+    /// or handed over: the words, with none of the marks of where they
+    /// were written. A record link is the name it was written under
+    /// ("[Clarin Cerf](substrate://…)" is "Clarin Cerf"), the marks of
+    /// bold are taken out ("**George Antoniadis:**" is "George
+    /// Antoniadis:"), and a chat's id for a person or a channel
+    /// ("<@U012AB3CD>") is the name written with it, where there is one,
+    /// and else "@someone": no id is shown as words. A link to a page on
+    /// the web stays as it was written, since its address is what it says.
+    static func unmarked(_ text: String) -> String {
+        var out = ""
+        var rest = Substring(text)
+        // "[label](target)", where the target is a record: the label stays.
+        while let open = rest.firstIndex(of: "[") {
+            guard let label = rest[open...].firstIndex(of: "]"), rest[label...].dropFirst().first == "(",
+                let end = rest[label...].firstIndex(of: ")")
+            else {
+                out += rest[...open]
+                rest = rest[rest.index(after: open)...]
+                continue
+            }
+            let target = rest[rest.index(label, offsetBy: 2) ..< end].trimmingCharacters(in: .whitespaces)
+            if target.lowercased().hasPrefix("substrate:") || RecordPaths.isWhole(target) {
+                out += rest[..<open]
+                out += rest[rest.index(after: open) ..< label]
+            } else {
+                out += rest[...end]
+            }
+            rest = rest[rest.index(after: end)...]
+        }
+        out += rest
+        // The marks of bold. Two underscores are left alone: they are part of names as often as they are marks.
+        out = out.replacingOccurrences(of: "**", with: "")
+        return named(out)
+    }
+
+    /// A text with a chat's ids said as names: a person ("<@U012AB3CD>"),
+    /// a channel, and a call to everyone there. The name written with the
+    /// id where there is one ("<@U012AB3CD|lena>" is "@lena"), and else
+    /// "@someone": the app keeps no list of a chat's people to look one up
+    /// in, and an id is no word. For a text drawn as Markdown, whose own
+    /// marks a view draws: a quotation drawn as plain words takes
+    /// `unmarked`.
+    static func named(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var out = text
+        out = out.replacing(/<@[UW][A-Z0-9]+\|([^>]+)>/) { "@" + $0.output.1.drop(while: { $0 == "@" }) }
+        out = out.replacing(/<@[UW][A-Z0-9]+>/, with: "@someone")
+        out = out.replacing(/<#[CG][A-Z0-9]+\|([^>]+)>/) { "#" + $0.output.1.drop(while: { $0 == "#" }) }
+        out = out.replacing(/<#[CG][A-Z0-9]+>/, with: "a channel")
+        out = out.replacing(/<!(here|channel|everyone)(\|[^>]*)?>/) { "@" + $0.output.1 }
+        return out
+    }
+
+    /// The words of a text alone, for telling whether two passages say the
+    /// same: without case, and without marks, which a quotation never has
+    /// (`unmarked`) while the text it was taken from may.
+    static func flat(_ text: String) -> String {
+        unmarked(text).lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
     }
 
     /// What a cut left open is closed: a link with no end loses its
@@ -203,6 +266,22 @@ enum Words {
         return ".?!".contains(last) ? text : text + "."
     }
 
+    /// A row's second line, the line under a title in a list: a fragment,
+    /// with no full stop ("5 items", "Done at 09:20", "Due Fri 20 Nov").
+    /// Words a record wrote as one sentence lose their last stop there
+    /// ("A day late, and the vendors saw last night's errors"); words
+    /// written as several sentences are prose, and stay as they were
+    /// written. A sentence that stands by itself in an opened card keeps
+    /// its stop ("Sent at 11:43.") and is not passed through here.
+    static func fragment(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasSuffix("."), !trimmed.hasSuffix("..") else { return trimmed }
+        let body = trimmed.dropLast()
+        // A stop, a question or an exclamation with more words after it: more than one sentence.
+        for end in [". ", "? ", "! ", ".\n", "?\n", "!\n"] where body.contains(end) { return trimmed }
+        return String(body)
+    }
+
     /// "14:20".
     static func clock(_ date: Date, _ calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
@@ -226,13 +305,38 @@ enum Words {
         "\(weekday(date, calendar).prefix(3)) \(calendar.component(.day, from: date)) \(months[calendar.component(.month, from: date) - 1].prefix(3))"
     }
 
+    /// A text with the days and months it names written short, as a row
+    /// says a date: "since Thursday 19 November" is "since Thu 19 Nov".
+    /// Only whole words are changed.
+    static func shortDates(_ text: String) -> String {
+        let long = Set(weekdays + months)
+        var out = ""
+        var word = ""
+        func close() {
+            out += long.contains(word) ? String(word.prefix(3)) : word
+            word = ""
+        }
+        for character in text {
+            if character.isLetter {
+                word.append(character)
+            } else {
+                close()
+                out.append(character)
+            }
+        }
+        close()
+        return out
+    }
+
     /// "19 November".
     static func dayMonth(_ date: Date, _ calendar: Calendar) -> String {
         "\(calendar.component(.day, from: date)) \(months[calendar.component(.month, from: date) - 1])"
     }
 
     /// A day named from today: "today", "yesterday", "tomorrow", "Tuesday"
-    /// within a week either way, else "5 November".
+    /// within a week either way, else "5 November". No line of the app
+    /// says a day so (`date`, `stamp`): it is for words sent to the
+    /// assistant, which reads them as a person would.
     static func day(_ date: Date, now: Date, _ calendar: Calendar) -> String {
         let from = calendar.startOfDay(for: now)
         let to = calendar.startOfDay(for: date)
@@ -243,16 +347,6 @@ enum Words {
         case 1: return "tomorrow"
         case -6 ... 6: return weekday(date, calendar)
         default: return dayMonth(date, calendar)
-        }
-    }
-
-    /// "today at 05:09", "on Wednesday at 21:37", "on 22 October".
-    static func when(_ date: Date, now: Date, _ calendar: Calendar) -> String {
-        let named = day(date, now: now, calendar)
-        let time = clock(date, calendar)
-        switch named {
-        case "today", "yesterday", "tomorrow": return "\(named) at \(time)"
-        default: return weekdays.contains(named) ? "on \(named) at \(time)" : "on \(named)"
         }
     }
 

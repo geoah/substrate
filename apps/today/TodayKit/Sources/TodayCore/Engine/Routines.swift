@@ -72,7 +72,7 @@ extension DayEngine {
 
     /// One plain line, when nothing has been logged for a week.
     func notLogged(_ row: RoutineRow) -> String? {
-        loggingStopped.map { "Not logged since \(Words.dayMonth($0, calendar))." }
+        loggingStopped.map { "Not logged since \(dated($0))." }
     }
 
     /// What logs a whole row: "Taken" or "Done" for one thing, "All taken"
@@ -98,13 +98,13 @@ extension DayEngine {
                     : ButtonPresentation(word, glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence(occurrence.id, done: true))
                 return RoutineCard.Item(
                     id: occurrence.id, name: series?.name ?? "Untitled routine", detail: series.flatMap(detail),
-                    logged: log.map { $0.done ? "\(word) at \(clock($0.at))." : "Skipped." }, tick: tick)
+                    logged: log.map { $0.done ? "\(word) at \(clock($0.at))" : "Skipped" }, tick: tick)
             }
         let done = doneAt(row)
         return RoutineCard(
             items: items,
             done: done == nil
-                ? ButtonPresentation(allWord(row), glyph: .done, role: .primary, wide: true, command: .log(row: row.id, done: true)) : nil,
+                ? ButtonPresentation(allWord(row), role: .primary, wide: true, command: .log(row: row.id, done: true)) : nil,
             skip: done == nil ? ButtonPresentation("Skip", role: .quiet, command: .log(row: row.id, done: false)) : nil,
             said: done.map { "\(settled(row)) at \(clock($0))." }, notLogged: done == nil ? notLogged(row) : nil)
     }
@@ -122,14 +122,24 @@ extension DayEngine {
         return "\(done) of \(logs.count) \(word), \(logs.count - done) skipped,"
     }
 
+    /// Said in place of a routine's line while its logs are not read.
+    static let reading = "Reading\u{2026}"
+
     func row(_ routine: RoutineRow, state: Row.State) -> Row {
+        // A cold open has the day's routines from what the device kept before it has their logs: one logged this
+        // morning would stand unticked, and could be logged a second time. Until the logs are read it waits.
+        guard day.read else {
+            return Row(
+                id: routine.id, glyph: .routine, title: routine.title, line: DayEngine.reading, state: state, trailing: .waits,
+                body: .routine(RoutineCard(items: [], done: nil, skip: nil)))
+        }
         let left = open(routine).count
         let count = routine.occurrences.count
         let line: String
         if count > 1 {
-            line = left < count ? "\(count - left) of \(count) logged." : "\(count) items."
+            line = left < count ? "\(count - left) of \(count) logged" : "\(count) items"
         } else {
-            line = day.series[routine.occurrences[0].series].flatMap(detail) ?? "At \(clock(routine.slot))."
+            line = day.series[routine.occurrences[0].series].flatMap(detail).map(Words.fragment) ?? "At \(clock(routine.slot))"
         }
         // Some of it is logged: its tick says how much, as its line does.
         let part = left > 0 && left < count ? Double(count - left) / Double(count) : nil
@@ -145,7 +155,7 @@ extension DayEngine {
     /// with when, and a filled tick that takes every log of it back.
     func doneRow(_ routine: RoutineRow, at: Date) -> Row {
         return Row(
-            id: routine.id, glyph: .routine, title: routine.title, line: "\(settled(routine)) at \(clock(at)).", state: .done,
+            id: routine.id, glyph: .routine, title: routine.title, line: "\(settled(routine)) at \(clock(at))", state: .done,
             trailing: .tick(ButtonPresentation("Take it back", glyph: .done, iconOnly: true, role: .primary, command: .unlogRow(routine.id))),
             body: .routine(routineCard(routine)))
     }
@@ -186,6 +196,8 @@ extension DayEngine {
     /// plan's Save has answered it.
     var yesterdayLeft: [Left] {
         var out: [Left] = []
+        // Before the logs are read nothing is known to have been left.
+        guard day.read else { return out }
         let answered = day.notes.yesterday
         for row in yesterdaysRoutines {
             let id = "y-" + row.id
@@ -231,7 +243,7 @@ extension DayEngine {
                 : ButtonPresentation(word, glyph: .done, iconOnly: true, role: .secondary, command: .logOccurrence(occurrence.id, done: true))
             return RoutineCard.Item(
                 id: occurrence.id, name: series?.name ?? "Untitled routine", detail: series.flatMap(detail),
-                logged: log.map { $0.done ? "\(word)." : "Skipped." }, tick: tick)
+                logged: log.map { $0.done ? word : "Skipped" }, tick: tick)
         }
     }
 
@@ -283,12 +295,14 @@ extension DayEngine {
             let done = logs.filter(\.done).count
             return "\(Words.low(Words.num(done))) \(word) and \(Words.low(Words.num(logs.count - done))) skipped"
         case .task:
-            return ["today": "moved to today", "tomorrow": "moved to tomorrow", "drop": "dropped"][item.answered ?? ""]
+            return ["today": "moved to today", "tomorrow": "moved to tomorrow", "drop": Words.low(DayEngine.wontDoWords)][item.answered ?? ""]
         }
     }
 
     /// One answered thing as a line of what is done: "From yesterday:
-    /// vitamin B12, taken."
+    /// Vitamin B12, taken." A name is written as it is: lowered to fit a
+    /// sentence, one that begins with a person's name would lose its
+    /// capital.
     func yesterdayAnswer(_ item: Left) -> String? {
         let name: String
         switch item.kind {
@@ -296,7 +310,7 @@ extension DayEngine {
         case let .task(task): name = task.name
         }
         guard let answer = yesterdayWords(item) else { return nil }
-        return "From yesterday: \(Words.low(name)), \(answer)."
+        return "From yesterday: \(name), \(answer)."
     }
 
     /// A routine yesterday left, once it is answered, as a row of what is
@@ -305,15 +319,8 @@ extension DayEngine {
     func yesterdayDoneRow(_ item: Left) -> Row? {
         guard case let .routine(row) = item.kind, let answer = yesterdayWords(item) else { return nil }
         return Row(
-            id: item.id, glyph: .routine, title: row.title, line: "From yesterday: \(answer).", state: .done,
+            id: item.id, glyph: .routine, title: row.title, line: "From yesterday: \(answer)", state: .done,
             body: .yesterday(yesterdayCard([item])))
-    }
-
-    /// "yesterday", "on Tuesday": the day a task was due.
-    func dueWord(_ task: TaskItem) -> String {
-        guard let due = task.dueDay else { return "yesterday" }
-        let named = Words.day(due.start(in: calendar, hour: 12), now: now, calendar)
-        return Words.weekdays.contains(named) || named.first?.isNumber == true ? "on \(named)" : named
     }
 
     /// The row of the routines yesterday left with nothing logged: there
@@ -326,7 +333,7 @@ extension DayEngine {
         }
         guard !named.isEmpty else { return nil }
         return Row(
-            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.cap(Words.list(named.map(Words.low))) + ".", state: state,
+            id: "yesterday", glyph: .routine, title: "Not logged yesterday", line: Words.list(named), state: state,
             body: .yesterday(yesterdayCard(routines)))
     }
 

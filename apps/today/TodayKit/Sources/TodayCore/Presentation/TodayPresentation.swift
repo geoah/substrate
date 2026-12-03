@@ -28,6 +28,10 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// How the assistant behaves: its standing instructions, each with a
     /// switch and its text to edit. Settings draws it above the rest.
     public var moss = MossSettings()
+    /// The two fields about a session's brief, which Settings draws in the
+    /// section about preparing the day. Nil where the repository holds no
+    /// preference to write them to.
+    public var briefs: BriefSettings?
     /// An answer from the assistant is arriving, a few words at a time. A
     /// view moves what changes in the day, and not what changes with every
     /// word: while this is true it draws each change at once.

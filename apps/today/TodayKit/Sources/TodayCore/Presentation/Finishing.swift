@@ -5,13 +5,29 @@ extension TodayCommand {
     /// task's row, a routine's row, one occurrence of a group, one link of
     /// a meeting's dossier. Nil for a command that finishes nothing. A view
     /// does not send such a command at once: it waits in a `Finishing`,
-    /// where it can be taken back.
+    /// where it can be taken back. What a row's menu closes a task with
+    /// (Won't do, Bad suggestion, Not mine) waits under the task as Done
+    /// does, so one way back covers whichever was chosen.
     public var finishing: String? {
         switch self {
         case let .done(id): "task:" + id
+        case let .row(id, answer): answer == .keep ? nil : "task:" + id
         case let .log(row, _): row
         case let .logOccurrence(id, _): id
         case let .notRelated(meeting, link): "link:\(meeting):\(link)"
+        default: nil
+        }
+    }
+
+    /// The thing whose finish a command takes back, named as `finishing`
+    /// names it. "Keep as a task" does: the owner wants the task, so
+    /// whatever waits to close it (Won't do, Bad suggestion, Not mine, the
+    /// tick) is taken back first, and is never written over what was just
+    /// kept. Nil for every other command. A `Finishing` reads it as a
+    /// command is begun, so every screen that holds one gets it.
+    public var takesBack: String? {
+        switch self {
+        case let .row(id, .keep): "task:" + id
         default: nil
         }
     }
@@ -54,10 +70,13 @@ public struct Finishing: Equatable, Sendable {
 
     public var isEmpty: Bool { pending.isEmpty }
 
-    /// A finish begins: false for a command that finishes nothing. A second
-    /// way of finishing the same thing takes the place of the first.
+    /// A finish begins: false for a command that finishes nothing, which
+    /// is then sent at once. A second way of finishing the same thing
+    /// takes the place of the first. A command that keeps a thing
+    /// (`TodayCommand.takesBack`) takes back what waited to close it.
     @discardableResult
     public mutating func begin(_ command: TodayCommand, at now: Date) -> Bool {
+        if let kept = command.takesBack { cancel(kept) }
         guard let key = command.finishing else { return false }
         pending.removeAll { $0.key == key }
         pending.append(Pending(key: key, command: command, began: now))

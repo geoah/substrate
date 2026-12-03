@@ -6,8 +6,9 @@ import TodayCore
 struct PageView<Bottom: View>: View {
     var page: PagePresentation
     var back: (() -> Void)?
-    /// The field, fixed at the bottom of every page but the plan, whose
-    /// Save takes its place.
+    /// The field, fixed at the bottom of every page but the ones with a
+    /// Save of their own (the plan, the suggested tasks), which takes its
+    /// place.
     @ViewBuilder var field: () -> Bottom
 
     var body: some View {
@@ -19,11 +20,11 @@ struct PageView<Bottom: View>: View {
                 PlanBar(plan: plan)
             }
         case let .suggested(suggested):
-            // Each project's suggestions are a save card of their own, so the page is cards, not one.
+            // A title card, then the rows on the ground as the day's are, so the page is no one card.
             PageScaffold(back: back, carded: false) {
                 SuggestedPageView(page: suggested)
             } bottom: {
-                field()
+                SaveBarView(bar: suggested.save)
             }
         case let .projects(projects):
             PageScaffold(trailing: projects.edit, back: back) {
@@ -31,18 +32,26 @@ struct PageView<Bottom: View>: View {
             } bottom: {
                 field()
             }
+        case let .project(project):
+            // Its flag is changed from the bar: the options open at the top of the page.
+            PageScaffold(back: back, control: { top in AnyView(ProjectFlagButton(page: project, top: top)) }) {
+                ProjectPageView(page: project)
+            } bottom: {
+                field()
+            }
         default:
             PageScaffold(back: back) {
                 switch page {
                 case let .priorities(priorities): PrioritiesPageView(page: priorities)
-                case let .project(project): ProjectPageView(page: project)
                 case let .person(person): PersonPageView(page: person)
                 case let .meeting(meeting): MeetingPageView(page: meeting)
                 case let .task(task): TaskPageView(page: task)
+                case let .openTasks(open): OpenTasksPageView(page: open)
+                case let .notWithYou(away): NotWithYouPageView(page: away)
                 case let .missing(missing):
                     PageTitle(title: missing.title)
                     PageText(missing.line, quiet: true)
-                case .plan, .projects, .suggested: EmptyView()
+                case .plan, .projects, .project, .suggested: EmptyView()
                 }
             } bottom: {
                 field()
@@ -150,222 +159,27 @@ struct PriorityEntryView: View {
     }
 }
 
-// MARK: All projects
+// MARK: Lists a page holds
 
-/// Every project as a tree: the ones the owner flagged first, in flag
-/// order, then the rest by name, each with the projects inside it under
-/// it, which fold away.
-struct ProjectsPageView: View {
-    var page: ProjectsPage
-    /// Beside the day on a wide screen, where the strip's edit button is
-    /// already in view.
-    var titled = true
-
-    var body: some View {
-        if titled { PageTitle(title: page.title) }
-        if let empty = page.empty { PageText(empty, quiet: true) }
-        if !page.priorities.isEmpty {
-            PageSection(label: page.prioritiesTitle) { ProjectLines(lines: page.priorities) }
-        }
-        if !page.others.isEmpty {
-            PageSection(label: page.othersTitle) { ProjectLines(lines: page.others) }
-        }
-    }
-}
-
-/// Projects as a tree of rows that open their pages: what a folded one
-/// holds is not drawn.
-struct ProjectLines: View {
-    var lines: [ProjectLine]
-
-    @Environment(PaneViewState.self) private var state
-
-    var body: some View {
-        let shown = lines.shown(folded: state.folded)
-        ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-            ProjectLineView(line: line, first: index == 0)
-        }
-    }
-}
-
-/// A project as a row whose tap opens its page. One at the top of the list
-/// is its full row: its tile, its name and how today stands on it, and what
-/// is new on it. One inside another is one low line, drawn in one step a
-/// level: a small tile, its name and its tally ("0/1"). A project that
-/// holds projects ends its line with their fold's arrow, and how many
-/// beside it while they are folded away; only the line above a project at
-/// the top parts it from the one before.
-struct ProjectLineView: View {
-    @Environment(\.sizes) private var sizes
-    var line: ProjectLine
-    var first = true
-    @Environment(\.pane) private var pane
-    @Environment(PaneViewState.self) private var state
-
-    var body: some View {
-        Indented(nesting: line.nesting) {
-            HStack(alignment: line.compact ? .center : .top, spacing: 6) {
-                Button {
-                    pane.open(line.opens)
-                } label: {
-                    if line.compact { compact } else { full }
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(line.stripe.spoken)
-                .accessibilityHint("Opens its page")
-                // The fold of the projects inside it ends its line, how many said beside its arrow while they are folded.
-                if let fold = line.nesting.disclosure {
-                    if state.isFolded(fold.key), let short = fold.short {
-                        Text(short).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityHidden(true)
-                            .padding(.top, line.compact ? 0 : sizes.gap + 2)
-                    }
-                    FoldArrow(disclosure: fold)
-                }
-            }
-        }
-        .rowLine(!first && !line.compact)
-    }
-
-    private var full: some View {
-        HStack(alignment: .top, spacing: sizes.lead) {
-            TileView(tile: line.tile, size: .row)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(line.name).font(sizes.text.rowTitle).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                if let pill = line.pill { PillView(pill) }
-                if let text = line.line {
-                    Text(text).font(sizes.text.second).foregroundStyle(.inkSecond).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let news = line.news {
-                    Text(news).font(sizes.text.second.weight(.semibold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .stripe(line.stripe, inset: 2)
-        .padding(.vertical, sizes.gap)
-        .frame(minHeight: sizes.target, alignment: .top)
-        .contentShape(Rectangle())
-    }
-
-    private var compact: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes(8)) {
-            FirstLineMark(width: sizes.smallMark, font: sizes.text.bodyStrong) { TileView(tile: line.tile, size: .chip) }
-            Text(line.name).font(sizes.text.bodyStrong).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let pill = line.pill { PillView(pill) }
-            Spacer(minLength: 4)
-            if let tally = line.tally {
-                Text(tally.shown).font(sizes.text.footnote.monospacedDigit()).foregroundStyle(.inkSecond).accessibilityLabel(tally.said)
-            }
-        }
-        .stripe(line.stripe, inset: 4, room: 8)
-        .padding(.vertical, sizes(7))
-        // One line, a whole target tall.
-        .frame(minHeight: sizes.target)
-        .contentShape(Rectangle())
-    }
-}
-
-// MARK: A project
-
-/// A project's page: its tasks, its suggested tasks and its timeline.
-struct ProjectPageView: View {
-    var page: ProjectPage
-
-    @Environment(PaneViewState.self) private var state
-
-    private var flagID: String { "project:" + page.id }
-
-    var body: some View {
-        PageTitle(icon: .tile(page.tile), title: page.name, stripe: page.flag?.stripe ?? .none) {
-            if let flag = page.flag {
-                IconButton(
-                    Symbol.flag, label: "Flag: \(flag.word). Show the three options", small: true,
-                    look: state.isOpen(flagID) || flag.open ? .pressed : .quiet
-                ) {
-                    state.toggle(flagID)
-                }
-            }
-        }
-        if let flag = page.flag, state.isOpen(flagID) || flag.open { FlagOptionsView(control: flag).transition(.unfold) }
-        if let make = page.makePriority { PaneButton(make) }
-        if let stale = page.stale { StaleNoteView(note: stale) }
-        if let summary = page.summary { PageText(summary) }
-        if let urgent = page.urgent {
-            TaskLineView(line: urgent, onTint: true)
-                .background(.urgentFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        if let moss = page.moss { MossBoxView(box: moss) }
-        if !page.projects.isEmpty {
-            PageSection(label: page.labels.projects) { ProjectLines(lines: page.projects) }
-        }
-        PageSection(label: page.labels.tasks) {
-            if page.tasks.isEmpty {
-                if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
-            } else {
-                TaskLines(lines: page.tasks)
-            }
-        }
-        if !page.done.isEmpty { PageSection(label: page.labels.done) { TaskLines(lines: page.done) } }
-        if !page.notToday.isEmpty { PageSection(label: page.labels.notToday) { TaskLines(lines: page.notToday) } }
-        if !page.suggested.isEmpty || page.suggestedEmpty != nil {
-            PageSection(label: page.labels.suggested) {
-                if let empty = page.suggestedEmpty, page.suggested.isEmpty { PageText(empty, quiet: true) }
-                ForEach(Array(page.suggested.enumerated()), id: \.element.id) { index, item in
-                    SuggestedItemView(item: item, first: index == 0)
-                }
-            }
-        }
-        if !page.meetings.isEmpty {
-            PageSection(label: page.labels.meetings) { MeetingLines(lines: page.meetings) }
-        }
-        if !page.timeline.isEmpty || page.timelineEmpty != nil {
-            PageSection(label: page.labels.timeline) {
-                if let empty = page.timelineEmpty, page.timeline.isEmpty { PageText(empty, quiet: true) }
-                if !page.timeline.isEmpty { ProjectTimelineView(groups: page.timeline) }
-            }
-        }
-    }
-}
-
-/// Tasks as a list of rows that open their pages, each task's steps under
-/// it: what a folded one holds is not drawn.
-struct TaskLines: View {
-    var lines: [TaskLine]
-
-    @Environment(PaneViewState.self) private var state
-
-    var body: some View {
-        RowList {
-            let shown = lines.shown(folded: state.folded)
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, line in
-                TaskLineView(line: line, first: index == 0)
-            }
-        }
-    }
-}
-
-/// Meetings as a list of rows that open their pages.
+/// Meetings as a list of rows that open their pages, on the card they are
+/// drawn on with no surface of their own, on the grid of every list on a
+/// card (`PaneSizes.CardList`).
 struct MeetingLines: View {
     @Environment(\.sizes) private var sizes
     var lines: [MeetingLine]
     @Environment(\.pane) private var pane
 
     var body: some View {
-        RowList {
+        VStack(spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                 Button {
                     pane.open(line.opens)
                 } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        RowHead(icon: .glyph(.meeting), title: line.title, line: line.line)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, sizes.gap)
-                    .frame(minHeight: sizes.target, alignment: .top)
-                    .contentShape(Rectangle())
+                    ListHead(icon: .glyph(.meeting), title: line.title, line: line.line)
+                        .padding(.leading, sizes.list.stripeRoom)
+                        .padding(.vertical, sizes.gap)
+                        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .rowLine(index > 0)
@@ -385,12 +199,11 @@ struct PersonPageView: View {
     var body: some View {
         PageTitle(icon: .badge(page.badge), title: page.name)
         if let sees = page.sees { PageText(sees, quiet: true) }
-        PageSection(label: page.tasksTitle) {
-            if page.tasks.isEmpty {
-                if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
-            } else {
-                TaskLines(lines: page.tasks)
-            }
+        // No heading over nothing: with no task open, one sentence says so.
+        if page.tasks.isEmpty {
+            if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
+        } else {
+            PageSection(label: page.tasksTitle) { TaskLines(lines: page.tasks) }
         }
         if !page.suggested.isEmpty {
             PageSection(label: page.labels.suggested) {
@@ -423,23 +236,221 @@ struct TaskPageView: View {
     var body: some View {
         // The task it is a step of, above its title, and the way to it.
         if let within = page.within { WithinLink(button: within) }
-        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe)
+        PageTitle(eyebrow: page.eyebrow, icon: .glyph(page.glyph), title: page.title, stripe: page.stripe) {
+            // A finished task's filled tick, which opens it again.
+            if let tick = page.tick { PaneButton(tick, small: true) }
+        }
         if let line = page.line { PageText(line, quiet: true) }
         if let suggestion = page.suggestion {
-            Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
-                .fixedSize(horizontal: false, vertical: true)
+            // Not drawn where the line over its quoted ask says the same.
+            if !suggestion.origin.isEmpty {
+                Text(suggestion.origin).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let quote = suggestion.quote { QuoteText(quote, whole: true) }
             SuggestedProofView(item: suggestion)
             if let told = suggestion.told {
                 ChipsView(chips: suggestion.chips)
                 SuggestedToldView(told: told)
             } else {
+                SuggestedStartView(item: suggestion)
                 SuggestedAnswersView(item: suggestion)
             }
             if let moss = page.card.moss { MossBoxView(box: moss) }
         } else {
             TaskCardView(card: page.card, scope: "page:" + page.id)
         }
+    }
+}
+
+// MARK: Not with you now
+
+/// "Not with you now", as a page: where a thing is while nobody needs the
+/// owner, in two groups. What they are waiting on someone for, by their
+/// own word, each with who, since when, who is waiting on them for it and
+/// "Give it to me"; and what an agent session has. Not a list to work
+/// through: each comes back by itself. Its lines stand on the grid of
+/// every list on a card (`PaneSizes.CardList`).
+struct NotWithYouPageView: View {
+    var page: NotWithYouPage
+
+    var body: some View {
+        PageTitle(icon: .glyph(.away), title: page.title)
+        if let empty = page.empty { PageText(empty, quiet: true) }
+        if !page.waiting.isEmpty {
+            PageSection(label: page.waitingLabel) {
+                VStack(spacing: 0) {
+                    ForEach(Array(page.waiting.enumerated()), id: \.element.id) { index, row in
+                        WaitingRowView(row: row, first: index == 0)
+                    }
+                }
+            }
+        }
+        if !page.sessions.isEmpty {
+            PageSection(label: page.sessionsLabel) {
+                VStack(spacing: 0) {
+                    ForEach(Array(page.sessions.enumerated()), id: \.element.id) { index, row in
+                        SessionLineView(row: row, first: index == 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A button with a word that ends a line of a list on a card, as the
+/// first step ends a row of Next: low, at the trailing edge of the line
+/// under the title, its edge where a tick's box ends.
+struct LineEndButton: View {
+    @Environment(\.sizes) private var sizes
+    var button: ButtonPresentation
+
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        FirstLineControl(font: sizes.text.second) {
+            Button {
+                pane.perform(button)
+            } label: {
+                ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil).lineLimit(1)
+            }
+            .buttonStyle(.today(.step))
+        }
+    }
+}
+
+/// What stands under the title of a line that ends with a button: its
+/// words, and the room of the button at the end of their first line where
+/// both fit on it. Where they do not, the words have their lines whole and
+/// the button a line of its own under them, at the trailing edge. Nothing
+/// is cut for the button.
+struct LineWithButton<Control: View>: View {
+    @Environment(\.sizes) private var sizes
+    /// Who, and since when; how it stands.
+    var line: String
+    /// One more line under it, quieter.
+    var note: String?
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: sizes.row.textGap) {
+                HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
+                    words(limit: 1)
+                    Spacer(minLength: 0)
+                    control()
+                }
+                more
+            }
+            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                VStack(alignment: .leading, spacing: sizes.row.textGap) {
+                    words(limit: nil)
+                    more
+                }
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    control()
+                }
+            }
+        }
+    }
+
+    private func words(limit: Int?) -> some View {
+        Text(line).font(sizes.text.second).foregroundStyle(.inkSecond)
+            .multilineTextAlignment(.leading)
+            .lineLimit(limit)
+            .fixedSize(horizontal: false, vertical: limit == nil)
+    }
+
+    @ViewBuilder private var more: some View {
+        if let note {
+            Text(note).font(sizes.text.footnote).foregroundStyle(.inkSecond)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A task the owner is waiting on someone for, on the page of what is not
+/// with them: its name; who, and since when they said so, with "Give it to
+/// me" at that line's end; and who is waiting on the owner for it. A tap
+/// on its words opens the task's page, and it draws no arrow for that, as
+/// no line of a list of things does: its end is its own control's.
+struct WaitingRowView: View {
+    @Environment(\.sizes) private var sizes
+    var row: WaitingRow
+    var first = true
+
+    @Environment(\.pane) private var pane
+
+    var body: some View {
+        Button {
+            pane.open(row.page)
+        } label: {
+            VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+                HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
+                    FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .task) }
+                    Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                LineWithButton(line: row.line, note: row.waiting) {
+                    // Its room alone: the button is laid over it, outside this line's own button.
+                    if let give = row.give { LineEndButton(button: give).keepsRoom() }
+                }
+                .padding(.leading, sizes.leadBox + sizes.list.gap)
+            }
+            .padding(.vertical, sizes.gap)
+            .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(row.stripe.spoken)
+        .accessibilityHint("Opens its page")
+        .overRoom {
+            if let give = row.give { LineEndButton(button: give) }
+        }
+        // The flag's stripe runs the height of the line, at the card's own edge; a line with no flag keeps its room.
+        .stripe(row.stripe, inset: 8, room: sizes.list.stripeRoom)
+        .padding(.leading, row.stripe.flag == nil ? sizes.list.stripeRoom : 0)
+        .rowLine(!first)
+    }
+}
+
+/// An agent session, on the page of what is not with the owner: its name;
+/// how it stands, with the button that opens it at its host at that line's
+/// end; where it runs; and the tasks it works on. It has no page here: its
+/// place is its host's.
+struct SessionLineView: View {
+    @Environment(\.sizes) private var sizes
+    var row: SessionRow
+    var first = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sizes.row.stepGap) {
+            HStack(alignment: .firstTextBaseline, spacing: sizes.list.gap) {
+                FirstLineMark(width: sizes.leadBox) { GlyphView(glyph: .session) }
+                Text(row.title).font(sizes.text.rowTitle).foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 4) {
+                LineWithButton(line: row.line, note: row.place) {
+                    if let step = row.step { FirstLineControl(font: sizes.text.second) { StepButton(step: step) {} } }
+                }
+                if !row.tasks.isEmpty { HeldTasksView(label: row.tasksLabel, tasks: row.tasks) }
+            }
+            .padding(.leading, sizes.leadBox + sizes.list.gap)
+        }
+        .padding(.vertical, sizes.gap)
+        .padding(.leading, sizes.list.stripeRoom)
+        .frame(maxWidth: .infinity, minHeight: sizes.target, alignment: .topLeading)
+        .rowLine(!first)
     }
 }
 
@@ -467,109 +478,6 @@ struct WithinLink: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens its page")
-    }
-}
-
-// MARK: The suggested tasks
-
-/// The suggested tasks, as a page: one card that says what the page is,
-/// then one save card for each project that has any, and last the one
-/// group of what the assistant would drop, closed until it is opened.
-struct SuggestedPageView: View {
-    var page: SuggestedPage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PageTitle(icon: .glyph(.moss), title: page.title)
-            if let line = page.line { PageText(line) }
-            if let empty = page.empty { PageText(empty, quiet: true) }
-            NoteText(page.rule)
-        }
-        .card()
-        ForEach(page.groups) { SuggestedGroupView(group: $0).card() }
-        if let dropped = page.dropped { SuggestedDroppedView(group: dropped).card() }
-    }
-}
-
-/// What the assistant would drop: one card whose head says how many, and
-/// which opens in place to them. Each is a suggestion like any other, with
-/// its project said, what the advice rests on and every option. None is
-/// selected until the owner chooses: the assistant's carries the Suggested
-/// pill. The group's own Save stands under them, writes only what was
-/// chosen, and is not there while the group is closed.
-struct SuggestedDroppedView: View {
-    @Environment(\.sizes) private var sizes
-    var group: SuggestedPage.Dropped
-
-    @Environment(PaneViewState.self) private var state
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            OpensToList(id: group.id, font: sizes.font(.headline, weight: .bold)) {
-                Text(group.title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            if state.isOpen(group.id) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                        SuggestedItemView(item: item, first: index == 0)
-                    }
-                    if let more = group.more { PaneButton(more) }
-                    if let save = group.save { SaveRowView(row: save) }
-                }
-                .transition(.unfold)
-            }
-        }
-    }
-}
-
-/// One project's suggestions: its header, which opens the project, then
-/// each suggestion with its options, the button that draws the rest, what
-/// was answered in words, and the group's own Save.
-struct SuggestedGroupView: View {
-    @Environment(\.sizes) private var sizes
-    var group: SuggestedPage.Group
-
-    @Environment(\.pane) private var pane
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // A project's header opens the project; what is on no project has nowhere to open.
-            if let route = group.opens {
-                Button {
-                    pane.open(route)
-                } label: {
-                    header.contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens its page")
-            } else {
-                header
-            }
-            ForEach(Array(group.told.enumerated()), id: \.element.id) { index, item in
-                SuggestedItemView(item: item, first: index == 0)
-            }
-            ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                SuggestedItemView(item: item, first: index == 0 && group.told.isEmpty)
-            }
-            if let more = group.more { PaneButton(more) }
-            if let save = group.save { SaveRowView(row: save) }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            if let tile = group.tile { TileView(tile: tile, size: .row) }
-            Text(group.name).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).multilineTextAlignment(.leading)
-            Spacer(minLength: 4)
-            Text(group.count).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond).fixedSize()
-        }
-        .stripe(group.stripe, inset: 4)
-        .frame(minHeight: sizes.target)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(group.stripe.spoken)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -12,8 +12,11 @@ public enum PagePresentation: Codable, Equatable, Sendable {
     case task(TaskPage)
     case plan(PlanPage)
     case suggested(SuggestedPage)
+    case openTasks(OpenTasksPage)
     /// The thing the route names is not in the repository any more.
     case missing(MissingPage)
+    /// "Not with you now" (Presentation/StartCards.swift).
+    case notWithYou(NotWithYouPage)
 }
 
 public struct MissingPage: Codable, Equatable, Hashable, Sendable {
@@ -90,45 +93,63 @@ public struct PriorityEntry: Codable, Equatable, Hashable, Sendable, Identifiabl
     }
 }
 
-// MARK: All projects
+// MARK: Projects
 
-/// Every project, as a tree: the ones the owner flagged first, in flag
-/// order, then the rest by name, each with the projects inside it under
-/// it, in the same order. A project stands once, in its place: a flagged
-/// one inside another stands under it, with its stripe. Personal or work,
-/// with no areas.
+/// The projects, as one list under a filter and a search field. The filter
+/// says which are listed (the ones that need the owner, the ones with open
+/// tasks, the flagged ones, all of them, the closed ones that still hold
+/// work); what it lists is a tree, a project inside another under it as
+/// one compact row. A project stands once, in its place. One whose project
+/// above it is not listed stands at the top, named with its path. Personal
+/// or work, with no areas.
 public struct ProjectsPage: Codable, Equatable, Sendable {
-    /// "All projects".
+    /// "Projects".
     public var title: String
     /// The edit icon button at the right of the bar: the priorities page.
     public var edit: ButtonPresentation
-    /// "Your priorities".
-    public var prioritiesTitle: String
-    public var priorities: [ProjectLine]
-    /// "Other projects": the ones with no flag at the top, and what is
-    /// inside them.
-    public var othersTitle: String
-    public var others: [ProjectLine]
+    /// "Show": Needs you, With open tasks, Flagged, All, Closed with open
+    /// work, each with how many it lists. It opens in place.
+    public var filter: Door
+    /// The field that narrows the list as it is typed in.
+    public var search: SearchField
+    /// What the filter lists, as a tree, in the order drawn: the flagged
+    /// ones first in flag order, wherever in a branch the flag is, then the
+    /// rest by name.
+    public var lines: [ProjectLine]
+    /// Every project the page can reach, open or closed with work left,
+    /// each on its own and named with its path: what the search looks
+    /// through, whatever the filter.
+    public var everything: [ProjectLine]
+    /// Said in place of the list where the filter lists none: "No project
+    /// needs you now."
     public var empty: String?
 
     public init(
-        title: String = "All projects",
+        title: String = "Projects",
         edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
-        prioritiesTitle: String = "Your priorities", priorities: [ProjectLine], othersTitle: String = "Other projects",
-        others: [ProjectLine], empty: String? = nil
+        filter: Door, search: SearchField = SearchField(placeholder: "Search projects", none: "No project is called that."),
+        lines: [ProjectLine], everything: [ProjectLine] = [], empty: String? = nil
     ) {
         self.title = title
         self.edit = edit
-        self.prioritiesTitle = prioritiesTitle
-        self.priorities = priorities
-        self.othersTitle = othersTitle
-        self.others = others
+        self.filter = filter
+        self.search = search
+        self.lines = lines
+        self.everything = everything
         self.empty = empty
+    }
+
+    /// The lines drawn for what is typed in the search field: the filter's
+    /// own while nothing is typed, else every project whose path holds each
+    /// word typed, whatever the filter.
+    public func shown(typed: String) -> [ProjectLine] {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? lines : everything.filter { SearchField.matches($0.name, typed: typed) }
     }
 }
 
-/// How today stands on a project in a few characters, at the end of its
-/// line: "0/1", said "0 of 1 done".
+/// How today stands on a project in a few characters: "0/1", said "0 of 1
+/// done".
 public struct Tally: Codable, Equatable, Hashable, Sendable {
     public var shown: String
     public var said: String
@@ -143,141 +164,134 @@ public struct Tally: Codable, Equatable, Hashable, Sendable {
 public struct ProjectLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
+    /// Its name; with the projects it is inside, "Home › Kitchen
+    /// renovation", where it stands at the top of a list that does not
+    /// hold them.
     public var name: String
-    /// How today stands on it, or where its work stands.
+    /// How many of its tasks are open and how many people wait: "9 open, 1
+    /// waiting". Nil where it holds nothing open.
     public var line: String?
-    /// What is new on it, said once: "New at 12:02. The write-up is posted."
-    public var news: String?
+    /// Its most pressing open thing, in one line, where it has one: "Lena
+    /// is waiting: Send the projects list", "Was due Mon 30 Nov: Verify
+    /// the vendor claims". What is urgent is its name alone: the pill says
+    /// why.
+    public var pressing: String?
     public var pill: Pill?
     public var stripe: Stripe
     /// Where it stands in the tree, and the projects inside it.
     public var nesting: Nesting
     /// One line, as a project inside another stands: a small tile, its
-    /// name and its `tally`, with no line and no news under it.
+    /// name and `line`, with nothing under it.
     public var compact: Bool
-    /// How today stands on it, at the end of a compact line; nil where
-    /// nothing is on today.
-    public var tally: Tally?
     public var opens: TodayRoute
 
     public init(
-        id: String, tile: Tile, name: String, line: String? = nil, news: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
-        nesting: Nesting = .none, compact: Bool = false, tally: Tally? = nil
+        id: String, tile: Tile, name: String, line: String? = nil, pressing: String? = nil, pill: Pill? = nil, stripe: Stripe = .none,
+        nesting: Nesting = .none, compact: Bool = false
     ) {
         self.id = id
         self.tile = tile
         self.name = name
         self.line = line
-        self.news = news
+        self.pressing = pressing
         self.pill = pill
         self.stripe = stripe
         self.nesting = nesting
         self.compact = compact
-        self.tally = tally
         opens = .project(id)
     }
 }
 
 // MARK: A project
 
-/// A project's page: its tasks, its suggested tasks and its timeline.
+/// A project's page: where it is, its name, what it says of itself, and
+/// its open tasks. Under them one line each for what else it holds, and
+/// only where it holds it: the tasks past the first ten, its meetings
+/// today, its suggestions, the projects inside it, what happened on it,
+/// and the assistant.
 public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
-    /// One day of the timeline. Its label says the day once, so no line
-    /// under it does: "Coming up", "Today", "Overnight", "Yesterday", and a
-    /// date for anything older, "Tuesday 17 November".
-    public struct TimelineGroup: Codable, Equatable, Hashable, Sendable, Identifiable {
-        /// The lines of one day that came from one place, the newest first.
-        public struct Section: Codable, Equatable, Hashable, Sendable, Identifiable {
-            public var id: String
-            /// Where its lines came from, said once over them: "Slack",
-            /// "Slack, #api-reliability", "Gmail". Nil over lines written
-            /// from no record: a meeting ahead, a task you finished.
-            public var source: String?
-            public var lines: [TimelineLine]
-
-            public init(id: String, source: String? = nil, lines: [TimelineLine]) {
-                self.id = id
-                self.source = source
-                self.lines = lines
-            }
-        }
-
-        public var id: String
-        public var label: String
-        /// By where the lines came from: what was written from no record
-        /// first, then each place in order of its newest line.
-        public var sections: [Section]
-
-        public init(id: String, label: String, sections: [Section]) {
-            self.id = id
-            self.label = label
-            self.sections = sections
-        }
-
-        /// Every line of the day, in the order drawn.
-        public var lines: [TimelineLine] { sections.flatMap(\.lines) }
-    }
-
     public var id: String
     public var tile: Tile
     public var name: String
-    /// Its flag, where it is a priority; the control's list is open while
-    /// the assistant suggests another.
-    public var flag: FlagControl?
-    /// A button that makes it a priority, where it is not one.
-    public var makePriority: ButtonPresentation?
-    /// What the list says of itself, as prose.
+    /// The projects it is inside, above its name, as a quiet button that
+    /// opens the nearest: "Reflection ›", "Reflection › Platform ›". With
+    /// the name under it, it reads as the path. Nil for a project at the top.
+    public var within: ButtonPresentation?
+    /// Its flag, changed from the page's bar: the three options, with none
+    /// selected where it is not a priority. Its list is open while the
+    /// assistant suggests another.
+    public var flag: FlagControl
+    /// What the list says of itself, as Markdown a view renders: all of it.
     public var summary: String?
-    public var stale: StaleNote?
-    /// Something urgent on it, as it stands.
-    public var urgent: TaskLine?
-    public var moss: MossBox?
-    /// "Projects inside": the projects under it, as a tree, each with how
-    /// many tasks it has open. Each opens its own page.
-    public var projects: [ProjectLine]
-    /// "Tasks": the tasks of its own, each with its steps under it.
+    /// Set where `summary` is long: its opening words as one paragraph,
+    /// which a view cuts to four lines, and the words of the button that
+    /// shows all of it in place, "Show all, 1,526 words".
+    public var brief: Brief?
+    /// "Tasks": Open, Done, All, each with how many. Nil for a project
+    /// that holds no task at all.
+    public var filter: Door?
+    /// The first ten of what the filter lists, each with its steps under
+    /// it and a tick at the end of its line: the open ones in the order of
+    /// the owner's flags, then by when they are due.
     public var tasks: [TaskLine]
-    public var tasksEmpty: String?
-    public var done: [TaskLine]
-    /// "Not today".
-    public var notToday: [TaskLine]
-    /// "Suggested": each with its own Save.
-    public var suggested: [SuggestedItem]
-    public var suggestedEmpty: String?
-    /// "Timeline".
-    public var timeline: [TimelineGroup]
-    public var timelineEmpty: String?
-    /// "Meetings today".
-    public var meetings: [MeetingLine]
-    /// The label over each part.
-    public var labels = PageLabels()
+    /// The ones past the first ten, which `more` opens in place.
+    public var rest: [TaskLine]
+    /// "6 more open".
+    public var more: String?
+    /// Said in place of the tasks where the filter lists none: "Nothing is
+    /// open here." A sentence, under no heading.
+    public var empty: String?
+    /// "2 meetings today": the meetings still ahead today that a task of
+    /// the project is tied to by its dossier. It opens in place to
+    /// `coming`.
+    public var meetings: String?
+    /// Those meetings in order of their start, each a line that opens its
+    /// page.
+    public var coming: [MeetingLine]
+    /// "1 suggested, Lena is waiting": the suggested tasks' page, narrowed
+    /// to this project.
+    public var suggested: ButtonPresentation?
+    /// "3 projects inside", which opens in place to `projects`.
+    public var inside: String?
+    /// The projects under it, as a tree of compact rows, each with what it
+    /// holds open. Each opens its own page.
+    public var projects: [ProjectLine]
+    /// "What happened, Thu 19 Nov": the day of its newest line. It opens in
+    /// place to `timeline`.
+    public var happened: String?
+    /// What happened on it, the newest first, in one order by time: each
+    /// day's first line says the day (`TimelineLine.day`), and a line
+    /// written from a record has one link out to it.
+    public var timeline: [TimelineLine]
+    /// "Ask Moss about this project": one line that opens its conversation.
+    public var moss: MossBox?
 
     public init(
-        id: String, tile: Tile, name: String, flag: FlagControl? = nil, makePriority: ButtonPresentation? = nil, summary: String? = nil,
-        stale: StaleNote? = nil, urgent: TaskLine? = nil, moss: MossBox? = nil, projects: [ProjectLine] = [], tasks: [TaskLine] = [],
-        tasksEmpty: String? = nil,
-        done: [TaskLine] = [], notToday: [TaskLine] = [], suggested: [SuggestedItem] = [], suggestedEmpty: String? = nil,
-        timeline: [TimelineGroup] = [], timelineEmpty: String? = nil, meetings: [MeetingLine] = []
+        id: String, tile: Tile, name: String, within: ButtonPresentation? = nil, flag: FlagControl, summary: String? = nil, brief: Brief? = nil,
+        filter: Door? = nil, tasks: [TaskLine] = [], rest: [TaskLine] = [], more: String? = nil, empty: String? = nil,
+        meetings: String? = nil, coming: [MeetingLine] = [], suggested: ButtonPresentation? = nil, inside: String? = nil,
+        projects: [ProjectLine] = [], happened: String? = nil, timeline: [TimelineLine] = [], moss: MossBox? = nil
     ) {
         self.id = id
         self.tile = tile
         self.name = name
+        self.within = within
         self.flag = flag
-        self.makePriority = makePriority
         self.summary = summary
-        self.stale = stale
-        self.urgent = urgent
-        self.moss = moss
-        self.projects = projects
+        self.brief = brief
+        self.filter = filter
         self.tasks = tasks
-        self.tasksEmpty = tasksEmpty
-        self.done = done
-        self.notToday = notToday
-        self.suggested = suggested
-        self.suggestedEmpty = suggestedEmpty
-        self.timeline = timeline
-        self.timelineEmpty = timelineEmpty
+        self.rest = rest
+        self.more = more
+        self.empty = empty
         self.meetings = meetings
+        self.coming = coming
+        self.suggested = suggested
+        self.inside = inside
+        self.projects = projects
+        self.happened = happened
+        self.timeline = timeline
+        self.moss = moss
     }
 }
 
@@ -285,7 +299,7 @@ public struct ProjectPage: Codable, Equatable, Sendable, Identifiable {
 public struct MeetingLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
-    /// "14:20 to 14:50, on now."
+    /// "14:20 to 14:50.", "14:20 to 14:50, on now."
     public var line: String
     public var opens: TodayRoute
 
@@ -353,14 +367,20 @@ public struct MeetingPage: Codable, Equatable, Sendable, Identifiable {
 
 public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
     public var id: String
-    /// "Done at 11:52", when it is; "Suggested" on one not answered yet.
+    /// "Done at 11:52", when it is, unless its reply says the same of when
+    /// it was sent ("Sent at 11:43."); "Won't do" on one given up.
     public var eyebrow: String?
-    /// `.task`, or `.done`.
+    /// The mark that leads its title: a task's. A finished one says so by
+    /// its `tick`.
     public var glyph: Glyph
     public var title: String
-    /// Why it matters, or the reason of its flag.
+    /// Why it matters, or when it is due: a fragment, as a row's line is.
     public var line: String?
     public var stripe: Stripe
+    /// A finished task's filled tick, which ends its title and opens the
+    /// task again, as its row of what is done does. Nil while the task is
+    /// open, whose Done is its card's.
+    public var tick: ButtonPresentation?
     /// The task it is a step of, as a quiet button that opens that task's
     /// page: "In Triage the Vigil findings". Nil for a task of its own.
     public var within: ButtonPresentation?
@@ -371,7 +391,7 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
 
     public init(
         id: String, eyebrow: String? = nil, glyph: Glyph = .task, title: String, line: String? = nil, stripe: Stripe = .none,
-        within: ButtonPresentation? = nil, card: TaskCard, suggestion: SuggestedItem? = nil
+        tick: ButtonPresentation? = nil, within: ButtonPresentation? = nil, card: TaskCard, suggestion: SuggestedItem? = nil
     ) {
         self.id = id
         self.eyebrow = eyebrow
@@ -379,6 +399,7 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.line = line
         self.stripe = stripe
+        self.tick = tick
         self.within = within
         self.card = card
         self.suggestion = suggestion
@@ -387,102 +408,70 @@ public struct TaskPage: Codable, Equatable, Sendable, Identifiable {
 
 // MARK: The suggested tasks
 
-/// The suggested tasks, as a page: grouped by project, the flagged projects
-/// first in flag order, then the others by name, then what is on no
-/// project. Each group is a save card of its own: its Save writes that
-/// group's answers and no other's, and an answered group leaves the page.
-/// What the assistant would drop is one group at the end, closed until it
-/// is opened (`dropped`).
+/// The suggested tasks, as a page: one row a suggestion, in groups by what
+/// the assistant's check found, in the order they are answered in. Someone
+/// is waiting; Moss would make a task; Moss is not sure; Not checked yet;
+/// and last what Moss would drop, closed until it is opened. A row opens
+/// in place to its options. Nothing is chosen for the owner: a row is
+/// answered by choosing, or a group's head takes the assistant's answer
+/// for every row of it, and the one bar at the bottom of the page writes
+/// exactly what was chosen.
 public struct SuggestedPage: Codable, Equatable, Sendable {
-    /// What the assistant would drop: suggestions that are a task
-    /// already, that a record shows done, or that are not the owner's. One
-    /// group whatever their projects, closed until it is opened in place.
-    /// Each keeps its reason, what the reason rests on and every option.
-    /// No option starts selected: the assistant's carries the Suggested
-    /// pill, and the Save writes only the ones the owner chose an answer
-    /// for.
-    public struct Dropped: Codable, Equatable, Sendable {
-        /// What the view keeps open or closed: "suggested:dropped".
+    public struct Group: Codable, Equatable, Sendable, Identifiable {
+        /// What the view keeps open or closed: "suggested:waiting",
+        /// "suggested:task", "suggested:unsure", "suggested:unchecked",
+        /// "suggested:dropped".
         public var id: String
-        /// "Moss would drop 18 suggestions".
+        /// "Someone is waiting", "Moss would make a task", "Moss is not
+        /// sure", "Not checked yet", "Moss would drop".
         public var title: String
-        /// The ones drawn, the newest first: six, until the rest are asked for.
+        /// How many of it wait for an answer: "12". Nil where every row of
+        /// it is with the assistant.
+        public var count: String?
+        /// It starts closed and opens in place: what the assistant would
+        /// drop. No row of it is drawn, and nothing of it is offered,
+        /// until it is opened.
+        public var closed: Bool
+        /// "Take Moss's answer for all 12", "for both" of two: picks the assistant's answer
+        /// on every row of the group that has none chosen, and writes
+        /// nothing. Nil where the assistant has no answer for any row left.
+        public var take: ButtonPresentation?
+        /// The rows: a flagged project's first, in flag order, then the
+        /// newest first. One answered in words stays where it stood, with
+        /// what was said and no options.
         public var items: [SuggestedItem]
-        /// "Show the other 12".
-        public var more: ButtonPresentation?
-        /// "Save 2 answers": the ones of `items` the owner chose an answer
-        /// for. "Save 0 answers", and not enabled, until one is chosen.
-        public var save: SaveRow?
 
-        public init(id: String = "suggested:dropped", title: String, items: [SuggestedItem], more: ButtonPresentation? = nil, save: SaveRow? = nil) {
+        public init(id: String, title: String, count: String? = nil, closed: Bool = false, take: ButtonPresentation? = nil, items: [SuggestedItem]) {
             self.id = id
             self.title = title
-            self.items = items
-            self.more = more
-            self.save = save
-        }
-    }
-
-    public struct Group: Codable, Equatable, Sendable, Identifiable {
-        /// The list's id, or `none`.
-        public var id: String
-        public var tile: Tile?
-        public var name: String
-        /// "7 suggested".
-        public var count: String
-        public var stripe: Stripe
-        public var opens: TodayRoute?
-        /// The ones drawn: those the assistant advises making a task, then
-        /// those with no advice, then those it advises done or dismissed,
-        /// the newest first within each. Six, until the rest are asked for.
-        public var items: [SuggestedItem]
-        /// "Show the other 4": draws the rest of the group.
-        public var more: ButtonPresentation?
-        /// The ones the owner answered in words, while their exchange is here.
-        public var told: [SuggestedItem]
-        /// "Save 5 answers": the ones `items` holds. Nil where the group
-        /// holds only what was answered in words.
-        public var save: SaveRow?
-
-        public init(
-            id: String, tile: Tile?, name: String, count: String, stripe: Stripe = .none, opens: TodayRoute? = nil, items: [SuggestedItem],
-            more: ButtonPresentation? = nil, told: [SuggestedItem] = [], save: SaveRow? = nil
-        ) {
-            self.id = id
-            self.tile = tile
-            self.name = name
             self.count = count
-            self.stripe = stripe
-            self.opens = opens
+            self.closed = closed
+            self.take = take
             self.items = items
-            self.more = more
-            self.told = told
-            self.save = save
         }
     }
 
     public var title: String
-    /// "Thirteen to answer, six on your priorities."
-    public var line: String?
-    /// "Not answered, a suggestion fades after a week and is gone after
-    /// two. What was said stays in memory."
-    public var rule: String
+    /// "Project": all of them, or one, each with how many it has. It opens
+    /// in place. Nil where nothing is suggested.
+    public var filter: Door?
     public var groups: [Group]
-    /// What the assistant would drop, after every group.
-    public var dropped: Dropped?
+    /// The bar fixed at the bottom: "Save 13 answers", for the rows of the
+    /// page an answer was chosen for, and no others.
+    public var save: SaveBar
     /// "Nothing suggested is waiting for an answer."
     public var empty: String?
 
-    public init(
-        title: String = "Suggested tasks", line: String? = nil, rule: String, groups: [Group], dropped: Dropped? = nil, empty: String? = nil
-    ) {
+    public init(title: String = "Suggested tasks", filter: Door? = nil, groups: [Group], save: SaveBar, empty: String? = nil) {
         self.title = title
-        self.line = line
-        self.rule = rule
+        self.filter = filter
         self.groups = groups
-        self.dropped = dropped
+        self.save = save
         self.empty = empty
     }
+
+    /// Every row of the page, in the order drawn.
+    public var items: [SuggestedItem] { groups.flatMap(\.items) }
 }
 
 // MARK: The plan
@@ -501,7 +490,7 @@ public struct PlanPage: Codable, Equatable, Sendable {
         public var line: String?
         public var chips: Chips
         public var stripe: Stripe
-        /// Today, Tomorrow, Drop it.
+        /// Today, Tomorrow, Won't do.
         public var options: OptionList
 
         public init(id: String, title: String, line: String? = nil, chips: Chips = .none, stripe: Stripe = .none, options: OptionList) {

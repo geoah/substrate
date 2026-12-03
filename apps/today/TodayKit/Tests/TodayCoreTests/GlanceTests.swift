@@ -52,22 +52,28 @@ struct GlanceTests {
         #expect(day.date == "Thursday 19 November" && day.dateShort == "Thu 19 Nov" && day.message == nil)
         // What leads is the pane's current item, with its flag, its project and what a tap opens.
         let now = try #require(day.now)
-        #expect(pane.lead == now.id && now.id == "row:task:p-vendor")
-        #expect(now.glyph == .task && now.title == "Verify the safety vendor endpoint claims" && now.flag == .high && !now.suggested)
-        #expect(now.line == "A day late, and the vendors saw last night's errors." && now.project == "External API reliability")
-        #expect(now.link == "substrate-today://task/p-vendor")
+        #expect(pane.lead == now.id && now.id == "row:task:t-vigil")
+        #expect(
+            now.glyph == .task && now.title == "Triage the Vigil findings and review the four lockdown PRs" && now.flag == .high && !now.suggested)
+        // Its line is the row's: why it is in Next, which here is a step of it that is due, by its name.
+        #expect(now.line == "Review lockdown PR 1 is due today" && now.project == "Security hardening")
+        #expect(now.link == "substrate-today://task/t-vigil")
         // The next fixed point has its real instants, and no count hours ahead.
         let next = try #require(day.next)
         #expect(
             next.title == "Tomas" && next.time == "14:20" && !next.counts && next.start == TodayFixtures.at("14:20") && next.end == TodayFixtures.at("14:40"))
-        #expect(day.left == "11 tasks and 12 meetings left")
-        // The tasks are the pane's task rows, in its order, and the saved plan's row is no thing ahead.
+        // The tasks ahead are today's, every one of them, and the meetings the four the owner chose not to go to less.
+        #expect(day.left == "11 tasks and 11 meetings left")
+        // The tasks are the pane's task rows, which stand in Next, in its order, and the saved plan's row is no thing ahead.
         let rows = pane.items.compactMap { item -> String? in
             if case let .row(row) = item, row.id.hasPrefix("task:") { "row:" + row.id } else { nil }
         }
-        #expect(day.tasks.items.map(\.id) == rows && rows.count == 11)
+        #expect(day.tasks.items.map(\.id) == rows && rows == pane.next.rows.map { "row:" + $0.id } && rows.count == 7)
+        // Under those seven rows, how the day stands: three done of the fourteen that were on today.
         #expect(day.tasks.standing == "3 of 14 tasks done")
         #expect(day.tasks.items.map(\.flag).prefix(4) == [.high, .high, .high, .medium])
+        // A row of the day is two lines, and a widget still says each task's project.
+        #expect(day.tasks.items.map(\.project).prefix(3) == ["Security hardening", "External API reliability", "Lantern"])
         #expect(!day.upcoming.contains { $0.title == "Today's plan" } && !day.upcoming.contains { $0.id == now.id })
         #expect(GlanceWords.more(7) == "and 7 more" && GlanceWords.more(0) == nil)
         // What follows is rows and meetings as the pane orders them, the next fixed point in its own place with its start and its end.
@@ -81,18 +87,19 @@ struct GlanceTests {
         #expect(day.upcoming.map(\.id) == order)
         let tomas = try #require(day.upcoming.first { $0.id == "meeting:" + next.id })
         #expect(tomas.time == "14:20" && tomas.until == "14:40" && tomas.line == nil && tomas.count == nil)
-        #expect(day.upcoming.firstIndex { $0.id == tomas.id } == 7)
-        // The meetings of the rest of today: one the owner does not go to is struck through and not counted.
-        #expect(day.meetings.standing == "12 meetings left" && day.meetings.items.count == 15)
+        #expect(day.upcoming.firstIndex { $0.id == tomas.id } == 6, "after the six other rows of Next")
+        // The meetings of the rest of today: one the owner does not go to is struck through and not counted. Of
+        // the four that overlap in a chain he goes to the first and the last.
+        #expect(day.meetings.standing == "11 meetings left" && day.meetings.items.count == 15)
         #expect(day.meetings.items[0].time == "14:20" && day.meetings.items[0].until == "14:40")
-        #expect(day.meetings.items.filter(\.off).map(\.title) == ["Karim", "Callum", "Cloud standup"])
+        #expect(day.meetings.items.filter(\.off).map(\.title) == ["Karim", "Callum", "Beacon and Lantern weekly", "Cloud standup"])
         #expect(day.meetings.items[0].link == "substrate-today://meeting/tomas")
     }
 
     @Test func aRoutineSaysItsGroupAndACountAndNeverWhatIsInIt() throws {
         let day = glance("07:05")
         let now = try #require(day.now)
-        #expect(now.glyph == .routine && now.title == "Morning medication" && now.line == "5 items." && now.link == GlanceLinks.day)
+        #expect(now.glyph == .routine && now.title == "Morning medication" && now.line == "5 items" && now.link == GlanceLinks.day)
         #expect(day.next?.title == "Physiotherapy call" && day.next?.counts == true)
         // What was not logged yesterday is said, and not which.
         #expect(day.upcoming.first { $0.id == "row:yesterday" }?.line == nil)
@@ -102,7 +109,7 @@ struct GlanceTests {
         }
         let lines = [alone.now].compactMap { $0 } + alone.upcoming
         let dose = try #require(lines.first { $0.id.hasPrefix("row:routine:vitd") })
-        #expect(dose.title == "Medication" && dose.line == "1 item.")
+        #expect(dose.title == "Medication" && dose.line == "1 item")
         // Nothing a widget is handed, from waking to the end of tomorrow, names a medicine or a dose.
         for state in [TodayFixtures.state(at: "07:05"), TodayFixtures.state(at: "19:20")] {
             let whole = GlancePresenter.timeline(state, now: state.windows.readAt ?? .distantPast, calendar: TodayFixtures.calendar, limit: 200)
@@ -163,7 +170,9 @@ struct GlanceTests {
                 #expect(item.line == nil || item.line == GlanceWords.now, "\(item.title) at \(clock)")
                 #expect(item.time != nil && item.project == nil)
             }
-            #expect(day.meetings.items.allSatisfy { $0.note == nil || $0.note == GlanceWords.now || $0.note == "Choose one" }, "at \(clock)")
+            #expect(
+                day.meetings.items.allSatisfy { $0.note == nil || $0.note == GlanceWords.now || $0.note == "Choose one" || $0.note == "Choose" },
+                "at \(clock)")
             drew += day.meetings.items.count
         }
         #expect(drew > 60)
@@ -172,7 +181,7 @@ struct GlanceTests {
             pane(clock).items.compactMap { item -> String? in if case let .meeting(row) = item { row.line } else { nil } }
         }
         #expect(purposes.contains("Weekly 1:1. Tomas has asked twice for this slot to stop clashing with two other meetings."))
-        #expect(purposes.contains("The checkpoint call you set up with the data platform group, to agree who keeps the custody records."))
+        #expect(purposes.contains("The checkpoint call you set up with the data platform group, to agree who keeps the custody records"))
         #expect(glance("14:12").now?.title == "Tomas" && glance("14:12").now?.line == nil)
         // A reminder is a routine's group and a count: no meeting has one, so no dossier reaches a notification.
         for clock in ["07:05", "14:12", "19:25"] {
@@ -192,13 +201,151 @@ struct GlanceTests {
         #expect(now.time == "14:20" && now.until == "14:40")
         // The meeting that leads is not said again as what is next.
         #expect(day.next?.id == "viktor" && day.next?.counts == false)
-        // The pane folds the rows that wait into one line; a widget still lists them, in their order.
-        #expect(pane.items.contains { if case .parked = $0 { true } else { false } })
+        // The meeting stands above Next with what is owed at it directly above it, and a widget lists the tasks in
+        // the order the day draws them: what is owed at the meeting first, then Next's.
+        #expect(pane.above.contains { $0.id == "meeting:tomas" })
         #expect(
-            day.tasks.items.map(\.title).prefix(2) == [
-                "Verify the safety vendor endpoint claims", "Triage the Vigil findings and review the four lockdown PRs",
+            day.tasks.items.map(\.title).prefix(3) == [
+                "Fix the clash on the 1:1 with Tomas", "Triage the Vigil findings and review the four lockdown PRs",
+                "Verify the safety vendor endpoint claims",
             ])
+        #expect(day.tasks.items.map(\.id) == pane.nextRows.map { "row:" + $0.id } && day.upcoming.first?.id == "row:task:p-tomas")
         #expect(day.tasks.items.count == 7 && day.tasks.standing == "8 of 15 tasks done")
+    }
+
+    /// A widget lists no task that it does not count. Before the plan is
+    /// saved Next can hold more tasks than today has: flagged ones that
+    /// are not due today. Counted over today's tasks alone, the Tasks
+    /// widget then drew five rows over "0 of 3 tasks done". Where Next
+    /// shows more tasks than today has, the ones it shows are counted.
+    @Test func everyTaskAWidgetListsIsCountedAsLeft() throws {
+        /// What is left, from "2 of 6 tasks done".
+        func left(_ day: GlanceDay) -> Int? {
+            guard let numbers = day.tasks.standing?.split(separator: " ").compactMap({ Int($0) }), numbers.count == 2 else { return nil }
+            return numbers[1] - numbers[0]
+        }
+        for (moment, day) in TodayFixtures.glances where !day.tasks.items.isEmpty {
+            let count = try #require(left(day), "\(moment)")
+            #expect(count >= day.tasks.items.count, "\(moment): \(day.tasks.items.count) rows over \(day.tasks.standing ?? "-")")
+        }
+        // Five past seven, before the plan is saved: three tasks are today's, and Next holds four (a step and its
+        // task are one row of Next).
+        let wake = glance("07:05")
+        let state = TodayFixtures.state(at: "07:05")
+        let engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("07:05"), calendar: TodayFixtures.calendar))
+        #expect(engine.tasksAhead() == 3 && wake.tasks.items.count == 4)
+        #expect(wake.tasks.standing == "0 of 4 tasks done" && wake.left?.hasPrefix("4 tasks") == true)
+        // Where today has more than Next shows, the count is today's, whatever Next shows.
+        #expect(engine.tasksAhead(with: ["a", "b"]) == 3 && engine.tasksAhead(with: ["a", "b", "c", "d"]) == 4)
+    }
+
+    /// "3 tasks left" and "2 of 6 tasks done" say how the day stands: over
+    /// every task of today, as they did before the day led with Next, and
+    /// not over the rows Next draws, which are seven at most. The Tasks
+    /// widget's rows are Next's all the same.
+    @Test func howTheDayStandsIsCountedOverTodaysTasksAndNotOverTheRowsOfNext() throws {
+        /// Six more tasks due today than the invented day holds, none of them flagged.
+        func more(_ state: inout TodayApp.State) {
+            for index in 1 ... 6 {
+                let record = TodayFixtures.task(
+                    "x-\(index)", "Something more for today, \(index)", created: TodayFixtures.at("09:00", day: -2), extra: ["dueDay": "2026-11-19"])
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+        }
+        let plain = glance("11:30")
+        let heavy = glance("11:30", edit: more)
+        // Next draws seven of them, and the widget's rows are those seven on both days.
+        #expect(plain.tasks.items.count == 7 && heavy.tasks.items.count == 7)
+        // What is left and what the day held count all of them.
+        #expect(plain.left == "11 tasks and 11 meetings left" && plain.tasks.standing == "3 of 14 tasks done")
+        #expect(heavy.left == "17 tasks and 11 meetings left" && heavy.tasks.standing == "3 of 20 tasks done")
+        // The count is the engine's own of today's tasks: what the plan picked, what is due, what was typed or
+        // moved to today, and what cannot wait, each once.
+        let state = TodayFixtures.state(at: "11:30", edit: more)
+        let engine = DayEngine(TodayPresenter.day(state, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        #expect(engine.tasksAhead() == 17 && engine.todaysTasks.count == 17 && engine.nextEntries.count == 7)
+        // One of them done: one less is left, and one more is done, of the same twenty.
+        let one = glance("11:30") { state in
+            more(&state)
+            state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["status"] = "done"
+            state.linked.records[RecordFold.key(TodayKinds.task, "x-6")]?.properties["completedAt"] = TodayFixtures.ts("11:20")
+        }
+        #expect(one.left == "16 tasks and 11 meetings left" && one.tasks.standing == "4 of 20 tasks done")
+        // What cannot wait is a task of today, once, whether it interrupts or waits in what is happening.
+        let urgent = glance("11:40")
+        #expect(urgent.tasks.items.first?.id == "row:urgent:inc-2" && urgent.left?.hasPrefix("12 tasks") == true)
+
+        // Tasks are left today and Next holds none of them: each is hidden until later in the day. The Tasks
+        // widget has no row to draw, and does not say that none is left.
+        func later(_ count: Int) -> GlanceDay {
+            glance("11:30") { state in
+                for (key, record) in state.linked.records where record.kind == TodayKinds.task || record.kind == TodayKinds.advice {
+                    state.linked.records[key] = nil
+                }
+                state.notes?.added = []
+                for index in 1 ... count {
+                    let record = TodayFixtures.task(
+                        "l-\(index)", "For this afternoon, \(index)", created: TodayFixtures.at("09:00", day: -2),
+                        extra: ["dueDay": "2026-11-19", "notBefore": TodayFixtures.ts("16:00")])
+                    state.linked.records[RecordFold.key(record.kind, record.id)] = record
+                }
+            }
+        }
+        let two = later(2)
+        #expect(two.tasks.items.isEmpty && two.left?.hasPrefix("2 tasks") == true && two.tasks.standing == "0 of 2 tasks done")
+        #expect(two.tasks.empty == "2 tasks are left today. None is in Next.")
+        #expect(later(1).tasks.empty == "1 task is left today. It is not in Next.")
+        // With none left it says so, as before.
+        #expect(GlanceTasks().empty == "No tasks are left today.")
+    }
+
+    /// A suggested task is no task of the owner's until it is made one:
+    /// open, it was never counted as left, and ticked "Already done" from
+    /// its row it is not counted as done either, though it is a row of
+    /// what is done. Made a task, it is counted as any task is.
+    @Test func aSuggestionIsCountedOnNeitherSideUnlessItBecameATask() async throws {
+        func stands(_ harness: ControllerHarness<TodayApp>) async -> (left: String?, standing: String?, done: [String]) {
+            let state = await harness.state
+            let day = GlancePresenter.day(state, now: TodayFixtures.at("08:20"), calendar: TodayFixtures.calendar)
+            var done: [String] = []
+            for item in await harness.presentation.pane.above { if case let .earlier(earlier) = item { done = earlier.rows.map(\.id) } }
+            return (day.left, day.tasks.standing, done)
+        }
+        let harness = root(app(), at: "08:20")
+        await load(harness, "08:20")
+        let before = await stands(harness)
+        // A suggestion that waits for an answer and is no row of Next this morning (the three that have waited
+        // longest are): its tick is the one its row has in "All open tasks".
+        let waits = await harness.state.linked.records[RecordFold.key(TodayKinds.task, "t-wei")]?["status"]?.text
+        #expect(waits == "proposed", "the suggestion waits for an answer")
+        #expect(before.left?.contains("tasks") == true && before.standing != nil && !before.done.contains("task:t-wei"))
+
+        // Its tick, which answers it "Done": a row of what is done, and no task done.
+        await harness.send(.done("t-wei"))
+        var after = await stands(harness)
+        #expect(after.done.contains("task:t-wei"))
+        #expect(after.left == before.left && after.standing == before.standing, "\(after.standing ?? "-") after \(before.standing ?? "-")")
+        #expect(await harness.state.notes?.suggestedTicked == ["t-wei"])
+
+        // Its filled tick takes that back: it is an open task from here, one that is not on today.
+        await harness.send(.reopen("t-wei"))
+        after = await stands(harness)
+        #expect(after.left == before.left && after.standing == before.standing && !after.done.contains("task:t-wei"))
+        #expect(await harness.state.notes?.suggestedTicked?.contains("t-wei") != true)
+        // Done as the task it became, it is one more task done.
+        await harness.send(.done("t-wei"))
+        after = await stands(harness)
+        let counts = try #require(before.standing?.split(separator: " ").compactMap { Int($0) })
+        #expect(counts.count == 2 && after.standing == "\(counts[0] + 1) of \(counts[1] + 1) tasks done" && after.left == before.left)
+
+        // "Keep as a task", then its tick: counted as done likewise, since it became a task first.
+        let kept = root(app(), at: "08:20")
+        await load(kept, "08:20")
+        await kept.send(.row(task: "t-wei", .keep))
+        #expect(await stands(kept).standing == before.standing)
+        await kept.send(.done("t-wei"))
+        #expect(await stands(kept).standing == after.standing)
+        #expect(await kept.state.notes?.suggestedTicked == nil)
     }
 
     @Test func somethingUrgentLeadsAndIsATask() throws {
@@ -271,8 +418,12 @@ struct GlanceTests {
 
     @Test func aTimelineEndsWhereItWasMadeUpToAndSaysSoFromThere() throws {
         let short = timeline("14:25", limit: 3)
-        // Three instants: now, the end of the meeting, and the next turn. The one after is where it ends.
-        #expect(short.entries.map(\.at).prefix(2) == [TodayFixtures.at("14:25"), TodayFixtures.at("14:40")])
+        // Three instants: now, ten minutes before the next meeting, where it comes to stand above Next, and the end
+        // of this one. The turn after is where it ends.
+        #expect(short.entries.map(\.at) == [TodayFixtures.at("14:25"), TodayFixtures.at("14:30"), TodayFixtures.at("14:40")])
+        // While Tomas's meeting is on, what is owed at it stands directly above it, and is what follows first.
+        #expect(short.entries[0].upcoming.first?.id == "row:task:p-tomas" && short.entries[0].now?.id == "meeting:tomas")
+        #expect(short.entries[1].upcoming.prefix(2).map(\.id) == ["row:task:p-tomas", "meeting:viktor"])
         let until = try #require(short.until)
         #expect(until > short.entries[short.entries.count - 1].at && until < TodayFixtures.at("16:00"))
         let days = short.days(from: TodayFixtures.at("14:45"))
@@ -281,7 +432,7 @@ struct GlanceTests {
         #expect(short.days(from: until.addingTimeInterval(3600)).map(\.message) == ["Open Substrate Today to bring your day up to date."])
         // Stopped, it ends at once: the day at the instant asked for, and no more.
         let stopped = GlancePresenter.timeline(TodayFixtures.state(at: "14:25"), now: TodayFixtures.at("14:25"), calendar: TodayFixtures.calendar) { true }
-        #expect(stopped.entries.count == 1 && stopped.until == TodayFixtures.at("14:40"))
+        #expect(stopped.entries.count == 1 && stopped.until == TodayFixtures.at("14:30"))
     }
 
     @Test func makingATimelineTakesAFractionOfASecond() {
@@ -463,7 +614,7 @@ struct GlanceWritingTests {
         try await harness.until(advancing: 1) { _ in await written.timelines.count == 1 }
         let first = try #require(await written.timelines.first)
         #expect(first.writtenAt == TodayFixtures.at("11:30").addingTimeInterval(0.4))
-        #expect(first.entries[0].now?.id == "row:task:p-vendor" && first.entries[0].at == first.writtenAt)
+        #expect(first.entries[0].now?.id == "row:task:t-vigil" && first.entries[0].at == first.writtenAt)
         #expect(first.entries.count > 8 && first.until != nil)
         // Another change, another day, once.
         var notes = try #require(await harness.state.notes)

@@ -29,10 +29,8 @@ extension DayEngine {
     /// record's.
     func origin(_ item: Digest.Item) -> String? { item.sources.first }
 
-    /// - Parameter placeSaid: the line stands under a label that says
-    ///   where it came from, so its button does not say it again.
-    func line(_ item: Digest.Item, id: String, placeSaid: Bool = false) -> TimelineLine {
-        TimelineLine(id: id, time: clock(item.at), text: item.text, links: day.links(for: origin(item), placeSaid: placeSaid))
+    func line(_ item: Digest.Item, id: String) -> TimelineLine {
+        TimelineLine(id: id, time: clock(item.at), text: item.text, links: day.links(for: origin(item)))
     }
 
     func nightItem(_ digest: Digest) -> NightItem? {
@@ -62,7 +60,7 @@ extension DayEngine {
             count: seen ? "read" : "\(items.count) new", pill: mine ? Pill(.caution, "Yours?") : nil, text: digest.line ?? items[0].text,
             lines: items.enumerated().map { line($1, id: "\(digest.key)-\($0)") }, decision: decision,
             open: list.map { ButtonPresentation("Open the project", role: .quiet, opens: .project($0.id)) },
-            gotIt: seen ? nil : ButtonPresentation("Got it", glyph: .done, role: .secondary, command: .gotIt(project: digest.key)), seen: seen)
+            gotIt: seen ? nil : ButtonPresentation("Got it", role: .secondary, command: .gotIt(project: digest.key)), seen: seen)
     }
 
     /// - Parameter leads: the night is the current item.
@@ -79,7 +77,7 @@ extension DayEngine {
         } else if count == 0 {
             line = "Nothing came in overnight."
         } else {
-            line = "Overnight: \(Words.low(Words.things(count, "thing"))) on \(Words.low(Words.things(items.count, "project")))."
+            line = "\(nightName): \(Words.low(Words.things(count, "thing"))) on \(Words.low(Words.things(items.count, "project")))."
             line += mine.isEmpty ? " Nothing needs you." : " \(Words.num(mine.count)) may be yours."
         }
         var groups: [NightPresentation.Group] = []
@@ -88,15 +86,28 @@ extension DayEngine {
         if !rest.isEmpty { groups.append(.init(id: "rest", label: "The rest", items: rest)) }
         let quiet = priorities.filter { list in !items.contains { $0.id == list.id } }
         let stale = day.stale.first.map { source in
-            StaleNote("\(source.name) has not synced" + (source.since.map { " since \(Words.dayMonth($0, calendar))" } ?? "") + ".")
+            StaleNote("\(source.name) has not synced" + (source.since.map { " since \(dated($0))" } ?? "") + ".")
         }
         return NightPresentation(
             line: line, unread: read == nil && count > 0, leads: leads, title: leads ? "Read the night" : "The night",
             headline: count == 0 ? nil : mine.isEmpty ? "Nothing needs you." : "\(Words.num(mine.count)) may be yours.",
-            coverage: "Since \(Words.when(nightFrom, now: now, calendar)).", stale: stale, groups: groups,
+            coverage: "Since \(dateTime(nightFrom)).", stale: stale, groups: groups,
             quiet: quiet.isEmpty || count == 0 ? nil : "\(Words.num(quiet.count)) had nothing: \(Words.list(quiet.map(\.name))).",
-            gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", glyph: .done, role: .primary, wide: true, command: .readNight) : nil,
+            gotIt: read == nil && count > 0 ? ButtonPresentation("Got it, all read", role: .primary, wide: true, command: .readNight) : nil,
             read: read.map { "Read at \(clock($0))." }, empty: count == 0 ? "Nothing came in since you stopped." : nil)
+    }
+
+    /// The hour from which what came in before the first look is no longer
+    /// called the night.
+    static let middayHour = 12
+
+    /// What the stretch before the first look of the day is called. It
+    /// runs from the last look of the day before to the first one today,
+    /// so on a day first looked at in the afternoon it holds the morning
+    /// too: "Overnight" over a line from 15:00 was wrong.
+    var nightName: String {
+        let midday = calendar.date(bySettingHour: DayEngine.middayHour, minute: 0, second: 0, of: now) ?? now
+        return now < midday ? "Overnight" : "While you were away"
     }
 
     /// Whether the night would lead: unread, with something in it.
@@ -120,8 +131,8 @@ extension DayEngine {
                 byKey[digest.key, default: []].append(
                     HappeningItem(
                         id: "\(digest.key)-\(index)", time: clock(item.at), text: item.text, source: day.source(of: origin(item)).map { $0 + "." },
-                        // The line says its place in words, so the button under it does not.
-                        isNew: new, links: day.links(for: origin(item), placeSaid: day.source(of: origin(item)) != nil)))
+                        // The button under it is named for where it goes, as every link is.
+                        isNew: new, links: day.links(for: origin(item))))
                 if new { fresh.append((item.at, digest.key, item.text)) }
             }
         }
@@ -162,7 +173,7 @@ extension DayEngine {
             line: line.trimmingCharacters(in: .whitespaces), time: waiting.isEmpty ? lead.map { clock($0.at) } : nil,
             tile: waiting.isEmpty ? lead.flatMap { day.list($0.key) }.map { tile($0) } : nil, pill: waiting.isEmpty ? nil : .urgent, quiet: fresh.isEmpty,
             groups: groups,
-            gotIt: fresh.isEmpty ? nil : ButtonPresentation("Got it", glyph: .done, role: .primary, command: .gotIt(project: nil)),
+            gotIt: fresh.isEmpty ? nil : ButtonPresentation("Got it", role: .primary, command: .gotIt(project: nil)),
             // Said once: the closed line already says it when nothing urgent waits there.
             nothingNew: fresh.isEmpty && !waiting.isEmpty ? "Nothing new since you last looked." : nil)
     }
@@ -172,10 +183,12 @@ extension DayEngine {
     /// What is done today, in one order by when it happened: what was
     /// finished as rows, a meeting that ended as its own row, and what is
     /// only bookkeeping as small lines.
-    var earlier: EarlierPresentation? {
-        var entries: [(at: Date, entry: EarlierPresentation.Entry)] = []
-        var lines: [(at: Date, line: EarlierPresentation.Line)] = []
-        // A suggestion answered "Already done" is finished, but not something done today.
+    /// The tasks finished today, each with when, as "Earlier today" lists
+    /// them and as every line that counts them does: the day's first line
+    /// and the close. A suggestion answered "Done" on its page is
+    /// finished, but is not something done today; a step finished with
+    /// its task is in that task's row, and is not counted beside it.
+    var finishedToday: [(task: TaskItem, at: Date)] {
         let answered = day.notes.suggestedDone ?? []
         var done: [(task: TaskItem, at: Date)] = []
         for task in day.tasks where task.status == .done && !answered.contains(task.id) {
@@ -183,22 +196,50 @@ extension DayEngine {
             guard let at = task.completedAt ?? day.notes.doneAt?[task.id], isToday(at), at <= now else { continue }
             done.append((task, at))
         }
-        // A step finished with its task is in that task's row, not a row of its own.
         let finished = Set(done.map(\.task.id))
-        for (task, at) in done where !steps.ancestors(of: task.id).contains(where: finished.contains) {
-            entries.append((at, .row(doneRow(task, at: at))))
-        }
+        return done.filter { !steps.ancestors(of: $0.task.id).contains(where: finished.contains) }
+    }
+
+    /// Whether a routine's row was done, all of it: one that was skipped,
+    /// or of which a part was, is answered but is not something done.
+    func wasDone(_ row: RoutineRow) -> Bool {
+        doneAt(row) != nil && row.occurrences.allSatisfy { day.logs[$0.id]?.done == true }
+    }
+
+    /// What "Earlier today" says it holds, after its name: what was
+    /// finished, named and counted in digits, "13 tasks and 4 routines
+    /// done". A meeting that merely ended is listed and is not counted as
+    /// done, and nor is a routine that was skipped. With nothing finished
+    /// it says what it lists: "2 meetings", else "nothing done yet".
+    static func doneCount(tasks: Int, routines: Int, meetings: Int) -> String {
+        var parts: [String] = []
+        if tasks > 0 { parts.append("\(tasks) \(tasks == 1 ? "task" : "tasks")") }
+        if routines > 0 { parts.append("\(routines) \(routines == 1 ? "routine" : "routines")") }
+        if !parts.isEmpty { return Words.list(parts) + " done" }
+        return meetings > 0 ? "\(meetings) \(meetings == 1 ? "meeting" : "meetings")" : "nothing done yet"
+    }
+
+    var earlier: EarlierPresentation? {
+        var entries: [(at: Date, entry: EarlierPresentation.Entry)] = []
+        var lines: [(at: Date, line: EarlierPresentation.Line)] = []
+        let done = finishedToday
+        for (task, at) in done { entries.append((at, .row(doneRow(task, at: at)))) }
+        var routines = 0
         for row in todaysRoutines {
             guard let at = doneAt(row) else { continue }
             entries.append((at, .row(doneRow(row, at: at))))
+            if wasDone(row) { routines += 1 }
         }
+        // A meeting is shown by its start, so it stands by its start: sorted by their ends, two that started
+        // together stood above one that started before them.
+        var meetings = 0
         for meeting in todaysMeetings where meeting.end <= now && attends(meeting) != false {
             var row = meetingRow(meeting, leads: false)
             row.ended = true
             row.until = nil
-            entries.append((meeting.end, .meeting(row)))
+            entries.append((meeting.start, .meeting(row)))
+            meetings += 1
         }
-        if let read = nightReadAt { lines.append((read, .init(id: "night", time: clock(read), text: "Read the night."))) }
         if let saved = day.notes.suggestedSavedAt {
             lines.append((saved, .init(id: "suggested", time: clock(saved), text: "Suggested tasks saved: " + Words.low(savedLine(day.notes.suggestedSaved)))))
         }
@@ -219,6 +260,6 @@ extension DayEngine {
         entries += lines.map { ($0.at, .line($0.line)) }
         guard !entries.isEmpty else { return nil }
         entries.sort { ($0.at, $0.entry.id) < ($1.at, $1.entry.id) }
-        return EarlierPresentation(count: "\(entries.count) done", entries: entries.map(\.entry))
+        return EarlierPresentation(count: DayEngine.doneCount(tasks: done.count, routines: routines, meetings: meetings), entries: entries.map(\.entry))
     }
 }

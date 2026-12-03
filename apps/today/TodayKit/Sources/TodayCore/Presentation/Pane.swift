@@ -1,91 +1,136 @@
 import Foundation
 
-/// The pane: the order of the day, from top to bottom. The strip, then
-/// `items` in the order they are drawn, then the field. A view draws each
-/// item and nothing between them: there are no headers.
+/// The pane: the day, from top to bottom. The bar, then four parts, each
+/// in the order it is drawn: what stands above Next, Next with its lines,
+/// what stands below it, and the clock. The day leads with Next: only
+/// what comes before working stands above it, and what is looked up
+/// (the priorities, the saved plan) is below it. On one column the parts
+/// follow each other (`items`); a window with the room may draw Next and
+/// the clock side by side, and reads the parts for it. Then the field,
+/// and over it what is said wherever the owner is: the assistant's
+/// answer, and the replies on their way (`sends`).
 public struct PanePresentation: Codable, Equatable, Sendable {
-    public var strip: StripPresentation
-    public var items: [PaneItem]
+    /// The bar: the date and "Projects". A view puts Settings at its end
+    /// where the system gives the app no menu for it.
+    public var bar: BarPresentation
+    /// What stands above Next, and nothing else does: the night while it
+    /// holds something unread and what is done today, one closed line
+    /// each; what cannot wait; a meeting that is on or starts within ten
+    /// minutes, with what is owed at it directly above it, as the rows
+    /// Next would have held; "Plan the day" while today's plan is not
+    /// saved; and what is happening, directly above the next thing to act
+    /// on.
+    public var above: [PaneItem]
+    /// Next: at most seven things to work on, each with why, and one line
+    /// for each thing that stands for more. What is owed at a meeting
+    /// that is on or about to start is not among its rows: it stands above
+    /// that meeting (`above`), and is listed once.
+    public var next: NextPresentation
+    /// What stands below Next, between it and the clock: the priorities,
+    /// what yesterday left, and "Today's plan" once it is saved.
+    public var below: [PaneItem]
+    /// The clock: the rest of today's meetings, each its own line, the
+    /// routines still to log at the time each is due, and the wrap at the
+    /// close. The day's last part.
+    public var clock: [PaneItem]
     public var ground: Ground
     public var composer: ComposerPresentation
-    /// The answer to a question typed into the field, in place over it.
+    /// The answer to what was typed into the field, in place over it.
     public var answer: AnswerCard?
-    /// The id of the item that leads: the one drawn in full.
+    /// The replies on their way and the ones whose last send did not go,
+    /// in the order the sends began: what a view says at the bottom of
+    /// the window of a send whose own card is not on the screen
+    /// (`SendLine`). Empty on most days, at most moments.
+    public var sends: [SendLine]
+    /// The id of what leads the day, which a widget says first: what
+    /// cannot wait, else a meeting that is on or about to start, else a
+    /// routine that is due, else the first thing to act on in the order
+    /// drawn. Nothing but what cannot wait is drawn in full for it.
     public var lead: String?
     /// Said once when nothing is in the repository to draw a day from.
     public var empty: String?
 
     public init(
-        strip: StripPresentation, items: [PaneItem], ground: Ground, composer: ComposerPresentation = ComposerPresentation(),
-        answer: AnswerCard? = nil, lead: String? = nil, empty: String? = nil
+        bar: BarPresentation, above: [PaneItem] = [], next: NextPresentation = NextPresentation(), below: [PaneItem] = [], clock: [PaneItem] = [],
+        ground: Ground, composer: ComposerPresentation = ComposerPresentation(), answer: AnswerCard? = nil, lead: String? = nil,
+        empty: String? = nil, sends: [SendLine] = []
     ) {
-        self.strip = strip
-        self.items = items
+        self.bar = bar
+        self.above = above
+        self.next = next
+        self.below = below
+        self.clock = clock
         self.ground = ground
         self.composer = composer
         self.answer = answer
+        self.sends = sends
         self.lead = lead
         self.empty = empty
     }
+
+    /// Every thing of the day in the one order it is drawn in on one
+    /// column: what is above Next, Next's rows and its lines, what is
+    /// below it, the clock.
+    public var items: [PaneItem] { above + next.items + below + clock }
+
+    /// The rows of the things to work on, in the order drawn, wherever
+    /// each stands: what is owed at a meeting that is on or about to
+    /// start, which stands above that meeting, and then Next's own. A
+    /// window that shows a row's page beside the day selects among these.
+    /// Above Next no other row is a task's or a suggested one's that
+    /// opens where it stands: what cannot wait is drawn in full
+    /// (`Row.State.now`), and the plan's row opens its page.
+    public var nextRows: [Row] {
+        let owed = above.compactMap { item -> Row? in
+            guard case let .row(row) = item, row.state == .next else { return nil }
+            switch row.body {
+            case .task, .heard: return row
+            default: return nil
+            }
+        }
+        return owed + next.rows.map(\.row)
+    }
 }
 
-/// One thing in the timeline, in the order of the day.
+/// One thing of the day.
 public enum PaneItem: Codable, Equatable, Sendable, Identifiable {
-    /// Always first: one line with the moon glyph, which opens in place.
+    /// One line with the moon glyph, which opens in place: there while
+    /// the night holds something unread.
     case night(NightPresentation)
+    /// The owner's priorities: one line a flagged project.
+    case priorities(PrioritiesPresentation)
     /// What is done, folded into one line with a count.
     case earlier(EarlierPresentation)
-    /// What came in since the last look, directly above the item that leads.
+    /// What came in since the last look, directly above Next.
     case happening(HappeningPresentation)
-    /// A row of a free stretch: a task, a routine, the suggested tasks, the
-    /// plan, what was not logged yesterday, something urgent, the wrap. The
-    /// one whose `state` is `.now` is drawn in full; the rest are lines
-    /// that open in place, or open a page where `trailing` says so. The
-    /// saved plan's row stands under what is done, and never leads.
+    /// A row: a thing of Next, a routine, what was not logged yesterday,
+    /// the plan, something urgent, the wrap. A line that opens in place,
+    /// or opens a page where `trailing` says so. What cannot wait
+    /// (`state == .now`) is drawn in full.
     case row(Row)
-    /// A meeting on its own line; the one that leads is drawn in full. Two
-    /// that share time are two lines tied to each other (`MeetingRow.tie`).
+    /// A meeting on its own line. Meetings that share time are lines tied
+    /// to each other (`MeetingRow.tie`).
     case meeting(MeetingRow)
-    /// What waits while a meeting leads: "The vendor check waits until you
-    /// are out." It opens in place to the rows it folds (`ParkedLine.rows`).
-    case parked(ParkedLine)
-    /// The assistant asks where something flagged High goes when it will
-    /// not be finished.
+    /// The assistant asks where something flagged High goes when the next
+    /// meeting cuts it short.
     case unfinished(UnfinishedCard)
-    /// One quiet line: "Nothing is left today.", "Still open from earlier: …".
+    /// One line that stands for more: it opens a page, or opens in place.
+    case line(DayLine)
+    /// One quiet line.
     case note(NoteLine)
 
     public var id: String {
         switch self {
         case .night: "night"
+        case .priorities: "priorities"
         case .earlier: "earlier"
         case .happening: "happening"
         case let .row(row): "row:" + row.id
         case let .meeting(meeting): "meeting:" + meeting.id
-        case let .parked(line): "parked:" + line.id
         case let .unfinished(card): "unfinished:" + card.id
+        case let .line(line): "line:" + line.id
         case let .note(note): "note:" + note.id
         }
-    }
-}
-
-public struct ParkedLine: Codable, Equatable, Sendable, Identifiable {
-    public var id: String
-    /// The things that wait, in bold: "The vendor check and Lin's score".
-    public var what: String
-    /// "waits until you are out." / "wait until you are out."
-    public var rest: String
-    /// The rows the line folds, in the order of the day. The line opens in
-    /// place and they are drawn under it as rows of the day are, so a
-    /// routine can still be logged and a task ticked before the meeting.
-    /// Empty where it names one thing that is not a row of its own.
-    public var rows: [Row]
-
-    public init(id: String, what: String, rest: String, rows: [Row] = []) {
-        self.id = id
-        self.what = what
-        self.rest = rest
-        self.rows = rows
     }
 }
 
@@ -102,67 +147,103 @@ public struct NoteLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-// MARK: The strip
+// MARK: The bar and the priorities
 
-/// The strip on top of the day: the projects the owner has flagged, in flag
-/// order, in two columns on a phone. Its two actions are buttons.
-public struct StripPresentation: Codable, Equatable, Sendable {
-    /// "Priorities".
-    public var title: String
-    /// "Thursday 19 November", and "Thu 19 Nov" for a narrow phone.
+/// The bar on top of the day: the date, and "Projects".
+public struct BarPresentation: Codable, Equatable, Hashable, Sendable {
+    /// "Thursday 19 November", and "Thu 19 Nov" where that does not fit.
     public var date: String
     public var dateShort: String
-    public var entries: [StripEntry]
-    /// "All projects", which opens the list of projects.
-    public var allProjects: ButtonPresentation
+    /// "Projects", which opens the list of projects.
+    public var projects: ButtonPresentation
+
+    public init(
+        date: String, dateShort: String, projects: ButtonPresentation = ButtonPresentation("Projects", role: .quiet, opens: .projects)
+    ) {
+        self.date = date
+        self.dateShort = dateShort
+        self.projects = projects
+    }
+}
+
+/// The owner's priorities in the day: the projects flagged, one line each,
+/// under a head whose edit icon button opens the page where they are set.
+/// Each is its own name and how many tasks are open on it. The ones that
+/// ask something of the owner stand first (a thing of Next is on the
+/// project, or the assistant suggests a flag for it), then the rest in
+/// flag order. Four are drawn at most where there are more than
+/// five, and the rest are behind the card's last line, "3 more projects", which
+/// opens in place: seven lines took a third of a phone's first screen. It
+/// changes only when the owner changes it: what the assistant suggests is
+/// said on the line and takes effect only when chosen.
+public struct PrioritiesPresentation: Codable, Equatable, Sendable {
+    /// "Priorities".
+    public var title: String
+    /// The lines drawn.
+    public var lines: [PriorityLine]
+    /// The lines behind `more`, in the same order. Empty where every line
+    /// is drawn.
+    public var rest: [PriorityLine]
+    /// "3 more projects": the card's last line, a fold that opens in place to
+    /// `rest`. Nil where every line is drawn.
+    public var more: String?
     /// The edit icon button, which opens the priorities page.
     public var edit: ButtonPresentation
-    /// Said in place of the entries when no project is flagged.
+    /// Said in place of the lines when no project is flagged.
     public var empty: String?
 
     public init(
-        title: String = "Priorities", date: String, dateShort: String, entries: [StripEntry],
-        allProjects: ButtonPresentation = ButtonPresentation("All projects", role: .quiet, opens: .projects),
+        title: String = "Priorities", lines: [PriorityLine], rest: [PriorityLine] = [], more: String? = nil,
         edit: ButtonPresentation = ButtonPresentation("Edit priorities", glyph: .edit, iconOnly: true, role: .quiet, opens: .priorities),
         empty: String? = nil
     ) {
         self.title = title
-        self.date = date
-        self.dateShort = dateShort
-        self.entries = entries
-        self.allProjects = allProjects
+        self.lines = lines
+        self.rest = rest
+        self.more = more
         self.edit = edit
         self.empty = empty
     }
+
+    /// Every line, the drawn ones and then the ones behind the fold.
+    public var all: [PriorityLine] { lines + rest }
 }
 
-/// One priority in the strip: its stripe, its tile, its name, and under the
-/// name how today stands on it. Nothing sits on the tile.
-public struct StripEntry: Codable, Equatable, Hashable, Sendable, Identifiable {
+/// One priority as one line: its stripe, its tile, its name, and at the
+/// end what is open on it. It opens the project's page. Nothing sits on
+/// the tile.
+public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String
     public var tile: Tile
+    /// The project's own name, alone: the projects it is inside are said
+    /// on its own page and in the list of projects, not after it here.
     public var name: String
-    /// The project it is inside, where it is inside one: "In Home",
-    /// "In Home › Kitchen". Said in full above its name.
+    /// Not set by the day: a project is named by its own name alone.
     public var context: String?
-    /// How today stands: "1 of 2 done". Absent when `suggestion` is said.
-    public var line: String?
-    /// What the assistant suggests, in its hue with the sparkles glyph: "to
-    /// Low" on the project's own entry, "add as High" on an entry of its own
-    /// (then the stripe is hollow and the tile outlined).
+    /// How many tasks are open on it: "9 open". Nil where none is. Never
+    /// "needs you": Next says what does.
+    public var standing: String?
+    /// Not set by the day: no line is drawn heavier for what Next says.
+    public var needsYou: Bool
+    /// The flag the assistant suggests, as the flag alone, "Low", "High":
+    /// a view draws it in the assistant's hue after its mark, the
+    /// sparkles, on the project's own line and on a line of its own alike
+    /// (there the stripe is hollow and the tile outlined).
     public var suggestion: String?
     public var stripe: Stripe
     /// The project's page, or the priorities page for a suggested addition.
     public var opens: TodayRoute
 
     public init(
-        id: String, tile: Tile, name: String, context: String? = nil, line: String?, suggestion: String? = nil, stripe: Stripe, opens: TodayRoute
+        id: String, tile: Tile, name: String, context: String? = nil, standing: String? = nil, needsYou: Bool = false, suggestion: String? = nil,
+        stripe: Stripe, opens: TodayRoute
     ) {
         self.id = id
         self.tile = tile
         self.name = name
         self.context = context
-        self.line = line
+        self.standing = standing
+        self.needsYou = needsYou
         self.suggestion = suggestion
         self.stripe = stripe
         self.opens = opens
@@ -171,22 +252,21 @@ public struct StripEntry: Codable, Equatable, Hashable, Sendable, Identifiable {
 
 // MARK: Rows
 
-/// One row of the day. Closed it is a line: its glyph, its title, one line,
-/// its chips, and what ends it (`trailing`). Open, the same head with
-/// `body` under it. The row that leads (`state == .now`) is drawn open and
-/// larger, with no close button.
+/// One row of the day. Closed it is its glyph and its title, cut at two
+/// lines of its own, one line under it, and what ends it (`trailing`). A
+/// thing of Next says its project before that line (`project`) and has
+/// its first step as a button at the line's end (`step`). A suggested task
+/// is a task's row with the assistant's mark for its glyph. Its people and
+/// its state words are in its card. Open, the same head with `body` under
+/// it. A row whose `state` is `.now` is drawn open and larger, with no
+/// close button. A task's row, a suggested one's too, has a menu behind a
+/// long press (`menu`).
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
-        /// The current item, drawn in full.
+        /// Drawn in full without being asked: what cannot wait.
         case now
-        /// After it in the same stretch.
+        /// A line of the day, which opens where it stands.
         case next
-        /// In a stretch that has not started.
-        case later
-        /// Open, from a stretch that has ended.
-        case carried
-        /// A meeting is about to start: it waits until the owner is out.
-        case parked
         /// Finished today, done or skipped: a closed row of what is done
         /// ("Earlier today"), crossed out, whose filled tick takes it back.
         case done
@@ -194,54 +274,88 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
 
     /// What ends a closed row.
     public enum Trailing: Codable, Equatable, Hashable, Sendable {
-        /// A task or a routine: the tick icon button. Open, it finishes the
-        /// thing (a view counts down first, `Finishing`); filled, on a row
-        /// that is done, it takes that back at once. A task's flag is not
-        /// here: it is changed from the opened row.
+        /// A task, a suggested task of Next or a routine: the tick icon
+        /// button. Open, it finishes the thing (a view counts down first,
+        /// `Finishing`); filled, on a row that is done, it takes that back
+        /// at once. A suggested task's answers it "Done". A task's
+        /// flag is not here: it is changed from the opened row.
         case tick(ButtonPresentation)
         /// It opens a page: a right chevron, and a tap on the row opens it.
         case page(TodayRoute)
         /// Everything else opens in place: a down chevron.
         case opens
+        /// Nothing ends it and a tap opens nothing: a routine whose logs
+        /// are not read yet, which is not known to be open.
+        case waits
     }
 
     public var id: String
     public var glyph: Glyph
     public var title: String
     /// A step of a task that is drawn on its own: the task it is a step of,
-    /// "In Triage the Vigil findings".
+    /// "In Triage the Vigil findings". A closed row that names its
+    /// project says it after the project, on that line (`project`), and a
+    /// view does not draw it a second time on a line of its own.
     public var context: String?
-    /// Why it matters now, or what it holds.
+    /// Why it matters now, or what it holds: one line. With its title a
+    /// closed row is two lines, and no more.
     public var line: String?
-    /// The opening words of what the open row shows in full under its
-    /// head (a task's description): a closed row's line where it has no
-    /// other, and not drawn on an open one, which would say them twice.
-    public var opening: String?
+    /// The row's card says `line` again once it is opened: who asked and
+    /// when stand over the quoted ask, in the brief drawn in full, or in
+    /// the card's own line of who waits. A view then draws the opened
+    /// row's head without the line, so the reason is said once.
+    public var lineInCard: Bool
     public var stripe: Stripe
     public var state: State
     public var chips: Chips
     public var trailing: Trailing
     public var body: RowBody
+    /// The project a thing of Next is on, said on its closed row before
+    /// its reason: its tile and its own name, never its path. Nil on no
+    /// project, and only there. A step that stands as itself says the task
+    /// it is a step of after the name: "Security hardening, in Triage the
+    /// Vigil findings".
+    public var project: ProjectChip?
+    /// The first step of a thing of Next, as a button with a word at the
+    /// trailing edge of its reason's line. It is there beside what ends the
+    /// row and never in its place: a task's row keeps its tick on its
+    /// first line, so it can always be marked done.
+    public var step: FirstStep?
+    /// What a long press on the closed row offers, as the system's own
+    /// menu (a right click on a Mac, a screen reader's actions): each
+    /// entry's word and the command it sends, in the order drawn. A task's
+    /// is Done and Won't do; a suggested task's is Keep as a task, Done,
+    /// Won't do, Bad suggestion, and Not mine where the repository keeps
+    /// that word. Empty on a row that is no task's.
+    public var menu: [ButtonPresentation]
 
     public init(
-        id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, opening: String? = nil, stripe: Stripe = .none,
-        state: State, chips: Chips = .none, trailing: Trailing = .opens, body: RowBody
+        id: String, glyph: Glyph, title: String, context: String? = nil, line: String? = nil, stripe: Stripe = .none, state: State,
+        chips: Chips = .none, trailing: Trailing = .opens, body: RowBody, project: ProjectChip? = nil, step: FirstStep? = nil,
+        menu: [ButtonPresentation] = [], lineInCard: Bool = false
     ) {
         self.id = id
         self.glyph = glyph
         self.title = title
         self.context = context
         self.line = line
-        self.opening = opening
         self.stripe = stripe
         self.state = state
         self.chips = chips
         self.trailing = trailing
         self.body = body
+        self.project = project
+        self.step = step
+        self.menu = menu
+        self.lineInCard = lineInCard
     }
 }
 
 public extension Row {
+    /// What a screen reader is told a suggested task's row is, where the
+    /// eye has the assistant's mark for its glyph: "Suggested task".
+    static let suggestedTask = "Suggested task"
+
     /// A task's steps, which a closed row unfolds under its head.
     var steps: Steps? {
         if case let .task(card) = body { card.steps } else { nil }
@@ -255,20 +369,19 @@ public enum RowBody: Codable, Equatable, Sendable {
     /// What was not logged yesterday: each routine with its option list,
     /// acting on a tap.
     case yesterday(YesterdayCard)
-    /// The suggested tasks: one row that opens them as a page.
-    case suggested(PageRowCard)
-    /// One suggested task that arrived during the day, with its own Save.
+    /// A suggested task someone is waiting on, in Next, with its own Save.
     case heard(SuggestedItem)
     /// "Plan the day", "Today's plan": one row that opens the plan as a page.
     case plan(PageRowCard)
-    /// An overlap the plan left open, back before it is needed.
-    case overlap(OverlapCard)
     /// What cannot wait.
     case urgent(UrgentCard)
     /// A task.
     case task(TaskCard)
     /// The end of the day: a save card.
     case wrap(WrapCard)
+    /// An agent session that asked the owner something, or ended with
+    /// nobody looking: a row of Next (rule 4).
+    case session(SessionRow)
 }
 
 // MARK: The field

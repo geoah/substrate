@@ -1,0 +1,228 @@
+import Foundation
+
+// Next: what to work on, and where each thing starts (proposal 111). At
+// most seven open things, each with the reason it is there and its first
+// step as a button, and under them one line for each thing that stands for
+// more: what looks done, and every open task.
+
+/// Why a thing is in Next. The rules run in this order: a thing is listed
+/// once, under the first that holds for it, and says that rule's reason as
+/// its line. A rule is added as a case here, in its place in the order,
+/// and as what it says of a task in `DayEngine.says(_:of:with:)`.
+public enum NextRule: Int, Codable, Hashable, Sendable, CaseIterable, Comparable {
+    /// Due today, or was due: "Due today", "Was due Mon 30 Nov".
+    case due = 1
+    /// Someone is waiting, by the checked advice: "Lena asked Tue 1 Dec
+    /// 18:55" where the advice says who asked and when, else the check's
+    /// own words in one frame, "Lena is waiting since Tue 1 Dec". And a task the owner is
+    /// waiting on someone for, once something was said in its thread: it
+    /// is the owner's move again, "Dana wrote Thu 3 Dec".
+    case waiting = 2
+    /// Owed at a meeting today, by its dossier: "For your 15:00 with Tomas".
+    case owed = 3
+    /// A session asked the owner something, or ended unseen: "Asked you
+    /// something Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08". The row is the
+    /// session's own, and its button opens the session.
+    case session = 4
+    /// Picked in today's plan, or put on today: "On today's plan".
+    case planned = 5
+    /// The owner flagged it High. The row says no reason for it: its
+    /// stripe is the flag, and a screen reader is told "High flag".
+    case flagged = 6
+    /// Put off twice or more: "Put off twice".
+    case putOff = 7
+    /// A task the owner is waiting on someone for is back after three
+    /// quiet days: "No answer from Andrei since Mon 30 Nov".
+    case quiet = 8
+
+    public static func < (lhs: NextRule, rhs: NextRule) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// The first real step of a thing, as the one button its closed line ends
+/// with, by the design's table (proposal 111). `open` and `join` leave the
+/// app for the place the thing lives; `answer` and `session` open the row,
+/// where the step is taken. A thing with none has no such button: its row
+/// ends with its tick, and opens to the task as it always did.
+public struct FirstStep: Codable, Equatable, Hashable, Sendable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        /// The owner's own line, sent on an explicit Send: it opens the row
+        /// to the quoted ask and one field.
+        case answer
+        /// A brief for an agent session: it opens the row to the brief.
+        case session
+        /// The place it lives: a message, a pull request, a document, a
+        /// mail, a session. It opens the place, and where it is a task's
+        /// the app remembers the owner went.
+        case open
+        /// A meeting's join link.
+        case join
+    }
+
+    public var kind: Kind
+    /// The button's word: "Answer", "Start a session", "Open", "Join".
+    public var title: String
+    /// Said in full to a screen reader, where the word alone does not say
+    /// where it goes: "Open in Slack".
+    public var label: String
+    /// The address `open` and `join` open outside the app.
+    public var url: String?
+    /// What a tap sends beside it: that a task's place was opened
+    /// (`.start(.open(task:))`), which keeps the return point. Nil where
+    /// nothing is kept.
+    public var command: TodayCommand?
+
+    public init(_ kind: Kind, title: String, label: String? = nil, url: String? = nil, command: TodayCommand? = nil) {
+        self.kind = kind
+        self.title = title
+        self.label = label ?? title
+        self.url = url
+        self.command = command
+    }
+
+    public static let answer = FirstStep(.answer, title: "Answer")
+    public static let session = FirstStep(.session, title: "Start a session")
+
+    /// Open, at the page of what the thing was made from.
+    public static func open(_ link: SourceLink) -> FirstStep { FirstStep(.open, title: "Open", label: link.label, url: link.url) }
+
+    /// Open, at a task's place: the tap is remembered for the task.
+    public static func open(_ place: TaskPlace, task: String) -> FirstStep {
+        FirstStep(.open, title: "Open", label: "Open in \(place.name)", url: place.url, command: .start(.open(task: task)))
+    }
+
+    /// Open, at a session's own page at its host.
+    public static func open(session url: String) -> FirstStep { FirstStep(.open, title: "Open", label: "Open the session", url: url) }
+
+    /// Join, at a meeting's link.
+    public static func join(_ url: String, meeting: String) -> FirstStep { FirstStep(.join, title: "Join", label: "Join \(meeting)", url: url) }
+
+    /// Whether a tap leaves the app: the button then ends with the arrow of
+    /// a link that opens elsewhere.
+    public var leaves: Bool { kind == .open }
+
+    /// Whether a tap opens the row it ends, in place.
+    public var opensRow: Bool { kind == .answer || kind == .session }
+}
+
+/// Next: its rows in their order, and the lines under them.
+public struct NextPresentation: Codable, Equatable, Sendable {
+    /// "Next": said over the rows, and not at all where there is none.
+    public var title: String
+    /// At most seven. What is owed at a meeting that is on or about to
+    /// start is not among them while it stands above that meeting
+    /// (`PanePresentation.above`): a thing is listed once.
+    public var rows: [NextRow]
+    /// Said in place of the rows: "Nothing needs you now", or "Reading…"
+    /// while the records are not read. Not said while something stands
+    /// above a meeting for the owner.
+    public var empty: String?
+    /// One line each, only where it has something: what looks done, what
+    /// is not with the owner now, and every open task.
+    public var lines: [DayLine]
+
+    public init(title: String = "Next", rows: [NextRow] = [], empty: String? = nil, lines: [DayLine] = []) {
+        self.title = title
+        self.rows = rows
+        self.empty = empty
+        self.lines = lines
+    }
+
+    /// The rows and the lines as things of the day, in the order drawn.
+    public var items: [PaneItem] { rows.map { .row($0.row) } + lines.map(PaneItem.line) }
+}
+
+/// One thing in Next: an open task, a suggested one, or an agent session
+/// that needs the owner. Its row is a row of the day: its title, its
+/// project and the reason it is here, its first step as a button on that
+/// line, and what ends it: a task's tick, always, so it can be marked
+/// done; the arrow of what opens in place on a suggestion and a session.
+/// A suggestion is led by the assistant's mark and its stripe is hollow.
+public struct NextRow: Codable, Equatable, Sendable, Identifiable {
+    /// The rule that put it here.
+    public var rule: NextRule
+    public var row: Row
+
+    public var id: String { row.id }
+    /// Its first step, where it has one: a button on its reason's line.
+    public var step: FirstStep? { row.step }
+
+    public init(rule: NextRule, row: Row) {
+        self.rule = rule
+        self.row = row
+    }
+}
+
+/// One line of the day that stands for more than it shows: it opens a
+/// page, or opens in place to what it holds. Its mark stands where a row's
+/// does, and its words say what and then how many, once, in digits
+/// (`Words.counted`): "Tasks that look done, 3", "Not with you now, 2",
+/// "All open tasks, 80", "Suggested tasks, 4" (the ones to answer; "Moss
+/// would drop 3 suggestions" where only such wait).
+public struct DayLine: Codable, Equatable, Sendable, Identifiable {
+    public enum Opens: Codable, Equatable, Sendable {
+        /// A page: the line ends with an arrow right.
+        case page(TodayRoute)
+        /// In place, to the open tasks that look done: the line ends with
+        /// an arrow down, which is up while it is open.
+        case looksDone([LooksDone])
+    }
+
+    public var id: String
+    /// What leads it: the assistant's mark on what it found or suggests,
+    /// a task's on the open tasks.
+    public var glyph: Glyph
+    public var title: String
+    /// What a tap does, said to a screen reader where the line has more to
+    /// say of it than its arrow does: "They open as a page, one row each.
+    /// Nothing changes until you save." Nil says what the arrow says.
+    public var hint: String?
+    public var opens: Opens
+
+    public init(id: String, glyph: Glyph, title: String, hint: String? = nil, opens: Opens) {
+        self.id = id
+        self.glyph = glyph
+        self.title = title
+        self.hint = hint
+        self.opens = opens
+    }
+}
+
+/// An open task that looks done: a record shows it finished after it was
+/// said. It is offered and never ticked for the owner: its tick is empty,
+/// and runs the countdown every tick does. Its other answer is "Still
+/// open", a button.
+public struct LooksDone: Codable, Equatable, Sendable, Identifiable {
+    /// The task's id.
+    public var id: String
+    public var title: String
+    public var stripe: Stripe
+    /// Why it looks done, in the checker's sentence.
+    public var reason: String?
+    /// The line the check quotes, word for word.
+    public var quote: String?
+    /// What the check rests on: a task, or links to the record.
+    public var evidence: SuggestedItem.Evidence?
+    /// Empty: it finishes the task, after the countdown.
+    public var tick: ButtonPresentation
+    /// "Still open": the owner's word that it is not done. It is then
+    /// offered as done no more. Nil where the repository cannot keep the
+    /// word.
+    public var still: ButtonPresentation?
+    /// The task's page.
+    public var opens: TodayRoute
+
+    public init(
+        id: String, title: String, stripe: Stripe = .none, reason: String? = nil, quote: String? = nil, evidence: SuggestedItem.Evidence? = nil,
+        tick: ButtonPresentation, still: ButtonPresentation? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.stripe = stripe
+        self.reason = reason
+        self.quote = quote
+        self.evidence = evidence
+        self.tick = tick
+        self.still = still
+        opens = .task(id)
+    }
+}

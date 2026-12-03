@@ -52,6 +52,19 @@ public enum Today {
         shell.send(.looked)
     }
 
+    /// The app is no longer in front. A reply whose Send was pressed and
+    /// that is not yet with its provider is taken back, its words kept:
+    /// nobody is there to read what arrives or to press Stop, and the
+    /// system may go on running the app while its ten seconds end. The
+    /// app's scene says when (`SubstrateTodayApp`), since what "in front"
+    /// is differs by system.
+    @MainActor public static func leftFront() {
+        #if DEBUG
+        if TodayDebug.demo != nil { return }
+        #endif
+        shell.send(.leftFront)
+    }
+
     /// The updater found a newer build, or none.
     @MainActor public static func updateOffered(_ version: String?) {
         #if DEBUG
@@ -237,7 +250,7 @@ enum TodayDebug {
     /// The fixture scene to draw, when one is named and exists.
     static let demo: TodayPresentation? = {
         guard let name = value("SUBSTRATE_TODAY_DEMO") else { return nil }
-        let all = TodayFixtures.all
+        let all = TodayFixtures.all + TodayFixtures.pages
         return (all.first { $0.name == name } ?? all.first { $0.name == "today-" + name } ?? all.first)?.app
     }()
 

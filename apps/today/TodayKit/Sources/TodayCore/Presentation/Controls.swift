@@ -51,12 +51,15 @@ public struct OptionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// What leads the row after its mark: a flag's swatch, a project's tile.
     public var stripe: Stripe?
     public var icon: Icon?
+    /// How many it holds, at the end of its line, where the list is a
+    /// filter: "12" after "All projects". Said on every row, chosen or not.
+    public var count: String?
     /// What a tap sends.
     public var command: TodayCommand
 
     public init(
         id: String, name: String, line: String? = nil, selected: Bool = false, suggested: Bool = false, reason: String? = nil,
-        quote: String? = nil, stripe: Stripe? = nil, icon: Icon? = nil, command: TodayCommand
+        quote: String? = nil, stripe: Stripe? = nil, icon: Icon? = nil, count: String? = nil, command: TodayCommand
     ) {
         self.id = id
         self.name = name
@@ -67,6 +70,7 @@ public struct OptionRow: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.quote = quote
         self.stripe = stripe
         self.icon = icon
+        self.count = count
         self.command = command
     }
 }
@@ -107,10 +111,16 @@ public struct ButtonPresentation: Codable, Equatable, Hashable, Sendable {
     /// (role `primary`); a routine with some of its items logged shows that
     /// much of its ring. Nil where nothing of it is logged yet.
     public var part: Double?
+    /// What a screen reader is told in place of `title`, where the word
+    /// drawn does not say whose the button is: "Stop sending your reply to
+    /// Dana" on a send's Stop, "Won't do: Renew the vendor contract" on an
+    /// entry of a row's menu. Nil where the title says it all. The word
+    /// drawn is never changed by it.
+    public var said: String?
 
     public init(
         _ title: String, glyph: Glyph? = nil, iconOnly: Bool = false, role: Role = .secondary, wide: Bool = false, enabled: Bool = true,
-        command: TodayCommand? = nil, opens: TodayRoute? = nil, url: String? = nil, part: Double? = nil
+        command: TodayCommand? = nil, opens: TodayRoute? = nil, url: String? = nil, part: Double? = nil, said: String? = nil
     ) {
         self.title = title
         self.glyph = glyph
@@ -122,7 +132,11 @@ public struct ButtonPresentation: Codable, Equatable, Hashable, Sendable {
         self.opens = opens
         self.url = url
         self.part = part
+        self.said = said
     }
+
+    /// The button's name to a screen reader: `said`, else its word.
+    public var spoken: String { said ?? title }
 }
 
 /// The end of a save card: one button that says what it saves, and after it

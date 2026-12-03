@@ -14,11 +14,13 @@ extension DayEngine {
         var notBefore: Date?
     }
 
-    /// Where a task can go when it is not for now: the real gaps between
-    /// today's meetings, tonight, tomorrow, the end of the week, next week.
-    /// No option says how long anything takes.
+    /// Where a task can go: today, the real gaps between today's
+    /// meetings, tonight, and the days after as real dates ("Tomorrow, Fri
+    /// 20 Nov", "Mon 23 Nov"). No option says how long anything takes, and
+    /// none names a day without its date.
     var whenOptions: [WhenOption] {
-        var out = [WhenOption(id: "today", name: "Today, where it is", line: "It stays in today's order.", notBefore: nil)]
+        // Today puts it in today's order, whatever put it elsewhere.
+        var out = [WhenOption(id: "today", name: "Today", line: "It is in today's order.", notBefore: day.startOfToday)]
         let later = stretches.filter { $0.phase == .later }
         for stretch in later {
             if stretch.next == nil {
@@ -36,22 +38,26 @@ extension DayEngine {
         if later.isEmpty, let evening = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now), evening > now {
             out.append(WhenOption(id: "tonight", name: "Tonight, 20:00", line: "It leaves the order until 20:00.", notBefore: evening))
         }
-        out.append(WhenOption(id: "tomorrow", name: "Tomorrow", line: "It leaves today and is in tomorrow's order.", notBefore: day.startOfTomorrow))
+        func date(_ at: Date) -> String { Words.date(at, now: now, calendar) }
+        out.append(
+            WhenOption(
+                id: "tomorrow", name: "Tomorrow, \(date(day.startOfTomorrow))", line: "It is in tomorrow's order.", notBefore: day.startOfTomorrow))
         let weekday = calendar.component(.weekday, from: now)  // 1 is Sunday
         if (2 ... 4).contains(weekday), let friday = calendar.date(byAdding: .day, value: 6 - weekday, to: day.startOfToday) {
-            out.append(WhenOption(id: "friday", name: "Friday", line: "It leaves today and comes back on Friday.", notBefore: friday))
+            out.append(WhenOption(id: "friday", name: date(friday), line: "It comes back that day.", notBefore: friday))
         }
         let toMonday = (9 - weekday) % 7 == 0 ? 7 : (9 - weekday) % 7
         if let monday = calendar.date(byAdding: .day, value: toMonday, to: day.startOfToday), toMonday > 1 {
-            out.append(WhenOption(id: "nextweek", name: "Next week", line: "It leaves today and comes back on Monday.", notBefore: monday))
+            out.append(WhenOption(id: "nextweek", name: date(monday), line: "It comes back that day.", notBefore: monday))
         }
         return out
     }
 
-    /// The option a task stands at.
-    func whenSelected(_ task: TaskItem) -> String {
-        guard let moved = task.notBefore, moved > now else { return "today" }
-        return whenOptions.first { $0.notBefore == moved }?.id ?? "other"
+    /// The option a task stands at: where it was moved to, else today for
+    /// one that is on today. A task that is on no day stands at none.
+    func whenSelected(_ task: TaskItem) -> String? {
+        if let moved = task.notBefore, moved > now { return whenOptions.first { $0.notBefore == moved }?.id ?? "other" }
+        return todaysTasks.contains { $0.id == task.id } ? "today" : nil
     }
 
     func whenDoor(_ task: TaskItem) -> Door {
@@ -62,11 +68,12 @@ extension DayEngine {
         if selected == "other", let moved = task.notBefore {
             rows.append(
                 OptionRow(
-                    id: "other", name: Words.cap(Words.when(moved, now: now, calendar)), line: "It is hidden until then.", selected: true,
+                    id: "other", name: Words.cap(dateTime(moved)), line: "It is hidden until then.", selected: true,
                     command: .setWhen(task: task.id, option: "other")))
         }
+        // With nothing chosen the line says so: when it is due is the task's own line, and is not said again here.
         return Door(
-            id: "when", label: "When", value: rows.first { $0.selected }?.name ?? "Today, where it is", options: OptionList(.round, rows),
+            id: "when", label: "When", value: rows.first { $0.selected }?.name ?? "No day yet", options: OptionList(.round, rows),
             notes: task.deferrals >= 3 ? ["Put off \(Words.low(Words.num(task.deferrals))) times."] : [])
     }
 
@@ -78,7 +85,8 @@ extension DayEngine {
         var value = control.word
         if task.urgent {
             pills.append(.urgent)
-            value = "Set by \(Words.low(setter(task)))"
+            // Inside the sentence: "an automation", "the API", "you, in another app", and Moss by its name.
+            value = "Set by \(task.setBy == .assistant ? setter(task) : Words.low(setter(task)))"
         } else if control.stripe.suggested {
             pills.append(.suggested)
         }
@@ -117,8 +125,17 @@ extension DayEngine {
     ///     its own name, a task's title.
     func mossBox(_ subject: MossSubject, about label: String, named name: String, asks: [String]) -> MossBox {
         let scope = subject.scope(on: day.today)
+        // One line that opens the thing's conversation: a thing with a name of its own is asked about by it.
+        let line =
+            switch subject {
+            case .task: "Ask Moss about this task"
+            case .project: "Ask Moss about this project"
+            case .meeting: "Ask Moss about this meeting"
+            case .person: "Ask Moss about \(label)"
+            case .day: "Ask Moss"
+            }
         return MossBox(
-            subject: subject, title: "Moss, about \(label)",
+            subject: subject, title: line,
             asks: day.reachable ? asks.map { ButtonPresentation($0, glyph: .moss, role: .secondary, command: .ask(subject, $0)) } : [],
             exchanges: day.exchanges.filter { $0.subject == subject }.map(answerCard), placeholder: "Ask or tell Moss about \(label)",
             unreachable: day.reachable ? nil : "Moss cannot be reached right now.",
@@ -163,10 +180,10 @@ extension DayEngine {
         var rows = [
             OptionRow(
                 id: "takeNow", name: "Take it now",
-                line: "It becomes what cannot wait: it leads, and what you are doing waits where you left it.",
+                line: "It becomes what cannot wait, and stands above everything else of the day.",
                 command: .urgent(task: task.id, .takeNow)),
             OptionRow(
-                id: "leave", name: "Leave it here", line: "It stays in what is happening with the urgent pill. Nothing is parked.",
+                id: "leave", name: "Leave it here", line: "It stays in what is happening with the urgent pill.",
                 selected: chosen != nil, suggested: !unchecked && day.reachable, reason: unchecked || reasonSaid ? nil : task.heldReason,
                 command: .urgent(task: task.id, .leave)),
         ]
@@ -186,9 +203,8 @@ extension DayEngine {
             pills.append(.urgent)
             pills.append(Pill(.neutral, setter(task)))
         }
-        if let due = task.dueDay, due < day.today, task.isOpen {
-            pills.append(Pill(.caution, "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))"))
-        }
+        // A late task says so, with its real day, in the words every line says it in: "Was due Tue 1 Dec".
+        if let due = task.dueDay, due < day.today, task.isOpen, let late = dueWords(task) { pills.append(Pill(.caution, late)) }
         if let moved = task.notBefore, moved > now, isToday(moved) { pills.append(Pill(.neutral, "Moved: \(clock(moved))")) }
         var project = withProject ? chip(task.list) : nil
         if project == nil, withProject, let suggested = listSuggestion(task.path)?.list {
@@ -199,43 +215,32 @@ extension DayEngine {
     }
 
     /// Why a task matters now, where a record says so: its reason, when it
-    /// was typed, when it is due.
+    /// was typed, when it is due, each in the words every line says it in
+    /// (`addedWords`, `dueWords`).
     func reason(_ task: TaskItem) -> String? {
-        if let reason = task.reason { return reason }
-        // A task still on its way to the server has no stamp of its own yet.
-        if day.notes.added.contains(task.id) { return "You added it at \(clock(task.createdAt == .distantPast ? now : task.createdAt))." }
-        if let due = task.dueAt, isToday(due) { return "Due at \(clock(due))." }
-        if let due = task.dueDay {
-            return due == day.today ? "Due today." : "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))."
-        }
-        return nil
+        // A row's line is a fragment: one sentence of the record's is said without its stop.
+        if let reason = task.reason { return Words.fragment(reason) }
+        if addedToday(task) { return addedWords(task) }
+        return dueWords(task)
     }
 
     /// A task's one line in a row: why it matters now, else the opening
     /// words of its description.
-    func why(_ task: TaskItem) -> String? { reason(task) ?? opening(task) }
+    func why(_ task: TaskItem) -> String? { reason(task) ?? opening(task).map(Words.fragment) }
 
-    /// A closed row's line where the task has no reason to give: the
-    /// opening words of its description.
+    /// A task's line where it has no reason to give: the opening words of
+    /// its description.
     func opening(_ task: TaskItem) -> String? {
         reason(task) == nil ? task.details.map { Words.excerpt(Words.plain($0), limit: Words.lineExcerptLimit) } : nil
     }
 
-    /// A task's description as an open task shows it: all of it.
+    /// A task's description as an open task shows it: all of it, as
+    /// Markdown, with a chat's ids said as names (`Words.named`).
     func details(_ task: TaskItem) -> String? {
-        task.details.map(Words.prose).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        task.details.map(Words.prose).map(Words.named).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
-    /// What the current item shows of a long description until all of it
-    /// is asked for: that row is open without being asked. Nil for a
-    /// description short enough to stand there whole.
-    func brief(_ task: TaskItem) -> Brief? {
-        guard let details = details(task) else { return nil }
-        return Words.letters(details) > Words.leadWholeLimit ? Brief(text: Words.excerpt(details, limit: Words.leadExcerptLimit)) : nil
-    }
-
-    /// A task, open. It holds all of its description: the row that leads
-    /// the day is given its `brief` where it is made the lead.
+    /// A task, open. It holds all of its description.
     func taskCard(_ task: TaskItem) -> TaskCard {
         var doors: [Door] = []
         if task.isOpen {
@@ -249,27 +254,116 @@ extension DayEngine {
             id: task.id, chips: taskChips(task), details: details(task), left: left,
             deferred: task.deferrals >= 3 ? "Put off \(Words.low(Words.num(task.deferrals))) times." : nil,
             markedTitle: held ? "Marked urgent, and waiting" : nil, marked: held ? markedBlock(task) : nil, doors: doors,
-            done: task.isOpen ? ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(task.id)) : nil,
-            said: task.status == .done ? (task.completedAt.map { "Done at \(clock($0))." } ?? "Done.") : nil,
+            done: task.isOpen ? ButtonPresentation("Done", role: .primary, command: .done(task.id)) : nil,
+            said: task.status == .done ? Words.dot(finishedWords(task)) : nil,
             moss: mossBox(.task(task.id), about: "this task", named: task.name, asks: ["Break it into steps", "Who else could take this?"]))
         card.links = day.links(for: task.origin)
         card.steps = stepList(task)
+        // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
+        if !task.isProposed { start(&card, task) }
         return card
     }
 
+    /// Whether two texts say the same words, whatever their marks and case.
+    static func sameWords(_ a: String, _ b: String) -> Bool { Words.flat(a) == Words.flat(b) }
+
+    /// Where an open task starts, laid into its card: that the owner went
+    /// to its place, the reply to what it was made from, the brief for a
+    /// session, and who has it. A finished task keeps the reply it was
+    /// answered with, which says it was sent.
+    func start(_ card: inout TaskCard, _ task: TaskItem) {
+        card.reply = reply(task)
+        // The quoted ask carries the way to where it was said: the card's one action does not say it again, on an
+        // open task or on one answered from here. Nor is the ask said twice: a description that says only what
+        // the quotation says, its words or the sentence the task was made with around them, is not drawn beside
+        // it. One that says more stays.
+        if let reply = card.reply {
+            card.links = []
+            if let quote = reply.ask.quote, let details = task.details, DayEngine.saysOnlyTheAsk(details, quote) { card.details = nil }
+        }
+        guard task.isOpen else { return }
+        card.opened = opened(task)
+        card.brief = sessionBrief(task)
+        card.holding = holding(task)
+        // One filled button on a card: where the card's first step is one (Send, Copy and open, Start a
+        // session), Done stands beside it tinted.
+        if card.reply?.leads == true || (card.brief?.first == true && card.brief?.start != nil) { card.done?.role = .secondary }
+        // One filled button: the reply's. A brief that is not the first step is tinted already.
+        if card.reply?.leads == true, card.brief?.start?.role == .primary { card.brief?.start?.role = .secondary }
+    }
+
+    /// A task as a row: two lines, its name and one line, and its tick.
+    /// Its project, its people and its state words are its card's (a row
+    /// of ninety points held a third line of chips).
     func taskRow(_ task: TaskItem, state: Row.State) -> Row {
-        Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: reason(task), opening: opening(task),
-            stripe: stripe(task), state: state, chips: taskChips(task),
-            trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
-            body: .task(taskCard(task)))
+        let line = reason(task)
+        return Row(
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: line, stripe: stripe(task),
+            state: state, trailing: .tick(ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id))),
+            body: .task(DayEngine.saidOnce(taskCard(task), under: line)), menu: rowMenu(task))
+    }
+
+    /// A task's card under a line that says when it was due: the pill
+    /// that says the same day goes, so it is said once.
+    static func saidOnce(_ card: TaskCard, under line: String?) -> TaskCard {
+        guard let line else { return card }
+        var card = card
+        card.chips.pills.removeAll { $0.kind == .caution && $0.word == line }
+        return card
+    }
+
+    // MARK: A row's menu
+
+    /// The words of a row's menu.
+    static let keepWords = "Keep as a task"
+    static let doneWords = "Done"
+    static let wontDoWords = "Won't do"
+    static let badSuggestionWords = "Bad suggestion"
+
+    /// What a long press on a task's row offers, in the order drawn. An
+    /// open task: Done, as its tick, and Won't do, which drops it. A
+    /// suggested task: Keep as a task, Done, Won't do, Bad suggestion where
+    /// the repository keeps the owner's corrections, and Not mine where
+    /// they can say why. Nothing for a task that is closed. Each entry
+    /// names its task to a screen reader (`ButtonPresentation.said`): the
+    /// menu's words alone do not say which row they are of.
+    func rowMenu(_ task: TaskItem) -> [ButtonPresentation] {
+        func entry(_ title: String, _ command: TodayCommand) -> ButtonPresentation {
+            ButtonPresentation(title, role: .quiet, command: command, said: DayEngine.said(title, of: task.name))
+        }
+        let done = entry(DayEngine.doneWords, .done(task.id))
+        let wontDo = entry(DayEngine.wontDoWords, .row(task: task.id, .wontDo))
+        guard task.isProposed else { return task.isOpen ? [done, wontDo] : [] }
+        var out = [entry(DayEngine.keepWords, .row(task: task.id, .keep)), done, wontDo]
+        if keepsCorrections { out.append(entry(DayEngine.badSuggestionWords, .row(task: task.id, .bad))) }
+        if keepsReasons { out.append(entry(DayEngine.notMineWords, .row(task: task.id, .notMine))) }
+        return out
+    }
+
+    /// The tick of a suggested task's row: empty, it answers the
+    /// suggestion "Done", after the wait every tick has.
+    /// A screen reader is told which suggestion ("Done: Book the
+    /// room"): the row's own button names it, and the tick is a control
+    /// of its own.
+    func suggestedTick(_ task: TaskItem) -> ButtonPresentation {
+        let title = DayEngine.doneWords
+        return ButtonPresentation(
+            title, glyph: .done, iconOnly: true, role: .secondary, command: .done(task.id), said: DayEngine.said(title, of: task.name))
+    }
+
+    /// A control's word with the name of the task it is of, as a screen
+    /// reader is told it: "Won't do: Renew the vendor contract". The word
+    /// alone where the task has no name.
+    static func said(_ word: String, of name: String) -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? word : "\(word): \(name)"
     }
 
     /// A task done today, as a row of what is done: crossed out, with when,
     /// and a filled tick that opens it again.
     func doneRow(_ task: TaskItem, at: Date) -> Row {
         Row(
-            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: "Done at \(clock(at)).", stripe: stripe(task),
+            id: "task:" + task.id, glyph: .task, title: task.name, context: stepContext(task), line: "Done at \(clock(at))", stripe: stripe(task),
             state: .done,
             trailing: .tick(ButtonPresentation("Open again", glyph: .done, iconOnly: true, role: .primary, command: .reopen(task.id))),
             body: .task(taskCard(task)))
@@ -277,14 +371,14 @@ extension DayEngine {
 
     // MARK: What cannot wait
 
-    func urgentCard(_ task: TaskItem, parked: String?) -> UrgentCard {
+    func urgentCard(_ task: TaskItem) -> UrgentCard {
         let unchecked = task.setBy != .assistant && task.setBy != .owner && task.checkedAt == nil && day.notes.urgentTaken[task.id] == nil
         var voices: [UrgentCard.Voice] = []
         if task.setBy != .assistant, task.checkedAt != nil { voices.append(.init(who: "Moss", says: "agrees it cannot wait.")) }
         if let taken = day.notes.urgentTaken[task.id] { voices.append(.init(who: "You", says: "took it at \(clock(taken)).")) }
         let rows = [
             OptionRow(
-                id: "leave", name: "Not now", line: "It waits in what is happening with the urgent pill, and your task leads again.",
+                id: "leave", name: "Not now", line: "It waits in what is happening with the urgent pill.",
                 command: .urgent(task: task.id, .leave)),
             OptionRow(
                 id: "notUrgent", name: "Not urgent",
@@ -295,18 +389,18 @@ extension DayEngine {
             id: task.id, setBy: "\(setter(task)) marked it urgent at \(clock(task.updatedAt)).",
             text: task.reason ?? task.details.map { Words.excerpt($0) }, voices: voices,
             unchecked: unchecked ? (day.reachable ? "Nobody has checked this yet." : "Moss cannot be reached, so nobody has checked this.") : nil,
-            took: parked.map { "It takes the place of \(Words.low($0)), which waits where you left it." } ?? "It takes the place of what you were doing.",
+            // It stands above the day and takes nothing's place: Next is where it was.
             options: OptionList(.round, rows), project: chip(task.list),
-            done: ButtonPresentation("Done", glyph: .done, role: .primary, command: .done(task.id)),
+            done: ButtonPresentation("Done", role: .primary, command: .done(task.id)),
             moss: day.reachable
                 ? mossBox(.task(task.id), about: "this task", named: task.name, asks: ["What do I need to know?", "Who else could take this?"]) : nil)
         card.links = day.links(for: task.origin)
         return card
     }
 
-    func urgentRow(_ task: TaskItem, parked: String?) -> Row {
+    func urgentRow(_ task: TaskItem) -> Row {
         Row(
             id: "urgent:" + task.id, glyph: .urgent, title: task.name, line: nil, stripe: Stripe(task.was), state: .now,
-            body: .urgent(urgentCard(task, parked: parked)))
+            body: .urgent(urgentCard(task)))
     }
 }

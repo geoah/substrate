@@ -176,6 +176,7 @@ public struct Advice: Equatable, Sendable {
         task = record["task"]?.referenceID ?? record.id
         self.answer = answer
         self.verdict = verdict
+        answered = record["answer"]?.text.map { !$0.isEmpty } ?? false
         reason = record["reason"]?.text
         objection = record["objection"]?.text
         objectedAt = record["objectedAt"]?.text.flatMap(Timestamp.parse)
@@ -186,6 +187,7 @@ public struct Advice: Equatable, Sendable {
         waiting = record["waiting"]?.text.flatMap(Self.kept)
         checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
         quietSince = record["quietSince"]?.text.flatMap(Timestamp.parse)
+        takeStart(record)
     }
 
     /// A text with something in it.
@@ -215,16 +217,70 @@ public struct Advice: Equatable, Sendable {
     /// owner did not choose to close; and where it is not sure it has no
     /// answer to select.
     public var preselects: Bool { !drops && !unsure }
+
+    // Where the task starts and who has it (today 8, proposal 111), read
+    // by `takeStart` in Model/AdviceStart.swift. All optional: an advice
+    // written before today 8 holds none of them.
+
+    /// The first real step, as the checker judged it.
+    public var step: Step?
+    /// For `answer`: the one question the owner is being asked.
+    public var question: String?
+    /// Up to three passages the checker found, each with its record.
+    public var facts: [Fact] = []
+    /// Who asked, as the message the task was made from names them, and
+    /// when that message was said. Written by code.
+    public var asker: String?
+    public var askedAt: Date?
+    /// Who the check reads the owner as waiting on (`holder`, `holderName`,
+    /// `holderWhy`, `holderSince`, `holderQuote`, `holderFrom`): only ever
+    /// a suggestion. No task leaves Next because of them: a task is with
+    /// someone by the owner's own word alone (`DayEngine.personHold`).
+    public var holder: Holder?
+    /// The person, since when, and the line the reading rests on: its
+    /// words and its record's path.
+    public var holderName: String?
+    public var holderSince: Date?
+    public var holderQuote: String?
+    public var holderFrom: String?
+    /// Which of two shapes that line is: the owner's own, asking the
+    /// person, or the person's, saying they are on it.
+    public var holderWhy: HolderWhy?
+    /// What the task was when it was checked (`checkedAs`). Absent on an
+    /// advice written before the package said so.
+    public var checkedAs: CheckedAs?
+    /// Whether its record carries an `answer`, which is a suggestion's: a
+    /// check of an open task writes none.
+    public var answered = false
+
+    /// Whether it is a check of the task as an open one: it says so
+    /// (`checkedAs: open`), or, written before the package said, it
+    /// carries no `answer`. Anything else on an open task is advice from
+    /// when it was a suggestion, on grounds an open task does not take
+    /// (someone else's message, a meeting made since), and is not read.
+    public var checkedOpen: Bool {
+        if let checkedAs { return checkedAs == .open }
+        return !answered
+    }
 }
 
 /// What the owner said was wrong with something suggested, or what to do
-/// instead: a `today/correction`. The app writes one under "Other" and
+/// instead: a `today/correction`. The app writes one under "Bad suggestion" and
 /// "Not mine" on a suggested task, and under "Not related" on what a
 /// meeting's dossier links; whoever suggests things reads them later.
 public struct Correction: Equatable, Sendable {
     /// What a correction says without words (`reason`, today 5).
     public static let notRelated = "notrelated"
     public static let notMine = "notmine"
+    /// The owner is waiting on someone for a task (`reason`, today 8):
+    /// `text` is the person's name and `createdAt` since when.
+    public static let waiting = "waiting"
+    /// A task offered as done is still open, by the owner's word (`reason`,
+    /// today 5): the check that found it done is not believed again.
+    public static let stillOpen = "stillopen"
+    /// Something else the owner said of a suggestion, in the option's own
+    /// words where they typed none (`reason`, today 5): "Bad suggestion".
+    public static let other = "other"
 
     public var id: String
     /// The path of the record corrected.
@@ -250,7 +306,7 @@ public struct Correction: Equatable, Sendable {
 
     /// Whether it is the owner's own words about a suggestion, which the
     /// assistant then acts on: one that only names a reason is not.
-    var isWords: Bool { reason == nil || reason == "other" }
+    var isWords: Bool { reason == nil || reason == Correction.other }
 
     /// Whether it was written after `date`: one not yet sent always was.
     func isAfter(_ date: Date) -> Bool { createdAt == .distantPast || createdAt >= date }
@@ -626,7 +682,17 @@ public struct Preference: Equatable, Sendable {
         if let at = record["prepareAt"]?.text, !at.isEmpty { prepareAt = at }
         assistantPrepares = record["assistantPrepares"]?.bool ?? true
         version = record.version
+        recipe = record["recipe"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        sessionStart = record["sessionStart"]?.text.flatMap(Advice.kept)
     }
+
+    /// What the owner adds to every brief for an agent session (`recipe`,
+    /// today 8); empty for nothing.
+    public var recipe = ""
+    /// The address that opens a new session at the owner's agent host,
+    /// with `{prompt}` where the brief goes (`sessionStart`). Nil where the
+    /// owner keeps none: a brief is then copied and not opened.
+    public var sessionStart: String?
 }
 
 /// What the assistant suggests on a record that exists: an open

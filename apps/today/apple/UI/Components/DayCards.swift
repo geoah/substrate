@@ -154,7 +154,7 @@ struct YesterdayCardView: View {
 
 /// One suggested task: where it came from, the sentence that makes it the
 /// owner's and who is waiting, where the assistant's check found them, and
-/// its options, with the field "Other" shows while it is the pick. One the
+/// its options, with the field "Bad suggestion" shows while it is the pick. One the
 /// owner answered in words is drawn with what was said and the exchange
 /// that followed, and nothing else. It dims as it fades, and says so from
 /// the first day it does.
@@ -185,6 +185,7 @@ struct SuggestedItemView: View {
             if let told = item.told {
                 SuggestedToldView(told: told)
             } else {
+                SuggestedStartView(item: item)
                 SuggestedAnswersView(item: item)
             }
         }
@@ -200,6 +201,25 @@ struct SuggestedItemView: View {
         case 2: 0.64
         case 3...: 0.5
         default: 1
+        }
+    }
+}
+
+/// Where a suggestion starts, where it is drawn alone: the reply to what
+/// it was made from, and the brief for a session, in full where it is the
+/// first step and behind its one line where it is not. Both stand over the
+/// suggestion's own answers.
+struct SuggestedStartView: View {
+    var item: SuggestedItem
+
+    var body: some View {
+        if let reply = item.reply { ReplyCardView(card: reply) }
+        if let session = item.session {
+            if session.first {
+                SessionBriefView(brief: session)
+            } else {
+                SessionBriefDoor(brief: session, id: "door:suggested:\(item.id):brief")
+            }
         }
     }
 }
@@ -236,7 +256,7 @@ struct SuggestedEvidenceView: View {
 
 /// What a suggested task holds under what was said: how far it has faded,
 /// its chips, what the assistant's advice rests on, the assistant's doubt
-/// where it is not sure, its options, the field "Other" shows, the
+/// where it is not sure, its options, the field "Bad suggestion" shows, the
 /// assistant's one objection, and its own Save where it is drawn alone.
 struct SuggestedAnswersView: View {
     @Environment(\.sizes) private var sizes
@@ -273,7 +293,7 @@ struct SuggestedAnswersView: View {
     }
 }
 
-/// The field under "Other": what is wrong with the suggestion, or what to
+/// The field under "Bad suggestion": what is wrong with the suggestion, or what to
 /// do instead. What is typed is the view's until the Save above which it
 /// stands, which sends it with the answers (`DayScreen` adds it to the
 /// command).
@@ -398,10 +418,10 @@ struct Folded<Content: View>: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(all ? brief.less : brief.more)
-                        // The one arrow of what opens in place: right, turned down while open.
-                        Image(systemName: Symbol.page.systemName)
+                        // The arrow of what opens in place: down, turned up while open.
+                        Image(systemName: Symbol.opens.systemName)
                             .font(sizes.font(.caption, weight: .bold))
-                            .rotationEffect(.degrees(all ? 90 : 0))
+                            .rotationEffect(.degrees(all ? 180 : 0))
                             .accessibilityHidden(true)
                     }
                 }
@@ -511,7 +531,6 @@ struct UrgentCardView: View {
                 Text(unchecked).font(sizes.text.second.weight(.medium)).foregroundStyle(.urgentWords)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let took = card.took { NoteText(took) }
             if let project = card.project { ProjectChipView(chip: project) }
             if !card.options.isEmpty { OptionListView(card.options, onTint: true) }
             if let chosen = card.chosen { SavedLine(chosen) }
@@ -566,10 +585,15 @@ struct TaskCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
-            if let details = card.details {
-                Folded(brief: card.brief, id: "details:" + scope) { all in DetailsText(all ? details : card.brief?.text ?? details) }
+            // Why it matters, where its record says so: the closed row said why it is in Next.
+            if let why = card.why {
+                Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
+            ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
+            // Where it stands now: that the owner went to its place, and who has it.
+            if let opened = card.opened { OpenedMarkView(mark: opened) }
+            if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
+            if let details = card.details { DetailsText(details) }
             if let left = card.left {
                 VStack(alignment: .leading, spacing: 3) {
                     SectionLabel(left.heading)
@@ -581,17 +605,23 @@ struct TaskCardView: View {
                 Text(deferred).font(sizes.text.second.weight(.medium)).foregroundStyle(.cautionWords)
             }
             if let marked = card.marked { MarkedBlockView(block: marked, title: card.markedTitle) }
+            // Where it starts: the reply to what it was made from, or the brief where a session is its first step.
+            if let reply = card.reply { ReplyCardView(card: reply) }
+            if let brief = card.brief, brief.first { SessionBriefView(brief: brief) }
             if let steps = card.steps { StepsView(steps: steps, label: card.stepsLabel) }
             if let field = card.addStep {
                 // Where it has no steps yet, the field is where they begin, under the same label.
                 if card.steps == nil { SectionLabel(card.stepsLabel) }
                 StepFieldView(field: field)
             }
-            if !card.doors.isEmpty {
+            if !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false {
                 VStack(spacing: 0) {
                     ForEach(card.doors) { door in
                         DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
                     }
+                    // "Waiting on…": a tap takes effect at once, so its list closes over what it left.
+                    if let door = card.holding?.door { FilterDoor(door: door, id: "door:\(scope):\(door.id)") }
+                    if let brief = card.brief, !brief.first { SessionBriefDoor(brief: brief, id: "door:\(scope):brief") }
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
             }
@@ -685,8 +715,6 @@ struct WrapCardView: View {
                     }
                 }
             }
-            if let unanswered = card.unanswered { NoteText(unanswered) }
-            if let answer = card.answer { PaneButton(answer) }
             if !card.dismissed.isEmpty {
                 section(card.labels.dismissed) { ForEach(card.dismissed) { titled($0) } }
             }
@@ -695,6 +723,8 @@ struct WrapCardView: View {
                     Text(tomorrow).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // What went out from here in the owner's name today: said before the day is closed.
+            if let sent = card.sent { SentSectionView(section: sent) }
             SaveRowView(row: card.save)
         }
     }

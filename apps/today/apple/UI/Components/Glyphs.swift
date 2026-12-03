@@ -5,10 +5,12 @@ import TodayCore
 /// inside a button's shape, or as the chevron of a row.
 enum Symbol: String, Sendable {
     case back = "chevron.backward"
-    /// What opens in place, closed: `RowChevron` turns it down while open.
+    /// Opens a page: after a button's word, and at the end of a line that opens one.
     case page = "chevron.right"
+    /// What opens or folds in place, while it is closed: `RowChevron` turns it up while open.
+    case opens = "chevron.down"
     /// Open in place: closes it.
-    case open = "chevron.down"
+    case closes = "chevron.up"
     case flag = "flag"
     case dismiss = "xmark"
     case settings = "gearshape"
@@ -23,6 +25,8 @@ enum Symbol: String, Sendable {
     case chat = "bubble.left.and.text.bubble.right"
     /// Leaves the app: a page at its source, a record in a browser.
     case leaves = "arrow.up.right"
+    /// Before the words of a field that narrows a list as it is typed in.
+    case search = "magnifyingglass"
 
     var systemName: String { rawValue }
 }
@@ -49,6 +53,8 @@ extension Glyph {
         case .document: "doc.text"
         case .link: "arrow.up.right"
         case .clock: "clock"
+        case .session: "terminal"
+        case .away: "hourglass"
         }
     }
 }
@@ -164,24 +170,57 @@ struct FirstLineMark<Mark: View>: View {
     }
 }
 
-/// The arrow of what opens and folds in place, at the trailing edge of its
-/// line: right while folded, turned down while open, turning as it moves,
-/// in the second ink. Every row may be tapped, so nothing draws an arrow
-/// only to say it opens a page. No other arrow is drawn anywhere.
+/// A control that ends a row and is as wide as its word: the button of a
+/// first step. It stands at the middle of the first line of the row's
+/// words, as a tick's box does. An unseen letter in the words' font gives
+/// that line's height, and the control is laid on its middle with no
+/// height of its own: a row with a button is as tall as one without, and
+/// the button's target reaches into the row's own room above and below.
+struct FirstLineControl<Control: View>: View {
+    @Environment(\.sizes) private var sizes
+    /// The least room it takes down the row, where the row's first line is
+    /// as tall as a glyph's box.
+    var minHeight: CGFloat = 0
+    /// The font of the words it stands beside; nil is a row's title's.
+    var font: Font?
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        ZStack {
+            Text(verbatim: "H").font(font ?? sizes.text.rowTitle).fixedSize().hidden().accessibilityHidden(true)
+            // The control's own words are never the stack's first baseline: the unseen letter's is.
+            control().fixedSize().frame(height: 0).alignmentGuide(.firstTextBaseline) { _ in .greatestFiniteMagnitude }
+        }
+        .frame(minHeight: minHeight)
+        .alignmentGuide(.firstTextBaseline) { $0[.firstTextBaseline] }
+        // Its edge is where a tick's box ends, so buttons, ticks and arrows end one column down the list.
+        .padding(.trailing, (sizes.target - sizes.tick) / 2)
+    }
+}
+
+/// The arrow at the trailing edge of a line, which says what a tap does:
+/// down for what opens or folds in place, turned up while it is open, and
+/// right for a line that opens a page. In the second ink. No other arrow
+/// is drawn anywhere, and nothing moves up or down by hand.
 struct RowChevron: View {
     enum Turn {
+        /// Opens in place: down.
         case closed
+        /// Open in place: up, and a tap closes it.
         case open
+        /// Opens a page: right.
+        case page
     }
 
     var turn: Turn
     @Environment(\.sizes) private var sizes
 
     var body: some View {
-        Image(systemName: Symbol.page.systemName)
+        Image(systemName: (turn == .page ? Symbol.page : Symbol.opens).systemName)
             .font(sizes.font(.footnote, weight: .semibold))
             .foregroundStyle(.inkSecond)
-            .rotationEffect(.degrees(turn == .open ? 90 : 0))
+            // The same arrow turned over as its panel opens, not one arrow put in the place of another.
+            .rotationEffect(.degrees(turn == .open ? 180 : 0))
             .frame(width: sizes(20), height: sizes(20))
             .accessibilityHidden(true)
     }

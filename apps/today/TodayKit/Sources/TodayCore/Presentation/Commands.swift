@@ -8,7 +8,7 @@ import SubstrateScreens
 public enum TodayRoute: Codable, Hashable, Sendable {
     /// The priorities, where a project's flag is set, added or removed.
     case priorities
-    /// Every project, the flagged ones first.
+    /// Every project, under a filter and a search field.
     case projects
     /// One project, by its list's id.
     case project(String)
@@ -20,8 +20,13 @@ public enum TodayRoute: Codable, Hashable, Sendable {
     case task(String)
     /// The plan of the day.
     case plan
-    /// The suggested tasks, grouped by project.
+    /// The suggested tasks, one row each.
     case suggested
+    /// Every open task, grouped by project.
+    case openTasks
+    /// What is not with the owner now: the tasks they are waiting on
+    /// someone for, and the sessions that run (proposal 111).
+    case notWithYou
 }
 
 /// What the assistant is asked about: the thing its box sits under. The
@@ -54,18 +59,21 @@ public extension MossSubject {
 /// The answers a suggested task has, always: the three the assistant may
 /// advise, that it is not the owner's, and the owner's own words.
 public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
-    /// Make it a task.
+    /// Keep as a task.
     case task
-    /// Already done.
+    /// Done.
     case done
-    /// Dismiss.
+    /// Won't do.
     case dismiss
-    /// Not mine: dismissed as Dismiss does, and kept as a
+    /// Not mine: dismissed as "Won't do" does, and kept as a
     /// `today/correction` that says it was never the owner's to do.
     /// Offered only where the repository's corrections can say why.
     case notMine = "notmine"
-    /// Other: the owner says what is wrong, or what to do instead. Offered
-    /// only where the repository keeps such words (`today/correction`).
+    /// Bad suggestion: the owner says what is wrong, or what to do
+    /// instead, in a field of its own. Offered only where the repository
+    /// keeps such words (`today/correction`). With nothing typed it is
+    /// what the row's menu writes under the same name: dismissed, and the
+    /// fixed words kept.
     case other
 
     /// The three the assistant may advise. It never advises the owner's words.
@@ -81,6 +89,26 @@ public enum SuggestedAnswer: String, Codable, Hashable, Sendable, CaseIterable {
         case .other: 3
         }
     }
+}
+
+/// What a long press on a task's row offers beside Done, which is the
+/// tick's own command (`TodayCommand.row`). An open task has `wontDo`
+/// alone; a suggested task has all of them.
+public enum RowAnswer: String, Codable, Hashable, Sendable, CaseIterable {
+    /// "Keep as a task": a suggested task becomes an open one, as its
+    /// answer "Keep as a task" makes it, and no longer fades. At once.
+    case keep
+    /// "Won't do": an open task is dropped with its open steps, as the
+    /// plan's "Won't do" drops one; a suggested task is dismissed, as its
+    /// answer "Won't do" does.
+    case wontDo = "wontdo"
+    /// "Bad suggestion": dismissed, and kept as a `today/correction` that
+    /// says so, for whoever suggests tasks. Nothing is asked of the
+    /// assistant.
+    case bad
+    /// "Not mine": dismissed, and kept as a correction that says it was
+    /// never the owner's to do.
+    case notMine = "notmine"
 }
 
 /// What the owner may choose on something urgent. Urgent is never the
@@ -139,16 +167,19 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Suggested tasks (a draft, then Save)
 
-    /// The owner's pick for one suggested task. Nothing takes effect.
+    /// The owner's pick for one suggested task. Nothing takes effect. The
+    /// answer picked again takes the pick back: none is chosen for the owner.
     case suggest(String, SuggestedAnswer)
-    /// Save, under a project's suggestions on their page or under one
-    /// drawn alone: the ones it draws, by id, and nothing it does not draw
-    /// is answered. `words` is what was typed under "Other", by task: the
-    /// view's until now, as every typed text is.
+    /// "Take Moss's answer for all 12" ("for both" of two): the assistant's answer is picked
+    /// for each of these that has no pick yet. A draft like any pick:
+    /// nothing is written.
+    case suggestAdvised([String])
+    /// Save: the bar at the bottom of the suggested tasks' page, which
+    /// names exactly the ones an answer was chosen for, or the button
+    /// under one drawn alone. Nothing it does not name is answered.
+    /// `words` is what was typed under "Bad suggestion", by task: the view's until
+    /// now, as every typed text is.
     case saveSuggested([String], words: [String: String])
-    /// The rest of a project's suggestions are drawn: the page shows six
-    /// of a group until this. The group's id is the list's, or `none`.
-    case showSuggested(group: String)
 
     // MARK: The plan (a draft, then Save)
 
@@ -193,8 +224,12 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The task's project: a list's id, or nil for none.
     case setProject(task: String, project: String?)
     /// Done. A task with steps still open closes them with it, under the
-    /// same way back.
+    /// same way back. On a suggested task it is the answer "Done".
     case done(String)
+    /// A choice of a task's row's menu, by the task's id: Keep as a task,
+    /// Won't do, Bad suggestion, Not mine. Every one but the first closes
+    /// the row, so a view lets it wait as a finish waits (`finishing`).
+    case row(task: String, RowAnswer)
     /// A finished task is open again. Its steps stay as they are.
     case reopen(String)
     /// A step added to a task, on its page: a task under it, in its list.
@@ -208,7 +243,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Priorities (choices, at once)
 
-    /// A project's flag, on the priorities page, the strip or its own page.
+    /// A project's flag, on the priorities page or its own page.
     case setPriority(project: String, Flag)
     /// A project joins the priorities, or leaves them when it is there
     /// (the square rows of "Add a project").
@@ -258,6 +293,17 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A row of the app's own settings: when the assistant prepares, and
     /// how long an urgent mark nobody checked waits.
     case settings(SettingsCommand)
+    /// One of the two fields about a session's brief was left with other
+    /// words in it: what is added to every brief, or where a session
+    /// starts. Written to the preference; empty clears it.
+    case setBrief(BriefSetting, String)
+
+    // MARK: A page's filter (a choice, at once)
+
+    /// What a page's list is narrowed to: the suggested tasks' project,
+    /// which projects are listed, which of a project's tasks, which open
+    /// tasks. It writes nothing.
+    case filter(PageFilter)
 
     // MARK: The app
 
@@ -271,10 +317,23 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// The app came to the front: what the system may have changed is read
     /// again.
     case foreground
+    /// The app is no longer in front: every send not yet with the provider
+    /// is taken back, its words kept. The owner pressed Send and went
+    /// away, and a system that goes on running the app would let the ten
+    /// seconds end and the reply go with nobody there to stop it. Sent by
+    /// the shell where it reads that the app left the front; coming back
+    /// (`foreground`) sends nothing again by itself.
+    case leftFront
     case clearSaved
     /// The updater found a newer build, or none.
     case offered(String?)
     case dismissProblem
     /// Notifications were allowed or refused when the app asked.
     case notificationsAsked
+
+    // MARK: Where each thing starts (proposal 111)
+
+    /// A reply and its send, a place opened, a task taken back: each thing
+    /// a person can do there is a `StartCommand` (Presentation/StartCards.swift).
+    case start(StartCommand)
 }

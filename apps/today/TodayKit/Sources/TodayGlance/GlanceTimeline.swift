@@ -80,10 +80,10 @@ public extension GlanceDay {
             GlanceItem(id: "meeting:" + meeting.id, glyph: .meeting, title: meeting.title, time: meeting.time, until: meeting.until)
         }
         let outline = GlanceItem(
-            id: "row:task:outline", glyph: .task, title: "Draft the workshop outline", line: "Due today.", flag: .high, project: "Workshop")
+            id: "row:task:outline", glyph: .task, title: "Draft the workshop outline", line: "Due today", flag: .high, project: "Workshop")
         let venue = GlanceItem(id: "row:task:venue", glyph: .task, title: "Reply to the venue", flag: .medium, project: "Workshop")
         let train = GlanceItem(id: "row:task:train", glyph: .task, title: "Book the train", flag: .low, project: "Travel")
-        let walk = GlanceItem(id: "row:routine:walk", glyph: .routine, title: "Evening walk", line: "1 item.")
+        let walk = GlanceItem(id: "row:routine:walk", glyph: .routine, title: "Evening walk", line: "1 item")
         return GlanceDay(
             at: at, date: "Thursday 19 November", dateShort: "Thu 19 Nov", now: outline, next: review, left: "3 tasks and 2 meetings left",
             upcoming: [venue, item(review), train, item(planning), walk],

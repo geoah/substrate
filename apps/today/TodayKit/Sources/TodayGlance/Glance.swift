@@ -8,7 +8,7 @@ import Foundation
 
 /// What a line of the day is: the app's kinds, each drawn as its glyph.
 public enum GlanceGlyph: String, Codable, Hashable, Sendable, CaseIterable {
-    case task, meeting, routine, night, moss, urgent, plan
+    case task, meeting, routine, night, moss, urgent, plan, session
 }
 
 /// A flag, drawn as a stripe in its colour and never as a word. The word is
@@ -72,10 +72,12 @@ public struct GlanceItem: Codable, Equatable, Sendable, Identifiable {
 
 /// A meeting of the rest of today, with its real instants.
 public struct GlanceMeeting: Codable, Equatable, Sendable, Identifiable {
-    /// A meeting's place in a pair that shares time and waits for a choice:
-    /// one band is drawn behind both.
+    /// A meeting's place among the meetings that share time with it and
+    /// wait for one choice, two or a chain of more: one band is drawn
+    /// behind all of them. `second` is the last, and `middle` any between
+    /// the first and the last of a chain.
     public enum Pair: String, Codable, Hashable, Sendable {
-        case first, second
+        case first, second, middle
     }
 
     public var id: String

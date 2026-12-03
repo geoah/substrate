@@ -28,8 +28,8 @@ public enum Flag: String, Codable, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The stripe on the leading edge of whatever carries a flag: a row, an
-/// entry of the strip, a group of what is happening, an item of the plan.
+/// The stripe on the leading edge of whatever carries a flag: a row, a
+/// line of the priorities, a group of what is happening, an item of the plan.
 /// No flag is no stripe. `suggested` draws it hollow: a flag the assistant
 /// suggests and the owner has not chosen.
 public struct Stripe: Codable, Hashable, Sendable {
@@ -49,6 +49,10 @@ public struct Stripe: Codable, Hashable, Sendable {
 public enum Glyph: String, Codable, Hashable, Sendable, CaseIterable {
     // Kinds.
     case task, meeting, routine, night, moss, urgent, plan
+    /// An agent session the owner opened.
+    case session
+    /// What is not with the owner now: waiting on someone, or in a session.
+    case away
     // States and controls a presentation may ask for.
     case done, edit, add, dictate, send, join, document, link, clock
 }

@@ -3,9 +3,10 @@ import TodayGlance
 
 /// The app's own links, which a widget's lines carry and the app is opened
 /// with: `substrate-today://day`, `substrate-today://task/<id>`,
-/// `substrate-today://meeting/<id>`, and the two pages a row of the day
-/// opens, `substrate-today://plan` and `substrate-today://suggested`. A
-/// link is the route of the page it opens, and the day has none.
+/// `substrate-today://meeting/<id>`, and the pages a line of the day
+/// opens, `substrate-today://plan`, `substrate-today://suggested` and
+/// `substrate-today://tasks`, every open task. A link is the route of the
+/// page it opens, and the day has none.
 public enum TodayLinks {
     /// The link that opens a page; nil is the day.
     public static func link(_ route: TodayRoute?) -> String {
@@ -14,6 +15,7 @@ public enum TodayLinks {
         case let .meeting(id): link("meeting", id)
         case .plan: link("plan", nil)
         case .suggested: link("suggested", nil)
+        case .openTasks: link("tasks", nil)
         default: GlanceLinks.day
         }
     }
@@ -29,6 +31,7 @@ public enum TodayLinks {
         case "meeting": return id.isEmpty ? nil : .meeting(id)
         case "plan": return .plan
         case "suggested": return .suggested
+        case "tasks": return .openTasks
         default: return nil
         }
     }

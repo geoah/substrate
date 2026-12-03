@@ -38,7 +38,7 @@ public struct RoutineCard: Codable, Equatable, Hashable, Sendable {
     public var skip: ButtonPresentation?
     /// "Taken at 07:33."
     public var said: String?
-    /// "Not logged since 17 October.": one plain line when nothing has been
+    /// "Not logged since Sat 17 Oct.": one plain line when nothing has been
     /// logged for long.
     public var notLogged: String?
 
@@ -235,12 +235,17 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
     public var opens: TodayRoute?
     /// What the line was written from, as buttons that leave the app: its
     /// page at the source once that is read, and the record itself. None on
-    /// a line written from no record.
+    /// a line written from no record. A line of a project's page has one:
+    /// its page at the source, named for where that is, else the record.
     public var links: [SourceLink]
+    /// The day, as a date, on the first line of each day of a list in one
+    /// time order: "Thu 19 Nov". Nil on the lines after it, and where a
+    /// heading over the lines says the day.
+    public var day: String?
 
     public init(
         id: String, time: String, who: String? = nil, text: String, quote: String? = nil, source: Pill? = nil, opens: TodayRoute? = nil,
-        links: [SourceLink] = []
+        links: [SourceLink] = [], day: String? = nil
     ) {
         self.id = id
         self.time = time
@@ -250,6 +255,7 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
         self.source = source
         self.opens = opens
         self.links = links
+        self.day = day
     }
 }
 
@@ -259,8 +265,9 @@ public struct TimelineLine: Codable, Equatable, Hashable, Sendable, Identifiable
 /// hides it, and the device keeps that choice. What was finished is a row
 /// (`Row.State.done`): a routine done or skipped, a task done, each with a
 /// filled tick that takes it back. A meeting that ended is its own dimmed
-/// row. What is only bookkeeping (the night read, the plan saved) is a
-/// small line with its time. All of it is in one order, by when it happened.
+/// row. What the owner did that is no task (the plan saved, the suggested
+/// tasks saved) is a small line with its time; that the night was read is
+/// not one. All of it is in one order, by when it happened.
 public struct EarlierPresentation: Codable, Equatable, Sendable {
     public enum Entry: Codable, Equatable, Sendable, Identifiable {
         case row(Row)
@@ -293,7 +300,9 @@ public struct EarlierPresentation: Codable, Equatable, Sendable {
 
     /// "Earlier today".
     public var title: String
-    /// "5 done".
+    /// What was finished, named and counted: "13 tasks and 4 routines
+    /// done". A meeting that ended is listed and not counted, and nor is
+    /// a routine that was skipped.
     public var count: String
     public var entries: [Entry]
 
@@ -465,12 +474,12 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The field "Other" shows while it is the pick: what is typed there is
+    /// The field "Bad suggestion" shows while it is the pick: what is typed there is
     /// the view's until the Save, which sends it with `saveSuggested`.
     public struct Other: Codable, Equatable, Hashable, Sendable {
         /// "What is wrong, or what to do instead".
         public var placeholder: String
-        /// "Kept for whoever suggests tasks, and sent to Moss with the task."
+        /// "Kept, so Moss suggests better."
         public var note: String
 
         public init(placeholder: String, note: String) {
@@ -499,9 +508,11 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String
     public var title: String
-    /// "Heard on Wednesday at 21:37, from a message, with Kenji.", from
-    /// when it was said; "Suggested …" where the record only says when the
-    /// suggestion was written.
+    /// Where it came from, as the line under its name, a fragment: "Heard
+    /// Wed 18 Nov 21:37, from a message, with Kenji", from when it was
+    /// said; "Suggested …" where the record only says when the suggestion
+    /// was written. Empty on its own page where the line over its quoted
+    /// ask says the same moment: a view draws no line for it then.
     public var origin: String
     /// What was said, all of it, as Markdown.
     public var quote: String?
@@ -513,7 +524,7 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     public var chips: Chips
     public var stripe: Stripe
     public var options: OptionList
-    /// Set while "Other" is the pick.
+    /// Set while "Bad suggestion" is the pick.
     public var other: Other?
     public var objection: Objection?
     /// Its own Save, where it is drawn alone: it arrived during the day, or
@@ -524,6 +535,23 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     public var pending: Bool
     /// Set where the owner answered it in words: nothing else is drawn.
     public var told: Told?
+    /// Its line as a row of the suggested tasks' page: who asked and when,
+    /// with a real date, "Lena, Tue 1 Dec 18:55", where its advice says who
+    /// (today 8); else who is waiting and since when, in the check's own
+    /// words; else when its words were said and who it is with, "Heard Wed
+    /// 18 Nov 21:37, with Kenji". It names one person at most, and nothing
+    /// the opened row holds names that person again.
+    public var asked: String?
+    /// What the assistant would do, in words, on a closed row, by the
+    /// names the answers have everywhere: "Moss: keep as a task", "Moss:
+    /// done", "Moss: won't do", "Moss is not sure". Nil where it was not
+    /// checked, and where the head of the row's group says the same. "With
+    /// Moss" on one the owner answered in words.
+    public var advised: String?
+    /// The owner's pick while it is a draft, on a closed row, as its
+    /// option names it: "Your answer: Won't do". An opened row says it by
+    /// the option filled.
+    public var chosen: String?
     /// What it was made from, as buttons that leave the app: its page at
     /// the source ("Slack"), and the record itself. Empty where it was made
     /// from nothing: the owner typed it.
@@ -532,7 +560,9 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// assistant's check found it: drawn as a quotation. Nil where `quote`
     /// already holds those words.
     public var proof: String?
-    /// "Waiting on you: Ana Lima, since Monday 23 November."
+    /// Who the check says is waiting, as a row says it: "Ana is waiting
+    /// since Mon 23 Nov". Nil where the row's own line, or the line over
+    /// the quoted ask, names the same person already.
     public var waiting: String?
     /// "Moss is not sure: nothing since shows whether you asked." Set
     /// where the assistant's check could not tell whose the suggestion is
@@ -543,6 +573,15 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// suggestion: the task it is the same as, or the record that shows it
     /// done.
     public var evidence: Evidence?
+
+    /// The reply to what it was made from, where it is drawn alone in the
+    /// day or on its own page and was made from a chat message: the quoted
+    /// ask, what was said since, and one field. Its other answers are the
+    /// suggestion's own options, so the reply carries none.
+    public var reply: ReplyCard?
+    /// The brief for an agent session, where its check asks for one or it
+    /// has a place: composed by the app from records.
+    public var session: SessionBrief?
 
     /// What an advice to drop a suggestion rests on, under a label that
     /// says which: the task the suggestion repeats, as a line that opens
@@ -629,35 +668,44 @@ public struct OverlapCard: Codable, Equatable, Hashable, Sendable, Identifiable 
     }
 }
 
-/// What ties a meeting's line to the line of the meeting it shares time
-/// with. The two stay lines of the day like any other, one under the other
-/// with nothing between them. While no choice is made both are marked, the
-/// second says so, and a tap on either opens the options under them
-/// (`MeetingCard.overlap`); once one is chosen they close, and the meeting
-/// the owner does not go to is struck through.
+/// What ties a meeting's line to the lines of the meetings it shares time
+/// with: two, or a chain of more, which are one choice. They stay lines of
+/// the day like any other, one under the other with nothing between them.
+/// While no choice is made all are marked, the last says so, and a tap on
+/// any opens the options under them (`MeetingCard.overlap`); once a choice
+/// is made they close, and a meeting the owner does not go to is struck
+/// through.
 public struct MeetingTie: Codable, Equatable, Hashable, Sendable {
-    /// The overlap's id: what the two lines open and close together.
+    /// The overlap's id: what its lines open and close together.
     public var id: String
-    /// The other meeting's id.
-    public var other: String
-    /// The second of the two: the options open under it.
+    /// The ids of the other meetings of the overlap, in the order drawn.
+    public var others: [String]
+    /// Not the first of the lines: nothing parts it from the one above.
     public var second: Bool
+    /// The last of the lines: the options open under it.
+    public var last: Bool
     /// No choice is made yet.
     public var toChoose: Bool
-    /// "These two overlap. Choose one.", under the second while no choice
+    /// "These two overlap. Choose one.", under the last while no choice
     /// is made.
     public var ask: String?
-    /// The other meeting leads the day, drawn in full with the options in
-    /// it: this line opens its own card.
+    /// Another meeting of the overlap is drawn in full, with the options
+    /// in it: this line opens its own card.
     public var otherLeads: Bool
 
-    public init(id: String, other: String, second: Bool, toChoose: Bool, ask: String? = nil, otherLeads: Bool = false) {
+    public init(id: String, others: [String], second: Bool, last: Bool, toChoose: Bool, ask: String? = nil, otherLeads: Bool = false) {
         self.id = id
-        self.other = other
+        self.others = others
         self.second = second
+        self.last = last
         self.toChoose = toChoose
         self.ask = ask
         self.otherLeads = otherLeads
+    }
+
+    /// Two meetings that share time: the tie of one of them.
+    public init(id: String, other: String, second: Bool, toChoose: Bool, ask: String? = nil, otherLeads: Bool = false) {
+        self.init(id: id, others: [other], second: second, last: second, toChoose: toChoose, ask: ask, otherLeads: otherLeads)
     }
 }
 
@@ -698,6 +746,9 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// It ended: a dimmed row of what is done, which still opens.
     public var ended: Bool
     public var project: ProjectChip?
+    /// Its first step, as the button its closed line ends with: Join, on
+    /// one that is on now or starts within ten minutes.
+    public var step: FirstStep?
     public var card: MeetingCard
 
     public init(
@@ -739,7 +790,7 @@ public struct MeetingCard: Codable, Equatable, Sendable {
         public var inferred: Pill?
         /// What it is: "#launch, 8 messages", a task's name.
         public var title: String?
-        /// The day its newest part was said: "Tuesday 17 November".
+        /// The day its newest part was said: "Tue 17 Nov".
         public var date: String?
         /// The line that proves the relation, word for word.
         public var quote: String?
@@ -844,7 +895,7 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// `.task`, or `.done` once finished.
     public var glyph: Glyph
     public var title: String
-    /// "Today.", "Friday.", "Done at 11:52.", "A task, not done."
+    /// "Today", "Comes back Fri 20 Nov", "Due Fri 20 Nov", "Done at 11:52".
     public var line: String?
     /// The urgent pill, or Suggested on one the assistant suggests for today.
     public var pill: Pill?
@@ -856,10 +907,22 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// under it, and its own steps.
     public var nesting: Nesting
     public var opens: TodayRoute?
+    /// The tick that ends its line, as a row of the day's does: open, it
+    /// finishes the task with the countdown every tick has; filled, on one
+    /// that is done, it takes that back. Nil on a line that only names a
+    /// task: what a suggestion repeats, what a meeting's dossier holds.
+    public var tick: ButtonPresentation?
+    /// Done, on a line whose filled tick says so: its glyph stays the
+    /// kind's and its title is crossed out, as a done row of the day's is.
+    public var done: Bool
+    /// What a long press on the line offers, where it ends with the tick
+    /// of an open task: Done and Won't do, as a row of the day's does
+    /// (`Row.menu`). Empty on every other line.
+    public var menu: [ButtonPresentation]
 
     public init(
         id: String, glyph: Glyph = .task, title: String, line: String? = nil, pill: Pill? = nil, stripe: Stripe = .none, context: String? = nil,
-        nesting: Nesting = .none, opens: TodayRoute?
+        nesting: Nesting = .none, opens: TodayRoute?, tick: ButtonPresentation? = nil, done: Bool = false, menu: [ButtonPresentation] = []
     ) {
         self.id = id
         self.glyph = glyph
@@ -870,6 +933,9 @@ public struct TaskLine: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.context = context
         self.nesting = nesting
         self.opens = opens
+        self.tick = tick
+        self.done = done
+        self.menu = menu
     }
 }
 
@@ -888,12 +954,13 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
 
     public var id: String
     public var chips: Chips
+    /// Why it matters, where a record says so and the row's own line says
+    /// something else: a row of Next says why it is there, and opened it
+    /// says this first. Nil on the task's own page, whose line says it.
+    public var why: String?
     /// The task's description, all of it, as Markdown: an open task shows
     /// what it holds, in the day as on its own page.
     public var details: String?
-    /// Set on the current item, which is open without being asked, where
-    /// `details` is long: it shows this much until it is asked for all.
-    public var brief: Brief?
     public var left: Left?
     /// "Put off three times.", from the third time.
     public var deferred: String?
@@ -918,16 +985,27 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// "Add a step", on its own page while it is open and the repository's
     /// tasks can hold steps.
     public var addStep: StepField?
+    /// "You opened this at 11:42": the owner went to its place from the app.
+    public var opened: OpenedMark?
+    /// The reply to what it was made from, where it was made from a chat
+    /// message or judged an answer: the quoted ask, what was said since,
+    /// one field, and how its send stands (proposal 111).
+    public var reply: ReplyCard?
+    /// The brief for an agent session, where its check asks for one or it
+    /// has a place: composed by the app from records.
+    public var brief: SessionBrief?
+    /// Who has it, and "Waiting on…".
+    public var holding: Holding?
 
     public init(
-        id: String, chips: Chips = .none, details: String? = nil, brief: Brief? = nil, left: Left? = nil, deferred: String? = nil,
+        id: String, chips: Chips = .none, why: String? = nil, details: String? = nil, left: Left? = nil, deferred: String? = nil,
         markedTitle: String? = nil, marked: MarkedBlock? = nil, doors: [Door] = [], done: ButtonPresentation? = nil, said: String? = nil,
         moss: MossBox? = nil
     ) {
         self.id = id
         self.chips = chips
+        self.why = why
         self.details = details
-        self.brief = brief
         self.left = left
         self.deferred = deferred
         self.markedTitle = markedTitle
@@ -942,7 +1020,7 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
 // MARK: What cannot wait
 
 /// The urgent card. Under its title: the urgent pill with who set it and
-/// when, the text, who else says so, what it took the place of, then its
+/// when, the text, who else says so, then its
 /// options with none selected.
 public struct UrgentCard: Codable, Equatable, Sendable, Identifiable {
     public struct Voice: Codable, Equatable, Hashable, Sendable {
@@ -964,8 +1042,6 @@ public struct UrgentCard: Codable, Equatable, Sendable, Identifiable {
     public var voices: [Voice]
     /// "Moss cannot be reached, so nobody has checked this."
     public var unchecked: String?
-    /// "It takes the place of the vendor check, which waits where you left it."
-    public var took: String?
     public var options: OptionList
     public var chosen: String?
     public var ready: ReadyMessage?
@@ -987,16 +1063,15 @@ public struct UrgentCard: Codable, Equatable, Sendable, Identifiable {
     public var addStep: StepField?
 
     public init(
-        id: String, setBy: String, text: String? = nil, voices: [Voice] = [], unchecked: String? = nil, took: String? = nil,
-        options: OptionList, chosen: String? = nil, ready: ReadyMessage? = nil, project: ProjectChip? = nil, done: ButtonPresentation? = nil,
-        said: String? = nil, moss: MossBox? = nil
+        id: String, setBy: String, text: String? = nil, voices: [Voice] = [], unchecked: String? = nil, options: OptionList,
+        chosen: String? = nil, ready: ReadyMessage? = nil, project: ProjectChip? = nil, done: ButtonPresentation? = nil, said: String? = nil,
+        moss: MossBox? = nil
     ) {
         self.id = id
         self.setBy = setBy
         self.text = text
         self.voices = voices
         self.unchecked = unchecked
-        self.took = took
         self.options = options
         self.chosen = chosen
         self.ready = ready
@@ -1086,7 +1161,9 @@ public struct WrapCard: Codable, Equatable, Sendable {
 
     /// "Done today": what was flagged High, done or still open.
     public var done: [Done]
-    /// "Four others: the proxy update PR, Lin's score, …"
+    /// "13 tasks done today": every task finished today, counted once.
+    /// They are the rows of "Earlier today", and are not written out a
+    /// second time here.
     public var others: String?
     /// "Suggested tasks: twelve made tasks and one dismissed."
     public var suggested: String?
@@ -1094,30 +1171,27 @@ public struct WrapCard: Codable, Equatable, Sendable {
     public var moved: [Titled]
     /// "Carries over: where does each go?"
     public var carry: [Carry]
-    /// "Three suggested tasks are still not answered.": how many, and
-    /// nothing more about them. They are answered on their own page.
-    public var unanswered: String?
-    /// "Open the suggested tasks": the door to that page.
-    public var answer: ButtonPresentation?
-    /// "Dismissed today".
+    /// "Won't do".
     public var dismissed: [Titled]
     /// "Tomorrow": what is first.
     public var tomorrow: String?
+    /// "Sent from Today in your name, 2": every receipt of the day, each
+    /// with its words, where it went, how it was approved and how it
+    /// stands. Nil on a day with none.
+    public var sent: SentSection?
     public var save: SaveRow
     /// The label over each part.
     public var labels = WrapLabels()
 
     public init(
-        done: [Done] = [], others: String? = nil, suggested: String? = nil, moved: [Titled] = [], carry: [Carry] = [],
-        unanswered: String? = nil, answer: ButtonPresentation? = nil, dismissed: [Titled] = [], tomorrow: String? = nil, save: SaveRow
+        done: [Done] = [], others: String? = nil, suggested: String? = nil, moved: [Titled] = [], carry: [Carry] = [], dismissed: [Titled] = [],
+        tomorrow: String? = nil, save: SaveRow
     ) {
         self.done = done
         self.others = others
         self.suggested = suggested
         self.moved = moved
         self.carry = carry
-        self.unanswered = unanswered
-        self.answer = answer
         self.dismissed = dismissed
         self.tomorrow = tomorrow
         self.save = save

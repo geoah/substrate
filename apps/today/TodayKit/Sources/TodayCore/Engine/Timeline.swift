@@ -94,24 +94,28 @@ extension DayEngine {
         return max(own, currentStretch)
     }
 
-    /// The instants after now, up to the end of today, at which the order
-    /// of the day changes with no record changing and no count of minutes
-    /// moving: a run of meetings comes near, a meeting starts or ends, a
-    /// routine comes within its hour, a task moved to a time reaches it,
+    /// The instants after now, up to the end of today, at which the day
+    /// changes with no record changing and no count of minutes moving: a
+    /// meeting comes near, starts or ends, a routine comes within its hour,
+    /// a task moved to a time reaches it, a task due at a time passes it,
     /// something marked urgent that nobody checked starts to interrupt, the
-    /// evening and the closing of the day begin, and the day ends. In
-    /// order, each once. What draws the day ahead of time, a widget's
+    /// night stops being called the night at midday, the evening and the
+    /// closing of the day begin, and the day ends. In order, each once. What draws the day ahead of time, a widget's
     /// timeline, is made at these and at no instant between them.
     var turns: [Date] {
         var out: Set<Date> = [day.startOfTomorrow]
-        for run in runs { out.insert(run.from.addingTimeInterval(-DayEngine.nearWindow)) }
-        for meeting in todaysMeetings { out.formUnion([meeting.start, meeting.end]) }
+        // A meeting comes near, and stands above Next from then.
+        for meeting in todaysMeetings {
+            out.formUnion([meeting.start, meeting.end, meeting.start.addingTimeInterval(-DayEngine.nearWindow)])
+        }
         for routine in todaysRoutines where doneAt(routine) == nil { out.insert(routine.slot.addingTimeInterval(-DayEngine.routineWindow)) }
         for task in day.tasks {
             if let moved = task.notBefore { out.insert(moved) }
+            // What is due at a time today was due once that time has passed.
+            if let due = task.dueAt { out.insert(due) }
             if case .unchecked(interrupts: false)? = urgentState(task) { out.insert(task.updatedAt.addingTimeInterval(day.preference.urgentWait)) }
         }
-        for hour in [DayEngine.eveningHour, DayEngine.closingHour] {
+        for hour in [DayEngine.middayHour, DayEngine.eveningHour, DayEngine.closingHour] {
             if let at = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now) { out.insert(at) }
         }
         return out.filter { $0 > now && $0 <= day.startOfTomorrow }.sorted()
@@ -121,61 +125,116 @@ extension DayEngine {
 
     struct Overlap: Equatable {
         var id: String
+        /// The meetings that share time, in order of their start: two, or
+        /// a chain of more.
         var meetings: [Meeting]
-        /// The owner's choice: a meeting's path, or "both".
+        /// The owner's choice, as the option's id (`optionID`): the paths
+        /// of the meetings he goes to, or "both".
         var chosen: String?
         var chosenAt: Date?
 
         var first: Date { meetings.map(\.start).min() ?? .distantPast }
+
+        /// The paths of the meetings a choice goes to: every one for
+        /// "both", else the ones the option names.
+        func going(_ choice: String) -> Set<String> {
+            choice == Overlap.both ? Set(meetings.map(\.path)) : Set(choice.split(separator: Overlap.separator).map(String.init))
+        }
+
+        /// The option that leaves one meeting early for the other, where
+        /// two overlap and one starts after the other.
+        static let both = "both"
+        /// What parts the paths in an option of several meetings: no
+        /// record's path holds it.
+        static let separator: Character = "+"
+
+        /// The id of the option that goes to `meetings`: its one path, as
+        /// the plan has always kept a choice, or its paths joined.
+        static func optionID(_ meetings: [Meeting]) -> String { meetings.map(\.path).joined(separator: String(separator)) }
     }
 
-    /// Meetings that share time, in pairs: each meeting with the next one
-    /// that starts before it ends, and each meeting in one pair at most.
-    /// Two that only touch do not overlap.
+    static func shareTime(_ a: Meeting, _ b: Meeting) -> Bool { a.start < b.end && b.start < a.end }
+
+    /// Meetings that share time, each group one choice: a meeting with the
+    /// ones it overlaps and the ones those overlap, so four that overlap
+    /// in a row are one overlap and not two pairs to choose between. Two
+    /// that only touch do not overlap.
     var overlaps: [Overlap] {
-        let meetings = todaysMeetings
-        var paired: Set<String> = []
-        var out: [Overlap] = []
-        for (index, first) in meetings.enumerated() where !paired.contains(first.id) {
-            guard let second = meetings[(index + 1)...].first(where: { !paired.contains($0.id) && $0.start < first.end && first.start < $0.end }) else {
-                continue
+        var groups: [[Meeting]] = []
+        var end = Date.distantPast
+        // In order of their start, a meeting joins the group before it while it starts before that group ends.
+        for meeting in todaysMeetings {
+            if !groups.isEmpty, meeting.start < end {
+                groups[groups.count - 1].append(meeting)
+                end = max(end, meeting.end)
+            } else {
+                groups.append([meeting])
+                end = meeting.end
             }
-            paired.formUnion([first.id, second.id])
-            let paths = [first.path, second.path]
-            let record = day.plan?.overlaps.first { Set($0.events) == Set(paths) }
-            out.append(Overlap(id: "ov-\(first.id)+\(second.id)", meetings: [first, second], chosen: record?.chosen, chosenAt: record?.at))
         }
-        return out
+        return groups.filter { $0.count > 1 }.map { meetings in
+            let paths = Set(meetings.map(\.path))
+            let record = day.plan?.overlaps.first { Set($0.events) == paths }
+            return Overlap(id: "ov-" + meetings.map(\.id).joined(separator: "+"), meetings: meetings, chosen: record?.chosen, chosenAt: record?.at)
+        }
     }
 
     func overlap(of meeting: Meeting) -> Overlap? { overlaps.first { $0.meetings.contains { $0.id == meeting.id } } }
 
-    /// "The 15:00 overlap".
-    func name(_ overlap: Overlap) -> String { "The \(clock(overlap.meetings.map(\.start).max() ?? overlap.first)) overlap" }
+    /// "The 15:00 overlap": named for the moment two of its meetings
+    /// first share, the start of the second.
+    func name(_ overlap: Overlap) -> String { "The \(clock(overlap.meetings.count > 1 ? overlap.meetings[1].start : overlap.first)) overlap" }
 
     func text(_ overlap: Overlap) -> String {
         let parts = overlap.meetings.map { "\($0.title) at \(clock($0.start))" }
         return Words.list(parts) + " share time."
     }
 
-    /// An overlap's options: each meeting, and both where one starts after
-    /// the other. `selected` is the owner's choice, or a draft's above the
-    /// plan's Save. The assistant has no option here: nothing in the
-    /// records says which it would choose.
+    /// The most meetings of one overlap whose ways through are worked
+    /// out: past it each meeting alone is an option.
+    static let waysLimit = 10
+
+    /// The ways through an overlap: every set of its meetings no two of
+    /// which share time, and to which no other of them could be added. For
+    /// two it is each alone; for four in a row it is the first with the
+    /// third, the first with the fourth, and the second with the fourth.
+    static func ways(through meetings: [Meeting]) -> [[Meeting]] {
+        guard meetings.count <= waysLimit else { return meetings.map { [$0] } }
+        var out: [[Meeting]] = []
+        func extend(_ chosen: [Meeting], from index: Int) {
+            guard index < meetings.count else {
+                let whole = !meetings.contains { meeting in !chosen.contains { $0.id == meeting.id || shareTime($0, meeting) } }
+                if whole, !chosen.isEmpty { out.append(chosen) }
+                return
+            }
+            if !chosen.contains(where: { shareTime($0, meetings[index]) }) { extend(chosen + [meetings[index]], from: index + 1) }
+            extend(chosen, from: index + 1)
+        }
+        extend([], from: 0)
+        return out
+    }
+
+    /// An overlap's options, one list for the whole of it: each way
+    /// through it, and for two where one starts after the other, both.
+    /// `selected` is the owner's choice, or a draft's above the plan's
+    /// Save. The assistant has no option here: nothing in the records says
+    /// which it would choose.
     func options(_ overlap: Overlap, selected: String?, command: (String) -> TodayCommand) -> OptionList {
-        var rows = overlap.meetings.map { meeting in
-            let others = overlap.meetings.filter { $0.id != meeting.id }.map(\.title)
+        var rows = DayEngine.ways(through: overlap.meetings).map { way in
+            let others = overlap.meetings.filter { meeting in !way.contains { $0.id == meeting.id } }.map(\.title)
+            let id = Overlap.optionID(way)
             return OptionRow(
-                id: meeting.path, name: meeting.title, line: "You go to \(meeting.title). \(Words.list(others)) \(others.count == 1 ? "is" : "are") left.",
-                selected: selected == meeting.path, command: command(meeting.path))
+                id: id, name: way.count == 1 ? way[0].title : way.map(\.title).joined(separator: ", then "),
+                line: "You go to \(Words.list(way.map(\.title))). \(Words.list(others)) \(others.count == 1 ? "is" : "are") left.",
+                selected: selected == id, command: command(id))
         }
         if overlap.meetings.count == 2, overlap.meetings[0].start < overlap.meetings[1].start {
             let (first, second) = (overlap.meetings[0], overlap.meetings[1])
             rows.append(
                 OptionRow(
-                    id: "both", name: "Both: \(first.title) until \(clock(second.start)), then \(second.title)",
-                    line: "No message. \(second.title) starts when you leave \(first.title).", selected: selected == "both",
-                    command: command("both")))
+                    id: Overlap.both, name: "Both: \(first.title) until \(clock(second.start)), then \(second.title)",
+                    line: "No message. \(second.title) starts when you leave \(first.title).", selected: selected == Overlap.both,
+                    command: command(Overlap.both)))
         }
         return OptionList(.round, rows)
     }
@@ -191,7 +250,7 @@ extension DayEngine {
     /// Whether the owner goes to a meeting of an overlap that is chosen.
     func attends(_ meeting: Meeting) -> Bool? {
         guard let overlap = overlap(of: meeting), let chosen = overlap.chosen else { return nil }
-        return chosen == "both" || chosen == meeting.path
+        return overlap.going(chosen).contains(meeting.path)
     }
 
     // MARK: Meetings
@@ -248,19 +307,12 @@ extension DayEngine {
     func taskLine(_ task: TaskItem) -> TaskLine {
         let line: String
         switch task.status {
-        case .done: line = doneLine(task)
-        case .abandoned: line = "Dropped."
-        case .proposed: line = "A suggestion, not answered yet."
+        case .done: line = finishedWords(task)
+        case .abandoned: line = DayEngine.wontDoWords
+        case .proposed: line = "A suggestion, not answered yet"
         case .open:
-            if todaysTasks.contains(where: { $0.id == task.id }) {
-                line = "Today."
-            } else if let moved = task.notBefore, moved > now {
-                line = "\(Words.cap(Words.day(moved, now: now, calendar)))."
-            } else if let due = task.dueDay {
-                line = "Due \(Words.day(due.start(in: calendar, hour: 12), now: now, calendar))."
-            } else {
-                line = "Not today."
-            }
+            // On today, else when it comes back or is due, as a real date and in the words every line says it in.
+            line = todaysTasks.contains(where: { $0.id == task.id }) ? "Today" : comesBack(task) ?? dueWords(task) ?? "Not today"
         }
         let pill: Pill? = task.urgent && task.isOpen ? .urgent : task.isProposed ? .suggested : nil
         return TaskLine(
@@ -268,9 +320,9 @@ extension DayEngine {
             context: stepContext(task), opens: .task(task.id))
     }
 
-    /// The day a record's newest part was said, as a date: "Tuesday 17
-    /// November", never a day named from today.
-    func said(_ at: Date) -> String { Words.longDate(at, calendar) }
+    /// The day a record's newest part was said, as a row says a date:
+    /// "Tue 17 Nov", never a day named from today.
+    func said(_ at: Date) -> String { dated(at) }
 
     /// One link of a dossier as the card draws it: what it is to the
     /// meeting, what it is, the line that proves it, why it matters, the
@@ -278,7 +330,7 @@ extension DayEngine {
     func related(_ link: Dossier.Link, of meeting: Meeting) -> MeetingCard.Related {
         var out = MeetingCard.Related(
             id: link.id, pill: Pill(.neutral, link.label), inferred: link.inferred ? Pill(.caution, "Inferred") : nil, title: link.title,
-            date: link.at.map(said), quote: link.quote, why: link.why)
+            date: link.at.map(said), quote: link.quote.map(Words.unmarked), why: link.why)
         if let task = link.task.flatMap(day.task) {
             // A task is opened as a task: its page, in the app.
             out.title = link.title ?? task.name
@@ -302,7 +354,8 @@ extension DayEngine {
     func meetingCard(_ meeting: Meeting) -> MeetingCard {
         let dossier = day.dossier(meeting)
         let who = people(meeting)
-        let soon = meeting.start.timeIntervalSince(now) <= 10 * 60 && meeting.end > now
+        let over = meeting.end <= now
+        let soon = meeting.start.timeIntervalSince(now) <= 10 * 60 && !over
         var meta: [String] = []
         if let place = meeting.place { meta.append(place) }
         if meeting.count > 1 { meta.append("\(meeting.count) people") }
@@ -311,14 +364,17 @@ extension DayEngine {
         var card = MeetingCard(
             meta: meta.isEmpty ? nil : Words.cap(meta.joined(separator: ", ")), chips: chips, purpose: purpose(of: dossier),
             overlap: overlap(of: meeting).map(card),
-            join: meeting.join.flatMap { url in
-                soon
-                    ? ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: url)
-                    : ButtonPresentation("Join link", glyph: .join, role: .quiet, url: url)
-            },
+            // A meeting that ended is joined no more, and is not prepared for: hours after it, its card led with both.
+            join: over
+                ? nil
+                : meeting.join.flatMap { url in
+                    soon
+                        ? ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: url)
+                        : ButtonPresentation("Join link", glyph: .join, role: .quiet, url: url)
+                },
             moss: mossBox(
                 .meeting(meeting.id), about: meeting.title, named: meeting.title,
-                asks: ["Prepare me in three lines", "What is open with the people in it?"]))
+                asks: (over ? [] : ["Prepare me in three lines"]) + ["What is open with the people in it?"]))
         if let page = meeting.page, let url = URL(string: page), url.scheme?.hasPrefix("http") == true {
             let name = SourcePages.name(of: url)
             card.links = [SourceLink(id: "source", title: name, label: "Open in \(name)", url: page)]
@@ -353,13 +409,13 @@ extension DayEngine {
                 more: !held.isEmpty && rest > 0 ? "\(Words.num(rest)) more \(rest == 1 ? "is" : "are") not listed." : nil)
         }
         if let checked = dossier.checkedAt {
-            card.checked = isToday(checked) ? "Checked at \(clock(checked))." : "Checked \(Words.when(checked, now: now, calendar))."
+            card.checked = isToday(checked) ? "Checked at \(clock(checked))." : "Checked \(dateTime(checked))."
         }
         return card
     }
 
-    /// - Parameter tie: set where the meeting it shares time with is drawn
-    ///   next to it.
+    /// - Parameter tie: set where the meetings it shares time with are
+    ///   drawn next to it.
     func meetingRow(_ meeting: Meeting, leads: Bool, tie: MeetingTie? = nil) -> MeetingRow {
         let who = people(meeting)
         let attends = attends(meeting)
@@ -372,7 +428,7 @@ extension DayEngine {
         var row = MeetingRow(
             id: meeting.id, start: clock(meeting.start), end: clock(meeting.end), title: meeting.title,
             people: who.prefix(3).map { badge(name: $0.name, person: $0.person) },
-            attendance: attends.map { $0 ? "Going." : "Not going." }, line: attends == false ? nil : line,
+            attendance: attends.map { $0 ? "Going." : "Not going." }, line: attends == false ? nil : line.map(Words.fragment),
             until: isNext ? Words.until(meeting.start, now: now) : nil, live: meeting.start <= now && meeting.end > now, leads: leads,
             off: attends == false, card: meetingCard(meeting))
         row.tie = tie

@@ -47,8 +47,8 @@ enum GlanceLook {
     static let cautionWords = Colour(light: 0x8A5A0A, dark: 0xE9BE6A)
     static let cautionFill = Colour(light: 0xFBEFD3, dark: 0x3A2E14)
     static let flagHigh = Colour(light: 0xD63E18, dark: 0xFF8259)
-    static let flagMedium = Colour(light: 0xE7A52A, dark: 0xB8862A)
-    static let flagLow = Colour(light: 0xB1BBCA, dark: 0x6B7686)
+    static let flagMedium = Colour(light: 0xB26B00, dark: 0xCC922D)
+    static let flagLow = Colour(light: 0x748399, dark: 0x8D9AA8)
 
     static func flag(_ flag: GlanceFlag) -> Colour {
         switch flag {
@@ -137,6 +137,7 @@ extension GlanceGlyph {
         case .moss: "sparkles"
         case .urgent: "flame"
         case .plan: "checklist"
+        case .session: "terminal"
         }
     }
 }

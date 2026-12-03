@@ -1,9 +1,10 @@
 import Foundation
 
 /// How the assistant behaves, as Settings draws it: its standing
-/// instructions, oldest first as it reads them, each with a switch and its
-/// text to edit. They are the assistant's everywhere it works, not this
-/// app's alone, and the footer says so.
+/// instructions, oldest first as it reads them, one line each, which opens
+/// in place to all of its words, its switch and its text to edit. They are
+/// the assistant's everywhere it works, not this app's alone, and the
+/// footer says so.
 public struct MossSettings: Codable, Equatable, Hashable, Sendable {
     public struct Row: Codable, Equatable, Hashable, Sendable, Identifiable {
         public var id: String
@@ -28,6 +29,10 @@ public struct MossSettings: Codable, Equatable, Hashable, Sendable {
     /// The words of the editor: its title, and its two buttons.
     public var editTitle = "Edit instruction"
     public var edit = "Edit"
+    /// The switch of an opened instruction, and the word on the line of
+    /// one that is off.
+    public var on = "Moss reads it"
+    public var off = "Off"
     public var save = "Save"
     public var cancel = "Cancel"
 
@@ -36,4 +41,53 @@ public struct MossSettings: Codable, Equatable, Hashable, Sendable {
         self.empty = empty
         self.footer = footer
     }
+}
+
+/// Which of the two fields about a session's brief: both are properties of
+/// the one `today/preference`, under these names.
+public enum BriefSetting: String, Codable, Hashable, Sendable, CaseIterable {
+    /// What the owner adds to every brief.
+    case recipe
+    /// The address that opens a new session at the owner's agent host.
+    case sessionStart
+}
+
+/// Settings, "Preparing the day": what the owner adds to every brief for
+/// an agent session, and where a session starts. Each is a field with its
+/// label over it and one line under it that says what it is for. What is
+/// typed is the view's until the field is left; it is then sent with
+/// `setBrief(_:_:)` and written to the preference.
+public struct BriefSettings: Codable, Equatable, Hashable, Sendable {
+    public struct Field: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: BriefSetting
+        /// "Added to every brief", "Where a session starts".
+        public var label: String
+        /// What the preference holds; empty for nothing.
+        public var text: String
+        public var placeholder: String
+        /// What it is for, and for the address that it holds `{prompt}`.
+        public var hint: String
+        /// The field runs to several lines.
+        public var long: Bool
+
+        public init(id: BriefSetting, label: String, text: String, placeholder: String, hint: String, long: Bool = false) {
+            self.id = id
+            self.label = label
+            self.text = text
+            self.placeholder = placeholder
+            self.hint = hint
+            self.long = long
+        }
+    }
+
+    public var recipe: Field
+    public var sessionStart: Field
+
+    public init(recipe: Field, sessionStart: Field) {
+        self.recipe = recipe
+        self.sessionStart = sessionStart
+    }
+
+    /// The two, in the order drawn.
+    public var fields: [Field] { [recipe, sessionStart] }
 }

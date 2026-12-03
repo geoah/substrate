@@ -36,7 +36,7 @@ public enum TodayFixtures {
             ?? .distantPast
     }
 
-    static func stamp(_ date: Date) -> String { Timestamp.format(date, precision: .seconds) }
+    public static func stamp(_ date: Date) -> String { Timestamp.format(date, precision: .seconds) }
     static func ts(_ clock: String, day offset: Int = 0) -> JSONValue { .string(stamp(at(clock, day: offset))) }
 
     // MARK: The records
@@ -71,9 +71,22 @@ public enum TodayFixtures {
         }
     }
 
+    /// The owner of the invented day, by the name their workspace has for
+    /// them: it is never drawn, since what they wrote is said to be theirs.
+    static let ownerName = "Robin Vale"
+
+    /// Who wrote the message each of these tasks was made from, as its
+    /// record says: the owner's own promises, and what a person asked.
+    /// The others' records name nobody.
+    static let authors: [String: (name: String, mine: Bool)] = [
+        "p-kenji": (ownerName, true), "p-tomas": (ownerName, true), "p-marcus": (ownerName, true), "p-dataplatform": (ownerName, true),
+        "o-ben": (ownerName, true), "t-stefan": ("Stefan Kovac", false), "t-wei": ("Wei Zhao", false),
+    ]
+
     /// Where the invented day's messages can be read at their source: most
     /// in a chat, one as a mail, one in an issue tracker, and one nowhere,
-    /// so its task has the record alone.
+    /// so its task has the record alone. A chat's message says who wrote
+    /// it where its record does (`authors`).
     public static func sources(_ tasks: some Sequence<String>) -> [String: SourcePage] {
         var out: [String: SourcePage] = [:]
         for task in tasks {
@@ -83,8 +96,9 @@ public enum TodayFixtures {
             case "p-casey": out[origin(task)] = SourcePage(name: "Gmail", url: "https://mail.google.com/mail/u/owner@example.com/#all/18c2f0a1b2c3d4e5")
             default:
                 out[origin(task)] = SourcePage(
-                    name: "Slack", url: "https://example.slack.com/archives/C0EXAMPLE/p\(task.utf8.reduce(1_700_000) { ($0 &* 31 &+ Int($1)) % 1_000_000_000 })"
-                )
+                    name: "Slack",
+                    url: "https://example.slack.com/archives/C0EXAMPLE/p\(task.utf8.reduce(1_700_000) { ($0 &* 31 &+ Int($1)) % 1_000_000_000 })",
+                    author: authors[task]?.name, mine: authors[task]?.mine)
             }
         }
         return out
@@ -106,15 +120,25 @@ public enum TodayFixtures {
         return Record(id: id, kind: taskKind, properties: properties, version: 1, createdAt: stamp(created), updatedAt: stamp(created))
     }
 
-    /// - Parameter check: what the check of the suggestion against its
-    ///   source added (today 5): `verdict`, and with it `quote`,
-    ///   `quoteFrom`, `waiting`, `evidence` or `mergeInto`. Empty is an
-    ///   advice written before that, which says only its answer.
-    static func advice(_ task: String, _ answer: String, _ reason: String, objection: String? = nil, check: [String: JSONValue] = [:]) -> Record {
+    /// - Parameters:
+    ///   - check: what the check of the task against its source added
+    ///     (today 5): `verdict`, and with it `quote`, `quoteFrom`,
+    ///     `waiting`, `evidence` or `mergeInto`. Empty is an advice written
+    ///     before that, which says only its answer.
+    ///   - open: the check read the task as an open one (today 8): it
+    ///     writes no `answer`, which is a suggestion's, and says what the
+    ///     task was (`checkedAs`).
+    static func advice(
+        _ task: String, _ answer: String, _ reason: String, objection: String? = nil, check: [String: JSONValue] = [:], open: Bool = false
+    ) -> Record {
         var properties: [String: JSONValue] = ["task": .string("\(taskKind)/\(task)"), "answer": .string(answer), "reason": .string(reason)]
         if let objection { properties["objection"] = .string(objection) }
         for (key, value) in check { properties[key] = value }
         if !check.isEmpty { properties["checkedAt"] = ts("06:40") }
+        if open {
+            properties["answer"] = nil
+            properties["checkedAs"] = "open"
+        }
         return Record(id: task, kind: TodayKinds.advice, properties: properties, version: 1)
     }
 
@@ -908,6 +932,14 @@ public enum TodayFixtures {
         if past("08:38") {
             for id in ["p-kenji", "p-tomas", "p-marcus", "p-dataplatform", "p-ticket", "t-stefan", "t-wei", "p-marco", "p-origin", "o-ben"] {
                 change(id, ["status": "open", "prioritySetBy": "owner"])
+                // Taken on, each was checked again as an open task (today 8): what a check left on a suggestion
+                // is not read on a task. That check writes no `answer`, and says what the task was.
+                guard var checked = byKey["\(TodayKinds.advice)/\(id)"] else { continue }
+                checked.properties["answer"] = nil
+                checked.properties["checkedAs"] = "open"
+                checked.properties["checkedAt"] = ts("08:50")
+                checked.version += 1
+                set(checked)
             }
             // What Moss would drop was saved as it advised: one already done, two dismissed.
             change("p-casey", ["status": "done", "completedAt": ts("08:38")])
@@ -928,11 +960,11 @@ public enum TodayFixtures {
                                 "events": .array(["henrik", "karim"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/henrik"),
                                 "at": ts("08:44"),
                             ],
+                            // Four that overlap in a row are one choice: the standup, then Marcus.
                             [
-                                "events": .array(["standup", "callum"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/standup"),
-                                "at": ts("08:44"),
+                                "events": .array(["standup", "callum", "weekly", "marcus"].map { .string("\(eventKind)/\($0)") }),
+                                "chosen": .string("\(eventKind)/standup+\(eventKind)/marcus"), "at": ts("08:44"),
                             ],
-                            ["events": .array(["weekly", "marcus"].map { .string("\(eventKind)/\($0)") }), "chosen": "both", "at": ts("08:44")],
                             [
                                 "events": .array(["cloud", "audit"].map { .string("\(eventKind)/\($0)") }), "chosen": .string("\(eventKind)/audit"),
                                 "at": ts("08:44"),
@@ -1071,14 +1103,16 @@ public enum TodayFixtures {
             fixture("today-routine", at: "07:38"),
             fixture("today-precall", at: "07:52"),
             fixture("today-catchup", at: "08:20"),
-            // Ten to answer, grouped by project, and three Moss would drop in one closed group at the end of the page.
-            fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan")]),
+            // Ten to answer, in the groups of what Moss found, and three it would drop in the last group, closed.
+            // A suggested task's own page three ways: one the assistant would drop, one a person asked for, and one
+            // made from the owner's own words.
+            fixture("today-suggested", at: "08:30", routes: [.suggested, .task("o-farid"), .task("t-stefan"), .task("p-kenji")]),
             fixture("today-suggested-dismiss", at: "08:30", routes: [.suggested]) { $0.drafts.suggested["p-marcus"] = .dismiss },
             // "Other" is the pick on one, whose description is Markdown and names its source in brackets.
             fixture("today-suggested-other", at: "08:30", routes: [.suggested], edit: other),
             // One was answered in words: it is with the assistant, and its exchange is still here.
             fixture("today-suggested-told", at: "08:30", routes: [.suggested, .task("p-origin")], edit: told),
-            // A repository with over a hundred suggestions: grouped by project, six of a group at a time.
+            // A repository with over a hundred suggestions: one row each, and every row listed.
             fixture("today-backlog", at: "08:30", routes: [.suggested, .task("b-091"), .person(person("odile"))], edit: crowd),
             fixture("today-plan-row", at: "08:40", routes: [.plan, .priorities]),
             fixture("today-plan-draft", at: "08:40", routes: [.plan]) { state in
@@ -1124,7 +1158,7 @@ public enum TodayFixtures {
                 ]
             },
             Fixture(name: "today-empty", app: present(TodayApp.State(), at: "11:30"), routes: [.projects, .priorities, .plan]),
-        ]
+        ] + next
     }
 }
 

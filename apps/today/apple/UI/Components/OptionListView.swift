@@ -24,11 +24,13 @@ struct OptionListView: View {
 
     var body: some View {
         VStack(spacing: 2) {
+            // One grid down the list: where some rows have an icon, a row with none keeps its room.
+            let room = list.rows.compactMap(\.icon).first
             ForEach(list.rows) { row in
                 Button {
                     pane.send(row.command)
                 } label: {
-                    OptionRowView(row: row, mark: list.mark, choice: list.mark == .round ? choice : nil)
+                    OptionRowView(row: row, mark: list.mark, choice: list.mark == .round ? choice : nil, room: row.icon == nil ? room : nil)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(row.selected ? .isSelected : [])
@@ -51,6 +53,14 @@ struct OptionRowView: View {
     /// Where one option at most is chosen, the fill of the chosen row is
     /// the same fill in every row of the list: it moves to the next choice.
     var choice: Namespace.ID?
+    /// An icon of the list's other rows, where this row has none: its room
+    /// is kept, so every name of the list starts on one line.
+    var room: Icon?
+    /// It is a row of a form's section (Settings), which gives every row
+    /// its room and its surface: the option draws neither, and its filled
+    /// mark is what says it is the chosen one, as the rows around it are
+    /// drawn. Not a panel inside the section's own.
+    var formRow = false
 
     @Environment(\.colorScheme) private var scheme
 
@@ -59,6 +69,7 @@ struct OptionRowView: View {
             OptionMark(mark: mark, selected: row.selected)
             if let stripe = row.stripe { FlagSwatch(stripe: stripe).padding(.top, 1) }
             if let icon = row.icon { IconView(icon: icon, size: .chip).padding(.top, 1) }
+            if let room { IconView(icon: room, size: .chip).padding(.top, 1).hidden().accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
                 WrapLayout(spacing: 8) {
                     Text(row.name)
@@ -78,11 +89,15 @@ struct OptionRowView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // A filter's row ends with how many it holds, in the name's own line.
+            if let count = row.count {
+                Text(count).font(sizes.text.option.monospacedDigit()).foregroundStyle(.inkSecond).fixedSize()
+            }
         }
-        .padding(sizes.gap)
-        .frame(minHeight: sizes.target)
+        .padding(formRow ? 0 : sizes.gap)
+        .frame(minHeight: formRow ? nil : sizes.target)
         .background {
-            if row.selected {
+            if row.selected, !formRow {
                 let fill = RoundedRectangle(cornerRadius: sizes.optionRadius, style: .continuous)
                     .fill(.card)
                     .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 1.5, y: 1)
@@ -130,8 +145,9 @@ struct OptionMark: View {
     }
 }
 
-/// A line of an open task that opens its option list in place: "Flag",
-/// "Project", "When". Its chevron points down, and up while it is open.
+/// A line that opens its option list in place: an open task's "Flag",
+/// "Project" and "When", and a page's filter (`FilterDoor`). Its chevron
+/// points down, and up while it is open.
 struct DoorView: View {
     @Environment(\.sizes) private var sizes
     var door: Door
@@ -144,23 +160,7 @@ struct DoorView: View {
             Button {
                 open.toggle()
             } label: {
-                HStack(spacing: 9) {
-                    Text(door.label)
-                        .font(sizes.text.sectionLabel)
-                        .foregroundStyle(.inkSecond)
-                        .frame(minWidth: 54, alignment: .leading)
-                    if let stripe = door.stripe { FlagSwatch(stripe: stripe) }
-                    if let icon = door.icon { IconView(icon: icon, size: .chip) }
-                    Text(door.value)
-                        .font(sizes.text.bodyStrong)
-                        .foregroundStyle(.ink)
-                        .multilineTextAlignment(.leading)
-                    ForEach(door.pills, id: \.self) { PillView($0) }
-                    Spacer(minLength: 4)
-                    RowChevron(turn: open ? .open : .closed)
-                }
-                .frame(minHeight: sizes.target)
-                .contentShape(Rectangle())
+                DoorHead(label: door.label, value: door.value, stripe: door.stripe, icon: door.icon, pills: door.pills, open: open)
             }
             .buttonStyle(.plain)
             .accessibilityValue(door.value)
@@ -176,6 +176,63 @@ struct DoorView: View {
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5) }
+    }
+}
+
+/// The head of a line that opens in place on a card: what it is, what it
+/// holds now, and the arrow of what opens in place, down while closed and
+/// up while open. A door's, and that of any other line of a card that
+/// opens to more than a list of options.
+struct DoorHead: View {
+    @Environment(\.sizes) private var sizes
+    var label: String
+    var value = ""
+    var stripe: Stripe?
+    var icon: Icon?
+    var pills: [Pill] = []
+    var open: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(label)
+                .font(sizes.text.sectionLabel)
+                .foregroundStyle(.inkSecond)
+                .frame(minWidth: 54, alignment: .leading)
+            if let stripe { FlagSwatch(stripe: stripe) }
+            if let icon { IconView(icon: icon, size: .chip) }
+            if !value.isEmpty {
+                Text(value)
+                    .font(sizes.text.bodyStrong)
+                    .foregroundStyle(.ink)
+                    .multilineTextAlignment(.leading)
+            }
+            ForEach(pills, id: \.self) { PillView($0) }
+            Spacer(minLength: 4)
+            RowChevron(turn: open ? .open : .closed)
+        }
+        .frame(minHeight: sizes.target)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A page's filter: the line that says what the page lists, which opens
+/// its one list in place (`DoorView`). A choice takes effect at once: it is
+/// seen filled, then the list closes over what it left.
+struct FilterDoor: View {
+    var door: Door
+    /// What keeps the filter's list open or closed.
+    var id: String
+
+    @Environment(PaneViewState.self) private var state
+
+    var body: some View {
+        DoorView(door: door, open: state.open(id))
+            .onChange(of: door.options.selected?.id) { _, _ in
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    if state.isOpen(id) { state.toggle(id) }
+                }
+            }
     }
 }
 

@@ -28,8 +28,8 @@ public struct DayEngine: Sendable {
 
     /// The initials each project is drawn by. Two projects never share
     /// them: the flagged ones choose first, in flag order, then the rest by
-    /// name, and one whose initials are taken is drawn by the first two
-    /// letters of its first word.
+    /// name, and one whose initials are taken is drawn by two letters of
+    /// its own that no project before it took (`Words.letters`).
     static func initials(_ lists: [ListItem]) -> [String: String] {
         let order = lists.sorted {
             (!$0.active ? 1 : 0, $0.flag?.rank ?? 3, $0.name.lowercased(), $0.id) < (!$1.active ? 1 : 0, $1.flag?.rank ?? 3, $1.name.lowercased(), $1.id)
@@ -37,11 +37,7 @@ public struct DayEngine: Sendable {
         var taken: Set<String> = []
         var out: [String: String] = [:]
         for list in order {
-            var mine = Words.initials(list.name, last: false)
-            if taken.contains(mine) {
-                let other = Words.firstTwo(list.name)
-                if !taken.contains(other) { mine = other }
-            }
+            let mine = Words.letters(list.name, taken: taken)
             taken.insert(mine)
             out[list.id] = mine
         }
@@ -170,44 +166,34 @@ public struct DayEngine: Sendable {
         }
     }
 
+    /// How many tasks are still to do today, as a widget says how the day
+    /// stands ("3 tasks left", "2 of 6 tasks done"): the tasks in the order
+    /// of the day and what cannot wait, each once. It is counted over the
+    /// day, as it was before the day led with Next, and never over the
+    /// rows Next draws, which are seven at most. But never fewer than the
+    /// tasks Next shows (`shown`), so a widget lists no task that it does
+    /// not count: before the plan is saved Next can hold more tasks than
+    /// today has, flagged ones that are not due today. An open task alone:
+    /// a suggested task is no task of the owner's until it is made one.
+    func tasksAhead(with shown: Set<String> = []) -> Int {
+        max(Set(todaysTasks.map(\.id)).union(interrupting.map(\.id)).count, shown.count)
+    }
+
     /// The suggested tasks still waiting for an answer. One the owner
     /// answered in words is with the assistant, and is not asked again.
     var proposed: [TaskItem] { day.tasks.filter { $0.isProposed && correction(of: $0) == nil } }
 
     /// Whether the assistant would drop a suggestion: its check found it a
     /// task already, done, or not the owner's (`Advice.drops`).
-    func drops(_ task: TaskItem) -> Bool { day.advice[task.id]?.drops ?? false }
+    func drops(_ task: TaskItem) -> Bool { advice(task)?.drops ?? false }
 
     /// The suggestions to answer: the ones waiting that the assistant
-    /// would not drop. They are what the day counts.
+    /// would not drop.
     var toAnswer: [TaskItem] { proposed.filter { !drops($0) } }
 
     /// The ones waiting that the assistant would drop: one closed group at
     /// the end of their page, each with every option still there.
     var wouldDrop: [TaskItem] { proposed.filter(drops) }
-
-    /// While more than this many wait, a new suggestion is not a row of
-    /// its own: every one is answered on the page.
-    static let heardLimit = 12
-
-    var suggestedCrowded: Bool { toAnswer.count > DayEngine.heardLimit }
-
-    /// The ones the day's row counts: every one to answer, until a group
-    /// of the page is saved; after that, a new one is a row of its own
-    /// while few wait.
-    var morningSuggested: [TaskItem] {
-        guard let saved = day.notes.suggestedSavedAt, !suggestedCrowded else { return toAnswer }
-        return toAnswer.filter { $0.createdAt <= saved }
-    }
-
-    /// The ones that arrived since, each a row of its own with its own
-    /// Save; and one of them answered in words, while that exchange is
-    /// here. One the assistant would drop is no row of the day: it waits
-    /// in its group on the page.
-    var heard: [TaskItem] {
-        guard let saved = day.notes.suggestedSavedAt, !suggestedCrowded else { return [] }
-        return day.tasks.filter { $0.isProposed && $0.createdAt > saved && !drops($0) && (correction(of: $0) == nil || toldItem($0) != nil) }
-    }
 
     // MARK: Urgent
 

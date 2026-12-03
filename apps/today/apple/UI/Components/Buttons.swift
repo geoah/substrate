@@ -23,6 +23,12 @@ struct TodayButtonStyle: ButtonStyle {
         case beside
         /// Tinted and lower, with the same target: All projects, Open.
         case small
+        /// Tinted and as low as a line of words lets it be, with the same
+        /// target: the first step that ends a row of Next. What stands
+        /// under the row's title runs under it untouched.
+        case step
+        /// The same, filled in ink: Join, where it ends a meeting's line.
+        case stepPrimary
         /// Tinted, lower still and in the second ink, with the same target:
         /// a link out under a line of a timeline, where every line has some.
         case link
@@ -36,6 +42,10 @@ struct TodayButtonStyle: ButtonStyle {
     /// with a darker one draining out of it, so its word reads on both.
     /// Nil for a button that is not counting.
     var left: Double?
+    /// The button stands under another control (a row's tick): its target
+    /// is a whole one still, hung below its shape, so a touch on the
+    /// control over it is never this button's.
+    var hangs = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
     @Environment(\.sizes) private var sizes
@@ -45,14 +55,14 @@ struct TodayButtonStyle: ButtonStyle {
             .font(kind == .wide || kind == .beside ? sizes.text.wideButton : kind == .link ? sizes.text.sectionLabel : sizes.text.button)
             .multilineTextAlignment(.center)
             .foregroundStyle(left == nil ? words : .ink)
-            .padding(.horizontal, kind == .link ? 10 : kind == .small ? 13 : kind == .beside ? 20 : 16)
-            .padding(.vertical, kind == .link ? 3 : 6)
+            .padding(.horizontal, kind == .link ? 10 : low ? 12 : kind == .small ? 13 : kind == .beside ? 20 : 16)
+            .padding(.vertical, kind == .link ? 3 : low ? 4 : 6)
             .frame(maxWidth: kind == .wide ? .infinity : nil, minHeight: height)
             .background {
                 if let left { drain(left) } else { fill }
             }
             .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.35)
-            .touchTarget()
+            .contentShape(HangingTarget(hangs: hangs))
     }
 
     /// The countdown: the quiet fill, and over it a darker one whose
@@ -66,10 +76,14 @@ struct TodayButtonStyle: ButtonStyle {
             }
     }
 
+    /// The first step that ends a row: lower than every other button with a word.
+    private var low: Bool { kind == .step || kind == .stepPrimary }
+
     private var height: CGFloat {
         switch kind {
         case .wide, .beside: 52
         case .small: 34
+        case .step, .stepPrimary: 28
         case .link: 26
         default: sizes.target
         }
@@ -77,8 +91,8 @@ struct TodayButtonStyle: ButtonStyle {
 
     private var words: Color {
         switch kind {
-        case .primary, .wide: .onAction
-        case .secondary, .onTint, .outlined, .beside, .small: .ink
+        case .primary, .wide, .stepPrimary: .onAction
+        case .secondary, .onTint, .outlined, .beside, .small, .step: .ink
         case .link: .inkSecond
         case .destructive: .urgentWords
         }
@@ -87,14 +101,30 @@ struct TodayButtonStyle: ButtonStyle {
     @ViewBuilder private var fill: some View {
         let shape = Capsule()
         switch kind {
-        case .primary, .wide: shape.fill(.action)
-        case .secondary, .small: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
+        case .primary, .wide, .stepPrimary: shape.fill(.action)
+        case .secondary, .small, .step: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.12 : 0.07))
         case .link: shape.fill(TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.055))
         case .onTint:
             shape.fill(.card).shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
         case .outlined, .beside: CapsuleOutline().strokeBorder(TodayLook.ink.color.opacity(0.28), lineWidth: 1.5)
         case .destructive: CapsuleOutline().strokeBorder(TodayLook.urgent.color.opacity(0.55), lineWidth: 1.5)
         }
+    }
+}
+
+/// A button's target: a whole one around its shape (`TouchTarget`), or,
+/// where it hangs under another control, a whole one that begins a little
+/// over its shape and reaches down.
+struct HangingTarget: Shape {
+    var hangs: Bool
+    /// How far over its shape a hanging target reaches.
+    static let over: CGFloat = 2
+
+    func path(in rect: CGRect) -> Path {
+        guard hangs else { return TouchTarget().path(in: rect) }
+        let least = DesignTokens.touchTarget
+        let wide = rect.insetBy(dx: min(0, (rect.width - least) / 2), dy: 0)
+        return Path(CGRect(x: wide.minX, y: rect.minY - Self.over, width: wide.width, height: max(rect.height + Self.over, least)))
     }
 }
 
@@ -130,7 +160,9 @@ extension ButtonStyle where Self == TodayButtonStyle {
 }
 
 /// A button's word with the glyph of what it does before it, or the right
-/// chevron after it when it opens a page.
+/// chevron after it when it opens a page. The arrow of a link that opens
+/// elsewhere stands after the word, as it does on every other button that
+/// leaves the app ("Open", a source's name).
 struct ButtonWord: View {
     @Environment(\.sizes) private var sizes
     var text: String
@@ -139,8 +171,9 @@ struct ButtonWord: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if let glyph { Image(systemName: glyph.systemName).font(sizes.font(.footnote, weight: .bold)) }
+            if let glyph, glyph != .link { Image(systemName: glyph.systemName).font(sizes.font(.footnote, weight: .bold)) }
             Text(text)
+            if glyph == .link { Image(systemName: Symbol.leaves.systemName).font(sizes.font(.caption, weight: .bold)).accessibilityHidden(true) }
             if opensPage { Image(systemName: Symbol.page.systemName).font(sizes.font(.caption, weight: .bold)) }
         }
     }

@@ -6,10 +6,9 @@ import SubstrateCore
 public struct Drafts: Codable, Equatable, Sendable {
     /// The pick for each suggested task, by its id.
     public var suggested: [String: SuggestedAnswer] = [:]
-    /// The groups of the suggested tasks' page that draw all they hold,
-    /// by the list's id or `none`: a group draws six until it is asked for
-    /// the rest, and its Save answers only what it draws.
-    public var suggestedShown: Set<String> = []
+    /// What each page's list is narrowed to (`Filters`). No draft of an
+    /// answer: a choice that writes nothing, kept while the app is open.
+    public var filters = Filters()
     /// The plan page's draft; nil while it shows what the assistant suggests.
     public var plan: PlanDraft?
     /// Where each unfinished thing goes, on the wrap.
@@ -26,7 +25,7 @@ public struct Drafts: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         suggested = try values.decodeIfPresent([String: SuggestedAnswer].self, forKey: .suggested) ?? [:]
-        suggestedShown = try values.decodeIfPresent(Set<String>.self, forKey: .suggestedShown) ?? []
+        filters = try values.decodeIfPresent(Filters.self, forKey: .filters) ?? Filters()
         plan = try values.decodeIfPresent(PlanDraft.self, forKey: .plan)
         carry = try values.decodeIfPresent([String: String].self, forKey: .carry) ?? [:]
         held = try values.decodeIfPresent([String: Flag].self, forKey: .held) ?? [:]
@@ -71,10 +70,16 @@ public struct DayNotes: Codable, Equatable, Sendable {
     public var suggestedSavedAt: Date?
     /// How the suggested tasks were saved: made tasks, already done, dismissed.
     public var suggestedSaved: [Int] = [0, 0, 0]
-    /// The suggested tasks answered "Already done" today: finished, but not
+    /// The suggested tasks answered "Done" today: finished, but not
     /// something done today. Optional, so the notes an earlier build kept
     /// still read.
     public var suggestedDone: Set<String>?
+    /// The suggested tasks ticked done from their row today, which answers
+    /// them "Already done": each is a row of what is done, whose filled
+    /// tick takes it back, and was never a task of the owner's, so a
+    /// widget counts it neither as done nor as left. Opened again, it is a
+    /// task. Optional, as above.
+    public var suggestedTicked: Set<String>?
     /// When each task was marked done here today, by its id: the server
     /// stamps `completedAt` only once the write reaches it, and the task is
     /// a row of what is done from the moment it is marked. Optional, as above.
@@ -242,6 +247,17 @@ public struct Day: Sendable {
     public var threads: [String: MossThread] = [:]
     /// False once the assistant could not be reached and until it answers.
     public var reachable = true
+    /// Whether the records the day is drawn from were read: false while
+    /// the device has not handed over what it kept, and through a first
+    /// read of the repository, when what it kept may be nothing. Until
+    /// then a thing with no log is not known to be open, and is not drawn
+    /// as if it were.
+    public var read = true
+    /// Whether the day's meetings were read: false where the repository
+    /// holds a calendar and no read of it that covers today has answered,
+    /// from the server or from what the device kept. Until then the clock
+    /// is not known to be empty, and says it is being read.
+    public var meetingsRead = true
     /// The records' versions, for the writes: by `kind/id`.
     public var versions: [String: Int] = [:]
     /// Whether the repository holds each part: a part it lacks stays empty.
@@ -250,6 +266,9 @@ public struct Day: Sendable {
     public var server: URL?
     /// The page at its source of each record read for one, by its path.
     public var sources: [String: SourcePage] = [:]
+    /// Where each thing starts and who has it (proposal 111): sessions,
+    /// receipts, replies and what the owner opened (Model/Starts.swift).
+    public var starts = Starts()
 
     public init(now: Date, calendar: Calendar) {
         self.now = now
@@ -281,9 +300,8 @@ public struct Day: Sendable {
 
     /// The buttons that open what something was made from: its page at the
     /// source, once that is read, and the record itself.
-    /// - Parameter placeSaid: see `SourcePages.links(for:page:server:placeSaid:)`.
-    public func links(for path: String?, placeSaid: Bool = false) -> [SourceLink] {
-        SourcePages.links(for: path, page: path.flatMap { sources[$0] }, server: server, placeSaid: placeSaid)
+    public func links(for path: String?) -> [SourceLink] {
+        SourcePages.links(for: path, page: path.flatMap { sources[$0] }, server: server)
     }
 
     /// Where something written from a record came from, as a line says it
@@ -309,10 +327,13 @@ public struct Day: Sendable {
     public mutating func take(_ records: some Sequence<Record>) {
         for record in records {
             versions["\(record.kind)/\(record.id)"] = record.version
+            starts.take(record)
             switch record.kind {
             case TodayKinds.list: if let item = ListItem(record) { lists.append(item) }
             case TodayKinds.task: if let item = TaskItem(record) { tasks.append(item) }
-            case TodayKinds.advice: if let item = Advice(record) { advice[item.task] = item }
+            case TodayKinds.advice:
+                guard let item = Advice(record) else { break }
+                advice[item.task] = item
             case TodayKinds.correction:
                 guard let item = Correction(record) else { break }
                 if item.reason == Correction.notRelated, let link = item.link {

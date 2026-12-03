@@ -16,6 +16,23 @@ struct PaneActions: Sendable {
     var chat: (@MainActor @Sendable (ChatDoor, String?) -> Void)?
     /// The assistant is asked about one thing, from its box.
     @MainActor func ask(_ subject: MossSubject, _ text: String) { send(.ask(subject, text)) }
+
+    /// Does what a button says, all of it: sends its command, opens its
+    /// page, opens its address. One button may say two: "Open the thread",
+    /// on a reply that may have gone, opens the thread and tells the core
+    /// the owner went, which their own word about the reply then rests on.
+    @MainActor func perform(_ button: ButtonPresentation) {
+        if let command = button.command { send(command) }
+        if let route = button.opens { open(route) }
+        if let url = button.url { openURL(url) }
+    }
+
+    /// "Copy and open", and "Copy the brief": the words go to the
+    /// clipboard first, then the button does what it says.
+    @MainActor func copy(_ text: String, then button: ButtonPresentation, to clipboard: @MainActor (String) -> Void) {
+        clipboard(text)
+        perform(button)
+    }
 }
 
 /// What draws a conversation with the assistant: the chat's own screen,
@@ -70,7 +87,7 @@ struct PaneButton: View {
     var button: ButtonPresentation
     /// Inside a tinted box, where the quiet fill would not show.
     var onTint = false
-    /// Lower, with the same target: the strip's All projects, a line's Open.
+    /// Lower, with the same target: the bar's Projects, a line's Open.
     var small = false
     /// An outlined button that stands beside a wide one, at its height: Skip.
     var beside = false
@@ -111,14 +128,15 @@ struct PaneButton: View {
     @ViewBuilder private var plain: some View {
         if button.iconOnly, button.glyph == .done {
             // A tick is no icon in a tinted circle: empty while its thing is open, filled once it is finished.
-            TickButton(label: button.title, done: button.role == .primary, part: button.part, action: act)
+            TickButton(label: button.spoken, done: button.role == .primary, part: button.part, action: act)
         } else if button.iconOnly, let glyph = button.glyph {
-            IconButton(glyph, label: button.title, small: small, look: button.role == .primary ? .filled : .quiet, action: act)
+            IconButton(glyph, label: button.spoken, small: small, look: button.role == .primary ? .filled : .quiet, action: act)
         } else {
             Button(action: act) {
-                ButtonWord(text: button.title, glyph: button.glyph, opensPage: button.opens != nil)
+                ButtonWord(text: button.title, glyph: button.wordGlyph, opensPage: button.opens != nil)
             }
             .buttonStyle(.today(kind))
+            .said(button.said)
         }
     }
 
@@ -133,10 +151,77 @@ struct PaneButton: View {
 
     private func act() {
         if let instead { return instead() }
-        if let command = button.command { pane.send(command) }
-        if let route = button.opens { pane.open(route) }
-        if let url = button.url { pane.openURL(url) }
+        pane.perform(button)
     }
+}
+
+/// The menu behind a long press on a task's row, wherever it is drawn (a
+/// row of the day, a line of the page of every open task, a line of a
+/// project's page): the system's own menu, which a right click opens on a
+/// Mac, with each entry the core gives, in its order. An entry does what
+/// its button says; one that closes the row is a finish, so it waits in
+/// the row's tick's place where the same control takes it back, and
+/// nothing asks to confirm. A row with no entries has no menu.
+private struct RowMenu: ViewModifier {
+    var entries: [ButtonPresentation]
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        if entries.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                ForEach(entries, id: \.title) { entry in
+                    // The word drawn is the entry's; a screen reader is told whose it is.
+                    Button(entry.title) { pane.perform(entry) }.said(entry.said)
+                }
+            }
+        }
+    }
+}
+
+/// The same entries as a screen reader's actions, on the element that
+/// names the row. An action is nothing drawn: it is named in full, with
+/// its task (`ButtonPresentation.spoken`), as it is read out of the row's
+/// own context in the list of actions.
+private struct RowActions: ViewModifier {
+    var entries: [ButtonPresentation]
+    @Environment(\.pane) private var pane
+
+    func body(content: Content) -> some View {
+        if entries.isEmpty {
+            content
+        } else {
+            content.accessibilityActions {
+                ForEach(entries, id: \.title) { entry in
+                    Button(entry.spoken) { pane.perform(entry) }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Names a control to a screen reader where its presentation says more
+    /// than the word drawn (`ButtonPresentation.said`): whose Stop it is,
+    /// which task a menu's entry is of. Where it says no more, the control
+    /// is named by what it draws, as before.
+    @ViewBuilder func said(_ said: String?) -> some View {
+        if let said { accessibilityLabel(said) } else { self }
+    }
+
+    /// Gives a task's row its menu behind a long press (`RowMenu`).
+    func rowMenu(_ entries: [ButtonPresentation]) -> some View { modifier(RowMenu(entries: entries)) }
+    /// Gives the row's own element the menu's entries as actions (`RowActions`).
+    func rowActions(_ entries: [ButtonPresentation]) -> some View { modifier(RowActions(entries: entries)) }
+}
+
+extension ButtonPresentation {
+    /// The glyph before a button's word. Never the tick: a button that
+    /// showed one before it was pressed read as a thing already done, and
+    /// VoiceOver read it as selected. What says a thing is finished is its
+    /// tick's box, filled, and the line that follows a Save.
+    var wordGlyph: Glyph? { glyph == .done ? nil : glyph }
 }
 
 /// What something was made from, as buttons that leave the app: the place
@@ -183,7 +268,9 @@ struct ActionRow: View {
                 HStack(spacing: sizes.betweenButtons) {
                     PaneButton(action)
                     Spacer(minLength: 0)
-                    SourceLinksView(links: links)
+                    // The line is taken only where both have room: the links keep their words on it, where a
+                    // stack's equal shares would cut them beside a short button.
+                    SourceLinksView(links: links).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     PaneButton(action)
@@ -220,15 +307,23 @@ struct FinishingControl: View {
 
     private var phase: Finishing.Phase { state.phase(key) ?? .settled }
 
+    /// What waits is a choice of a row's menu that closes the row without
+    /// finishing its task (Won't do, Bad suggestion, Not mine): its way
+    /// back keeps the undo arrow, and is never drawn as a filled tick,
+    /// which says done.
+    private var drops: Bool {
+        if case .row = button.command { true } else { false }
+    }
+
     var body: some View {
         Group {
             if button.iconOnly {
-                if phase == .counting { ring } else { TickButton(label: "Undo", done: true, action: back) }
+                if phase == .counting || drops { ring } else { TickButton(label: "Undo", done: true, action: back) }
             } else {
                 Button(action: back) {
                     // The word it stands for, unseen under "Undo": the button keeps its width.
                     ZStack {
-                        ButtonWord(text: button.title, glyph: button.glyph).hidden()
+                        ButtonWord(text: button.title, glyph: button.wordGlyph).hidden()
                         HStack(spacing: 6) {
                             Image(systemName: Symbol.undo.systemName).font(sizes.font(.footnote, weight: .bold))
                             Text("Undo")

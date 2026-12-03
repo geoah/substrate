@@ -9,7 +9,7 @@ public struct WrapLabels: Codable, Equatable, Hashable, Sendable {
     public var done = "Done today"
     public var moved = "Moved earlier today"
     public var carry = "Carries over: where does each go?"
-    public var dismissed = "Dismissed today"
+    public var dismissed = "Won't do"
     public var tomorrow = "Tomorrow"
 
     public init() {}
@@ -43,6 +43,8 @@ public struct PageLabels: Codable, Equatable, Hashable, Sendable {
 public struct ControlWords: Codable, Equatable, Hashable, Sendable {
     public var back = "Back"
     public var close = "Close"
+    /// The button that empties a search field.
+    public var clear = "Clear"
     public var send = "Send"
     public var add = "Add"
     public var dictate = "Dictate"

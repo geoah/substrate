@@ -59,22 +59,44 @@ extension DayEngine {
     /// that the owner chose to do today.
     var pickedForToday: [TaskItem] { candidates.filter(ticked) + leftTasks.filter { leftChoice($0) == "today" } }
 
+    /// An option that puts a task on a later day, named with that day as
+    /// a task's "When" names it: "Tomorrow, Fri 20 Nov", "Next week, Mon 23
+    /// Nov". Next week is the day the close writes for it: the Monday
+    /// after, or tomorrow where that is the same day.
+    func dayNamed(_ option: (id: String, name: String, line: String)) -> String {
+        switch option.id {
+        case "tomorrow": "\(option.name), \(dated(day.startOfTomorrow))"
+        case "nextweek": "\(option.name), \(dated(whenOptions.first { $0.id == "nextweek" }?.notBefore ?? day.startOfTomorrow))"
+        default: option.name
+        }
+    }
+
     static let leftOptions: [(id: String, name: String, line: String)] = [
         ("today", "Today", "It goes into today's order."), ("tomorrow", "Tomorrow", "It leaves today and comes back tomorrow."),
-        ("drop", "Drop it", "Closed as not done."),
+        ("drop", DayEngine.wontDoWords, "Closed as not done."),
     ]
+
+    /// What a task yesterday left says under its name: when it was due,
+    /// as a real date, and why it matters where its record says. One of
+    /// them is a fragment, as a row's line is ("Was due Fri 13 Nov"); the
+    /// day and a reason together are two sentences.
+    func leftWords(of task: TaskItem) -> String {
+        guard let reason = task.reason else { return dueWords(task) ?? "" }
+        return dueWords(task).map { Words.dot($0) + " " + reason } ?? Words.fragment(reason)
+    }
 
     func leftItem(_ task: TaskItem) -> PlanPage.Left {
         let chosen = leftChoice(task)
         return PlanPage.Left(
-            id: task.id, title: task.name, line: ["It was due \(dueWord(task)).", task.reason].compactMap { $0 }.joined(separator: " "),
+            // When it was due, as a real date, and why it matters where its record says.
+            id: task.id, title: task.name, line: leftWords(of: task),
             // Its line says when it was due: its chips are its project and its people.
             chips: Chips(project: chip(task.list), people: people(task)), stripe: stripe(task),
             options: OptionList(
                 .round,
                 DayEngine.leftOptions.map { option in
                     OptionRow(
-                        id: option.id, name: option.name, line: option.line, selected: chosen == option.id,
+                        id: option.id, name: dayNamed(option), line: option.line, selected: chosen == option.id,
                         command: .planLeft(task.id, option: option.id))
                 }))
     }
@@ -148,9 +170,14 @@ extension DayEngine {
         let moved = left.filter { ["tomorrow", "drop"].contains(leftChoice($0) ?? "") }.count
         var bar =
             picked.isEmpty
-            ? "Nothing is ticked for today." : "\(unchanged ? "\(picked.count)" : "Save \(picked.count)") for today, \(high) of them High. "
+            ? "Nothing is ticked for today." : "\(unchanged ? "\(picked.count)" : "Save \(picked.count)") for today, \(high) of them High."
         if !picked.isEmpty {
-            bar += going > 0 ? "\(going) \(going == 1 ? "message goes" : "messages go")." : "No message goes."
+            // What goes out is said where something could: with no message to send, none is said not to go.
+            if going > 0 {
+                bar += " \(going) \(going == 1 ? "message goes" : "messages go")."
+            } else if !sendRows.isEmpty {
+                bar += " No message goes."
+            }
             if openOverlaps > 0 { bar += " \(openOverlaps) \(openOverlaps == 1 ? "overlap is" : "overlaps are") left to choose later." }
         }
         if moved > 0 { bar += " \(Words.num(moved)) from yesterday \(moved == 1 ? "leaves" : "leave") today." }
@@ -166,16 +193,18 @@ extension DayEngine {
             note: picked.isEmpty || empty.isEmpty ? nil : empty.map { "\($0.name) is flagged High and has nothing ticked for today." }.joined(separator: " "),
             barLine: bar + (asked > 0 ? " \(Words.num(asked)) from yesterday \(asked == 1 ? "has" : "have") no answer yet." : ""),
             save: ButtonPresentation(
-                "Save the plan", glyph: .done, role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
+                "Save the plan", role: .primary, wide: true, enabled: (!picked.isEmpty || moved > 0) && !unchanged, command: .planSave),
             reset: day.drafts.plan == nil ? nil : ButtonPresentation("Reset", role: .quiet, command: .planReset),
             saved: day.plan?.savedAt.map { "Plan saved at \(clock($0))." },
             empty: all.isEmpty && left.isEmpty ? "Nothing is on the table today." : nil)
     }
 
-    /// "One is left from yesterday", for the plan's row in the day.
+    /// "one left from yesterday", for the plan's row in the day, whose
+    /// line is a fragment: its parts are joined by commas and it ends
+    /// with no stop.
     var leftLine: String? {
         let left = leftTasks.count
-        return left == 0 ? nil : "\(Words.num(left)) \(left == 1 ? "is" : "are") left from yesterday"
+        return left == 0 ? nil : "\(Words.low(Words.num(left))) left from yesterday"
     }
 
     /// "Plan the day", in the day before the plan is saved: one row that
@@ -183,10 +212,9 @@ extension DayEngine {
     func planRow(state: Row.State) -> Row? {
         guard !planSaved, !candidates.isEmpty || !overlaps.isEmpty || !leftTasks.isEmpty else { return nil }
         let open = overlaps.filter { $0.chosen == nil }.count
-        var line = "What is for today and how much each matters" + (open > 0 ? ", and \(Words.low(Words.things(open, "overlap"))) to choose." : ".")
-        if let left = leftLine { line += " \(left)." }
+        let parts = ["What is for today and how much each matters", open > 0 ? "\(Words.low(Words.things(open, "overlap"))) to choose" : nil, leftLine]
         return Row(
-            id: "plan", glyph: .plan, title: "Plan the day", line: line, state: state, trailing: .page(.plan),
+            id: "plan", glyph: .plan, title: "Plan the day", line: parts.compactMap { $0 }.joined(separator: ", "), state: state, trailing: .page(.plan),
             body: .plan(
                 PageRowCard(
                     line: "It opens as a page, and nothing changes until you save.",
@@ -195,15 +223,16 @@ extension DayEngine {
 
     /// "Today's plan", in the day once the plan is saved: it stays, says
     /// when it was saved and how many tasks it holds, and opens the page,
-    /// so the plan can be changed. It stands under what is done and never
-    /// leads.
+    /// so the plan can be changed. It stands below Next, after the
+    /// priorities and what yesterday left, and never leads: "Plan the
+    /// day" stood above Next until it was saved, since planning comes
+    /// before working.
     var savedPlanRow: Row? {
         guard let saved = day.plan?.savedAt else { return nil }
         let count = day.plan?.picked.count ?? 0
-        var line = "Saved at \(clock(saved)). \(count == 0 ? "No task" : Words.things(count, "task"))."
-        if let left = leftLine { line += " \(left)." }
+        let parts = ["Saved at \(clock(saved))", count == 0 ? "no task" : Words.low(Words.things(count, "task")), leftLine]
         return Row(
-            id: "plan", glyph: .plan, title: "Today's plan", line: line, state: .next, trailing: .page(.plan),
+            id: "plan", glyph: .plan, title: "Today's plan", line: parts.compactMap { $0 }.joined(separator: ", "), state: .next, trailing: .page(.plan),
             body: .plan(
                 PageRowCard(
                     line: "It opens as a page, and nothing changes until you save.",
@@ -217,29 +246,31 @@ extension DayEngine {
 
     static let carryOptions: [(id: String, name: String, line: String)] = [
         ("tomorrow", "Tomorrow", "It carries to tomorrow."), ("nextweek", "Next week", "It leaves this week and comes back on Monday."),
-        ("drop", "Drop it", "Closed as not done."),
+        ("drop", DayEngine.wontDoWords, "Closed as not done."),
     ]
 
     var wrapCard: WrapCard {
         let doneToday = day.tasks.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
-        let high = doneToday.filter { $0.flag == .high } + carrying.filter { $0.shownFlag == .high }
-        let others = doneToday.filter { $0.flag != .high }
+        // What was finished in the order it was finished, then what is flagged High and still open.
+        let high =
+            doneToday.filter { $0.flag == .high }.sorted { ($0.completedAt ?? .distantPast, $0.id) < ($1.completedAt ?? .distantPast, $1.id) }
+            + carrying.filter { $0.shownFlag == .high }
+        let finished = finishedToday.count
         let saved = day.plan?.wrapSavedAt
         let carry = carrying.map { task -> WrapCard.Carry in
             let pick = day.drafts.carry[task.id] ?? day.notes.carried[task.id] ?? "tomorrow"
             return WrapCard.Carry(
-                id: task.id, title: task.name, why: why(task) ?? "It was not done today.",
+                id: task.id, title: task.name, why: why(task) ?? "It was not done today",
                 options: OptionList(
                     .round,
                     DayEngine.carryOptions.map { option in
                         OptionRow(
-                            id: option.id, name: option.name, line: option.line, selected: pick == option.id, suggested: option.id == "tomorrow",
+                            id: option.id, name: dayNamed(option), line: option.line, selected: pick == option.id, suggested: option.id == "tomorrow",
                             command: .carry(task: task.id, option: option.id))
                     }))
         }
-        // The suggested tasks are answered on their own page: here, only how many wait, and the door to it.
-        let waiting = proposed.count
-        let unanswered = suggestedCount { "\($0 == 1 ? "is" : "are") still not answered" }
+        // The suggested tasks are answered on their own page, and the day's own line, under what is done, says
+        // how many wait and opens it: the wrap does not say the count a second time on the same screen.
         let first = day.tasks.filter {
             $0.isOpen
                 && ($0.dueDay == day.today.adding(days: 1, in: calendar)
@@ -251,29 +282,32 @@ extension DayEngine {
         var tomorrow: [String] = []
         if let meeting = meetingsTomorrow.first { tomorrow.append("\(meeting.title) at \(clock(meeting.start))") }
         tomorrow += first.prefix(3).map(\.name)
-        return WrapCard(
+        var card = WrapCard(
             done: high.map { task in
                 WrapCard.Done(
                     id: task.id, title: task.name, time: task.completedAt.map(clock) ?? "open", done: task.status == .done, stripe: Stripe(task.shownFlag))
             },
-            others: others.isEmpty ? nil : "\(Words.things(others.count, "other")): \(Words.list(others.map { Words.low($0.name) })).",
+            // One line for every task done today, by its count: each is a row of "Earlier today", which lists them.
+            others: finished == 0 ? nil : "\(finished) \(finished == 1 ? "task" : "tasks") done today",
             suggested: day.notes.suggestedSavedAt == nil ? nil : savedLine(day.notes.suggestedSaved),
-            carry: carry, unanswered: unanswered,
-            answer: waiting == 0 ? nil : ButtonPresentation("Open the suggested tasks", role: .secondary, opens: .suggested),
+            carry: carry,
             tomorrow: tomorrow.isEmpty ? nil : "First tomorrow: \(Words.list(tomorrow)).",
             save: SaveRow(
                 button: saved == nil || !day.drafts.carry.isEmpty
                     ? ButtonPresentation(
-                        carry.isEmpty ? "Close the day" : "Save and close the day", glyph: .done, role: .primary, wide: true, command: .saveWrap)
+                        carry.isEmpty ? "Close the day" : "Save and close the day", role: .primary, wide: true, command: .saveWrap)
                     : nil,
                 saved: saved.map { "Day closed at \(clock($0))." }))
+        // What was sent from Today in the owner's name today, each with how it was approved and how it stands.
+        card.sent = sentToday
+        return card
     }
 
+    /// How the day stands as it closes: what carries over. What is done
+    /// is counted once on the screen, by "Earlier today".
     var wrapLine: String {
-        let doneToday = day.tasks.filter { $0.status == .done && ($0.completedAt.map(isToday) ?? false) }
         let carry = carrying.count
-        return (doneToday.isEmpty ? "Nothing done. " : "\(Words.things(doneToday.count, "thing")) done. ")
-            + (carry > 0 ? "\(Words.num(carry)) \(carry == 1 ? "thing carries" : "things carry") over." : "Nothing carries over.")
+        return carry > 0 ? "\(Words.num(carry)) \(carry == 1 ? "thing carries" : "things carry") over" : "Nothing carries over"
     }
 
     /// - Parameter closing: the day is closing, so the row says how it stands.
@@ -281,6 +315,6 @@ extension DayEngine {
         guard day.plan?.wrapSavedAt == nil else { return nil }
         return Row(
             id: "wrap", glyph: .night, title: "Close the day",
-            line: closing ? wrapLine : "What got done, what carries over, and what is first tomorrow.", state: state, body: .wrap(wrapCard))
+            line: closing ? wrapLine : "What got done, what carries over, and what is first tomorrow", state: state, body: .wrap(wrapCard))
     }
 }
