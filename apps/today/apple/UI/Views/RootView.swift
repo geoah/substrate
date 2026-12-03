@@ -61,6 +61,32 @@ struct DayRoot: View {
 
     var body: some View {
         let shell = shell
+        Group {
+            if island {
+                IslandScreen(app: app)
+            } else {
+                classic
+            }
+        }
+        .problem(app.problem, dismiss: { shell.send(.dismissProblem) })
+        .task { shell.send(.looked) }
+        .environment(\.chatScreen, Today.chatScreen)
+        .onChange(of: link.snapshot.phase) { _, _ in Today.sessionChanged() }
+        .onChange(of: scenePhase) { _, phase in Today.chatPhase(phase) }
+        #if os(macOS)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Toggle(isOn: $island) { Label("Island", systemImage: "capsule") }.help("The island prototype, or the day as it is")
+            }
+        }
+        #endif
+    }
+
+    /// The island prototype (Views/IslandScreen.swift) in place of the day; the toolbar's toggle brings the day back.
+    @AppStorage("today.island") private var island = true
+
+    @ViewBuilder private var classic: some View {
+        let shell = shell
         DayScreen(app: app, screen: screen, send: { shell.send($0) }, openSettings: settingsButton) {
             // The link's banner already says a server that is not answering: the records' own line would say it twice.
             let lines = link.banner == nil ? app.notices : []
@@ -71,13 +97,6 @@ struct DayRoot: View {
                 LinkNotices<TodayApp>(link: link, lines: lines, openStatus: showSettings)
             }
         }
-        .problem(app.problem, dismiss: { shell.send(.dismissProblem) })
-        .task { shell.send(.looked) }
-        // The day's conversation is the chat's own screen, over this app's session: it reads the session again
-        // when the link's standing moves, and follows the app to the front and away from it.
-        .environment(\.chatScreen, Today.chatScreen)
-        .onChange(of: link.snapshot.phase) { _, _ in Today.sessionChanged() }
-        .onChange(of: scenePhase) { _, phase in Today.chatPhase(phase) }
         #if os(macOS)
         // A Mac's Settings is in the app's menu, and here, where it is seen.
         .toolbar {
