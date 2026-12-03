@@ -5904,6 +5904,12 @@ def _():
     # What the notes say someone in a room did is the same, in their own sentence.
     unsure_("rt6", 'The notes of Wednesday 18 November give this to "Someone in Lantern (Lisbon, 2)", not you by name.', verdict="show", quoteFrom=R1,
             quote="someone in Lantern (Lisbon, 2) and someone in Quay (411 - Porto) went through the sign-up list", reason="You went through the sign-up list.")
+    # A person who says that someone in a place the record labels nobody by will do it has not said the owner will: the
+    # sentence says so and claims no room.
+    elsewhere = copy.deepcopy(meet)
+    elsewhere[TRANSCRIPT]["r1"]["properties"]["text"] = STANDUP.replace("**Tern (Northside \\- Porto):** Sounds good.", "**Cleo Vance:** Someone in finance will send the list.")
+    unsure_("rt6", "The notes of Wednesday 18 November give this to someone they do not name, not you by name.", elsewhere, verdict="show", quoteFrom=R1,
+            quote="Someone in finance will send the list.", reason="You will send the list.")
 
 
 @case("1 a model cannot talk its way past by quoting another line: the words the task itself quotes are a room's")
