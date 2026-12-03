@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.128.0](https://github.com/geoah/substrate/compare/v0.127.0...v0.128.0) (2026-12-03)
+
+
+### Added
+
+* **tasks:** a task holds subtasks and a list holds lists (tasks package version 6) ([#1557](https://github.com/geoah/substrate/issues/1557)) ([74366e5](https://github.com/geoah/substrate/commit/74366e5abe2f65eb31f8e8a81a663d0b65d60288))
+* **tasks:** steps under tasks and lists inside lists in TasksKit, the contract and the Apple app ([#1560](https://github.com/geoah/substrate/issues/1560)) ([65af4f4](https://github.com/geoah/substrate/commit/65af4f46cebf911e87bcad1a68a662dba4cfd2fb))
+* **today:** a 1:1 shows one open task, and a suggestion fades after seven quiet days (today package version 7) ([05c69bf](https://github.com/geoah/substrate/commit/05c69bfc1522890ecf96c84a1464d0d61c5880a8))
+* **today:** a meeting shows only what its dossier admits, and suggestions are grouped by Moss's verdict ([4ab22c4](https://github.com/geoah/substrate/commit/4ab22c49862821d0acfd668aa2cfe1d5f51ed7a9))
+* **today:** next leads the day, a task says where it starts, a reply is sent from its row, and a wide window has three columns ([6b1375e](https://github.com/geoah/substrate/commit/6b1375e1ec173d640f041e08fd2f8269fd6b9d66))
+* **today:** package 9, where each thing starts, and the chat provider's live read ([#1569](https://github.com/geoah/substrate/issues/1569)) ([f8feed3](https://github.com/geoah/substrate/commit/f8feed3222ecd0504003c4926187d60756fe17fd))
+* **today:** projects inside projects and a task's steps ([#1563](https://github.com/geoah/substrate/issues/1563)) ([3d8c1bf](https://github.com/geoah/substrate/commit/3d8c1bfa0cae59284d97512f888aa8571749c8eb))
+* **today:** what is attached to a meeting and said of a suggestion is checked against its source (today package version 5) ([0769b8f](https://github.com/geoah/substrate/commit/0769b8f3675beff7b179b01af0bd2d1db0d2af42))
+
+
+### Fixed
+
+* **engine:** the changelog's head is read from its newest entry, so a plan made for a small repository no longer scans a large one ([#1570](https://github.com/geoah/substrate/issues/1570)) ([3f9667b](https://github.com/geoah/substrate/commit/3f9667ba9b6c01f04794457f41b117be77f5411b))
+* **today:** a 1:1 lists only what the other person asked for ([2f8c5b2](https://github.com/geoah/substrate/commit/2f8c5b2d201df947304ed7bbfe0642daabfb7f81))
+* **today:** what a review of the package found before the merge ([b6d16e3](https://github.com/geoah/substrate/commit/b6d16e37c0241ba121b511fe020a225428aaccfc))
+
 ## [0.127.0](https://github.com/geoah/substrate/compare/v0.126.0...v0.127.0) (2026-11-30)
 
 
