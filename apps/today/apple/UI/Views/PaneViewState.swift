@@ -816,8 +816,8 @@ final class PaneViewState {
 }
 
 /// The part of an opened task that a first step is taken in: what the
-/// step's button brings into view on the task's page, and what stays in
-/// view while its field has the keyboard.
+/// step, taken from its row's menu, brings into view on the task's page,
+/// and what stays in view while its field has the keyboard.
 enum StartPart: Hashable, Sendable {
     /// The reply to what the task was made from: its field, where the
     /// words go and its Send. By the task's id.

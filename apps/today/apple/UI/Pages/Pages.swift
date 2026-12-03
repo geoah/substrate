@@ -315,9 +315,9 @@ struct NotWithYouPageView: View {
     }
 }
 
-/// A button with a word that ends a line of a list, as the first step
-/// ends a row of Next: low, at the trailing edge of the line under the
-/// title, its edge where a tick's box ends.
+/// A button with a word that a list gives its rows ("Still open", "Give it
+/// to me"): low, at the trailing edge of the first line under the title,
+/// its edge where a tick's box ends.
 struct LineEndButton: View {
     @Environment(\.sizes) private var sizes
     var button: ButtonPresentation

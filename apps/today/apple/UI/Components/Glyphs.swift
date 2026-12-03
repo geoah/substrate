@@ -170,12 +170,13 @@ struct FirstLineMark<Mark: View>: View {
     }
 }
 
-/// A control that ends a row and is as wide as its word: the button of a
-/// first step. It stands at the middle of the first line of the row's
-/// words, as a tick's box does. An unseen letter in the words' font gives
-/// that line's height, and the control is laid on its middle with no
-/// height of its own: a row with a button is as tall as one without, and
-/// the button's target reaches into the row's own room above and below.
+/// A control that ends a line and is as wide as its word: a meeting's
+/// Join, a button a list gives its rows. It stands at the middle of the
+/// first line of the row's words, as a tick's box does. An unseen letter
+/// in the words' font gives that line's height, and the control is laid
+/// on its middle with no height of its own: a row with a button is as
+/// tall as one without, and the button's target reaches into the row's
+/// own room above and below.
 struct FirstLineControl<Control: View>: View {
     @Environment(\.sizes) private var sizes
     /// The least room it takes down the row, where the row's first line is

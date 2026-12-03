@@ -162,14 +162,10 @@ struct PaneSizes: Equatable, Sendable {
         let controlGap: CGFloat = 4
         /// Between a title and the line under it.
         let textGap: CGFloat = 1
-        /// Between a project's name and the reason after it on one line,
-        /// and between the reason and the button its line ends with: wide
-        /// enough to part them with no mark between.
+        /// Between what a row says under its title and the button a list
+        /// gave the row at that line's end: wide enough to part them with
+        /// no mark between.
         var reasonGap: CGFloat { sizes(10) }
-        /// Between the lines of a row whose first step is a button: the
-        /// button is taller than the line it ends, and what stands over and
-        /// under that line keeps clear of it.
-        var stepGap: CGFloat { sizes(5) }
         let badgeGap: CGFloat = 3
         /// Two tied meetings stand this close to each other.
         var tieGap: CGFloat { sizes(5) }

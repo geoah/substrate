@@ -592,7 +592,7 @@ extension DayEngine {
         row.line = entry.reason
         row.lineInCard = said && entry.reason != nil
         row.project = rowProject(task)
-        // A step that stands as itself says the task it is a step of after its project, on the project's line:
+        // A step that stands as itself says the task it is a step of after its project, in the row's paragraph:
         // "Security hardening, in Triage the Vigil findings". It is not a line of its own on the closed row, where
         // it was cut. With no project, and on the opened row, it is the row's `context`.
         if let above = parent(of: task), let project = row.project {

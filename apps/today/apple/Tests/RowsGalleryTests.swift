@@ -10,13 +10,16 @@ import TodayCore
 @testable import SubstrateTodayUI
 
 /// One row for a task, everywhere (the interface review's decisions on
-/// rows and cards), drawn from the core's own invented day: a long project
-/// name beside a button, a row on no project, an opened row with its tick,
-/// the suggested tasks' page with a row closed, opened and answered from
-/// its tick and its menu, what looks done and what is not with the owner
-/// under long names, a wide row, and a direct message's "Since then". They
-/// are tests of `GalleryTests`, in a file of their own, so `mise run
-/// apps:gallery` writes their pictures with the rest.
+/// rows and cards), drawn from the core's own invented day: a row of each
+/// kind in Next, with the paragraph that says where it is and why it is
+/// here, on the lists that draw the same tasks, opened, counting down and
+/// closed from its menu; a long project name, a row on no project, an
+/// opened row with its tick, the suggested tasks' page with a row closed,
+/// opened and answered from its tick and its menu, what looks done and
+/// what is not with the owner under long names, a wide row, and a direct
+/// message's "Since then". They are tests of `GalleryTests`, in a file of
+/// their own, so `mise run apps:gallery` writes their pictures with the
+/// rest.
 extension GalleryTests {
     private var gallery: GalleryTests { self }
 
@@ -35,12 +38,125 @@ extension GalleryTests {
         }
     }
 
-    /// A project's name too long for its line under a task's title: it
-    /// runs on to a second line on a phone, at the narrowest phone, and in
-    /// a column of a phone's width, where no button ends that line. On a
-    /// row wide enough the project and the reason share one line where
-    /// they fit, and are the same two lines where they do not.
-    @Test func aLongProjectNameRunsOnUnderATasksTitle() async throws {
+    /// A reason longer than a line, as a check's own words are.
+    static let longReason = "The regional leads asked twice this week and cannot plan the partner launch until they hear which steps stay"
+
+    /// The day with a row of each kind in Next, seven of them: a task with
+    /// a short title on a project; one with a long title on a project with
+    /// a long name and a long reason, whose first step is a session; one
+    /// on no project; a step of a task, which says its task after its
+    /// project; a session that asked something; a suggested task; and one
+    /// the owner flagged High, whose first step is to answer.
+    static func kinds(_ clock: String = "11:30") -> TodayPresentation {
+        let kept: Set<String> = ["s-latency", "s-export", "s-pilot", "s-pr1", "t-vigil", "r-books"]
+        let state = TodayFixtures.state(at: clock) { state in
+            TodayFixtures.starts(&state)
+            func edit(_ kind: String, _ id: String, _ change: (inout Record) -> Void) {
+                let key = RecordFold.key(kind, id)
+                guard var record = state.linked.records[key] else { return }
+                change(&record)
+                state.linked.records[key] = record
+            }
+            // A suggested task someone waits for: one the morning's answers made a task is a suggestion again.
+            edit(TodayKinds.task, "p-marcus") { $0.properties["status"] = "proposed" }
+            // On no project, and due today.
+            let made = TodayFixtures.stamp(TodayFixtures.at("09:00", day: -3))
+            state.linked.records[RecordFold.key(TodayKinds.task, "r-books")] = Record(
+                id: "r-books", kind: TodayKinds.task,
+                properties: ["name": "Return the library books", "priority": "none", "status": "open", "dueDay": "2026-11-19"], version: 1,
+                createdAt: made, updatedAt: made)
+            for (key, record) in state.linked.records
+            where record.kind == TodayKinds.task && record["status"]?.text == "open" && !kept.contains(record.id) {
+                state.linked.records[key] = nil
+            }
+            // A long title on a project with a long name, and a reason in a check's own words.
+            edit(TodayKinds.list, "extapi") { $0.properties["name"] = .string(longProject) }
+            edit(TodayKinds.task, "s-export") { $0.properties["name"] = .string(longTask) }
+            edit(TodayKinds.advice, "s-export") { advice in
+                advice.properties["waiting"] = .string(longReason)
+                advice.properties["asker"] = nil
+                advice.properties["askedAt"] = nil
+            }
+            // Flagged High by the owner, with someone waiting for the answer.
+            edit(TodayKinds.task, "s-pilot") { $0.properties["priority"] = "high" }
+            edit(TodayKinds.advice, "s-pilot") { $0.properties["waiting"] = "Lena Fischer, since Wednesday 18 November" }
+            // The step's task comes back tomorrow, so the step that is due today stands in Next as itself.
+            edit(TodayKinds.task, "t-vigil") { task in
+                task.properties["name"] = "Triage the Vigil findings"
+                task.properties["notBefore"] = .string(TodayFixtures.stamp(TodayFixtures.at("09:00", day: 1)))
+            }
+            // One session, which asked something: the one that finished unseen is gone.
+            state.linked.records[RecordFold.key(TodayKinds.session, "studio-c3")] = nil
+        }
+        return TodayFixtures.present(state, at: clock)
+    }
+
+    /// The row of a task on every list (the owner, 3 December, of Next:
+    /// "I have the task name, and underneath it I have the project name,
+    /// which takes up way too much space. Then it says 'due today'"). Next
+    /// with a row of each kind: under each title one paragraph, the
+    /// project's tile, its name and the reason, which runs to a second line
+    /// where it must; no button for a first step on any closed row. At
+    /// each size, at the narrowest phone, at a large text size and beside
+    /// the page column. A row opened for each step that is taken in it,
+    /// so the step's button is seen in the card. The same tasks on the
+    /// page of every open task and on their project's page, where the
+    /// project is the list's head and the row is its title and its line.
+    /// And a tick counting down, a row closed as "Won't do", and what is
+    /// done today, crossed out.
+    @Test func theRowOfATaskSaysWhereItIsAndWhyInOneParagraph() async throws {
+        let day = Self.kinds()
+        let rows = day.pane.next.rows.map(\.row)
+        #expect(rows.count == 7, "\(rows.map(\.id))")
+        #expect(rows.contains { $0.project?.name == "Lantern" && $0.stripe.flag == nil && $0.glyph == .task })
+        #expect(rows.contains { $0.project?.name == Self.longProject && $0.title == Self.longTask && $0.line == Self.longReason })
+        #expect(rows.contains { $0.project == nil && $0.place == nil && $0.line == "Due today" })
+        #expect(rows.contains { $0.project?.name == "Security hardening, in Triage the Vigil findings" })
+        #expect(rows.contains { $0.place != nil && $0.trailing == .opens })
+        #expect(rows.contains { $0.glyph == .moss && $0.stripe.suggested })
+        #expect(rows.contains { $0.stripe.flag == .high && !$0.stripe.suggested && $0.step?.kind == .answer })
+        // No closed row has a button for its step: the step is the first entry of its menu.
+        #expect(rows.filter { $0.step != nil }.count >= 4 && rows.allSatisfy { $0.step == nil || $0.stepEntry == $0.menu.first })
+
+        try await everySize("rows-kinds", height: 1500, wide: 300) { DayScreen(app: day, showsDone: false) }
+        try await gallery.write("rows-kinds-narrow", DayScreen(app: day, showsDone: false), size: CGSize(width: 320, height: 1700))
+        try await gallery.both("rows-kinds-large-text", size: CGSize(width: 393, height: 1900)) {
+            DayScreen(app: day, showsDone: false).environment(\.dynamicTypeSize, .accessibility2)
+        }
+        // Beside the page column: two columns on an iPhone Duo held upright, three on an iPad on its side.
+        for (name, size) in [("duo", CGSize(width: 669, height: 951)), ("ipad-side", CGSize(width: 1180, height: 820))] {
+            try await gallery.both("rows-kinds-columns-\(name)", size: size) {
+                DayScreen(app: day, showsDone: false).environment(\.arrangement, .next)
+            }
+        }
+        // Opened, a row holds its first step: the brief with "Start a session", and the reply with its Send.
+        try await gallery.both("rows-kinds-open-session", size: CGSize(width: 393, height: 2600)) {
+            DayScreen(app: day, opened: ["row:task:s-export"], showsDone: false)
+        }
+        try await gallery.both("rows-kinds-open-answer", size: CGSize(width: 393, height: 2600)) {
+            DayScreen(app: day, opened: ["row:task:s-pilot"], showsDone: false)
+        }
+        // The same tasks where a list has its project for its head: the row is its title, its line and its tick.
+        try await gallery.both("rows-kinds-open-tasks", size: CGSize(width: 393, height: 1700)) { DayScreen(app: day, path: [.openTasks]) }
+        try await gallery.both("rows-kinds-project", size: CGSize(width: 393, height: 1500)) { DayScreen(app: day, path: [.project("lantern")]) }
+        // A tick counting down and counted, a row closed as "Won't do" from its menu, whose paragraph says the
+        // choice where its reason stood, and what is done today, crossed out under "Earlier today".
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
+            try await gallery.both("rows-kinds-finishing-\(phase)", size: CGSize(width: 393, height: 2200)) {
+                DayScreen(
+                    app: day, showsDone: true,
+                    finishing: ([.done("s-latency"), .row(task: "s-pilot", .wontDo)], began, began.addingTimeInterval(after)))
+            }
+        }
+    }
+
+    /// A project's name too long for a line under a task's title is cut
+    /// at that line's end, and the reason has the second line whole, on a
+    /// phone, at the narrowest phone, and in a column of a phone's width.
+    /// At an accessibility text size the name runs on and nothing is cut.
+    /// On a row wide enough the project and the reason are one line.
+    @Test func aLongProjectNameIsCutAndItsReasonKeepsItsLine() async throws {
         let day = Self.longNames()
         #expect(day.pane.next.rows.contains { $0.row.project?.name == Self.longProject })
         try await everySize("rows-long-project", height: 1700, wide: 500) { DayScreen(app: day, showsDone: false) }

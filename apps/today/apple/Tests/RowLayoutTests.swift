@@ -56,13 +56,16 @@ import TodayCore
     private let lantern = ProjectChip(id: "lantern", name: "Lantern", tile: Tile(initials: "LA", hue: 210))
 
     /// A row's head as a list draws it closed.
+    /// - Parameter button: the word of a button the row's list gave it,
+    ///   whose room the head keeps at the end of the first line under its
+    ///   title. The head draws nothing there: the row lays the button over it.
     private func head(
         _ title: String = "Raise the build cache quota", line: String? = "Due today", project: ProjectChip? = nil, place: String? = nil,
         button: String? = nil
     ) -> RowHead {
         RowHead(
             icon: .glyph(.task), title: title, line: line, titleLimit: 2, lineLimit: 2, project: project, place: place,
-            stepRoom: button.map { AnyView(Text($0).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12)) })
+            buttonRoom: button.map { AnyView(Text($0).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 12)) })
     }
 
     // MARK: A title keeps its height
@@ -112,69 +115,172 @@ import TodayCore
 
     // MARK: Where it is, and why it is here
 
-    /// On a row of a phone's width the project and the reason are always
-    /// two lines, also where both would fit on one: a list's rows are one
-    /// shape, not two, three or four lines by what happens to fit. On a
-    /// wide row they share a line where they fit, and are the same two
-    /// lines where they do not.
-    @Test func onANarrowRowTheProjectAndTheReasonAreAlwaysTwoLines() async throws {
-        let plain = try await ink(head(line: nil), width: 330)
+    /// The owner, 3 December, of Next's rows: "I have the task name, and
+    /// underneath it I have the project name, which takes up way too much
+    /// space. Then it says 'due today'." Where a row is and why it is here
+    /// are one paragraph under its title, on a phone as on a wide row: a
+    /// row on a project is as tall as one on none, and not a line taller.
+    @Test func whereARowIsAndWhyItIsHereAreOneParagraphUnderItsTitle() async throws {
+        let title = try await ink(head(line: nil), width: 330)
+        let bare = try await ink(head(), width: 330)
         let narrow = try await ink(head(project: lantern), width: 330)
         let wide = try await ink(head(project: lantern), width: 520)
-        // One line of words is some eighteen points: the narrow row is a line taller than the wide one.
-        #expect(wide.height - plain.height > 20 && wide.height - plain.height < 40, "the wide row, one line under its title")
-        #expect(narrow.height - wide.height > 15, "narrow \(narrow.height), wide \(wide.height)")
-        // With its first step's button the narrow row is as tall: the button ends the project's line.
-        let stepped = try await ink(head(project: lantern, button: "Answer"), width: 330)
-        #expect(abs(stepped.height - narrow.height) <= 1)
-        // A reason too long for the wide row's one line stands under the project there too.
+        // One line of words is some eighteen points of ink under the title's.
+        #expect(bare.height - title.height > 15 && bare.height - title.height < 35, "a reason alone: \(bare.height) against \(title.height)")
+        // On a project the row says both on that one line. A tile is a little taller than the words beside it.
+        #expect(abs(narrow.height - bare.height) < 8, "narrow \(narrow.height), on no project \(bare.height)")
+        #expect(abs(wide.height - narrow.height) <= 1, "wide \(wide.height), narrow \(narrow.height)")
+        // A session's row says what runs it and where in the project's place, on the same line where both fit.
+        let session = try await ink(head(line: "Finished Tue 17 Nov 23:08", place: "Claude Code on studio"), width: 520)
+        #expect(abs(session.height - bare.height) < 6, "a session's \(session.height), a reason alone \(bare.height)")
+        // A project alone, on a row that is here by its flag and says no reason, is that line too.
+        let flagged = try await ink(head(line: nil, project: lantern), width: 330)
+        #expect(abs(flagged.height - narrow.height) <= 1)
+    }
+
+    /// The paragraph runs to a second line where it must, and is cut after
+    /// two. Its words wrap beside the project's tile: a second line starts
+    /// where the first line's words do, and nothing stands under the tile.
+    @Test func theParagraphRunsToASecondLineBesideItsTileAndIsCutAfterTwo() async throws {
         let long = "Marcus is waiting since Thu 22 Oct for the list of the projects that moved between the two teams"
-        let wrapped = try await ink(head(line: long, project: lantern, button: "Answer"), width: 520)
-        #expect(wrapped.height - wide.height > 15)
+        let one = try await ink(head(project: lantern), width: 330)
+        let two = try await ink(head(line: long, project: lantern), width: 330)
+        // A second line is some twenty points; a tile's ink ends a little under the words of its own line.
+        #expect(two.height - one.height > 12 && two.height - one.height < 25, "two lines: \(two.height) against \(one.height)")
+        let more = try await ink(head(line: long + ". " + long, project: lantern), width: 330)
+        #expect(abs(more.height - two.height) <= 1, "cut after two: \(more.height) against \(two.height)")
+        // A long name and a long reason are one paragraph still, of two lines.
+        let named = ProjectChip(id: "long", name: "Customer onboarding and partner integrations programme", tile: Tile(initials: "CO", hue: 210))
+        let both = try await ink(head(line: long, project: named), width: 330)
+        #expect(abs(both.height - two.height) <= 1)
+        // The glyph's box is 26 points and the words start 12 after it: the tile stands in the 20 points from
+        // there, and the paragraph's words 6 further on. Under the tile, on the second line, nothing is drawn.
+        let tile = try await ink(head(line: long, project: lantern), width: 330, across: 38 ..< 58)
+        let words = try await ink(head(line: long, project: lantern), width: 330, across: 66 ..< 330)
+        #expect(abs(words.bottom - two.bottom) <= 1 && words.bottom - tile.bottom > 12, "the tile ends at \(tile.bottom), the words at \(words.bottom)")
+        // On no project the same words start where the title does.
+        let plain = try await ink(head(line: long), width: 330, across: 38 ..< 58)
+        #expect(abs(plain.bottom - two.bottom) <= 3, "a reason alone has its second line under its first: \(plain.bottom)")
     }
 
-    /// A project's name too long for its line is cut where a button ends
-    /// that line, and never wrapped beside the button; where nothing ends
-    /// the line it runs on to a second.
-    @Test func aLongProjectNameIsCutBesideAButtonAndRunsOnWhereThereIsNone() async throws {
-        let long = ProjectChip(id: "long", name: "Customer onboarding and partner integrations programme", tile: Tile(initials: "CO", hue: 210))
-        let short = try await ink(head(project: lantern, button: "Start a session"), width: 330)
-        let cut = try await ink(head(project: long, button: "Start a session"), width: 330)
-        #expect(abs(cut.height - short.height) <= 1, "the name is cut on its one line: \(cut.height) against \(short.height)")
-        let alone = try await ink(head(project: long), width: 330)
-        #expect(alone.height - short.height > 15, "with no button the name has a second line")
+    /// Where the paragraph must run to a second line and its reason fits
+    /// a line whole, it breaks between where the row is and why it is
+    /// here: no moment is cut in two ("Priya asked Wed" over "18 Nov
+    /// 15:20"), and no time stands alone under its sentence. It is the
+    /// same two lines, so the row is no taller for it.
+    @Test func theParagraphBreaksBetweenWhereARowIsAndWhyWhereTheReasonThenFitsItsLine() async throws {
+        let reliability = ProjectChip(id: "extapi", name: "External API reliability", tile: Tile(initials: "EA", hue: 210))
+        let asked = "Priya asked Wed 18 Nov 15:20"
+        // A title short enough to draw nothing in the columns read below.
+        func row(_ line: String) -> RowHead { head("Renew it", line: line, project: reliability) }
+        let one = try await ink(head("Renew it", project: lantern), width: 330)
+        let two = try await ink(row(asked), width: 330)
+        #expect(two.height - one.height > 12 && two.height - one.height < 25, "two lines: \(two.height) against \(one.height)")
+        // Past the end of the project's name, the first line is empty: the reason is the second line, whole.
+        let after: Range<CGFloat> = 240 ..< 330
+        let broken = try await ink(row(asked), width: 330, across: after)
+        #expect(broken.height < 16 && two.bottom - broken.bottom < 6, "the reason alone, on the second line: \(broken.top) to \(broken.bottom)")
+        // Words that fit one line stay on it.
+        let fits = try await ink(row(asked), width: 520, across: 240 ..< 520)
+        #expect(fits.height < 16 && broken.top - fits.top > 12, "one line where it fits: \(fits.top) to \(fits.bottom)")
+        // A reason longer than a line runs on from the end of where the row is: both lines hold words there.
+        let long = "Marcus is waiting since Thu 22 Oct for the list of the projects that moved between the two teams"
+        let ran = try await ink(row(long), width: 330, across: after)
+        #expect(ran.height > 28 && abs(ran.top - fits.top) < 6, "both lines: \(ran.top) to \(ran.bottom)")
+        // A name longer than a line runs on in the same way, and the reason follows it on the second line: a step
+        // says its project and its task there, and neither is cut for a reason that would have fit a line.
+        let step = ProjectChip(id: "security", name: "Security hardening, in Triage the Vigil findings", tile: Tile(initials: "SH", hue: 210))
+        let stepped = try await ink(head("Renew it", project: step), width: 330)
+        let filled = try await ink(head("Renew it", project: step), width: 330, across: after)
+        #expect(abs(stepped.height - two.height) < 6, "two lines: \(stepped.height) against \(two.height)")
+        #expect(filled.height < 16 && abs(filled.top - fits.top) < 6, "the first line runs to the row's end: \(filled.top) to \(filled.bottom)")
     }
 
-    /// A row on no project keeps the shape on a narrow row: its button has
-    /// the first line under the title, and its reason stands under it with
-    /// the row's whole width, whether or not it would have fit beside the
-    /// button. A reason is never wrapped beside a button. On a wide row the
-    /// two share the line where they fit.
-    @Test func aRowOnNoProjectHasItsButtonsLineAndItsReasonUnderIt() async throws {
-        let short = "Lena asked Tue 17 Nov 18:55"
-        let long = "Asked in the storage standup, where the room took the step, since Wed 2 Dec"
-        let plain = try await ink(head(line: short), width: 330)
-        let stepped = try await ink(head(line: short, button: "Open"), width: 330)
-        // One more line than with no button: the button's own, over the reason.
-        #expect(stepped.height - plain.height > 20 && stepped.height - plain.height < 40, "\(stepped.height) against \(plain.height)")
-        // The long reason has the row's whole width under the button's line: as many lines as with no button.
-        let under = try await ink(head(line: long, button: "Start a session"), width: 330)
-        let whole = try await ink(head(line: long), width: 330)
-        #expect(abs((under.height - whole.height) - (stepped.height - plain.height)) <= 1)
-        // Wide, the short reason and the button are one line.
-        let wide = try await ink(head(line: short, button: "Open"), width: 520)
-        #expect(stepped.height - wide.height > 15)
+    /// The reason is the row's point: where the paragraph must be cut, it
+    /// is not the reason that is cut while the reason fits a line. A name
+    /// the two lines cannot hold with the reason (a long project, a step's
+    /// project and its task) is cut at the end of the first line, and the
+    /// reason is the second line, whole. Left to run on, the name took
+    /// both lines and the row said no reason at all.
+    @Test func whereTheParagraphMustBeCutTheReasonKeepsItsLine() async throws {
+        let named = ProjectChip(id: "long", name: "Customer onboarding and partner integrations programme", tile: Tile(initials: "CO", hue: 210))
+        let asked = "Lena asked Wed 18 Nov 13:05"
+        // A title short enough to draw nothing in the columns read below.
+        let row = head("Renew it", line: asked, project: named)
+        let one = try await ink(head("Renew it", project: lantern), width: 330)
+        let both = try await ink(row, width: 330)
+        #expect(both.height - one.height > 12 && both.height - one.height < 25, "two lines: \(both.height) against \(one.height)")
+        // Where the words start, both lines hold words. At the row's end only the first does: the name runs to
+        // it and is cut there, and the reason, which is shorter than its line, ends before it.
+        let start = try await ink(row, width: 330, across: 66 ..< 200)
+        let end = try await ink(row, width: 330, across: 300 ..< 330)
+        #expect(start.height > 28, "both lines: \(start.top) to \(start.bottom)")
+        #expect(end.height < 16 && both.bottom - end.bottom > 12, "the name's line alone at the row's end: \(end.top) to \(end.bottom)")
+        // A reason longer than its line too is cut at the end of the second line: the row still says why.
+        let long = "Marcus is waiting since Thu 22 Oct for the list of the projects that moved between the two teams"
+        let cut = try await ink(head("Renew it", line: long, project: named), width: 330)
+        // The same two lines: its words reach a little lower under their line than a date's do.
+        #expect(abs(cut.height - both.height) < 6, "two lines: \(cut.height) against \(both.height)")
+        let tail = try await ink(head("Renew it", line: long, project: named), width: 330, across: 300 ..< 330)
+        #expect(tail.height > 28, "both lines run to the row's end: \(tail.top) to \(tail.bottom)")
     }
 
-    /// The reason is the row's point: it runs to two lines in a list, and
-    /// to all of its words at an accessibility text size.
+    /// Where a list gives the row a button of its own ("Still open", "Give
+    /// it to me"), the button ends the first line under the title. The
+    /// paragraph is that one line where all of it fits uncut beside the
+    /// button. Where it does not, the line says where the row is, cut at
+    /// its end before it would wrap beside the button, and why it is here
+    /// stands under it, whole.
+    @Test func aButtonOfTheListsOwnEndsTheFirstLineUnderTheTitle() async throws {
+        let reason = "Petra raised the quota on Tue 17 Nov and said so in the channel"
+        let title = try await ink(head(line: nil), width: 330)
+        // All of it beside the button: one line.
+        let one = try await ink(head(project: lantern, button: "Still open"), width: 330)
+        #expect(one.height - title.height > 20 && one.height - title.height < 45, "\(one.height) against \(title.height)")
+        // Too long for that: the reason under the line the button ends, in its two lines.
+        let stacked = try await ink(head(line: reason, project: lantern, button: "Still open"), width: 330)
+        #expect(stacked.height - one.height > 30 && stacked.height - one.height < 50, "\(stacked.height) against \(one.height)")
+        // A name too long for its line is cut on it: the row is no taller.
+        let named = ProjectChip(id: "long", name: "Customer onboarding and partner integrations programme", tile: Tile(initials: "CO", hue: 210))
+        let cut = try await ink(head(line: reason, project: named, button: "Still open"), width: 330)
+        #expect(abs(cut.height - stacked.height) <= 1, "the name is cut on its one line: \(cut.height) against \(stacked.height)")
+        // On no project the button has that line, and the reason stands under it as under a project's.
+        let bare = try await ink(head(line: reason, button: "Still open"), width: 330)
+        #expect(abs(bare.height - stacked.height) <= 1, "\(bare.height) against \(stacked.height)")
+        // Wide, the same words and the button are one line.
+        let wide = try await ink(head(line: reason, project: lantern, button: "Still open"), width: 760)
+        #expect(abs(wide.height - one.height) <= 1, "\(wide.height) against \(one.height)")
+    }
+
+    /// The reason is the row's point: the paragraph runs to two lines in a
+    /// list, and to all of its words at an accessibility text size.
     @Test func aReasonIsCutAtTwoLinesAndNotAtAllAtAnAccessibilityTextSize() async throws {
         let long = String(repeating: "The rota has shown Dmitri on Fri 20 Nov since Wed 18 Nov. ", count: 4)
         let two = try await ink(head(line: long, project: lantern), width: 330)
         let all = try await ink(head(line: long, project: lantern).environment(\.dynamicTypeSize, .accessibility2), width: 330)
         let one = try await ink(head(line: "Due today", project: lantern), width: 330)
-        #expect(two.height - one.height > 15 && two.height - one.height < 25, "two lines, and no more")
-        #expect(all.height - two.height > 30, "every line of it")
+        #expect(two.height - one.height > 12 && two.height - one.height < 25, "two lines, and no more: \(two.height) against \(one.height)")
+        #expect(all.height - two.height > 30, "every line of it: \(all.height) against \(two.height)")
+    }
+
+    /// A closed row draws no button for its first step, and keeps no room
+    /// for one: a row with a step is drawn as the same row with none,
+    /// point for point.
+    @Test func aClosedRowDrawsNoButtonForItsFirstStepAndKeepsNoRoomForIt() async throws {
+        let stepped = HandScenes.nextRows[1].row
+        #expect(stepped.step?.kind == .answer && stepped.project != nil)
+        var plain = stepped
+        plain.step = nil
+        func drawn(_ row: Row, _ scheme: ColorScheme) async throws -> Data {
+            let size = CGSize(width: 393, height: 160)
+            return try await OffscreenDrawing.png(
+                RowView(row: row).environment(PaneViewState(showsDone: false, folded: [])).frame(width: size.width, height: size.height, alignment: .top),
+                size: size, scheme: scheme)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let (with, without) = (try await drawn(stepped, scheme), try await drawn(plain, scheme))
+            #expect(with == without, "\(scheme): a row with a first step is drawn as one without")
+        }
     }
 
     // MARK: A project's line

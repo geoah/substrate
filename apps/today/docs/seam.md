@@ -219,7 +219,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `HappeningPresentation`, `HappeningGroup`, `HappeningItem`   | What is happening: the closed line; open, every project with its lines, flagged first, nothing folded. A line says where it came from (`source`: "Slack, #api-reliability.") and carries its `links` |
 | `TimelineLine`                                               | One line of a timeline, the night's or a project's: a clock time (`time`, "08:23", never a day), who, what happened, and the `links` to what it was written from. On a project's page the first line of each day also says the day (`day`, "Thu 19 Nov") |
 | `MarkedBlock`                                                | Something marked urgent and held back: who marked it and its options                                    |
-| `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`, a fragment with no full stop, as every line under a title is: `Words.fragment`) or open (its body); `Row.Trailing` is what ends the closed line's first line. `lineInCard` says the row's card says `line` again once it is opened (who asked and when over the quoted ask, in the brief drawn in full, or the card's own line of who waits): a view draws the opened head without the line, so a reason is said once. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project, and only there), on the first line under its title ([the grid](#the-grid-a-closed-line-stands-on)). Its first `step` is no button on the closed row: a tap opens the row, where the step is taken, and `menu` offers it first. A session's row has the body `.session(SessionRow)`, and says what runs it and where (`place`, "Claude Code on studio") on the line a task's project has. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's, a suggested task's and a routine's: open it finishes the thing (a suggested task's answers it "Done"), filled (role `primary`, on a row whose `state` is `.done`) it takes that back. A suggested task's row is a task's with the assistant's mark for its glyph (`Glyph.moss`), which a screen reader is told as `Row.suggestedTask`. `menu` is what a long press on the row offers, closed and opened, its first step first ([below](#a-tasks-row-its-tick-and-its-menu)); `stepEntry` is that entry. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
+| `Row`, `RowBody`                                             | A row of the day, closed (a line of two: its title, cut at two lines of its own, and one `line`, a fragment with no full stop, as every line under a title is: `Words.fragment`) or open (its body); `Row.Trailing` is what ends the closed line's first line. `lineInCard` says the row's card says `line` again once it is opened (who asked and when over the quoted ask, in the brief drawn in full, or the card's own line of who waits): a view draws the opened head without the line, so a reason is said once. A row of Next also says its `project` before its reason (a `ProjectChip`: the tile and the project's own name; nil on no project, and only there), the two as one paragraph under its title ([the grid](#the-grid-a-closed-line-stands-on)). Its first `step` is no button on the closed row: a tap opens the row, where the step is taken, and `menu` offers it first. A session's row has the body `.session(SessionRow)`, and says what runs it and where (`place`, "Claude Code on studio") where a task's project stands, with no tile. `.waits` ends nothing: the row's records are not read yet, its line says "Reading…", and it opens nothing. `.tick(button)` ends a task's, a suggested task's and a routine's: open it finishes the thing (a suggested task's answers it "Done"), filled (role `primary`, on a row whose `state` is `.done`) it takes that back. A suggested task's row is a task's with the assistant's mark for its glyph (`Glyph.moss`), which a screen reader is told as `Row.suggestedTask`. `menu` is what a long press on the row offers, closed and opened, its first step first ([below](#a-tasks-row-its-tick-and-its-menu)); `stepEntry` is that entry. The view draws a tick as a box, never a ring, which is an option's mark: empty while the thing is open, with a small ring in it where the button's `part` says some of it is logged (a routine with two of its five items logged: 0.4), its outline draining around the undo arrow while the finish counts down, and filled with the tick once it is finished. `.page(route)` ends with an arrow right, and a tap on the line opens the page; `.opens` ends with the arrow of what opens in place, down while closed and up while open. A closed row draws no chips and no steps: its project, its people and its steps are in its card |
 | `RoutineCard`                                                | A routine row, open: its items each with a tick, All taken or All done, Skip beside it, a line if stale |
 | `YesterdayCard`                                              | What was not logged yesterday: each routine with the lines it left, a tick on each, and its option list |
 | `SuggestedItem`                                              | One suggested task wherever it is drawn: `save` set when drawn alone, `other` while "Bad suggestion" is the pick, `told` once the owner answered it in words. Drawn alone, in the day or on its own page, it has where it starts too: `reply` (with no other answers: the suggestion's own options are those) and `session`, the brief. As a row of the suggested tasks' page it is a suggested task's row as Next has it: its `project` while the page lists every project, `asked` as its reason (who asked and when, "Lena, Tue 17 Nov 18:55"), its `tick`, which answers it "Done", and its `menu`; one the owner answered in words has neither. Under them it says `advised` (what the assistant would do, "Moss: keep as a task", nil where it was not checked) or `chosen` ("Your answer: Won't do", which a closed row says in place of `advised`). From the assistant's check: `proof`, the sentence that makes it the owner's, drawn as a quotation where `quote` does not hold it; `waiting`, who waits and since when; `evidence`, what an advice to drop it rests on (the task it repeats as a line, or links to the record that settles it) under its label; `doubt`, "Moss is not sure: …", where the check could not tell whose it is or whether it was done, and then no option is selected or marked Suggested |
@@ -1088,29 +1088,57 @@ and stand on one grid (`PaneSizes.DayRow`):
   them as done?", and "How can I see what project they belong to?". A task's row ends its first line with
   its tick, in the tick's column, and so does a suggested task's
   ([its tick and its menu](#a-tasks-row-its-tick-and-its-menu)); a session's, which has none, with the
-  arrow of what opens in place. The first step is no button of the closed row (the owner, 3 December; the
-  same section): the opened row holds it and the row's menu offers it first. Under the title stands where
-  the row is (`ProjectMark`: the project's tile at a chip's size and its name, in ink; for a session, what
-  runs it and where) and the reason, in the second ink. `RowHead` lays them out one way on every list
-  that draws a task's row. Where the row's words are narrower than `PaneSizes.DayRow.wideFrom` (every
-  phone, and a column of a phone's width on an iPad) they are two lines: where it is, and the reason
-  under it with the whole width. On a wider row all of it is one line where it fits uncut, and the same
-  two lines where it does not. The room under a title is one (`underTitle`) on every such row, whether
-  the title runs to one line or two.
-- **A list may give a task's row one button of its own**, at the end of the line that says where the
-  row is, its edge where a tick's box ends: "Still open" under "Tasks that look done", "Give it to me"
-  on the page of what is not with the owner, and a session's Open on that page, where its row opens
-  nothing (`TaskRowLine.button`, `.step`). A name too long for that line is cut at its end before it
-  would wrap beside the button. The head only keeps the button's room, unseen, and says where it is
-  (`StepRoom`); the row lays the button over it, outside the row's own button, so a screen reader and a
-  tap tell the two apart. A screen reader goes through a row as one group in the order the row, that
-  button, its tick (`heardFirst`, `heardSecond`, `heardLast`), not in the order their frames begin, which
-  put the tick first.
+  arrow of what opens in place. The first step is no button of the closed row: the opened row holds it
+  and the row's menu offers it first.
+- **Under a task's title is one paragraph: where it is and why it is here.** The owner, 3 December, of
+  Next's rows: "I have the task name, and underneath it I have the project name, which takes up way too
+  much space. Then it says 'due today'." A row was its title, a line for its project with the first
+  step's button at its end, and the reason: three or four lines, seven times, on a phone always
+  (`RowHead.under` said why: every row of a list one shape, and a reason never beside a button). That is
+  overruled. `RowHead` now lays out one paragraph, on every list that draws a task's row with its project:
+  - **The tile** of the project, at a chip's size (20 points), stands at the paragraph's leading edge,
+    which is the title's, at the middle of the paragraph's first line (`FirstLineMark`, in the words'
+    type). The words start 6 points after it (`PaneSizes.DayRow.tileGap`) and wrap beside it: a second
+    line starts where the first line's words do, and nothing stands under the tile.
+  - **The words** are one run, in the type a reason always had (`PaneSizes.Fonts.second`): the project's
+    own name in ink, then the reason in the second ink. What parts them is room, a space made 6 points
+    wider (`reasonRoom`), and no comma, middot or other mark; a screen reader hears "Lantern, Lena asked
+    Wed 18 Nov 13:05". A session's row says what runs it and where in the project's place, with no tile.
+    A step of a task says its task after its project, as its name does (`Row.project`). A row on no
+    project says its reason alone, from the title's edge.
+  - **One line where it fits; two at most.** The paragraph is the first of these that the row's width
+    holds (`RowHead.paragraph`): all of it on one line; the name on the first line and the reason on the
+    second, where each fits its line whole, so that no moment is cut in two ("Finished Tue 17" over "Nov
+    23:08") and no time stands alone under its sentence (it costs no line: the paragraph was two lines
+    either way); the words running on from the end of the name, where two lines hold all of them (a
+    step's project and its task, then "Due today"). Past that something is cut, and the reason is the
+    last thing to be (`RowHead.held`): a name longer than its line is cut at that line's end and the
+    reason has the second line, so a row never says where it is and not why; a name that fits its line
+    is not cut, and the reason runs on from it and is cut after the second line. At an accessibility
+    text size nothing is cut.
+  - **The paragraph stands 3 points under its title**, as the one line of a row with no project does
+    (`plainGap`), so in a list of both every reason is one distance under its title; 10 points
+    (`underTitle`) where a list's own button ends the paragraph's first line.
+  - **While a choice of the row's menu waits**, the reason's place says the choice ("Lantern", then
+    "Won't do"), so a paragraph of two lines may become one while it counts.
+  Rows with no project to say (a routine, the plan, the wrap, a task on the page of every open task or
+  on a project's page, where the project is the list's head) keep the one line under their title.
+- **A list may give a task's row one button of its own**, at the end of the first line under the title,
+  its edge where a tick's box ends: "Still open" under "Tasks that look done", "Give it to me" on the page
+  of what is not with the owner, and a session's Open on that page, where its row opens nothing
+  (`TaskRowLine.button`, `.step`). All of the paragraph stands beside the button on that line where it
+  fits uncut. Where it does not, the line says where the row is, the tile and the name, cut at its end
+  before it would wrap beside the button, and the reason stands under it with the row's whole width,
+  from the title's edge; a row on no project has its button on that line and its reason under it. The
+  head only keeps the button's room, unseen, and says where it is (`ButtonRoom`); the row lays the button
+  over it, outside the row's own button, so a screen reader and a tap tell the two apart. A screen reader
+  goes through a row as one group in the order the row, that button, its tick (`heardFirst`,
+  `heardSecond`, `heardLast`), not in the order their frames begin, which put the tick first.
 - **A title is as tall as its words.** A head given less room than it needs keeps its title's height:
   where a title gave way, the line under it was drawn over it.
-- **A tick and a button under it never share a touch.** The room under a title keeps the button clear of
-  the tick's box (`PaneSizes.DayRow.underTitle`), and its target hangs below its shape (`HangingTarget`),
-  so a touch on the tick is never the button's.
+- **A tick and a button under it never share a touch.** Where a list's own button ends the line under a
+  title, the room under the title keeps it clear of the tick's box (`PaneSizes.DayRow.underTitle`), and
+  its target hangs below its shape (`HangingTarget`), so a touch on the tick is never the button's.
 - **An opened row keeps its tick.** A task's and a suggested task's: it ends the opened title's first line,
   and the button that closes the row stands beside it, at the card's top right (`RowView.ending`). So does
   a row opened in place on a list on a card (`TaskRowLine`), and a task's page ends its title with the same
@@ -1168,7 +1196,7 @@ level, to `Nesting.deepest` (three), so a deep tree still fits a phone 320 point
 - **A step drawn on its own** (in the day, on a person's page, in what is done) says the task it is a step of
   under its title (`Row.context`, `TaskLine.context`: "In Triage the Vigil findings"). Its page has that task above its title
   (`TaskPage.within`), in the second ink, which opens it. A closed row of Next that names its project says the
-  task after the project instead, on the project's line (the name of `Row.project`: "Security hardening, in Triage
+  task after the project instead, in its paragraph (the name of `Row.project`: "Security hardening, in Triage
   the Vigil findings"), and does not draw `context` on a line of its own, where it was cut; opened, and on no
   project, the row draws `context`. A step whose task stands in Next too is no row: the task's row says the
   stronger of their reasons, a step's by the step's name (`DayEngine.merged`).

@@ -3,21 +3,19 @@ import SwiftUI
 import TodayCore
 
 extension PaneSizes.DayRow {
-    /// Under a row's title, where what stands under it is where the thing
-    /// is (its project, a session's host) and why it is here: one room on
-    /// every such row, whether its title runs to one line or two and
-    /// whether a button ends the line under it. The button is taller than
-    /// its line, so this is what keeps it clear of the tick's box above
-    /// it under a title of one line.
+    /// Under a row's title, where a button a list gave the row ends the
+    /// line under it ("Still open", "Give it to me"). The button is taller
+    /// than its line, so this is what keeps it clear of the tick's box
+    /// above it under a title of one line.
     var underTitle: CGFloat { sizes(10) }
-    /// Between the line that says where a thing is and the line that says why it is here.
+    /// Between the lines under a title: the paragraph that says where a
+    /// thing is and why it is here, and what a list says more of it.
     var lineGap: CGFloat { sizes(3) }
-    /// From how wide the words of a row are, a row says where it is, why it
-    /// is here and its button on one line, where they fit. Narrower than
-    /// this (every phone, and a column of a phone's width on an iPad) the
-    /// two are always two lines, so a list's rows are one shape down the
-    /// list and not two, three or four lines by what happens to fit.
-    var wideFrom: CGFloat { sizes(370) }
+    /// From a project's tile to the words of the paragraph it leads.
+    var tileGap: CGFloat { sizes(6) }
+    /// What parts a project's name from the reason after it in one run of
+    /// words, beside the space between them: room, and no mark.
+    var reasonRoom: CGFloat { sizes(6) }
 }
 
 /// The head of a thing in the day: its icon, its title, and what stands
@@ -29,9 +27,10 @@ extension PaneSizes.DayRow {
 /// under "Tasks that look done", on the page of what is not with the
 /// owner, on a project's page and a person's. Its mark in the box every
 /// row's mark stands in; its title, cut at two lines of its own, with what
-/// ends the row on its first line; then where it is (its project's tile
-/// and name, or a session's host), with the row's one button at that
-/// line's end; then why it is here.
+/// ends the row on its first line; then one paragraph that says where it
+/// is and why it is here: its project's tile, small, the project's own
+/// name in ink (for a session, what runs it and where), and the reason in
+/// the second ink, as one run of words beside the tile.
 struct RowHead: View {
     enum Size {
         /// A line of a list.
@@ -56,9 +55,11 @@ struct RowHead: View {
     /// The most lines the title runs to: two in a list, where a long name
     /// is cut. Nil draws all of it.
     var titleLimit: Int?
-    /// The most lines the line under it runs to. Nil draws all of it, and
-    /// so does an accessibility text size: the reason is the row's point,
-    /// and at those sizes two lines hold few words.
+    /// The most lines what stands under the title runs to: the one line
+    /// of a row that says no more, and the whole paragraph of a row that
+    /// says where it is. Nil draws all of it, and so does an accessibility
+    /// text size: the reason is the row's point, and at those sizes two
+    /// lines hold few words.
     var lineLimit: Int?
     /// What the title's first line keeps room for at its end, unseen: the
     /// control that ends a row, which is laid over that room. The lines
@@ -71,19 +72,20 @@ struct RowHead: View {
     /// somewhere all the same: what runs a session and where.
     var place: String?
     /// What the first line under the title keeps room for at its end,
-    /// unseen: the row's one button (a first step, "Still open", "Give it
-    /// to me"), which the row lays over that room. The title keeps its
-    /// width, and its tick its place.
-    var stepRoom: AnyView?
+    /// unseen: the one button a list gave the row ("Still open", "Give it
+    /// to me", a session's Open where its line opens nothing), which the
+    /// row lays over that room. Never a row's first step: a closed row has
+    /// no button for that.
+    var buttonRoom: AnyView?
     /// From the mark's box to the words. Nil is a row of the day's; a list
     /// on a card has its own (`PaneSizes.CardList.gap`).
     var gap: CGFloat?
     @Environment(\.sizes) private var sizes
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// The row says where it is, or has a button: what stands under its
-    /// title is then laid out as a task's row has it.
-    private var stands: Bool { project != nil || place != nil || stepRoom != nil }
+    /// The row says where it is, or has a button of its list's: what
+    /// stands under its title is then the paragraph a task's row has.
+    private var stands: Bool { project != nil || place != nil || buttonRoom != nil }
 
     var body: some View {
         // The icon stands at the middle of the title's first line, on its baseline, whatever the title's size.
@@ -124,7 +126,9 @@ struct RowHead: View {
                         .padding(.top, plainGap)
                 }
                 if stands {
-                    under.padding(.top, sizes.row.underTitle)
+                    // The paragraph stands as near its title as the one line of a row that says no more: in a list
+                    // of both, every reason is one distance under its title. A button's line keeps clear of the tick.
+                    under.padding(.top, buttonRoom == nil ? plainGap : sizes.row.underTitle)
                 } else if let line {
                     words(line).padding(.top, plainGap)
                 }
@@ -137,19 +141,21 @@ struct RowHead: View {
         .accessibilityValue(stripe.spoken)
     }
 
-    /// Between a title and the one line under it, on a row that says no
-    /// more than that. Where a control ends the first line, what stands
-    /// under the title may run under it: a little more room keeps the
-    /// words clear of the control's lower edge.
+    /// Between a title and what stands under it. Where a control ends the
+    /// first line, what stands under the title may run under it: a little
+    /// more room keeps the words clear of the control's lower edge.
     private var plainGap: CGFloat { size == .lead ? 4 : size == .open || end == nil ? sizes.row.textGap : sizes(3) }
 
     /// The most lines a reason runs to: what the row asks for, and all of
     /// it at an accessibility text size.
     private var reasonLimit: Int? { typeSize.isAccessibilitySize ? nil : lineLimit }
 
+    /// The type of what stands under a title.
+    private var wordsFont: Font { size == .line ? sizes.text.second : sizes.text.body }
+
     private func words(_ line: String, limit: Int? = nil) -> some View {
         Text(line)
-            .font(size == .line ? sizes.text.second : sizes.text.body)
+            .font(wordsFont)
             .foregroundStyle(.inkSecond)
             .multilineTextAlignment(.leading)
             .lineLimit(limit ?? reasonLimit)
@@ -165,67 +171,189 @@ struct RowHead: View {
             .geometryGroup()
     }
 
-    /// Under the title of a task's row: where it is, with the room of the
-    /// row's button at that line's end, and why it is here.
+    /// Where the thing is: its project's own name, or the place of one
+    /// that is on no project (what runs a session, and where).
+    private var standing: String? { project?.name ?? place }
+
+    /// Under the title of a task's row: one paragraph that says where the
+    /// thing is and why it is here. The owner, 3 December, of Next's rows:
+    /// "I have the task name, and underneath it I have the project name,
+    /// which takes up way too much space. Then it says 'due today'." The
+    /// project's name had a line of its own, and the reason another.
     ///
-    /// On a row whose words are narrower than `wideFrom` (a phone, a
-    /// column of a phone's width) they are always two lines: where it is,
-    /// with the button, and the reason under it with the row's whole
-    /// width. So every row of a list is one shape, and none is two, three
-    /// or four lines by what happens to fit. A name too long for its line
-    /// is cut at its end where a button ends that line, never wrapped
-    /// beside it, and runs to a second line where nothing does.
+    /// The project's tile, small, stands at the paragraph's leading edge,
+    /// at the middle of its first line. Then the project's own name in ink
+    /// and the reason in the second ink, as one run of words that wraps
+    /// beside the tile: a second line starts where the first line's words
+    /// do. It runs to a second line where it must and is cut after two,
+    /// and is drawn whole at an accessibility text size. A session's row
+    /// says what runs it and where in the project's place, with no tile; a
+    /// row on no project says its reason alone, from where its title
+    /// starts.
     ///
-    /// A row that is nowhere (a task on no project) keeps the shape: its
-    /// button has the first line under the title, and its reason stands
-    /// under it with the row's whole width. A reason is never wrapped
-    /// beside a button, and whether it would have fit there does not
-    /// change the row.
-    ///
-    /// On a wider row all of it is one line where it fits uncut, and the
-    /// same two lines where it does not.
-    private var under: some View {
-        VStack(alignment: .leading, spacing: sizes.row.lineGap) {
-            ViewThatFits(in: .horizontal) {
-                oneLine.frame(minWidth: sizes.row.wideFrom, alignment: .leading)
+    /// A list may give the row one button of its own, at the end of the
+    /// first line under the title (`buttonRoom`): "Still open", "Give it
+    /// to me". The paragraph is then that one line where all of it fits
+    /// uncut beside the button. Where it does not, the button ends the
+    /// line that says where the row is, which is cut at its end before it
+    /// would wrap beside the button, and why it is here stands under it
+    /// with the row's whole width, as such a row always had it.
+    @ViewBuilder private var under: some View {
+        if let buttonRoom {
+            VStack(alignment: .leading, spacing: sizes.row.lineGap) {
+                beside(buttonRoom)
+                ForEach(more, id: \.self) { words($0) }
+            }
+        } else {
+            // The tile is as tall as one line of the words (`FirstLineMark`): at the top, it stands on their first.
+            HStack(alignment: .top, spacing: sizes.row.tileGap) {
+                tile
                 VStack(alignment: .leading, spacing: sizes.row.lineGap) {
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        standing(limit: stepRoom == nil ? 2 : 1)
-                        Spacer(minLength: 0)
-                        room.padding(.leading, sizes.row.reasonGap)
-                    }
-                    if let line { words(line) }
+                    paragraph(limit: reasonLimit)
+                    ForEach(more, id: \.self) { words($0) }
                 }
             }
-            ForEach(more, id: \.self) { words($0) }
         }
     }
 
-    /// Where it is, why it is here and the button's room, on one line.
-    private var oneLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes.row.reasonGap) {
-            standing(limit: 1)
-            // Uncut: this arrangement is taken only where every word of the reason has room.
-            if let line { words(line, limit: 1) }
-            Spacer(minLength: 0)
-            room
-        }
-    }
-
-    /// Where the thing is: its project, or the place of one that is on none.
-    @ViewBuilder private func standing(limit: Int) -> some View {
+    /// The project's tile at a chip's size, at the middle of the first
+    /// line of the words it leads. Nothing on a row that is on no project.
+    @ViewBuilder private var tile: some View {
         if let project {
-            ProjectMark(project: project, limit: limit)
-        } else if let place {
-            Text(place).font(sizes.text.second).foregroundStyle(.ink)
-                .multilineTextAlignment(.leading)
-                .lineLimit(limit)
-                .fixedSize(horizontal: false, vertical: limit > 1)
+            FirstLineMark(width: MarkSize.chip.points(sizes), font: wordsFont) { TileView(tile: project.tile, size: .chip) }
         }
     }
 
-    @ViewBuilder private var room: some View {
-        if let stepRoom { stepRoom.keepsRoom() }
+    /// Where the thing is and why it is here, as one run of words: the
+    /// first in ink, the second in the second ink, parted by room and no
+    /// mark. A screen reader hears the two as it hears a list: "Lantern,
+    /// Lena asked Wed 18 Nov 13:05".
+    ///
+    /// On one line where it fits. Where it must run to a second and each
+    /// of the two fits a line whole, the reason is that second line: left
+    /// to break where the words ran out, a moment was cut in two
+    /// ("Finished Tue 17" over "Nov 23:08") and a time stood alone under
+    /// its sentence. That costs no line, since the paragraph was two lines
+    /// either way. Where either is longer than a line (a step's project
+    /// and task, a check's sentence) the paragraph runs on as words do, in
+    /// the lines it has (`held`).
+    private func paragraph(limit: Int?) -> some View {
+        Group {
+            if let standing, let line, limit != 1 {
+                ViewThatFits(in: .horizontal) {
+                    words(run, limit: 1)
+                    words(Text("\(Text(standing).foregroundStyle(.ink))\n\(Text(line).foregroundStyle(.inkSecond))"), limit: 2)
+                    if let limit { held(standing, line, in: limit) } else { words(run, limit: nil) }
+                }
+            } else {
+                words(run, limit: limit)
+            }
+        }
+        // Other words are another paragraph in this one's place, as a row's one line is (`words`).
+        .id(spoken)
+        .transition(.face)
+        .geometryGroup()
+    }
+
+    /// The paragraph in the `limit` lines a list gives it, where one line
+    /// does not hold it and nor does a line each. All of it where those
+    /// lines hold it, the words running on from the name's end. Else it is
+    /// cut, and the reason is the last thing to be: it is the row's point,
+    /// and left to run on, a long name (a step's project and its task)
+    /// took every line and the row said no reason at all. So a name longer
+    /// than its line is cut at that line's end and the reason has the last
+    /// line, whole where it fits and cut at its end where it does not. A
+    /// name that fits its line is never cut: the reason runs on from it
+    /// and is cut after the last line.
+    private func held(_ standing: String, _ line: String, in limit: Int) -> some View {
+        let stacked = VStack(alignment: .leading, spacing: 0) {
+            // Measured as nothing, so the pair is taken wherever the reason has room: the name takes what is there.
+            Text(standing).font(wordsFont).foregroundStyle(.ink).lineLimit(max(limit - 1, 1))
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+            Text(line).font(wordsFont).foregroundStyle(.inkSecond).lineLimit(1)
+        }
+        .multilineTextAlignment(.leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        // As tall as its lines, whatever is laid in it: the arrangements are measured against those lines, and a
+        // little more, so that words of exactly that many lines are never taken for more.
+        return Text(verbatim: Array(repeating: "H", count: limit).joined(separator: "\n"))
+            .font(wordsFont)
+            .hidden()
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 2)
+            .overlay(alignment: .topLeading) {
+                ViewThatFits(in: .vertical) {
+                    words(run, limit: nil)
+                    ViewThatFits(in: .horizontal) {
+                        // Where the reason fits a line.
+                        stacked
+                        // Else where the name does: measured as the name alone, drawn as the words running on.
+                        Text(standing).font(wordsFont).lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(alignment: .topLeading) { words(run, limit: limit) }
+                        // Else each is cut at the end of its line.
+                        stacked
+                    }
+                }
+            }
+            .padding(.bottom, -2)
+    }
+
+    private func words(_ run: Text, limit: Int?) -> some View {
+        run
+            .font(wordsFont)
+            .multilineTextAlignment(.leading)
+            .lineLimit(limit)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(spoken)
+            .contentTransition(.identity)
+    }
+
+    /// The paragraph as a screen reader says it.
+    private var spoken: String { [standing, line].compactMap { $0 }.joined(separator: ", ") }
+
+    /// The run of words: what parts the two is a space made wider, which
+    /// at a line's end takes no room, as a space does.
+    private var run: Text {
+        switch (standing, line) {
+        case let (standing?, line?):
+            return Text(
+                "\(Text(standing).foregroundStyle(.ink))\(Text(verbatim: " ").kerning(sizes.row.reasonRoom))\(Text(line).foregroundStyle(.inkSecond))")
+        case let (standing?, nil): return Text(standing).foregroundStyle(.ink)
+        case let (nil, line?): return Text(line).foregroundStyle(.inkSecond)
+        case (nil, nil): return Text(verbatim: "")
+        }
+    }
+
+    /// The paragraph of a row whose list gave it a button, with the
+    /// button's room at the end of its first line.
+    private func beside(_ button: AnyView) -> some View {
+        ViewThatFits(in: .horizontal) {
+            // Uncut: this arrangement is taken only where every word of the paragraph has room on the button's line.
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                led { paragraph(limit: 1) }
+                Spacer(minLength: 0)
+                button.keepsRoom().padding(.leading, sizes.row.reasonGap)
+            }
+            VStack(alignment: .leading, spacing: sizes.row.lineGap) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    if let standing { led { Text(standing).font(wordsFont).foregroundStyle(.ink).lineLimit(1) } }
+                    Spacer(minLength: 0)
+                    button.keepsRoom().padding(.leading, sizes.row.reasonGap)
+                }
+                if let line { words(line) }
+            }
+        }
+    }
+
+    /// Words on one line, led by the project's tile where the row is on one.
+    private func led(@ViewBuilder _ words: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: sizes.row.tileGap) {
+            tile
+            words()
+        }
     }
 
     private var titleFont: Font { Self.font(size, sizes) }
@@ -246,9 +374,9 @@ struct RowHead: View {
     }
 }
 
-/// Where a closed row keeps room for its first step's button: the row lays
-/// the button over it.
-struct StepRoom: PreferenceKey {
+/// Where a row keeps room for the one button its list gave it, at the end
+/// of the first line under its title: the row lays the button over it.
+struct ButtonRoom: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
 
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
@@ -261,13 +389,13 @@ extension View {
     /// the words around it are a button of their own, and a button inside a
     /// button is neither to a screen reader.
     func keepsRoom() -> some View {
-        hidden().accessibilityHidden(true).anchorPreference(key: StepRoom.self, value: .bounds) { $0 }
+        hidden().accessibilityHidden(true).anchorPreference(key: ButtonRoom.self, value: .bounds) { $0 }
     }
 
     /// Lays a control over the room kept for it inside this view, exactly
     /// where that room is, however the words around it were arranged.
     func overRoom(@ViewBuilder _ control: @escaping () -> some View) -> some View {
-        overlayPreferenceValue(StepRoom.self) { room in
+        overlayPreferenceValue(ButtonRoom.self) { room in
             GeometryReader { proxy in
                 if let room {
                     let frame = proxy[room]
@@ -275,28 +403,6 @@ extension View {
                 }
             }
         }
-    }
-}
-
-/// A project named on a line of words: its tile, at a chip's size, and its
-/// own name. It says where a thing is and is not a control: the opened
-/// row's chip is what opens the project.
-struct ProjectMark: View {
-    @Environment(\.sizes) private var sizes
-    var project: ProjectChip
-    /// The most lines its name runs to: one where it shares its line with
-    /// what follows it, two where the line is its own.
-    var limit = 1
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: sizes(6)) {
-            FirstLineMark(width: MarkSize.chip.points(sizes), font: sizes.text.second) { TileView(tile: project.tile, size: .chip) }
-            Text(project.name).font(sizes.text.second).foregroundStyle(.ink)
-                .multilineTextAlignment(.leading)
-                .lineLimit(limit)
-                .fixedSize(horizontal: false, vertical: limit > 1)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -326,13 +432,13 @@ struct EndRoom<Control: View>: View {
 
 extension View {
     /// The order a screen reader goes through a task's row in: the row,
-    /// its first step, its tick. The three are laid over each other (the
-    /// tick and the button stand outside the row's own button, so a tap
-    /// and a screen reader tell them apart), and left to itself a screen
-    /// reader went by where each begins: the tick, whose target reaches
-    /// above the row's first line, then the button, then the row. The row
-    /// is one group to it (`rowGroup`), and inside the group each part
-    /// says its place.
+    /// the button its list gave it where it has one, its tick. They are
+    /// laid over each other (the tick and the button stand outside the
+    /// row's own button, so a tap and a screen reader tell them apart),
+    /// and left to itself a screen reader went by where each begins: the
+    /// tick, whose target reaches above the row's first line, then the
+    /// button, then the row. The row is one group to it (`rowGroup`), and
+    /// inside the group each part says its place.
     func heardFirst() -> some View { accessibilitySortPriority(3) }
     /// The row's one button, heard after the row and before its tick.
     func heardSecond() -> some View { accessibilitySortPriority(2) }
@@ -406,11 +512,11 @@ struct RowView: View {
     /// written (`Finishing`), which a tap on its tick still takes back.
     private var struck: Bool { row.state == .done || state.phase(finishKey) == .settled }
 
-    /// A thing of Next says why it is there in two lines at most, and in
-    /// all of its words at an accessibility text size (`RowHead`): the
-    /// reason is the row's point. What another row says under its name (a
-    /// routine, the plan, the wrap) is said in full: it is a sentence, and
-    /// a sentence is not cut.
+    /// A thing of Next says where it is and why it is there in a paragraph
+    /// of two lines at most, and in all of its words at an accessibility
+    /// text size (`RowHead`): the reason is the row's point. What another
+    /// row says under its name (a routine, the plan, the wrap) is said in
+    /// full: it is a sentence, and a sentence is not cut.
     private var lineLimit: Int? {
         if isCard { return nil }
         switch row.body {
@@ -503,6 +609,10 @@ struct RowView: View {
         return isCard && (isUrgent || row.lineInCard) ? nil : row.line
     }
 
+    /// How far past the title's edge the words under it start: by a
+    /// project's tile and its gap, on a row that is on a project.
+    private var wordsInset: CGFloat { row.project == nil ? 0 : MarkSize.chip.points(sizes) + sizes.row.tileGap }
+
     /// The same head closed and open. Closed it is a button over the whole
     /// line, which opens the row; open it is the card's title and does
     /// nothing, and a long press on it still offers the row's menu.
@@ -524,7 +634,8 @@ struct RowView: View {
                         project: isCard ? nil : row.project, place: isCard ? nil : row.place
                     )
                     if !isCard, let status {
-                        status.padding(.leading, sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10)).transition(.face)
+                        // Under the row's words: where a project's tile leads them, from where they start beside it.
+                        status.padding(.leading, sizes.leadBox + sizes.lead + (row.stripe.flag == nil ? 0 : 10) + wordsInset).transition(.face)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -654,11 +765,12 @@ struct RowView: View {
 /// row: on the page of every open task, on the page of what is not with
 /// the owner, on a project's page and a person's, and under "Tasks that
 /// look done". It is Next's row (`RowHead`): its mark, its title cut at
-/// two lines with its tick on the first, where it is with the row's one
-/// button at that line's end, and why it is here. A tap on its words does
-/// what its list says (it opens the task's page, or the row in place); a
-/// long press offers its menu; and a screen reader goes through it as the
-/// row, its button, its tick.
+/// two lines with its tick on the first, and under it where it is and why
+/// it is here, with the one button its list gave it, where it has one, at
+/// the end of that first line. A tap on its words does what its list says
+/// (it opens the task's page, or the row in place); a long press offers
+/// its menu; and a screen reader goes through it as the row, its button,
+/// its tick.
 ///
 /// A session's row on such a list is the same row with no tick: what runs
 /// it and where stands where a task's project does.
@@ -739,7 +851,7 @@ struct TaskRowLine: View {
                     icon: icon, title: title, context: context, line: choice ?? line, more: choice == nil ? more : [],
                     stripe: grid == .day ? stripe : .none, struck: struck, titleLimit: isOpen ? nil : 2, lineLimit: isOpen ? nil : 2,
                     end: tick == nil && !isOpen ? nil : AnyView(ending(seen: false)), project: project, place: place,
-                    stepRoom: control.map { AnyView($0) }, gap: grid == .card ? sizes.list.gap : nil)
+                    buttonRoom: control.map { AnyView($0) }, gap: grid == .card ? sizes.list.gap : nil)
                 if let pill { PillView(pill, onTint: onTint).padding(.leading, wordsStart) }
             }
             .padding(.vertical, sizes.gap)

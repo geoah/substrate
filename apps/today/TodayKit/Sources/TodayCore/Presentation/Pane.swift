@@ -274,14 +274,15 @@ public struct PriorityLine: Codable, Equatable, Hashable, Sendable, Identifiable
 
 /// One row of the day. Closed it is its glyph and its title, cut at two
 /// lines of its own, one line under it, and what ends it (`trailing`). A
-/// thing of Next says its project before that line (`project`). Its first
-/// step (`step`) is no button on the closed row: a tap opens the row,
-/// where the step is taken, and the row's menu offers it first. A
-/// suggested task is a task's row with the assistant's mark for its glyph.
-/// Its people and its state words are in its card. Open, the same head
-/// with `body` under it. A row whose `state` is `.now` is drawn open and
-/// larger, with no close button. A task's row, a suggested one's too, has
-/// a menu behind a long press (`menu`).
+/// thing of Next says its project before that line (`project`), the two
+/// as one paragraph that may run to a second line. Its first step (`step`)
+/// is no button on the closed row: a tap opens the row, where the step is
+/// taken, and the row's menu offers it first. A suggested task is a task's
+/// row with the assistant's mark for its glyph. Its people and its state
+/// words are in its card. Open, the same head with `body` under it. A row
+/// whose `state` is `.now` is drawn open and larger, with no close button.
+/// A task's row, a suggested one's too, has a menu behind a long press
+/// (`menu`).
 public struct Row: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// Drawn in full without being asked: what cannot wait.
@@ -318,8 +319,9 @@ public struct Row: Codable, Equatable, Sendable, Identifiable {
     /// project says it after the project, on that line (`project`), and a
     /// view does not draw it a second time on a line of its own.
     public var context: String?
-    /// Why it matters now, or what it holds: one line. With its title a
-    /// closed row is two lines, and no more.
+    /// Why it matters now, or what it holds: one line, a fragment. On a
+    /// row that says its project it follows the project's name, in one
+    /// paragraph.
     public var line: String?
     /// The row's card says `line` again once it is opened: who asked and
     /// when stand over the quoted ask, in the brief drawn in full, or in

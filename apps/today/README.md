@@ -162,19 +162,22 @@ of its own where it is long, and what ends it. A task's row always ends with
 its tick, in the column every tick is in, so it can be marked done from
 where it stands, and a suggested task's is a task's row; a session's ends
 with the arrow of what opens in place, since it has no tick. Under the name
-the row says where it is: the project it is on (its tile and its own name,
-never the path it is inside), and for a session what runs it and where
-("Claude Code on studio"). Then the reason it is there, in two lines at most
-and in all of its words at an accessibility text size. A list under a
+is one paragraph that says where the row is and why it is here: the tile of
+the project it is on, small; the project's own name, in ink (never the path
+it is inside; for a session what runs it and where, "Claude Code on
+studio"); and then the reason it is there, in the quieter ink. It is one
+line where it fits, runs to a second where it must and is cut after two, and
+is drawn in all of its words at an accessibility text size. A list under a
 project's own head (the page of every open task, a project's page) leaves the
-project's line out. A moment is said one way on every row, card and page:
-its real date and its clock time, "Wed 18 Nov 18:55", "Wed 18 Nov" where it
-has no time, and "today 08:05" for one of today; never a weekday alone with a
-time, a day named from today, or today's date beside a time. What a check
-wrote in its own words has its days written the same way ("since Thu 19
-Nov"). A row always names its project, also where its reason happens to
-hold the project's name ("the Lantern standup" in a reason is a meeting, and
-no stand-in for the project Lantern); one on no project shows its reason alone.
+project out, and the row's line is its reason alone. A moment is said one
+way on every row, card and page: its real date and its clock time, "Wed 18
+Nov 18:55", "Wed 18 Nov" where it has no time, and "today 08:05" for one of
+today; never a weekday alone with a time, a day named from today, or today's
+date beside a time. What a check wrote in its own words has its days written
+the same way ("since Thu 19 Nov"). A row always names its project, also
+where its reason happens to hold the project's name ("the Lantern standup"
+in a reason is a meeting, and no stand-in for the project Lantern); one on
+no project shows its reason alone.
 
 The line under a name is a fragment and has no full stop, on every row of
 the day, of a page and of a widget: "5 items", "At 07:45", "3 of 5 logged",
@@ -191,15 +194,22 @@ the task's name the project's name "takes up way too much space"; the
 button and the project's name were what cost every row a line, and Answer
 and Start a session only opened the row, which a tap on the row does). The
 opened row holds the step, and the row's long press offers it first
-([Where a thing starts](#where-a-thing-starts)). On a phone, and in a column
-of a phone's width, the project and the reason are two lines: the project,
-and the reason under it. A project's name too long for its line runs on to a
-second. On a row wide enough (an iPad's wider columns, a Mac) project and
-reason are one line where they fit uncut, and the same two lines where they
-do not. Where a list gives a task's row a button of its own ("Still open"
-under "Tasks that look done", "Give it to me" on the page of what is not with
-the owner), that button ends the project's line, and the name is cut at its
-end before it would wrap beside the button. A tap on the row's words opens
+([Where a thing starts](#where-a-thing-starts)). And the project's name has
+no line of its own: it leads the reason's, so a row is its name and one line
+wherever the two fit ("Lantern", then "Due today"), on a phone too. The
+words wrap beside the project's tile, a second line starting where the first
+line's words do. Where the paragraph needs a second line and the project's
+name and the reason each fit a line, the reason is that second line, so no
+date is cut in two and no time stands alone; a name or a reason longer than
+a line runs on as words do, where two lines hold it all. Where they do not,
+a name longer than its line is what is cut, at that line's end, and the
+reason keeps the second line: a row never says where it is and not why.
+Where a list gives a task's row a button of its own ("Still open" under
+"Tasks that look done", "Give it to me" on the page of what is not with the
+owner), that button ends the first line under the name. All of the paragraph
+stands beside it there where it fits; where it does not, the project's name
+does, cut at its end before it would wrap beside the button, and the reason
+stands under it with the row's whole width. A tap on the row's words opens
 it in place; beside the page column of a wide window the tap selects it
 instead ([A wide window](#a-wide-window)).
 
@@ -320,10 +330,10 @@ has a reason too there is one row, the task's, with the stronger of the two
 reasons, and a step's reason is said of the step by its name: "Review
 lockdown PR 1 is due today". The page of every open task says the same of
 that task. Where only the step has a reason its row says its task after its
-project, on the project's line: "Security hardening, in Triage the Vigil
-findings". What cannot wait is above the day and not in Next, and neither is
-a task that looks done, one hidden until later, or one that is not with the
-owner now.
+project, in the row's paragraph: "Security hardening, in Triage the Vigil
+findings", and then the reason. What cannot wait is above the day and not in
+Next, and neither is a task that looks done, one hidden until later, or one
+that is not with the owner now.
 
 ### Where a thing starts
 
