@@ -32,6 +32,7 @@ public enum TodayLinks {
         case "plan": return .plan
         case "suggested": return .suggested
         case "tasks": return .openTasks
+        case "updates": return .updates
         default: return nil
         }
     }

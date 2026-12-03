@@ -53,6 +53,37 @@ enum IslandTab: String, CaseIterable, Identifiable {
     }
 }
 
+extension Island {
+    /// What the Timeline keeps of the day: no task, done or not (they are the Tasks tab's), so not what yesterday
+    /// left, the plan, what is urgent, or "Earlier today", which counts the tasks done.
+    static func keeps(_ item: PaneItem) -> Bool {
+        switch item {
+        case .earlier: false
+        case let .row(row):
+            switch row.body {
+            case .task, .heard, .urgent, .yesterday, .plan: false
+            default: true
+            }
+        default: true
+        }
+    }
+
+    /// The tab whose page this is, at the bottom of what is open: drawn with no way back, since the island is it.
+    static func root(_ path: [TodayRoute]) -> Bool {
+        path.count == 1 && IslandTab.of(path) != .timeline
+    }
+}
+
+extension PanePresentation {
+    /// The day as the island's Timeline draws it.
+    var timeline: PanePresentation {
+        var pane = self
+        pane.above = above.filter(Island.keeps)
+        pane.today.items = today.items.filter(Island.keeps)
+        return pane
+    }
+}
+
 /// The island: the three tabs in one capsule, the chat's button beside it,
 /// on the same glass as the day's field.
 struct IslandBar: View {

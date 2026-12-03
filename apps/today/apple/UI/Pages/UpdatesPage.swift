@@ -50,13 +50,32 @@ struct UpdatesGroupView: View {
     /// What keeps a row of the page open or closed.
     static func openID(_ id: String) -> String { "updates:row:" + id }
 
+    /// What flips a group from how it stands at first: open, but "The rest" (no priority of the owner's) folded.
+    static func foldID(_ id: String) -> String { "updates:fold:" + id }
+    private var folded: Bool { state.isOpen(Self.foldID(group.id)) != (group.id == "rest") }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PartHeadView(head: PartHead(group.label)).padding(.bottom, sizes.gap)
-            let joins = joins
-            ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
-                UpdateRowView(row: row, joins: joins[index], opens: Self.openID(row.id))
-                    .padding(.top, joins[index].above || index == 0 ? 0 : sizes.gap)
+            Button {
+                state.toggle(Self.foldID(group.id))
+            } label: {
+                HStack(spacing: 8) {
+                    PartHeadView(head: PartHead(group.label))
+                    if folded { Text("\(group.rows.count)").font(sizes.text.rowTitle).foregroundStyle(.inkSecond) }
+                    Spacer(minLength: 4)
+                    RowChevron(turn: folded ? .closed : .open).frame(width: sizes.target)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, folded ? 0 : sizes.gap)
+            if !folded {
+                let joins = joins
+                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                    UpdateRowView(row: row, joins: joins[index], opens: Self.openID(row.id))
+                        .padding(.top, joins[index].above || index == 0 ? 0 : sizes.gap)
+                }
+                .transition(.opacity)
             }
         }
         .padding(.top, sizes(6))
