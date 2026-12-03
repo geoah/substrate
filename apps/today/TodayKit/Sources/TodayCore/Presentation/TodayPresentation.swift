@@ -36,8 +36,6 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// view moves what changes in the day, and not what changes with every
     /// word: while this is true it draws each change at once.
     public var writing = false
-    /// The island prototype's three tabs (Presentation/Island.swift).
-    public var island: IslandPresentation?
 
     public init(
         pane: PanePresentation, pages: PageSource = PageSource(), notices: [NoticeLine] = [], problem: ProblemPresentation? = nil,
