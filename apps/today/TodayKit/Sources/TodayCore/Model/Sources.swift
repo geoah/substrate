@@ -163,6 +163,22 @@ public enum SourcePages {
         }
     }
 
+    /// A provider by its own name, from its package: "Slack" for
+    /// `providers.substrate.reamde.dev/slack`. A line says who refused or
+    /// answered by that name, never "the provider". One the app has no
+    /// name for is its package's own last word.
+    public static func place(ofProvider package: String?) -> String? {
+        guard let last = package?.split(separator: "/").last.map(String.init), !last.isEmpty else { return nil }
+        switch last.lowercased() {
+        case "slack", "slacklive": return "Slack"
+        case "linear": return "Linear"
+        case "github": return "GitHub"
+        case "notion": return "Notion"
+        case "google": return "Google"
+        default: return last.prefix(1).uppercased() + last.dropFirst()
+        }
+    }
+
     /// Where something written from a record came from, as a line says it:
     /// the place, from the record's kind or else from its page once read,
     /// then what it is inside the place once that is read. "Slack",

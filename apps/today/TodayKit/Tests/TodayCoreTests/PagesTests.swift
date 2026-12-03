@@ -104,7 +104,7 @@ struct SuggestedRowsTests {
             #expect(ranks == ranks.sorted(), "\(group.id)")
         }
         // No count stands twice: the page says none of its own, and each head says its group's once.
-        #expect(page.title == "Suggested tasks" && page.rule == DayEngine.fadeRule)
+        #expect(page.title == "Suggested tasks")
         // Four, as a quiet morning has: only the groups that hold something are drawn, in the same order.
         let few = try suggested(edit: TodayFixtures.four)
         #expect(few.groups.map(\.title) == ["Someone is waiting", "Moss would make a task", "Moss is not sure", "Moss would drop"])

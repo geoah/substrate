@@ -665,7 +665,6 @@ enum HandScenes {
     /// make a task of two more, one of them answered in the owner's words,
     /// and what it would drop is the last group, closed.
     static let suggestedPage = SuggestedPage(
-        rule: "Not answered, a suggestion is gone after a week with nothing new said about it. What was said stays in memory.",
         filter: Door(
             id: "project", label: "Project", value: "All projects",
             options: OptionList(

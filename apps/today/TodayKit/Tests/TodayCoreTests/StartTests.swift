@@ -1423,7 +1423,9 @@ struct ReceiptLineTests {
         // Counted: what went and what may have. Listed: every receipt of the day, the earliest first.
         #expect(section.title == "Sent from Today in your name, 3" && section.lines.map(\.id) == ["r-thanks", "r-doubt", "r-refused", "r-gone"])
         let sent = section.lines[0]
-        #expect(sent.text == "Friday works. I will send the agenda tomorrow." && sent.goes == "To Lena, direct message" && sent.approved == "Your Send, 11:43")
+        #expect(
+            sent.text == "Friday works. I will send the agenda tomorrow." && sent.goes == "To Lena, direct message"
+                && sent.approved == "You pressed Send at 11:43")
         #expect(sent.state == .sent && sent.status == "Sent." && sent.page == .task("s-thanks"))
         #expect(
             sent.link

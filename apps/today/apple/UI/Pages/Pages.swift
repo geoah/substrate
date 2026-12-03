@@ -263,14 +263,13 @@ struct TaskPageView: View {
 /// owner, in two groups. What they are waiting on someone for, by their
 /// own word, each with who, since when, who is waiting on them for it and
 /// "Give it to me"; and what an agent session has. Not a list to work
-/// through: each comes back by itself, and the page says how. Its lines
-/// stand on the grid of every list on a card (`PaneSizes.CardList`).
+/// through: each comes back by itself. Its lines stand on the grid of
+/// every list on a card (`PaneSizes.CardList`).
 struct NotWithYouPageView: View {
     var page: NotWithYouPage
 
     var body: some View {
         PageTitle(icon: .glyph(.away), title: page.title)
-        PageText(page.note, quiet: true)
         if let empty = page.empty { PageText(empty, quiet: true) }
         if !page.waiting.isEmpty {
             PageSection(label: page.waitingLabel) {

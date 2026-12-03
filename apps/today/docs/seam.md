@@ -346,12 +346,11 @@ rows under its head; a group left with no row is not drawn.
 
 `SuggestedPage` is one row a suggestion, in groups, under one Save. A view draws, in this order:
 
-1. A card that says what the page is: its title, its `rule`, and its `filter`, whose rows are "All
+1. A card that names the page: its title and its `filter`, whose rows are "All
    projects", then each project that has suggestions (the flagged first), then "On no project"
    ([above](#a-pages-filter-and-its-field)). With nothing to list the card says `empty`.
 2. Each of `groups`, on the ground as the day's rows are: its head (`title`, and `count`, how many it
-   holds, drawn only where neither a `take` under the head nor a single row says the number), then
-   `take`, then its rows. The
+   holds that wait for an answer, on every head that has one), then `take`, then its rows. The
    groups are "Someone is waiting", "Moss would make a task", "Moss is not sure", "Not checked yet" and
    "Moss would drop", in that order, and one that holds nothing is not in the page. A group that is
    `closed` draws its head alone, with the arrow of what opens in place, until it is opened. Its `take`

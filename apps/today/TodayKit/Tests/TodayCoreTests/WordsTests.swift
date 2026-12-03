@@ -895,3 +895,59 @@ struct WaitingOrderTests {
         #expect(heard.nextEntries.first?.reason == "Due Fri 20 Nov, Tim is waiting")
     }
 }
+
+@Suite("No words of the build on a screen", .timeLimit(.minutes(10)))
+struct BuildWordsTests {
+    private func receipt(_ id: String, _ properties: [String: JSONValue]) -> Receipt? {
+        Receipt(Record(id: id, kind: TodayKinds.receipt, properties: properties, version: 1))
+    }
+
+    @Test func aSendThatWasRefusedNamesWhoRefusedItAndNeverTheProvider() throws {
+        // A provider by its own name, from its package.
+        #expect(SourcePages.place(ofProvider: "providers.substrate.reamde.dev/slack") == "Slack")
+        #expect(SourcePages.place(ofProvider: "providers.example.org/teams") == "Teams" && SourcePages.place(ofProvider: nil) == nil)
+        let target: JSONValue = ["provider": "providers.substrate.reamde.dev/slack", "channel": "D0LENA"]
+        // With no words of its own the receipt says who refused it; with them, those; with neither, that it did not go.
+        let bare = try #require(receipt("r1", ["state": "refused", "target": target, "at": TodayFixtures.ts("11:30")]))
+        #expect(DayEngine.notSent(bare) == "Not sent. Slack refused it.")
+        let said = try #require(
+            receipt("r2", ["state": "refused", "target": target, "error": "Slack cannot find this conversation", "at": TodayFixtures.ts("11:30")]))
+        #expect(DayEngine.notSent(said) == "Not sent. Slack cannot find this conversation.")
+        let nowhere = try #require(receipt("r3", ["state": "refused", "at": TodayFixtures.ts("11:30")]))
+        #expect(DayEngine.notSent(nowhere) == "Not sent.")
+        // On the reply's card, whose field has its words back, and in the close.
+        let scene = try #require(TodayFixtures.replyStates.first { $0.name == "reply-refused" })
+        let day = engine { state in
+            scene.edit(&state)
+            for (key, record) in state.linked.records where record.kind == TodayKinds.receipt && record["state"]?.text == "refused" {
+                state.linked.records[key]?.properties["error"] = nil
+            }
+            // After a relaunch: the receipt alone says what happened, with no notice of this run beside it.
+            state.starts.replies[scene.task]?.notice = nil
+        }
+        let pilot = try #require(day.day.task(scene.task))
+        #expect(day.reply(pilot)?.notice == "Not sent. Slack refused it.")
+        let line = try #require(day.sentToday?.lines.first { $0.state == .notSent })
+        #expect(line.status == "Not sent. Slack refused it.")
+        // How it was approved is said as what the owner did.
+        #expect(line.approved == "You pressed Send at 11:30")
+    }
+
+    @Test func noLineSaysAWordOfTheBuildAndTheTwoPagesHaveNoHeadParagraph() throws {
+        var all = try everyWord(engine { TodayFixtures.starts(&$0) }) + everyWord(engine("08:20")) + everyWord(engine("22:15"))
+        for scene in TodayFixtures.replyStates { all += try everyWord(engine(edit: scene.edit)) }
+        for word in [
+            "The provider", "the provider", "Your Send", "whoever suggests", "What was said stays in memory", "Each comes back by itself",
+            "Not answered, a suggestion is gone",
+        ] { #expect(!all.contains(word), "\(word)") }
+        // The suggested tasks' page is its title, its filter and its rows; a suggestion still says when it goes, on its own row.
+        guard case let .suggested(page) = engine("08:30").page(.suggested) else { return #expect(Bool(false)) }
+        #expect(page.title == "Suggested tasks" && page.filter?.id == "project" && !page.groups.isEmpty)
+        // "Not with you now" is its title and its two groups.
+        guard case let .notWithYou(away) = engine { TodayFixtures.starts(&$0) }.page(.notWithYou) else { return #expect(Bool(false)) }
+        #expect(away.title == "Not with you now" && away.count > 0)
+        // A session names its tool and its host once, and no folder.
+        let places = away.sessions.compactMap(\.place)
+        #expect(!places.isEmpty && places.allSatisfy { !$0.contains(", in ") && !$0.contains("/") }, "\(places)")
+    }
+}

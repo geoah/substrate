@@ -445,9 +445,6 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
     }
 
     public var title: String
-    /// "Not answered, a suggestion is gone after a week with nothing new
-    /// said about it. What was said stays in memory."
-    public var rule: String
     /// "Project": all of them, or one, each with how many it has. It opens
     /// in place. Nil where nothing is suggested.
     public var filter: Door?
@@ -458,9 +455,8 @@ public struct SuggestedPage: Codable, Equatable, Sendable {
     /// "Nothing suggested is waiting for an answer."
     public var empty: String?
 
-    public init(title: String = "Suggested tasks", rule: String, filter: Door? = nil, groups: [Group], save: SaveBar, empty: String? = nil) {
+    public init(title: String = "Suggested tasks", filter: Door? = nil, groups: [Group], save: SaveBar, empty: String? = nil) {
         self.title = title
-        self.rule = rule
         self.filter = filter
         self.groups = groups
         self.save = save
