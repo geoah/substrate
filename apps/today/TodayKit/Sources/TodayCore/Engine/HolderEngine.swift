@@ -66,6 +66,11 @@ public extension DayEngine {
     /// What "Give it to me" writes as the correction's words.
     static let withMeWords = "Give it to me"
 
+    /// What "Waiting on…" says while the owner waits on nobody for a task
+    /// and nobody is suggested: a line that opens a list of choices says
+    /// what it stands at, also where that is nothing yet.
+    static let waitingOnNobody = "Nobody"
+
     /// Whether the repository can keep "Give it to me": its corrections
     /// take `withme` as a reason.
     var keepsWithMe: Bool { keepsCorrections && day.discovery.correctionWithMe == true }
@@ -332,10 +337,12 @@ public extension DayEngine {
                     quote: suggested ? suggestion?.quote.map { DayEngine.quoted(Words.unmarked($0)) } : nil,
                     command: .start(.waitOn(task: task.id, name: name)))
             }
-            // The closed line says who is suggested, with the pill, as a project's does: nothing claims it is so.
+            // The closed line says who: who the owner chose; else who is suggested, with the pill, as a project's
+            // does, so nothing claims it is so; else that it is nobody, in the words a value is said in.
             let offered = hold == nil ? suggestion.flatMap { suggestion in people.first { DayEngine.sameName($0, suggestion.name) } } : nil
             door = Door(
-                id: "waiting", label: "Waiting on\u{2026}", value: offered.map(DayEngine.short) ?? "", pills: offered == nil ? [] : [.suggested],
+                id: "waiting", label: "Waiting on\u{2026}", value: (hold?.name ?? offered).map(DayEngine.short) ?? DayEngine.waitingOnNobody,
+                pills: offered == nil ? [] : [.suggested],
                 options: OptionList(.round, rows),
                 notes: ["It leaves Next, and comes back when anything is said in its thread or after three quiet days."])
         }

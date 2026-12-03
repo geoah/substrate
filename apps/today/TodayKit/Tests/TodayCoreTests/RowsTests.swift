@@ -201,6 +201,21 @@ struct RowsTests {
         #expect(brief.over.allSatisfy { $0.hasSuffix(".") } && brief.opening == DayEngine.briefOpening(.task))
     }
 
+    // MARK: A line that opens a list of choices
+
+    @Test func waitingOnSaysWhoOrThatItIsNobody() throws {
+        let engine = engine()
+        // Nobody chosen and nobody suggested: the line says so, in the words a value is said in.
+        let pilot = try #require(engine.holding(task(engine, "s-pilot"))?.door)
+        #expect(pilot.label == "Waiting on\u{2026}" && pilot.value == "Nobody" && pilot.pills.isEmpty)
+        // Who a check suggests, with the pill: nothing claims it is so.
+        let latency = try #require(engine.holding(task(engine, "s-latency"))?.door)
+        #expect(latency.value == "Dana" && latency.pills == [.suggested])
+        // Who the owner chose.
+        let capacity = try #require(engine.holding(task(engine, "s-capacity"))?.door)
+        #expect(capacity.value == "Andrei" && capacity.pills.isEmpty && capacity.options.selected?.name == "Andrei Popa")
+    }
+
     private func fixture(_ name: String) -> TodayPresentation {
         TodayFixtures.all.first { $0.name == name }!.app
     }

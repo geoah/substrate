@@ -1107,7 +1107,8 @@ struct HolderTests {
             state.starts.replies["s-pilot"] = draft
         }
         let pilot = try #require(thread.holding(task(thread, "s-pilot"))?.door)
-        #expect(pilot.value.isEmpty && pilot.pills.isEmpty && pilot.options.rows.map(\.name) == ["Lena Fischer", "Tomas Varga"])
+        // Nobody is chosen and nobody suggested: the line says that it stands at nobody, and marks nothing.
+        #expect(pilot.value == "Nobody" && pilot.pills.isEmpty && pilot.options.rows.map(\.name) == ["Lena Fischer", "Tomas Varga"])
         #expect(pilot.options.rows.allSatisfy { !$0.suggested && !$0.selected })
         // A task nobody asked for and nobody wrote about offers nobody.
         #expect(engine.holding(task(engine, "t-pharmacy")) == nil)
@@ -1161,7 +1162,8 @@ struct HolderTests {
         #expect(holding.line == "Waiting on Dana since Thu 19 Nov")
         #expect(holding.give == ButtonPresentation("Give it to me", role: .quiet, command: .start(.giveToMe(task: "s-latency"))))
         #expect(holding.door?.options.selected?.name == "Dana Whitfield" && holding.door?.options.rows.contains { $0.suggested } == false)
-        #expect(holding.door?.value == "" && holding.door?.pills == [])
+        // The line that opens the list says who it stands at, as every such line does, with no Suggested pill.
+        #expect(holding.door?.value == "Dana" && holding.door?.pills == [])
         // "Give it to me": the owner has it back, at once.
         harness.clearTrace()
         await harness.send(.start(.giveToMe(task: "s-latency")))
