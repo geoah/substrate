@@ -706,10 +706,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 		;;
 	test:today)
 		# TodayKit on the Mac, then the app's views over its fixtures and
-		# the design guide's components.
+		# the design guide's components (gallery PNG renders run in apps:gallery).
 		swift test --package-path ../today/TodayKit
 		project
-		today -destination 'platform=macOS' test -only-testing:SubstrateTodayTests
+		today -destination 'platform=macOS' test -only-testing:SubstrateTodayTests -skip-testing:SubstrateTodayTests/GalleryTests
 		;;
 	test:template)
 		# TemplateKit on the Mac, then the app's views over its fixtures.
