@@ -630,7 +630,7 @@ struct NextTests {
     /// The owner, 3 December, of Next's rows: under the task's name the
     /// project's name "takes up way too much space". The first step's
     /// button and the project's name were what cost every row a line, and
-    /// Answer and Start a session only opened the row, which a tap on the
+    /// Answer and Investigate with Moss only opened the row, which a tap on the
     /// row does. So a closed row has no button for its first step: the
     /// step stays the row's, the opened row holds it, and the row's menu
     /// offers it first, in the step's own words.
@@ -667,7 +667,7 @@ struct NextTests {
                 #expect(button.command == .done(String(row.id.dropFirst("task:".count))))
             }
         }
-        // With where each thing starts: Answer and Start a session are steps too, taken in the row. Their entry
+        // With where each thing starts: Answer and Investigate with Moss are steps too, taken in the row. Their entry
         // carries no command, no page and no address: a view opens the row for it, as a tap on the row does.
         let starts = TodayFixtures.present(TodayFixtures.state(at: "11:30", edit: TodayFixtures.starts), at: "11:30").pane
         #expect(starts.next.rows.contains { $0.step?.kind == .answer }, "the invented day has one to answer in Next")
@@ -784,7 +784,7 @@ struct NextTests {
     }
 
     /// A row's controls say one word each, the same on every row: Answer,
-    /// Open, Start a session, a suggested task's tick, the entries of the
+    /// Open, Investigate with Moss, a suggested task's tick, the entries of the
     /// row's menu. A screen reader that goes from control to control
     /// heard the same word again and again and could not tell whose it
     /// was. Each is told with its task, and Answer with who is answered;
@@ -798,9 +798,9 @@ struct NextTests {
         // Answer: who is answered, and the task.
         let answer = try step("s-pilot")
         #expect(answer.kind == .answer && answer.title == "Answer" && answer.label == "Answer Lena: Tell Lena which build goes to the pilot")
-        // Start a session: the task.
+        // Investigate with Moss: the task.
         let session = try step("s-export")
-        #expect(session.title == "Start a session" && session.label == "Start a session: Find out why the export job slowed down")
+        #expect(session.title == "Investigate with Moss" && session.label == "Investigate with Moss: Find out why the export job slowed down")
         // Another Answer is another's: the two are told apart by ear.
         #expect(try step("s-checklist").label == "Answer Ines: Confirm who owns the launch checklist")
         // Open says where it goes and its task: `aTasksRowAlwaysEndsWithItsTickAndItsMenuOffersItsFirstStepFirst` holds it.
@@ -810,7 +810,7 @@ struct NextTests {
         // alone, which every such row would say), and the step with its task told to a screen reader.
         func entry(_ id: String) throws -> ButtonPresentation { DayEngine.stepEntry(try step(id), of: try #require(day.day.task(id)).name) }
         #expect(try entry("s-pilot").title == "Answer Lena" && entry("s-pilot").said == answer.label)
-        #expect(try entry("s-export").title == "Start a session" && entry("s-export").said == session.label)
+        #expect(try entry("s-export").title == "Investigate with Moss" && entry("s-export").said == session.label)
         #expect(try entry("s-checklist").title == "Answer Ines")
         // A session's own step has no task to be told with: its words say it all.
         let own = DayEngine.stepEntry(.open(session: "https://agents.example.com/s/b2"))
@@ -1105,9 +1105,9 @@ struct NextTests {
     }
 
     @Test func theStepsToComeAreInTheTypeAndOpenTheRow() throws {
-        // Answer and Start a session are drawn as buttons that open the row: what they do there is another part.
+        // Answer and Investigate with Moss are drawn as buttons that open the row: what they do there is another part.
         #expect(FirstStep.answer.kind == .answer && FirstStep.answer.title == "Answer" && FirstStep.answer.opensRow && !FirstStep.answer.leaves)
-        #expect(FirstStep.session.kind == .session && FirstStep.session.title == "Start a session" && FirstStep.session.opensRow)
+        #expect(FirstStep.session.kind == .session && FirstStep.session.title == "Investigate with Moss" && FirstStep.session.opensRow)
         #expect(FirstStep.answer.url == nil && FirstStep.session.url == nil && FirstStep.answer.command == nil)
         let join = FirstStep.join("https://meet.example.com/x", meeting: "Tomas")
         #expect(join.kind == .join && join.title == "Join" && join.label == "Join Tomas" && !join.opensRow && !join.leaves)

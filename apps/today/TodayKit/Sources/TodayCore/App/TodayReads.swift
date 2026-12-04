@@ -11,6 +11,8 @@ public struct Windows: Codable, Equatable, Sendable {
     public var meetings: [Record] = []
     /// Every record of the kinds the meetings' `calendar` references name.
     public var calendars: [Record] = []
+    /// The connected account's own address reference, keyed by account path.
+    public var accountAddresses: [String: String] = [:]
     public var readAt: Date?
 
     public init() {}
@@ -21,13 +23,14 @@ public struct Windows: Codable, Equatable, Sendable {
         occurrences = try container.decodeIfPresent([Record].self, forKey: .occurrences) ?? []
         meetings = try container.decodeIfPresent([Record].self, forKey: .meetings) ?? []
         calendars = try container.decodeIfPresent([Record].self, forKey: .calendars) ?? []
+        accountAddresses = try container.decodeIfPresent([String: String].self, forKey: .accountAddresses) ?? [:]
         readAt = try container.decodeIfPresent(Date.self, forKey: .readAt)
     }
 
     /// The meetings on the owner's own calendars: the only ones drawn.
     public var ownMeetings: [Record] {
         let byPath = Dictionary(calendars.map { ("\($0.kind)/\($0.id)", $0) }, uniquingKeysWith: { first, _ in first })
-        return meetings.filter { Meeting.isOwn($0, calendars: byPath) }
+        return meetings.filter { Meeting.isOwn($0, calendars: byPath, accountAddresses: accountAddresses) }
     }
 }
 
@@ -116,6 +119,21 @@ enum TodayReads {
         if !discovery.calendars.isEmpty {
             out.meetings = try await window(client, filter: ["kinds": .array(discovery.calendars.map(JSONValue.string))], from: day(0), to: day(3))
             out.calendars = try await calendars(client, of: out.meetings)
+            let accounts = Set(
+                out.calendars.compactMap { calendar in
+                    calendar["dataOwner"]?.referencePath == nil ? nil : calendar["account"]?.referencePath
+                })
+            for path in accounts {
+                guard let account = RecordReference(path: path) else { continue }
+                do {
+                    let record = try await client.record(account.kind, account.recordID)
+                    out.accountAddresses[path] = record?["address"]?.referencePath
+                } catch is InsufficientScope {
+                    continue
+                } catch let error as ServerError where error.status == 403 {
+                    continue
+                }
+            }
         }
         out.readAt = now
         return out

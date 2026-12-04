@@ -201,7 +201,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) and `sessionStart` (string: the address that opens a new session at the owner's agent host, `{prompt}` where the brief goes), which the app reads, and writes from Settings ("Added to every brief", "Where a session starts"): a field left with other words patches its one property, and one emptied clears it                                                                                              | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) which Settings edits under "Added to every brief". The legacy `sessionStart` property is ignored by Today. | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path, …], chosen: path, several paths joined by "+", or "both", at: datetime, message: text, sentAt: datetime}]`; `events` are the meetings that share time, two or a chain of more where each overlaps the next, and `chosen` the ones the owner goes to; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
 | `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step` (enum `answer check open none`), `question` (string), `facts` (json), `brief` (text, declared and not written), `asker` (string), `askedAt` (datetime), `holder` (enum `owner person`: a suggestion, never a state), `holderName` (string), `holderSince` (datetime), `holderQuote` (string), `holderFrom` (reference, any), `holderWhy` (enum `asked taken`), `checkedAs` (enum `proposed open`), and no `answer` for an open task ([what the app does with each](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
@@ -1059,7 +1059,7 @@ the post is made under. `task` is not required and does not cascade: a receipt o
 - **`today/preference` gains `recipe`** (text: what the owner adds to what every agent session is
   started with; absent is none) **and `sessionStart`** (string: the address that starts a new session
   in the owner's agent host, with `{prompt}` where that text goes; a value without `{prompt}` is
-  refused). Absent, the app offers only to copy the text. The app composes that text itself, in code
+  refused). This address was used by older clients and is now ignored. The app composes that text itself, in code
   ([above](#no-brief-a-model-wrote-is-kept)). Nothing in the package reads either.
 - **`today/preparation` gains `checks`** (enum `suggested open`), on a check alone. A check written
   before version 8 has none and named suggestions. With the id's first letter (`c` or `o`) it is how the
@@ -1528,11 +1528,8 @@ The brief is made by the app from records, and no model writes it. In order, eac
    request its description names where it has no page;
 4. "Task: " and the task's name, unless the quotation is the name already.
 
-`today/preference.recipe` follows where the owner keeps one. The whole is the prompt: what "Copy the brief"
-copies, and what a session starts with. Its address is `today/preference.sessionStart` with `{prompt}`
-replaced by the prompt, every character outside RFC 3986's unreserved set percent-encoded; a template with
-no `{prompt}` takes the prompt at its end. With no template there is no address, and the brief is copied.
-The app starts nothing: the address opens a draft at the owner's agent host.
+`today/preference.recipe` follows where the owner keeps one. "Copy the brief" copies that text. "Investigate with Moss" submits it to the assistant
+as a background run with the task as context. Substrate configures external tools and their approvals.
 
 A brief is offered where the advice's `step` is `check`, where it is the task's first step, and on every
 other open task that has a place, behind one line of its opened row.
@@ -1786,7 +1783,7 @@ that it is not for now, not the owner's, or wrong
 ([the other answers](#the-other-answers-under-a-replys-field)). Say they are waiting on someone for a
 task, and take it back (a `today/correction` with `reason: waiting`, and one with `reason: withme`). Say a
 task offered as done is still open (one with `reason: stillopen`). Keep what goes with a session's brief
-(`today/preference.recipe` and `sessionStart`). Every write goes through the outbox, so it works offline and
+(`today/preference.recipe`). Every write goes through the outbox, so it works offline and
 is sent when the app reconnects; a reply is the one thing that is not sent later, and its receipt is kept
 before it leaves ([the order of a send](#the-order-of-a-send)).
 

@@ -16,6 +16,23 @@ import TodayCore
     /// Nine new things on one project: three are listed and six are earlier.
     private static let busy = HandScenes.busyUpdates()
 
+    @Test func tasksAndUpdatesOfferTheSameProjectsWithCountsForTheirTab() throws {
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        guard case let .openTasks(tasks) = app.page(.openTasks), case var .updates(updates) = app.page(.updates) else {
+            Issue.record("Missing project pages")
+            return
+        }
+        var onlyUpdates = Self.busy
+        onlyUpdates.id = "updates-only"
+        updates.groups = [.init(id: "new", label: "New", rows: [onlyUpdates])]
+        let taskChoices = IslandProject.options(tasks: tasks, updates: updates, tab: .tasks)
+        let updateChoices = IslandProject.options(tasks: tasks, updates: updates, tab: .updates)
+        #expect(taskChoices.map(\.id) == updateChoices.map(\.id))
+        #expect(taskChoices.last?.id == onlyUpdates.id && taskChoices.last?.counted == "0 open")
+        #expect(updateChoices.last?.counted == "9 new")
+        #expect(IslandProject.key(OpenTasksPage.noProject) == TodayKinds.unfiled)
+    }
+
     @Test func theLineListsTheEarlierOnesAndClosingTheRowForgetsThem() {
         let row = Self.busy
         let state = PaneViewState(showsDone: false)
