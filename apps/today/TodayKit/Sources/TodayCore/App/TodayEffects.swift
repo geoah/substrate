@@ -85,6 +85,10 @@ public extension TodayApp {
             out.append(.saveWindows(windows))
         case let .sourcesRead(found, _, _):
             if !found.isEmpty { out.append(.saveSources(state.sources)) }
+        case let .answer(id, .done):
+            if signedIn, let discovery = state.discovery, let exchange = state.exchanges.first(where: { $0.id == id }), case .task = exchange.subject {
+                out.append(.readWindows(discovery))
+            }
         case let .asked(exchange, message, context):
             let kept = state.threads[exchange.scope]?.thread
             // With no thread kept, what was last asked in the conversation finds it: its message names its thread.

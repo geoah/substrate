@@ -1200,6 +1200,29 @@ struct SaveCardTests {
         #expect(writes(harness).flatMap(\.entries).first { $0.recordID == "m-caddies" }?.properties == ["notBefore": .null])
     }
 
+    @Test(arguments: [false, true]) func aClosureProposalIsReviewedOnTheTaskAndDecidesOnlyTheVersionShown(accept: Bool) async throws {
+        let request = Record(
+            id: "close-review", kind: TodayKinds.patchRequest,
+            properties: [
+                "target": .string("\(TodayKinds.task)/t-keys"), "decision": "proposed",
+                "diff": ["properties": ["status": "done"]], "rationale": "The linked review was completed.",
+            ], version: 3)
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:40"), performsEffects: false)
+        await load(harness, "08:40") { $0.requests.append(request) }
+        guard case let .task(page) = await harness.presentation.page(.task("t-keys")) else { return #expect(Bool(false)) }
+        let proposal = try #require(page.card.closure)
+        #expect(proposal.reason == "The linked review was completed." && proposal.accept.title == "Mark done")
+        await harness.send(.decideTaskClosure(task: "t-keys", request: request.id, version: 2, accept: true))
+        #expect(writes(harness).flatMap(\.entries).isEmpty)
+        let choice = try #require((accept ? proposal.accept : proposal.reject).command)
+        await harness.send(choice)
+        let entry = try #require(writes(harness).flatMap(\.entries).first)
+        #expect(entry.kind == TodayKinds.patchRequest && entry.properties?["decision"]?.text == (accept ? "accepted" : "rejected") && entry.baseVersion == 3)
+        var mixed = request
+        mixed.properties["diff"] = ["properties": ["status": "done", "name": "Other change"]]
+        #expect(Suggestion(mixed)?.closingStatus == nil)
+    }
+
     @Test func aFlagSuggestedOnATaskStartsSelectedInThePlanAndIsTakenOnSave() async throws {
         let request = Record(
             id: "req-keys", kind: TodayKinds.patchRequest,

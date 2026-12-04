@@ -270,6 +270,7 @@ struct IslandTasksTab: View {
                 if !row.related.isEmpty {
                     RelatedRecordsView(records: row.related)
                 }
+                if let closure = row.closure { TaskClosureView(proposal: closure) }
                 InlineAgentRunsView(runs: matchingRuns)
                 RecordActionBar(actions: row.actions, links: row.links, openPage: row.opens)
             }
@@ -367,7 +368,7 @@ struct IslandTaskPage: View {
     var back: (() -> Void)?
 
     var body: some View {
-        IslandDetailHeader(back: back, place: page.eyebrow, title: page.title, line: page.line) {
+        IslandDetailHeader(back: back, place: page.eyebrow, symbol: page.card.originKind?.symbol, glyph: page.glyph, title: page.title, line: page.line) {
             if let tick = page.tick { PaneButton(tick, small: true) }
         }
         if let within = page.within { WithinLink(button: within) }

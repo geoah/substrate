@@ -29,7 +29,7 @@ private struct AgentRunCard: View {
                 RecordMarkdownText(run.text)
                     .font(sizes.text.footnote)
                     .foregroundStyle(run.state == .failed ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.ink))
-                    .lineLimit(run.isRunning ? 10 : 6)
+                    .lineLimit(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             WrapLayout(spacing: 8) {

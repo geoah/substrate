@@ -304,6 +304,7 @@ struct TaskPageView: View {
             }
             if let line = page.line { PageText(line, quiet: true) }
         }
+        if page.suggestion != nil, let closure = page.card.closure { TaskClosureView(proposal: closure) }
         if let suggestion = page.suggestion {
             // Not drawn where the line over its quoted ask says the same.
             if !suggestion.origin.isEmpty {

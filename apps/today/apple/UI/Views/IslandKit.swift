@@ -373,6 +373,7 @@ struct IslandDetailHeader<Trailing: View>: View {
     @Environment(\.words) private var words
     var back: (() -> Void)?
     var place: String?
+    var symbol: String?
     var glyph: Glyph?
     var title: String
     var line: String?
@@ -397,7 +398,11 @@ struct IslandDetailHeader<Trailing: View>: View {
                 .accessibilityLabel(words.back)
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let glyph { GlyphView(glyph: glyph) }
+                if let symbol {
+                    Image(systemName: symbol).font(sizes.font(.headline, weight: .semibold)).foregroundStyle(.inkSecond).accessibilityHidden(true)
+                } else if let glyph {
+                    GlyphView(glyph: glyph)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(sizes.font(.title3, weight: .bold)).foregroundStyle(.ink)
                         .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)

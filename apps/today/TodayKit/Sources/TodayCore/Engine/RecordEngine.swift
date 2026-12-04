@@ -245,6 +245,24 @@ extension DayEngine {
         return (kind, actions)
     }
 
+    func closureRequest(for task: TaskItem) -> Suggestion? {
+        guard task.isProposed || task.isOpen else { return nil }
+        return day.suggestions.first { $0.target == task.path && $0.closingStatus != nil }
+    }
+
+    func closureProposal(for task: TaskItem) -> TaskClosureProposal? {
+        guard let request = closureRequest(for: task) else { return nil }
+        func choice(_ accept: Bool) -> TodayCommand {
+            .decideTaskClosure(task: task.id, request: request.id, version: request.version, accept: accept)
+        }
+        return TaskClosureProposal(
+            reason: request.reason,
+            accept: ButtonPresentation(
+                request.closingStatus == "done" ? "Mark done" : (task.isProposed ? "Close suggestion" : "Close as no longer needed"), role: .secondary,
+                command: choice(true)),
+            reject: ButtonPresentation("Keep open", role: .quiet, command: choice(false)))
+    }
+
     // MARK: - Task enrichment (origin kind + contextual actions)
 
     func taskEnrichment(_ task: TaskItem, moss: MossBox? = nil) -> (originKind: RecordKind?, actions: [RecordAction], related: [RelatedRecord]) {
@@ -297,7 +315,13 @@ extension DayEngine {
                 actions.append(
                     target.run(
                         "summarize-context", "Summarize thread", symbol: "text.alignleft",
-                        prompt: "Summarize the latest messages in the thread for \"\(task.name)\" and whether it's still waiting on me."))
+                        prompt: """
+                            Summarize the thread for "\(task.name)". Read the current task at \(task.path), the source thread, and the specific linked
+                            PR or issue. If the evidence shows the requested work is resolved, use propose to create a patch on this task for the owner
+                            to review. Set only status to abandoned if the request is obsolete, or done if the requested work was completed.
+                            Cite the resolving record and why it settles this exact request in the rationale. Reuse any pending equivalent proposal.
+                            Leave the task unchanged until the owner accepts. If evidence is inconclusive, say what remains open.
+                            """))
             case .githubIssue, .linearIssue:
                 actions.append(
                     target.run(

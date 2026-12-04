@@ -431,6 +431,30 @@ extension GalleryTests {
         try await everySize("start-close-sent", height: 3000, wide: 1900) { DayScreen(app: evening, opened: ["row:wrap"]) }
     }
 
+    @Test func taskPageDrawsMarkdownAndAnActionableClosure() async throws {
+        let state = TodayFixtures.state(at: "08:40") { state in
+            state.requests.append(
+                Record(
+                    id: "gallery-closure", kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"), "decision": "proposed",
+                        "diff": ["properties": ["status": "done"]], "rationale": "The linked review is complete.",
+                    ]))
+        }
+        guard case var .task(page) = TodayFixtures.present(state, at: "08:40").page(.task("t-keys")) else {
+            Issue.record("Missing task page")
+            return
+        }
+        page.card.originKind = .githubPR
+        page.card.details = "## Review notes\n\n- Read the **change**.\n- Check the [review](https://example.org/review).\n\n```swift\nlet complete = true\n```"
+        #expect(page.card.closure != nil)
+        try await gallery.write(
+            "task-page-markdown-closure",
+            VStack(alignment: .leading, spacing: 8) {
+                IslandTaskPage(page: page)
+            }.padding().environment(PaneViewState(showsDone: false)), size: CGSize(width: 500, height: 1180))
+    }
+
     // MARK: Settings
 
     /// The optional instructions in "Preparing the day", filled and empty.

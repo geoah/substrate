@@ -1001,6 +1001,7 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// drawn in full, carries the same links.
     public var links: [SourceLink] = []
     /// Classified origin record kind when the task came from a PR, Slack, Email, Linear, etc.
+    public var closure: TaskClosureProposal?
     public var originKind: RecordKind? = nil
     /// Contextual action buttons for this task.
     public var actions: [RecordAction] = []
