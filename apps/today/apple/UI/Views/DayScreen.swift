@@ -26,6 +26,8 @@ struct DayScreen<Notices: View>: View {
 
     /// What the views keep to themselves, the pages opened among it.
     @State private var state: PaneViewState
+    @State private var selectedProjects: Set<String> = []
+    @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .important
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -389,7 +391,7 @@ struct DayScreen<Notices: View>: View {
         let covered = last && page != nil
         return AnyView(
             erasing: ZStack {
-                IslandTabsView(app: app, tab: tab)
+                IslandTabsView(app: app, tab: tab, scope: $projectScope, picked: $selectedProjects)
                     .opacity(covered ? 0 : 1)
                     .allowsHitTesting(!covered)
                 if last, let route = state.path.last, let page {

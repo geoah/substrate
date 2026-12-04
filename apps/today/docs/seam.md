@@ -271,7 +271,7 @@ every project again, as the day counts them, unless a project's page asked for t
 | `ReplyCard.Countdown`, `.CopyAndOpen`, `.Doubt`              | The ten seconds and their Stop, with how much is left at an instant (`left(at:)`) and the line that counts them (`line(at:)`, "Sending in 7 seconds"); the words for the clipboard and the place to open; a reply that may have gone, with "Look again" (it reads the thread again and opens nothing), "Open the thread", what the owner wrote there that a look could not tell from it, and the answers "It went" and "It did not go" |
 | `ReplyCard.Answers`, `ReplyAnswer`                           | The other answers under the field (Not now, Not mine, Wrong and why): one `OptionList` of round rows, the field "Wrong, and why" opens to, and their Save |
 | `SendLine`                                                   | A reply on its way, or one that did not go, for wherever the owner is (`PanePresentation.sends`, in the order the sends began): the task's id and name, where it goes (`goes`), and by `state` the reply's own `countdown` with its Stop (`counting`), `sending` ("Sending…"), or the `notice` with `open` ("Open the reply", the task's page) and `close` (`notSent`). `said` names it to a screen reader |
-| `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`, what is copied and handed over), the same in parts for a view to draw on the card (`opening`, the lines `over` the quotation, `quote`, `links`), the owner's `recipe` under "Added to every brief", "Start a session", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
+| `SessionBrief`                                               | The brief for an agent session, composed by the core from records: its text (`brief`, what is copied and handed over), the same in parts for a view to draw on the card (`opening`, the lines `over` the quotation, `quote`, `links`), the owner's `recipe` under "Added to every brief", "Investigate with Moss", "Copy the brief" and what is said once it was copied. `first` says it is the task's first step, drawn in full; else it stands behind its `title`, "Brief for a session", one line that opens in place |
 | `OpenedMark`                                                 | "You opened this at 11:42", and whether it is the place opened last from this device                    |
 | `Holding`                                                    | Who has an open task, on its opened row and page: `line` ("Waiting on Dana since Thu 3 Dec", "In a session: …"), `give` ("Give it to me") beside it, and `door`, "Waiting on…", one round `OptionList` of people with nobody selected for the owner; its `value` is who it stands at (who the owner chose, else who is suggested, with the pill, else "Nobody") |
 | `SessionRow`, `WaitingRow`, `NotWithYouPage`                 | An agent session wherever it is drawn; a task the owner is waiting on someone for, as a task's row (its `project`, who has it, who waits on the owner for it, `give`, its `tick` and its `menu`); the page of what is not with the owner, with its two groups |
@@ -799,13 +799,13 @@ long press and mark as bad suggestion/done/won't do or something".
   as every tick does, and the same control takes it back.
 - **A row has no button for its first step: its menu offers it first.** The owner, 3 December, of Next's
   rows: under the task's name the project's name "takes up way too much space". The step's button and
-  the project's name were what cost every row a line, and Answer and Start a session only opened the row,
+  the project's name were what cost every row a line, and Answer and Investigate with Moss only opened the row,
   which a tap on the row does. So the closed row draws none. The step stays the row's (`Row.step`), the
   opened row is where it is taken, and the first entry of `Row.menu` is the step in its own words
-  (`DayEngine.stepEntry`: "Answer Lena", "Start a session", "Open in Slack", told to a screen reader as the
+  (`DayEngine.stepEntry`: "Answer Lena", "Investigate with Moss", "Open in Slack", told to a screen reader as the
   step is, `FirstStep.label`). `Row.stepEntry` is that entry. A view acts on it as the step's button did
   (`RowView.perform`): Open is all in its entry, which sends the step's command and opens its address, as
-  any button does; Answer and Start a session carry neither, and the view opens the row
+  any button does; Answer and Investigate with Moss carry neither, and the view opens the row
   (`PaneViewState.take`), or, on a row that stands open already, brings the reply or the brief into view
   (`seek`). A session's row, which is no task, offers its step alone ("Open the session").
 - **The opened row's way to its place is the step.** A step that leaves the app (Open) was a button of the
@@ -829,7 +829,7 @@ long press and mark as bad suggestion/done/won't do or something".
 
 | Entry          | On                               | Command                 | What it does                                                         |
 | -------------- | -------------------------------- | ----------------------- | -------------------------------------------------------------------- |
-| The first step | a row of Next that has one       | the step's own, if any  | First in the menu, in the step's own words. Open: `start(.open(task:))` and the place's address. Answer, Start a session: nothing is sent, and the view opens the row to the reply or the brief |
+| The first step | a row of Next that has one       | the step's own, if any  | First in the menu, in the step's own words. Open: `start(.open(task:))` and the place's address. Answer, Investigate with Moss: nothing is sent, and the view opens the row to the reply or the brief |
 | Keep as a task | a suggested task                 | `row(task:_:)`, `keep`  | At once: an open task, as the same answer of its opened list makes one. It fades no more |
 | Done           | an open task, a suggested task   | `done(_:)`              | The tick's own command                                               |
 | Won't do       | an open task, a suggested task   | `row(task:_:)`, `wontDo` | An open task is dropped, as the plan's "Won't do" drops one; a suggested task is dismissed |
@@ -1092,7 +1092,7 @@ chosen.
 - **A row of Next is selected, not opened in place.** Its tap comes through `PaneViewState.toggle` as every
   row's does. Where the screen says the row is one a tap selects (`selecting`, the rows of
   `PageColumn.entries`), the state selects it (`select`) and empties the path, so its page stands in the
-  page column. A step that is taken in its row (Answer, Start a session), chosen from the row's menu,
+  page column. A step that is taken in its row (Answer, Investigate with Moss), chosen from the row's menu,
   selects it the same way and asks
   its page for the part the step is taken in (`PaneViewState.take(_:in:)`, with `Row.part(of:)`): the page
   brings the reply's field with its Send, or the brief, into view (`StartPlace`), all of it where the

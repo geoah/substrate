@@ -496,23 +496,26 @@ public struct Meeting: Equatable, Sendable {
     /// shared one among them, and an event there is not the owner's to go
     /// to. An event that names no calendar is drawn; one whose calendar is
     /// not among the records read is not.
-    static func isOwn(_ event: Record, calendars: [String: Record]) -> Bool {
+    static func isOwn(_ event: Record, calendars: [String: Record], accountAddresses: [String: String]) -> Bool {
         guard let path = event["calendar"]?.referencePath else { return true }
         guard let calendar = calendars[path] else { return false }
-        return isOwn(calendar: calendar)
+        return isOwn(calendar: calendar, accountAddresses: accountAddresses)
     }
 
     /// Whether a calendar is the owner's own, by what its record says, in
     /// the Google provider's words: never one they hid (`hidden`); the
     /// account's own (`primary`); or a second calendar the account owns
-    /// (`accessRole` is `owner` and it names its `dataOwner`). Another
+    /// (`accessRole` is `owner` and its `dataOwner` matches the connected account). Another
     /// person's calendar the owner may read or even edit is neither. A
     /// calendar that states no `accessRole` (another provider's) is the
     /// owner's unless it is one they subscribed to (`isSubscribed`).
-    static func isOwn(calendar: Record) -> Bool {
+    static func isOwn(calendar: Record, accountAddresses: [String: String] = [:]) -> Bool {
         if calendar["hidden"]?.bool == true { return false }
         if calendar["primary"]?.bool == true { return true }
-        if let role = calendar["accessRole"]?.text { return role == "owner" && (calendar["dataOwner"] ?? .null) != .null }
+        if let role = calendar["accessRole"]?.text {
+            guard role == "owner", let account = calendar["account"]?.referencePath, let owner = calendar["dataOwner"]?.referencePath else { return false }
+            return accountAddresses[account] == owner
+        }
         return calendar["isSubscribed"]?.bool != true
     }
 
@@ -693,16 +696,12 @@ public struct Preference: Equatable, Sendable {
         assistantPrepares = record["assistantPrepares"]?.bool ?? true
         version = record.version
         recipe = record["recipe"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        sessionStart = record["sessionStart"]?.text.flatMap(Advice.kept)
     }
 
     /// What the owner adds to every brief for an agent session (`recipe`,
     /// today 8); empty for nothing.
     public var recipe = ""
-    /// The address that opens a new session at the owner's agent host,
-    /// with `{prompt}` where the brief goes (`sessionStart`). Nil where the
-    /// owner keeps none: a brief is then copied and not opened.
-    public var sessionStart: String?
+
 }
 
 /// What the assistant suggests on a record that exists: an open

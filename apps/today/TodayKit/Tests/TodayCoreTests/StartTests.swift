@@ -188,9 +188,8 @@ struct StartRecordTests {
     @Test func thePreferenceHoldsTheRecipeAndWhereASessionStarts() {
         let preference = engine().day.preference
         #expect(preference.recipe == "Work in a new worktree. Open a pull request, and do not merge it.")
-        #expect(preference.sessionStart == "https://agents.example.com/new?prompt={prompt}")
         let bare = engine { set(&$0, TodayKinds.preference, TodayKinds.preferenceID, ["recipe": .null, "sessionStart": .null]) }.day.preference
-        #expect(bare.recipe.isEmpty && bare.sessionStart == nil)
+        #expect(bare.recipe.isEmpty)
     }
 
     @Test func aServerWithoutTheNewKindsDrawsTheDayAsBefore() async throws {
@@ -758,22 +757,14 @@ struct FirstStepTests {
                 ].joined(separator: "\n\n"))
         #expect(brief.recipe == SessionBrief.Recipe(label: "Added to every brief", text: recipe))
         #expect(brief.prompt == brief.brief + "\n\n" + recipe)
-        // The address is the template with the prompt in it, every character of it encoded.
-        let address = try #require(brief.start?.url)
-        #expect(address.hasPrefix("https://agents.example.com/new?prompt=Someone%20asked%20me%20the%20thing%20quoted%20below."))
-        #expect(!address.contains(" ") && !address.contains("\n") && address.contains("%0A%0AWork%20in%20a%20new%20worktree."))
-        #expect(address.contains("%0A%3E%20The%20nightly%20export"))
-        #expect(URLComponents(string: address)?.queryItems?.first { $0.name == "prompt" }?.value == brief.prompt)
-        #expect(brief.start?.title == "Start a session" && brief.start?.command == nil && brief.start?.role == .primary)
-        #expect(brief.copy.title == "Copy the brief" && brief.note == "Nothing runs until you send it there.")
-        // A template that names no place for it takes the prompt at its end; what would break an address cannot.
-        #expect(DayEngine.sessionAddress("agent://new?q=", prompt: "a&b=c d") == "agent://new?q=a%26b%3Dc%20d")
-        #expect(DayEngine.sessionAddress("https://h.example/{prompt}/go", prompt: "a/b?c#d") == "https://h.example/a%2Fb%3Fc%23d/go")
-        // No template: the brief is copied and nothing is opened. No recipe: the brief alone.
+        #expect(brief.start?.url == nil && brief.start?.role == .primary)
+        guard case let .runAgent(agent, _, _, _, subject, prompt, _) = brief.start?.command else {
+            return #expect(Bool(false), "A task brief must run an agent on Substrate")
+        }
+        #expect(agent == TodayKinds.assistant && subject == .task("s-export") && prompt == brief.prompt)
         let bare = TodayCoreTests.engine { set(&$0, TodayKinds.preference, TodayKinds.preferenceID, ["recipe": .null, "sessionStart": .null]) }
         let plain = try #require(bare.sessionBrief(task(bare, "s-export")))
-        #expect(plain.start == nil && plain.recipe == nil && plain.prompt == plain.brief && plain.note == "Copy it into a new session at your agent host.")
-        #expect(DayEngine.sessionAddress(nil, prompt: "x") == nil && DayEngine.sessionAddress("  ", prompt: "x") == nil)
+        #expect(plain.start?.command != nil && plain.start?.url == nil && plain.recipe == nil && plain.prompt == plain.brief)
     }
 
     @Test func aBriefIsOfferedOnAnyTaskWithAPlaceAndQuotesOnlyWhatARecordSays() throws {

@@ -309,7 +309,7 @@ extension GalleryTests {
         try await gallery.both("start-brief-own-words", size: CGSize(width: 393, height: 1900)) {
             DayScreen(app: own, path: [.task("s-numbers")], opened: ["door:page:s-numbers:brief"])
         }
-        // The owner keeps no address for a new session, and no words of their own: the brief is copied.
+        // A brief without extra instructions can still be copied or sent to Moss.
         let bare = Self.startDay { state in
             TodayFixtures.starts(&state)
             let key = RecordFold.key(TodayKinds.preference, TodayKinds.preferenceID)
@@ -433,10 +433,7 @@ extension GalleryTests {
 
     // MARK: Settings
 
-    /// "Preparing the day" with the two fields about a session's brief:
-    /// what the owner adds to every brief, several lines, and where a
-    /// session starts, one line that says it holds `{prompt}`. Filled, and
-    /// with nothing kept.
+    /// The optional instructions in "Preparing the day", filled and empty.
     @Test func settingsHoldWhatGoesWithASessionsBrief() async throws {
         let screen = SettingsPresentation(sections: [
             SettingsSection(
@@ -462,7 +459,7 @@ extension GalleryTests {
         }
         let kept = TodayFixtures.state(at: "11:30") { TodayFixtures.starts(&$0) }
         let none = TodayFixtures.state(at: "11:30")
-        #expect(TodayFixtures.present(kept, at: "11:30").briefs?.fields.map(\.label) == ["Added to every brief", "Where a session starts"])
+        #expect(TodayFixtures.present(kept, at: "11:30").briefs?.fields.map(\.label) == ["Added to every brief"])
         for (name, size) in [("phone", CGSize(width: 393, height: 900)), ("ipad", CGSize(width: 820, height: 900)), ("mac", CGSize(width: 620, height: 800))] {
             try await gallery.both("settings-brief-fields-\(name)", size: size) { form(kept) }
             try await gallery.both("settings-brief-fields-empty-\(name)", size: size) { form(none) }

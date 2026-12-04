@@ -11,16 +11,23 @@ struct IslandTabsView: View {
     @Environment(\.sizes) private var sizes
     var app: TodayPresentation
     var tab: IslandTab
+    @Binding var scope: IslandScope
+    @Binding var picked: Set<String>
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: sizes.gap * 1.5) {
                 switch tab {
                 case .timeline: IslandTimelineTab(pane: app.pane, runs: app.runs)
-                case .tasks:
-                    if case let .openTasks(page) = app.page(.openTasks) { IslandTasksTab(page: page, runs: app.runs) }
-                case .updates:
-                    if case let .updates(page) = app.page(.updates) { IslandUpdatesTab(page: page, runs: app.runs) }
+                case .tasks, .updates:
+                    if case let .openTasks(tasks) = app.page(.openTasks), case let .updates(updates) = app.page(.updates) {
+                        let projects = IslandProject.options(tasks: tasks, updates: updates, tab: tab)
+                        if tab == .tasks {
+                            IslandTasksTab(page: tasks, runs: app.runs, projects: projects, scope: $scope, picked: $picked)
+                        } else {
+                            IslandUpdatesTab(page: updates, runs: app.runs, projects: projects, scope: $scope, picked: $picked)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, sizes.side)
@@ -196,21 +203,17 @@ struct IslandTasksTab: View {
     @Environment(\.pane) private var pane
     var page: OpenTasksPage
     var runs: [AgentRunPresentation] = []
-    @AppStorage("island.tasks.scope") private var scope: IslandScope = .important
-    @State private var picked: String?
+    var projects: [IslandProject]
+    @Binding var scope: IslandScope
+    @Binding var picked: Set<String>
 
     var body: some View {
-        let projects = page.everything.map { group in
-            IslandProject(
-                id: group.id, name: IslandProject.short(group.name), tile: group.tile, important: group.stripe.flag != nil,
-                counted: group.rows.count == 1 ? "1 task" : "\(group.rows.count) tasks")
-        }
         let groups = page.everything.filter { group in
-            if let picked { return group.id == picked }
+            if !picked.isEmpty { return picked.contains(IslandProject.key(group.id)) }
             return scope == .all || group.stripe.flag != nil
         }
         let total = groups.reduce(0) { $0 + $1.rows.count }
-        IslandHeader(title: "Tasks", line: "\(total) open" + (scope == .important && picked == nil ? " on important projects" : ""))
+        IslandHeader(title: "Tasks", line: "\(total) open" + (scope == .important && picked.isEmpty ? " on important projects" : ""))
             #if DEBUG
         .task(id: groups.count) {
             // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
@@ -284,23 +287,18 @@ struct IslandUpdatesTab: View {
     @Environment(\.pane) private var pane
     var page: UpdatesPage
     var runs: [AgentRunPresentation] = []
-    @AppStorage("island.updates.scope") private var scope: IslandScope = .important
-    @State private var picked: String?
+    var projects: [IslandProject]
+    @Binding var scope: IslandScope
+    @Binding var picked: Set<String>
 
     var body: some View {
         let rows = page.groups.flatMap(\.rows)
-        let projects = rows.map { row in
-            let fresh = row.items.filter { !$0.read }.count
-            return IslandProject(
-                id: row.id, name: IslandProject.short(row.name), tile: row.tile, important: row.stripe.flag != nil,
-                counted: fresh == 0 ? "Nothing new" : "\(fresh) new")
-        }
         let shown = rows.filter { row in
-            if let picked { return row.id == picked }
+            if !picked.isEmpty { return picked.contains(IslandProject.key(row.id)) }
             return scope == .all || row.stripe.flag != nil
         }
         IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
-            if let gotIt = page.gotIt { IslandAction(button: gotIt) }
+            if picked.isEmpty, scope == .all, let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
         #if DEBUG
         .task(id: shown.count) {

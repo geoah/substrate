@@ -208,6 +208,38 @@ struct IslandProject: Identifiable, Equatable {
     /// How the count is said: "3 tasks", "2 new".
     var counted: String
 
+    static func key(_ id: String) -> String { id == OpenTasksPage.noProject ? TodayKinds.unfiled : id }
+
+    static func options(tasks: OpenTasksPage, updates: UpdatesPage, tab: IslandTab) -> [Self] {
+        var options: [Self] = []
+        var seen: Set<String> = []
+        let groups = tasks.everything
+        let rows = updates.groups.flatMap(\.rows)
+        for group in groups {
+            let id = key(group.id)
+            guard seen.insert(id).inserted else { continue }
+            options.append(
+                Self(
+                    id: id, name: short(group.name), tile: group.tile, important: group.stripe.flag != nil,
+                    counted: tab == .tasks ? "\(group.rows.count) open" : "Nothing new"))
+        }
+        let indices = Dictionary(uniqueKeysWithValues: options.indices.map { (options[$0].id, $0) })
+        for row in rows {
+            let id = key(row.id)
+            let count = (row.items + row.earlier).filter { !$0.read }.count
+            let line = count == 0 ? "Nothing new" : "\(count) new"
+            if let index = indices[id] {
+                if tab == .updates { options[index].counted = line }
+            } else if seen.insert(id).inserted {
+                options.append(
+                    Self(
+                        id: id, name: short(row.name), tile: row.tile, important: row.stripe.flag != nil,
+                        counted: tab == .tasks ? "0 open" : line))
+            }
+        }
+        return options
+    }
+
     /// "Reflection › Security › EU AI Act compliance" as its own name.
     static func short(_ name: String) -> String {
         name.components(separatedBy: " › ").last ?? name
@@ -218,18 +250,18 @@ struct IslandProject: Identifiable, Equatable {
 enum IslandScope: String, CaseIterable { case important, all }
 
 /// The projects, as a summary and the tab's filter: important or all, and
-/// one project picked, or none for every project shown.
+/// an optional selection shared by Tasks and Updates.
 struct IslandProjectsPanel: View {
     @Environment(\.sizes) private var sizes
     var projects: [IslandProject]
     @Binding var scope: IslandScope
-    @Binding var picked: String?
+    @Binding var picked: Set<String>
 
     var body: some View {
         let shown = scope == .important ? projects.filter(\.important) : projects
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Projects").font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
+                Text("Filter projects").font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
                 Spacer(minLength: 4)
                 GlassEffectContainer(spacing: 4) {
                     HStack(spacing: 4) {
@@ -238,6 +270,7 @@ struct IslandProjectsPanel: View {
                     }
                 }
             }
+            Text("Applies to Tasks and Updates.").font(sizes.text.footnote).foregroundStyle(.inkSecond)
             if shown.isEmpty {
                 Text(scope == .important ? "No project is flagged. Flag one on its page." : "No projects.")
                     .font(sizes.text.footnote).foregroundStyle(.inkSecond)
@@ -255,7 +288,7 @@ struct IslandProjectsPanel: View {
         Button {
             withAnimation(.snappy) {
                 scope = value
-                picked = nil
+                picked.removeAll()
             }
         } label: {
             Text(title).font(sizes.text.footnote.weight(scope == value ? .semibold : .regular)).foregroundStyle(.ink)
@@ -266,9 +299,11 @@ struct IslandProjectsPanel: View {
     }
 
     private func cell(_ project: IslandProject) -> some View {
-        let on = picked == project.id
+        let on = picked.contains(project.id)
         return Button {
-            withAnimation(.snappy) { picked = on ? nil : project.id }
+            withAnimation(.snappy) {
+                if on { picked.remove(project.id) } else { picked.insert(project.id) }
+            }
         } label: {
             HStack(spacing: 8) {
                 if let tile = project.tile { TileView(tile: tile, size: .row) }
@@ -277,6 +312,7 @@ struct IslandProjectsPanel: View {
                     Text(project.counted).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                if on { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
             .padding(8)
             .background(
@@ -288,7 +324,7 @@ struct IslandProjectsPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(on ? "Shows every project again" : "Shows only this project")
+        .accessibilityHint(on ? "Remove from the filter for Tasks and Updates" : "Select for Tasks and Updates")
     }
 }
 
