@@ -94,11 +94,10 @@ extension DayEngine {
             id: "flag", label: "Flag", value: value, stripe: task.urgent ? nil : control.stripe, pills: pills, options: control.options, notes: control.notes)
     }
 
-    /// The project door: on a task with no project, or one typed today.
-    /// The projects stand as a tree, each named with the projects it is
-    /// inside: "Home › Kitchen".
+    /// The project door: available on every open task so the owner can
+    /// link or reassign a project directly from the task detail panel.
     func projectDoor(_ task: TaskItem) -> Door? {
-        guard task.list == nil || day.notes.added.contains(task.id) else { return nil }
+        guard task.isOpen else { return nil }
         let suggestion = listSuggestion(task.path)
         let lists = projects.roots.flatMap { projects.branch($0).map(\.id) }.compactMap(day.list)
         guard !lists.isEmpty else { return nil }

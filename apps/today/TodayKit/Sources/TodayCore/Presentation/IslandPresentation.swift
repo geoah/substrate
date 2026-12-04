@@ -36,10 +36,17 @@ public struct IslandProjectOption: Codable, Identifiable, Equatable, Sendable {
     public var active: Bool
     /// Its page.
     public var opens: TodayRoute?
+    /// The parent project's id, where nested.
+    public var parentID: String?
+    /// Ancestor breadcrumb ("Reflection › Security"), nil for root projects.
+    public var path: String?
+    /// Nesting depth in `IslandPresentation.projectTree` (0 at root).
+    public var depth: Int
 
     public init(
         id: String, name: String, tile: Tile? = nil, important: Bool = false, counted: String = "", flag: Flag? = nil, openCount: Int = 0,
-        suggestedCount: Int = 0, waitingCount: Int = 0, unreadUpdatesCount: Int = 0, active: Bool = true, opens: TodayRoute? = nil
+        suggestedCount: Int = 0, waitingCount: Int = 0, unreadUpdatesCount: Int = 0, active: Bool = true, opens: TodayRoute? = nil,
+        parentID: String? = nil, path: String? = nil, depth: Int = 0
     ) {
         self.id = id
         self.name = name
@@ -53,6 +60,28 @@ public struct IslandProjectOption: Codable, Identifiable, Equatable, Sendable {
         self.unreadUpdatesCount = unreadUpdatesCount
         self.active = active
         self.opens = opens
+        self.parentID = parentID
+        self.path = path
+        self.depth = depth
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        tile = try values.decodeIfPresent(Tile.self, forKey: .tile)
+        important = try values.decodeIfPresent(Bool.self, forKey: .important) ?? false
+        counted = try values.decodeIfPresent(String.self, forKey: .counted) ?? ""
+        flag = try values.decodeIfPresent(Flag.self, forKey: .flag)
+        openCount = try values.decodeIfPresent(Int.self, forKey: .openCount) ?? 0
+        suggestedCount = try values.decodeIfPresent(Int.self, forKey: .suggestedCount) ?? 0
+        waitingCount = try values.decodeIfPresent(Int.self, forKey: .waitingCount) ?? 0
+        unreadUpdatesCount = try values.decodeIfPresent(Int.self, forKey: .unreadUpdatesCount) ?? 0
+        active = try values.decodeIfPresent(Bool.self, forKey: .active) ?? true
+        opens = try values.decodeIfPresent(TodayRoute.self, forKey: .opens)
+        parentID = try values.decodeIfPresent(String.self, forKey: .parentID)
+        path = try values.decodeIfPresent(String.self, forKey: .path)
+        depth = try values.decodeIfPresent(Int.self, forKey: .depth) ?? 0
     }
 
     /// The id a project goes by in a filter: the tasks' "no project" is the updates' "unfiled".
@@ -379,12 +408,100 @@ public struct MemoryPresentation: Codable, Equatable, Sendable, Identifiable {
 
 // MARK: - The tabs
 
+/// What kind of item sits in Needs You, so every row carries an explicit icon and label.
+public enum IslandNeedsYouKind: String, Codable, Hashable, Sendable {
+    case toolApproval
+    case proposedChange
+    case waitingSession
+    case failedSession
+    case urgentTask
+    case actionTask
+
+    public var symbol: String {
+        switch self {
+        case .toolApproval: "hand.raised.fill"
+        case .proposedChange: "wand.and.stars"
+        case .waitingSession: "terminal.fill"
+        case .failedSession: "exclamationmark.triangle.fill"
+        case .urgentTask: "flame.fill"
+        case .actionTask: "checkmark.circle"
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .toolApproval: "Approval"
+        case .proposedChange: "Suggestion"
+        case .waitingSession: "Waiting session"
+        case .failedSession: "Failed session"
+        case .urgentTask: "Urgent task"
+        case .actionTask: "Task"
+        }
+    }
+}
+
+/// Where tapping a Needs You row navigates: a standard route, an approval detail, or an agent session.
+public enum IslandNeedsYouTarget: Codable, Equatable, Sendable {
+    case route(TodayRoute)
+    case approval(ApprovalPresentation)
+    case session(AgentSession)
+}
+
+/// One unified row in Needs You: typed icon, title, actionable subtitle, source record path, target and uniform actions.
+public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var kind: IslandNeedsYouKind
+    public var title: String
+    public var subtitle: String
+    public var recordPath: String?
+    public var projectName: String?
+    public var project: ProjectChip?
+    public var target: IslandNeedsYouTarget
+    public var primaryAction: ButtonPresentation?
+    public var secondaryAction: ButtonPresentation?
+
+    public init(
+        id: String, kind: IslandNeedsYouKind, title: String, subtitle: String, recordPath: String? = nil, projectName: String? = nil,
+        project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
+        secondaryAction: ButtonPresentation? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.recordPath = recordPath
+        self.projectName = projectName
+        self.project = project
+        self.target = target
+        self.primaryAction = primaryAction
+        self.secondaryAction = secondaryAction
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        kind = try values.decode(IslandNeedsYouKind.self, forKey: .kind)
+        title = try values.decode(String.self, forKey: .title)
+        subtitle = try values.decode(String.self, forKey: .subtitle)
+        recordPath = try values.decodeIfPresent(String.self, forKey: .recordPath)
+        projectName = try values.decodeIfPresent(String.self, forKey: .projectName)
+        project = try values.decodeIfPresent(ProjectChip.self, forKey: .project)
+        target = try values.decode(IslandNeedsYouTarget.self, forKey: .target)
+        primaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .primaryAction)
+        secondaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .secondaryAction)
+    }
+}
+
 /// The Now tab: what needs the owner, the next things to do, and the day.
 public struct IslandNowPresentation: Codable, Equatable, Sendable {
+    /// Unified rows for the single-list Needs You section.
+    public var needsYou: [IslandNeedsYouItem] = []
     /// Tool calls and closures that wait for a yes or no, the oldest first.
     public var approvals: [ApprovalPresentation] = []
-    /// Agent sessions that asked something, or ended with nobody looking.
+    /// Agent sessions that block on the owner (`waiting`, or unseen `failed`).
     public var sessions: [AgentSession] = []
+    /// Agent sessions currently running (`state == .running`, unsettled).
+    public var runningSessions: [AgentSession] = []
     /// Open tasks marked urgent.
     public var urgentTasks: [OpenTasksPage.Row] = []
     /// The first of what Next says to work on.
@@ -396,8 +513,10 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        needsYou = try values.decodeIfPresent([IslandNeedsYouItem].self, forKey: .needsYou) ?? []
         approvals = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .approvals) ?? []
         sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
+        runningSessions = try values.decodeIfPresent([AgentSession].self, forKey: .runningSessions) ?? []
         urgentTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .urgentTasks) ?? []
         topNext = try values.decodeIfPresent([NextRow].self, forKey: .topNext) ?? []
         timeline = try values.decodeIfPresent([PaneItem].self, forKey: .timeline) ?? []
@@ -468,11 +587,25 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     /// The projects, with their counts said for each tab.
     public var taskProjects: [IslandProjectOption] = []
     public var updateProjects: [IslandProjectOption] = []
+    /// Active projects in nested DFS tree order (followed by Unlinked and closed projects).
+    public var projectTree: [IslandProjectOption] = []
+    /// Active projects with updates or flags in nested DFS tree order (followed by Unlinked and closed projects with updates).
+    public var updateProjectTree: [IslandProjectOption] = []
+    /// Every active project in nested DFS tree order, including projects with no open tasks yet.
+    public var activeProjectTree: [IslandProjectOption] = []
     /// What ⌘K searches and jumps to.
     public var commands: [IslandCommandItem] = []
     /// The ids of every open task and every suggested task that waits for an
     /// answer, which the day's unfinished part counts whatever tab ticked it.
     public var openTaskIDs: [String] = []
+    /// Resolved project chip for each agent session (`session.id` -> `ProjectChip`).
+    public var sessionProjects: [String: ProjectChip] = [:]
+    /// Held open tasks linked to each agent session (`session.id` -> `[TaskLine]`).
+    public var sessionTasks: [String: [TaskLine]] = [:]
+    /// All active `tasks/list` projects in tree order, for linking sessions & records.
+    public var activeProjects: [ProjectChip] = []
+    /// Whether `today/session` accepts an explicit `list` reference.
+    public var canSetSessionProject = false
 
     public init() {}
 
@@ -483,8 +616,15 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         updates = try values.decodeIfPresent(IslandUpdateFeed.self, forKey: .updates) ?? IslandUpdateFeed()
         taskProjects = try values.decodeIfPresent([IslandProjectOption].self, forKey: .taskProjects) ?? []
         updateProjects = try values.decodeIfPresent([IslandProjectOption].self, forKey: .updateProjects) ?? []
+        projectTree = try values.decodeIfPresent([IslandProjectOption].self, forKey: .projectTree) ?? []
+        updateProjectTree = try values.decodeIfPresent([IslandProjectOption].self, forKey: .updateProjectTree) ?? []
+        activeProjectTree = try values.decodeIfPresent([IslandProjectOption].self, forKey: .activeProjectTree) ?? []
         commands = try values.decodeIfPresent([IslandCommandItem].self, forKey: .commands) ?? []
         openTaskIDs = try values.decodeIfPresent([String].self, forKey: .openTaskIDs) ?? []
+        sessionProjects = try values.decodeIfPresent([String: ProjectChip].self, forKey: .sessionProjects) ?? [:]
+        sessionTasks = try values.decodeIfPresent([String: [TaskLine]].self, forKey: .sessionTasks) ?? [:]
+        activeProjects = try values.decodeIfPresent([ProjectChip].self, forKey: .activeProjects) ?? []
+        canSetSessionProject = try values.decodeIfPresent(Bool.self, forKey: .canSetSessionProject) ?? false
     }
 
     /// The projects for a tab.

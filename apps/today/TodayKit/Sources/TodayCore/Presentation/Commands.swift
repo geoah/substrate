@@ -318,6 +318,11 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A fact the assistant remembers (`llm/memory`, by its id) is turned on
     /// or off.
     case toggleMemory(String)
+    /// Marks an agent/coding session (`today/session`) settled from Today so
+    /// it leaves Needs You.
+    case settleSession(id: String)
+    /// Links or clears the explicit project (`list` ref) on a `today/session`.
+    case setSessionProject(session: String, project: String?)
     /// One of the assistant's standing instructions is turned on or off.
     case instruction(String, on: Bool)
     /// Its text is rewritten.

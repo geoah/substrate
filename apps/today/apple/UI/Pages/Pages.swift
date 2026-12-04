@@ -240,10 +240,14 @@ struct MeetingLines: View {
 /// and when the owner sees the person. A person has no flag.
 struct PersonPageView: View {
     var page: PersonPage
+    var head = true
+    var showMoss = true
 
     var body: some View {
-        PageTitle(icon: .badge(page.badge), title: page.name)
-        if let sees = page.sees { PageText(sees, quiet: true) }
+        if head {
+            PageTitle(icon: .badge(page.badge), title: page.name)
+            if let sees = page.sees { PageText(sees, quiet: true) }
+        }
         // No heading over nothing: with no task open, one sentence says so.
         if page.tasks.isEmpty {
             if let empty = page.tasksEmpty { PageText(empty, quiet: true) }
@@ -260,7 +264,7 @@ struct PersonPageView: View {
         if !page.meetings.isEmpty {
             PageSection(label: page.labels.meetings) { MeetingLines(lines: page.meetings) }
         }
-        if let moss = page.moss { MossBoxView(box: moss) }
+        if showMoss, let moss = page.moss { MossBoxView(box: moss) }
     }
 }
 

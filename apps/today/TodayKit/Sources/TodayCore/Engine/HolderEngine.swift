@@ -220,6 +220,54 @@ public extension DayEngine {
         sessions.filter(\.needsOwner).sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
     }
 
+    /// Sessions that genuinely block on the owner (`waiting`, or unseen
+    /// `failed`), newest activity first.
+    internal var sessionsBlocking: [AgentSession] {
+        sessions.filter(\.blocksOwner).sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
+    }
+
+    /// Running sessions (`state == .running`, not settled), newest activity first.
+    internal var sessionsRunning: [AgentSession] {
+        sessions.filter(\.isRunning).sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
+    }
+
+    /// Resolves the project chip for an agent session:
+    /// 1. Explicit `list` reference (`suggested: false`)
+    /// 2. Linked held task's project (`suggested: false`)
+    /// 3. Deterministic match from `session.project` against active projects (`suggested: true`)
+    internal func sessionProject(_ session: AgentSession) -> ProjectChip? {
+        if let id = session.list, let explicit = chip(id, suggested: false) { return explicit }
+        if let taskList = tasks(of: session).first(where: { $0.list != nil })?.list, let linked = chip(taskList, suggested: false) {
+            return linked
+        }
+        guard let project = session.project?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !project.isEmpty
+        else { return nil }
+        let raw = project.lowercased()
+        guard raw != "no project" else { return nil }
+        let slug = raw.split(separator: "/").last.map(String.init) ?? raw
+        let activeLists = day.lists.filter(\.active)
+
+        if let exact = activeLists.first(where: { list in
+            let name = list.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return name == raw || name == slug
+        }) {
+            return chip(exact.id, suggested: true)
+        }
+
+        if let mentioned = activeLists.first(where: { list in
+            guard let summary = list.summary?.lowercased(), !summary.isEmpty else { return false }
+            if summary.contains(raw) { return true }
+            guard slug.count >= 4 else { return false }
+            let pattern = "(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: slug) + "(?![a-z0-9])"
+            return summary.range(of: pattern, options: .regularExpression) != nil
+        }) {
+            return chip(mentioned.id, suggested: true)
+        }
+
+        return nil
+    }
+
     /// The same as rows, each saying why it is back: "Asked you something
     /// Tue 1 Dec 12:29", "Finished Tue 1 Dec 23:08".
     var sessionsBack: [SessionRow] { sessionsNeeding.map(sessionRow) }

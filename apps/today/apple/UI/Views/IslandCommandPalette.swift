@@ -176,6 +176,12 @@ struct IslandCommandPalette: View {
         close()
         if let route = item.route {
             pane.open(route)
+        } else if item.kind == .approval, let approval = app.island.moss.approvals.first(where: { $0.id == item.id }) {
+            nav.openDetail(.approval(approval))
+        } else if item.kind == .session, item.id.hasPrefix("session:"),
+            let session = app.island.moss.sessions.first(where: { "session:" + $0.id == item.id })
+        {
+            nav.openDetail(.session(session))
         } else if item.kind == .approval {
             nav.page = nil
             nav.tab = .moss

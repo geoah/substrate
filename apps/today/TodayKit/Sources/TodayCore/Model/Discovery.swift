@@ -52,10 +52,14 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// (`TodayKinds.appleEvent`): its events are meetings too. Absent in
     /// what an earlier build kept, which is then asked again.
     public var appleEvents: Bool?
+    /// The `today/session` kind declares `list` (today 10): where it does not,
+    /// sessions cannot persist explicit project links yet. Absent in what an
+    /// earlier build kept, which is then asked again.
+    public var sessionList: Bool?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
-        taskParent: Bool = true, correctionReason: Bool = true
+        taskParent: Bool = true, correctionReason: Bool = true, sessionList: Bool = true
     ) {
         self.present = present
         self.series = series
@@ -64,6 +68,7 @@ public struct Discovery: Codable, Equatable, Sendable {
         self.listPriority = listPriority
         self.taskParent = taskParent
         self.correctionReason = correctionReason
+        self.sessionList = sessionList
     }
 
     /// Whether a step can be added to a task.
@@ -87,8 +92,9 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// answer is more than six hours old (a package may have been added
     /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
-            || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
+        let maxAge: TimeInterval = (holds(TodayKinds.session) && sessionList != true) ? 60 : 6 * 3600
+        return known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
+            || sessionList == nil || now.timeIntervalSince(at ?? .distantPast) > maxAge
     }
 
     /// The values an enum property of a kind's declaration takes, however

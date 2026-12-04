@@ -134,7 +134,7 @@ extension Island {
     /// left, the plan, what is urgent, or "Earlier today", which counts the tasks done.
     static func keeps(_ item: PaneItem) -> Bool {
         switch item {
-        case .earlier: false
+        case .earlier, .unfinished: false
         case let .row(row):
             switch row.body {
             case .task, .heard, .urgent, .yesterday, .plan: false
@@ -163,8 +163,51 @@ extension PanePresentation {
 /// A page of the island's that is no tab: the conversation, Settings.
 enum IslandPage: Equatable { case chat, settings }
 
-/// What one window of the island has open: the tab, the page over it, the record the inspector shows, the
-/// palette, and the Tasks and Updates tabs' filters. Each window holds its own (`DayScreen`).
+/// What opens in the bottom sliding detail panel over any tab.
+enum IslandDetail: Equatable, Identifiable {
+    case route(TodayRoute)
+    case approval(ApprovalPresentation)
+    case session(AgentSession)
+    case update(IslandUpdateEntry)
+
+    var id: String {
+        switch self {
+        case let .route(route): "route:\(route)"
+        case let .approval(approval): approval.id
+        case let .session(session): "session:\(session.id)"
+        case let .update(entry): "update:\(entry.id)"
+        }
+    }
+}
+
+/// Priority/flag filter on the Island Tasks tab.
+enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
+    case urgent, high, medium, low
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .urgent: "Urgent"
+        case .high: "High"
+        case .medium: "Medium"
+        case .low: "Low"
+        }
+    }
+
+    var flag: Flag? {
+        switch self {
+        case .high: .high
+        case .medium: .medium
+        case .low: .low
+        case .urgent: nil
+        }
+    }
+}
+
+/// What one window of the island has open: the tab, the page over it, the
+/// bottom detail sheet stack, the palette, and the Tasks and Updates tabs'
+/// filters. Each window holds its own (`DayScreen`).
 @MainActor @Observable final class IslandNav {
     #if DEBUG
     /// The one peek SUBSTRATE_TODAY_PEEK asks for has been made.
@@ -175,18 +218,33 @@ enum IslandPage: Equatable { case chat, settings }
     var page: IslandPage?
     /// Now at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
     var tab: IslandTab = .now
-    /// The record the inspector (or the second column) shows, where the window has room for one.
-    var selectedRoute: TodayRoute?
+    /// Detail sheet navigation stack (`IslandDetailPanel`).
+    var detailStack: [IslandDetail] = []
+    /// The active detail item presented in the bottom sliding panel.
+    var detail: IslandDetail? { detailStack.last }
+    /// The route at the top of the detail stack, when inspecting a `TodayRoute`.
+    var selectedRoute: TodayRoute? {
+        if case let .route(route) = detail { route } else { nil }
+    }
     var commandPaletteOpen = false
     /// ⌘F asked for the search: the tab that has one takes the keyboard and puts this down.
     var searchRequested = false
-    /// The project the Tasks and Updates tabs are narrowed to; nil for none.
-    var selectedProject: String?
+    /// Multi-select project filter shared by Tasks and Updates; empty means follow `scope`.
+    var selectedProjects: Set<String> = []
+    /// Single-project convenience accessor preserved for row shortcuts and tests.
+    var selectedProject: String? {
+        get { selectedProjects.count == 1 ? selectedProjects.first : nil }
+        set { selectedProjects = newValue.map { [IslandProjectOption.key($0)] } ?? [] }
+    }
     var tasksMode: IslandTasksMode = .open
     var tasksGroupBy: IslandTasksGrouping = .project
     var tasksSourceFilter: RecordKind?
-    var updatesGroupBy: IslandUpdatesGrouping = .time
+    var tasksFlagFilters: Set<IslandTaskFlagFilter> = []
+    var tasksFiltersOpen = false
+    var updatesGroupBy: IslandUpdatesGrouping = .project
+    var updatesSourceFilter: RecordKind?
     var updatesUnreadOnly = false
+    var updatesFiltersOpen = false
 
     init() {
         #if DEBUG
@@ -200,11 +258,31 @@ enum IslandPage: Equatable { case chat, settings }
     func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
 
     func selectProject(_ id: String?) { selectedProject = id }
-    func clearProject() { selectedProject = nil }
+    func clearProject() { selectedProjects.removeAll() }
 
-    /// A record in the inspector; nil closes it.
+    func openDetail(_ item: IslandDetail) {
+        withAnimation(Island.motion) { detailStack = [item] }
+    }
+
+    func pushDetail(_ item: IslandDetail) {
+        withAnimation(Island.motion) {
+            if detailStack.last != item { detailStack.append(item) }
+        }
+    }
+
+    func popDetail() {
+        withAnimation(Island.motion) {
+            if !detailStack.isEmpty { detailStack.removeLast() }
+        }
+    }
+
+    func closeDetail() {
+        withAnimation(Island.motion) { detailStack.removeAll() }
+    }
+
+    /// A record in the detail sheet; nil closes it.
     func inspect(_ route: TodayRoute?) {
-        withAnimation(Island.motion) { selectedRoute = route }
+        if let route { openDetail(.route(route)) } else { closeDetail() }
     }
 
     /// What is open in place, by id: rows and folded sections. The island's own, not the day's
@@ -225,24 +303,17 @@ extension Island {
     /// while the rows around it move.
     @MainActor static var reveal: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.1)), removal: .identity) }
 
-    /// How many columns a window this wide has: one, two from 860 points, three from 1280.
-    static func columns(_ width: CGFloat) -> Int { width >= 1280 ? 3 : width >= 860 ? 2 : 1 }
+    /// Single-column centered canvas across iPhone, iPad and Mac; records slide up from the bottom.
+    static func columns(_ width: CGFloat) -> Int { 1 }
 
-    /// The tabs drawn as columns of tabs: the chosen one in one and two columns (the second column is the inspector,
-    /// or Now beside the chosen tab, which `DayScreen` decides); Now and the chosen workspace tab in three.
-    static func shown(_ columns: Int, tab: IslandTab) -> [IslandTab] {
-        columns >= 3 ? [.now, picked(columns, tab: tab) ?? .tasks] : [tab]
-    }
+    /// Only the active tab is drawn in the single centered column.
+    static func shown(_ columns: Int, tab: IslandTab) -> [IslandTab] { [tab] }
 
-    /// The tabs the island offers: the ones a column does not always show.
-    static func offered(_ columns: Int) -> [IslandTab] {
-        columns >= 3 ? [.tasks, .updates, .moss] : [.now, .tasks, .updates, .moss]
-    }
+    /// All four tabs remain in the floating glass island bar across every width.
+    static func offered(_ columns: Int) -> [IslandTab] { [.now, .tasks, .updates, .moss] }
 
-    /// The tab the island marks as chosen: with three columns Now is pinned, so the workspace tab stands for it.
-    static func picked(_ columns: Int, tab: IslandTab) -> IslandTab? {
-        columns >= 3 && tab == .now ? .tasks : tab
-    }
+    /// The tab marked active in the floating island bar.
+    static func picked(_ columns: Int, tab: IslandTab) -> IslandTab? { tab }
 }
 
 /// The island: the tabs in one capsule of glass, the palette's ⌘K beside it and the chat's button beside that, each

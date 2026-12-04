@@ -205,6 +205,22 @@ struct TodayWrites {
         return writes.create(TodayKinds.task, id, properties: properties)
     }
 
+    /// Marks an agent/coding session settled from Today so it leaves Needs You
+    /// and stays put away across reloads.
+    func settleSession(_ session: AgentSession) -> LocalWrite {
+        let stamp = Self.stamp(day.now)
+        return writes.change(
+            TodayKinds.session, session.id, properties: ["settledAt": stamp, "visitedAt": stamp], version: version(TodayKinds.session, session.id))
+    }
+
+    /// Links or clears the explicit project (`list` reference) on an agent session.
+    func sessionProject(_ session: AgentSession, _ list: String?) -> LocalWrite {
+        guard day.discovery.sessionList ?? false else { return LocalWrite(entries: []) }
+        let value: JSONValue = list.map { Self.reference("\(TodayKinds.list)/\($0)") } ?? .null
+        return writes.change(
+            TodayKinds.session, session.id, properties: ["list": value], version: version(TodayKinds.session, session.id))
+    }
+
     // MARK: The plan, the marks and the preference
 
     func plan(_ change: JSONObject) -> LocalWrite {

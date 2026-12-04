@@ -120,9 +120,41 @@ import TodayCore
             )
         ]
         state.exchanges = [exchange]
+        let waitingRecord = Record(
+            id: "s-wave",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Fix CI pipeline",
+                "project": "Substrate",
+                "tool": "Claude Code",
+                "state": "waiting",
+                "at": "2026-11-19T11:28:00Z",
+                "question": "Apply migration?",
+                "url": "https://app.t3.codes/threads/wave",
+            ],
+            version: 1
+        )
+        state.linked.records["\(waitingRecord.kind)/\(waitingRecord.id)"] = waitingRecord
+        let runningRecord = Record(
+            id: "s-run",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Run island checks",
+                "project": "geoah/lantern",
+                "tool": "Claude Code",
+                "state": "running",
+                "at": "2026-11-19T11:29:00Z",
+                "lastLine": "Running tests",
+                "url": "https://app.t3.codes/threads/run",
+            ],
+            version: 1
+        )
+        state.linked.records["\(runningRecord.kind)/\(runningRecord.id)"] = runningRecord
         let app = TodayFixtures.present(state, at: "11:30")
         #expect(app.island.moss.approvals.contains { $0.id == "approval:ap-wave" })
         #expect(app.island.moss.runs.first?.steps.count == 1)
+        #expect(app.island.now.runningSessions.contains { $0.id == "s-run" })
+        #expect(app.island.sessionProjects["s-run"]?.id == "lantern")
 
         let paneState = PaneViewState(showsDone: false)
         let nav = IslandNav()
@@ -137,6 +169,20 @@ import TodayCore
             #expect(size.width > 0 && size.height > 0, "Tab \(tab.rawValue) failed to measure")
         }
 
+        let narrowNow = VStack(alignment: .leading, spacing: 14) {
+            IslandNowTab(app: app)
+        }
+        .padding(.horizontal, 14)
+        .environment(paneState)
+        .environment(nav)
+        let narrowSize = Self.size(narrowNow, width: 402)
+        #expect(narrowSize.width <= 402 && narrowSize.height > 0)
+
+        let groups = IslandProjectGroup.group(app.island.now.needsYou, preserveItemOrder: true) { $0.project }
+        #expect(!groups.isEmpty)
+        #expect(groups.filter { $0.id == TodayKinds.unfiled }.allSatisfy { $0.name == "Unlinked" })
+        #expect(Set(groups.map(\.id)).count == groups.count)
+
         let palette = IslandCommandPalette(
             app: app,
             askMoss: { _ in },
@@ -148,11 +194,368 @@ import TodayCore
         let paletteSize = Self.size(palette, width: 640)
         #expect(paletteSize.width > 0 && paletteSize.height > 0)
 
-        let inspector = IslandInspector(app: app, route: .task("t-keys"), close: {})
+        // Single-column layout across all widths + stacked bottom detail panel for routes, approvals & sessions.
+        #expect(Island.columns(402) == 1 && Island.columns(1194) == 1 && Island.columns(1440) == 1)
+        #expect(Island.offered(3) == IslandTab.allCases)
+        #expect(Island.picked(3, tab: .now) == .now)
+
+        nav.openDetail(.route(.task("t-keys")))
+        #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
+        nav.pushDetail(.route(.meeting("m1")))
+        #expect(nav.selectedRoute == .meeting("m1") && nav.detailStack.count == 2)
+        nav.popDetail()
+        #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
+        nav.closeDetail()
+        #expect(nav.detail == nil && nav.selectedRoute == nil)
+
+        let taskPanel = IslandDetailPanel(app: app, detail: .route(.task("t-keys")), canGoBack: true, back: {}, close: {})
             .environment(paneState)
             .environment(nav)
-        let inspectorSize = Self.size(inspector, width: 480)
-        #expect(inspectorSize.width > 0 && inspectorSize.height > 0)
+        let panelSize = Self.size(taskPanel, width: 480)
+        #expect(panelSize.width > 0 && panelSize.height > 0)
+
+        if let firstMeeting = app.island.now.timeline.compactMap({ item -> MeetingRow? in
+            if case let .meeting(row) = item { row } else { nil }
+        }).first {
+            let meetingPanel = IslandDetailPanel(app: app, detail: .route(.meeting(firstMeeting.id)), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let meetingSize = Self.size(meetingPanel, width: 480)
+            #expect(meetingSize.width > 0 && meetingSize.height > 0)
+        }
+
+        if let firstApproval = app.island.moss.approvals.first {
+            let approvalPanel = IslandDetailPanel(app: app, detail: .approval(firstApproval), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let approvalSize = Self.size(approvalPanel, width: 480)
+            #expect(approvalSize.width > 0 && approvalSize.height > 0)
+        }
+
+        if let firstSession = app.island.now.sessions.first {
+            let sessionPanel = IslandDetailPanel(app: app, detail: .session(firstSession), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let sessionSize = Self.size(sessionPanel, width: 480)
+            #expect(sessionSize.width > 0 && sessionSize.height > 0 && sessionSize.height < 600)
+        } else {
+            Issue.record("Missing waiting session fixture")
+        }
+
+        if let runningSession = app.island.now.runningSessions.first {
+            let runningPanel = IslandDetailPanel(app: app, detail: .session(runningSession), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let runningSize = Self.size(runningPanel, width: 480)
+            #expect(runningSize.width > 0 && runningSize.height > 0 && runningSize.height < 600)
+        } else {
+            Issue.record("Missing running session fixture")
+        }
+    }
+
+    @Test func rowActionButtonsMatchTickGeometryAndCardBandsStaySquare() {
+        let sizes = PaneSizes()
+        let joinButton = ButtonPresentation("Join", glyph: .join, role: .primary, wide: true, url: "https://meet.example.com/123")
+        let joinSize = Self.size(IslandRowActionButton(button: joinButton, symbol: "video.fill", role: .primary))
+        let expectedWidth = IslandRowActionMetrics.slotWidth(sizes)
+        #expect(joinSize.width == expectedWidth && joinSize.width <= 34)
+
+        let quietJoin = ButtonPresentation("Join link", glyph: .join, role: .quiet, url: "https://meet.example.com/456")
+        let quietJoinSize = Self.size(IslandRowActionButton(button: quietJoin, symbol: "video.fill", role: .secondary))
+        #expect(quietJoinSize.width == expectedWidth && quietJoinSize.width <= 34)
+
+        let picker = IslandRowProjectPicker(
+            projects: [ProjectChip(id: "p1", name: "Lantern", tile: Tile(initials: "LA", hue: 0))],
+            selectedID: nil,
+            enabled: true
+        ) { _ in }
+        let tick = ButtonPresentation("Done", glyph: .done, iconOnly: true, role: .quiet, command: .settleSession(id: "s1"))
+        let rowWithThree = IslandRow(
+            title: "Unlinked session with long title that wraps cleanly beside three actions",
+            line: "Claude Code · Waiting for confirmation",
+            assignProject: picker,
+            tap: .page,
+            action: {},
+            lead: { IslandTypeBadge(symbol: "terminal.fill", tone: .caution) },
+            accessory: {
+                IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in T3", role: .secondary) {}
+                IslandRowTick(button: tick)
+            }
+        )
+        .environment(PaneViewState(showsDone: false))
+        let threeSize = Self.size(rowWithThree, width: 402)
+        #expect(threeSize.width <= 402 && threeSize.height > 40)
+
+        let rowWithJoin = IslandRow(
+            title: "Lethe Ways of Working Brainstorm",
+            line: "16:00-16:30",
+            tap: .page,
+            action: {},
+            lead: { IslandTypeBadge(symbol: "calendar", tone: .neutral) },
+            accessory: {
+                IslandRowActionButton(button: joinButton, symbol: "video.fill", role: .primary)
+            }
+        )
+        let joinRowSize = Self.size(rowWithJoin, width: 402)
+        #expect(joinRowSize.width <= 402 && joinRowSize.height > 40)
+
+        struct SampleItem: Identifiable { let id: String }
+        let groups = [
+            IslandProjectGroup(
+                id: TodayKinds.unfiled,
+                name: "Unlinked",
+                tile: nil,
+                route: nil,
+                suggested: false,
+                items: [SampleItem(id: "item-1")]
+            )
+        ]
+        let grouped = IslandGroupedList(groups: groups) { _ in
+            IslandRow(
+                title: "First row inside card",
+                line: "Subtitle",
+                tap: .page,
+                action: {},
+                lead: { IslandTypeBadge(symbol: "terminal.fill", tone: .neutral) },
+                accessory: { EmptyView() }
+            )
+        }
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .environment(\.colorScheme, .light)
+
+        let renderer = ImageRenderer(content: grouped)
+        renderer.scale = 1
+        guard let cgImage = renderer.cgImage else {
+            Issue.record("Failed to render IslandGroupedList image")
+            return
+        }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let outerCorner = rep.colorAt(x: 1, y: 1), let headerBottomCorner = rep.colorAt(x: 2, y: 32) else {
+            Issue.record("Missing pixels in rendered IslandGroupedList")
+            return
+        }
+        #expect(outerCorner.alphaComponent < 0.05)
+        #expect(headerBottomCorner.alphaComponent > 0.99 && headerBottomCorner.redComponent < 0.985)
+
+        var overlapApp = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        var overlapMeeting = MeetingRow(
+            id: "ov-upcoming",
+            start: "16:00",
+            end: "16:30",
+            title: "Overlapping Architecture Sync",
+            live: false,
+            leads: false,
+            off: true,
+            card: MeetingCard(join: quietJoin)
+        )
+        overlapMeeting.overlapsWith = ["Weekly Standup"]
+        overlapApp.island.now.timeline.append(.meeting(overlapMeeting))
+        let overlapNow = VStack(alignment: .leading, spacing: 14) {
+            IslandNowTab(app: overlapApp)
+        }
+        .padding(.horizontal, 14)
+        .environment(PaneViewState(showsDone: false))
+        .environment(IslandNav())
+        let overlapNowSize = Self.size(overlapNow, width: 402)
+        #expect(overlapNowSize.width <= 402 && overlapNowSize.height > 0)
+    }
+
+    @Test func tasksTabGroupedModesAndNarrowLayout() {
+        #expect(IslandScope.important.label == "Flagged projects")
+        #expect(IslandScope.noProject.label == "Unlinked")
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        guard case let .openTasks(page) = app.page(.openTasks) else {
+            Issue.record("Missing openTasks page fixture")
+            return
+        }
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+        for grouping in IslandTasksGrouping.allCases {
+            for mode in IslandTasksMode.allCases {
+                nav.tasksGroupBy = grouping
+                nav.tasksMode = mode
+                let view = VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let measured = Self.size(view, width: 402)
+                #expect(
+                    measured.width <= 402 && measured.height > 0,
+                    "Tasks tab (\(grouping.rawValue)/\(mode.rawValue)) size \(measured) exceeded 402pt width"
+                )
+            }
+        }
+
+        // Multi-select projects + flag filter (both collapsed and expanded inline panel) at narrow 402pt width.
+        nav.tasksGroupBy = .project
+        nav.tasksMode = .open
+        nav.selectedProjects = Set(app.island.projectTree.prefix(2).map(\.id))
+        nav.tasksFlagFilters = [.urgent, .high]
+        for open in [false, true] {
+            nav.tasksFiltersOpen = open
+            let multiView = VStack(alignment: .leading, spacing: 14) {
+                IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+            }
+            .padding(.horizontal, 14)
+            .environment(paneState)
+            .environment(nav)
+            let multiSize = Self.size(multiView, width: 402)
+            #expect(multiSize.width <= 402 && multiSize.height > 0)
+        }
+
+        // Reusable searchable nested project tree list and picker at narrow 360pt width.
+        var scopeState = IslandScope.all
+        var selectedSet = nav.selectedProjects
+        let treePicker = IslandProjectTreePicker(
+            projectTree: app.island.projectTree,
+            scope: Binding(get: { scopeState }, set: { scopeState = $0 }),
+            selectedProjects: Binding(get: { selectedSet }, set: { selectedSet = $0 })
+        )
+        let pickerSize = Self.size(treePicker, width: 360)
+        #expect(pickerSize.width <= 360 && pickerSize.height > 0)
+
+        let treeList = IslandProjectTreeList(
+            projectTree: app.island.activeProjectTree,
+            checkState: { option, _ in option.flag != nil ? .on : .off },
+            onToggle: { _, _ in },
+            maxScrollHeight: nil
+        )
+        let listSize = Self.size(treeList, width: 360)
+        #expect(listSize.width <= 360 && listSize.height > 0)
+
+        // Project priorities detail sheet layout at 480pt and narrow 402pt widths.
+        for width: CGFloat in [480, 402] {
+            let prioritiesSheet = IslandDetailPanel(app: app, detail: .route(.priorities), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let prioritiesSize = Self.size(prioritiesSheet, width: width)
+            #expect(prioritiesSize.width <= width && prioritiesSize.height > 0)
+        }
+
+        // Flagged row + flagged group header layout cleanly.
+        struct FlaggedRowItem: Identifiable { let id: String }
+        let flaggedGroups = [
+            IslandProjectGroup(
+                id: "flagged-1",
+                name: "Cloud Migration",
+                tile: Tile(initials: "CM", hue: 1),
+                route: .project("flagged-1"),
+                stripe: Stripe(.medium),
+                items: [FlaggedRowItem(id: "r1")]
+            )
+        ]
+        let flaggedList = IslandGroupedList(groups: flaggedGroups) { _ in
+            IslandRow(
+                title: "Flagged high task inside flagged project",
+                line: "High · Due today",
+                stripe: Stripe(.high),
+                tap: .page,
+                action: {},
+                lead: { IslandTypeBadge(symbol: Glyph.task.systemName, tone: .accent) },
+                accessory: { EmptyView() }
+            )
+        }
+        let flaggedSize = Self.size(flaggedList, width: 402)
+        #expect(flaggedSize.width <= 402 && flaggedSize.height > 0)
+    }
+
+    @Test func allIslandPillsShareCanonicalHeight() {
+        let canonical = IslandPillMetrics.height(PaneSizes())
+        let pills: [AnyView] = [
+            AnyView(
+                IslandGlassPill(title: "Filters · 1", highlighted: true) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                } trail: {
+                    Image(systemName: "chevron.down")
+                }
+            ),
+            AnyView(
+                IslandFilterChip(title: "Flagged projects") {
+                    Image(systemName: "flag.fill")
+                } remove: {
+                }
+            ),
+            AnyView(
+                IslandFilterChip(title: "External API") {
+                    TileView(tile: Tile(initials: "EA", hue: 1), size: .chip)
+                } remove: {
+                }
+            ),
+            AnyView(
+                IslandFilterChip(title: "High") {
+                    IslandFlagSwatch(filter: .high)
+                } remove: {
+                }
+            ),
+            AnyView(IslandFilterChip(title: "Suggested") {}),
+            AnyView(IslandFilterPill(title: "Open", count: 42, active: true) {}),
+            AnyView(
+                IslandFilterPill(title: "High", active: false) {
+                    IslandFlagSwatch(flag: .high)
+                } action: {
+                }
+            ),
+        ]
+        for pill in pills {
+            let measured = Self.size(pill, width: 320)
+            #expect(
+                abs(measured.height - canonical) <= 0.5,
+                "Expected pill height \(canonical)pt, got \(measured.height)pt"
+            )
+        }
+    }
+
+    @Test func updatesTabGroupedModesAndDetailSheet() throws {
+        let navDefaults = IslandNav()
+        #expect(navDefaults.updatesGroupBy == .project)
+
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        guard case let .updates(page) = app.page(.updates) else {
+            Issue.record("Missing updates page fixture")
+            return
+        }
+        let prioritiesPage: PrioritiesPage? = if case let .priorities(p) = app.page(.priorities) { p } else { nil }
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+        for grouping in IslandUpdatesGrouping.allCases {
+            for open in [false, true] {
+                nav.updatesGroupBy = grouping
+                nav.updatesFiltersOpen = open
+                nav.updatesUnreadOnly = open
+                nav.selectedProjects = open ? Set(app.island.updateProjectTree.prefix(2).map(\.id)) : []
+                nav.updatesSourceFilter = open ? app.island.updates.entries.compactMap(\.originKind).first : nil
+                let view = VStack(alignment: .leading, spacing: 14) {
+                    IslandUpdatesTab(
+                        page: page,
+                        feed: app.island.updates,
+                        projects: app.island.updateProjects,
+                        scope: .constant(.all),
+                        projectTree: app.island.updateProjectTree,
+                        prioritiesPage: prioritiesPage
+                    )
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let measured = Self.size(view, width: 402)
+                #expect(
+                    measured.width <= 402 && measured.height > 0,
+                    "Updates tab (\(grouping.rawValue)/open:\(open)) size \(measured) exceeded 402pt width"
+                )
+            }
+        }
+
+        let sampleEntry = try #require(app.island.updates.entries.first)
+        for width: CGFloat in [480, 402] {
+            let sheet = IslandDetailPanel(app: app, detail: .update(sampleEntry), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let sheetSize = Self.size(sheet, width: width)
+            #expect(sheetSize.width <= width && sheetSize.height > 0)
+        }
     }
 }
 #endif
