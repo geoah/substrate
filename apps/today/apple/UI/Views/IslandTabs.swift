@@ -2,9 +2,9 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-// The island's three tabs (proposal 112), each made of IslandKit + RecordKit
-// parts: a head, the projects panel where the tab is about projects, then
-// folding sections of typed record rows on cards with uniform action bars.
+// The island's tabs (proposal 112), each made of IslandKit + RecordKit
+// parts: a head, one compact project menu where the tab is about projects,
+// then folding sections of typed record rows on cards.
 
 /// The tab the island has chosen, drawn in one column.
 struct IslandTabsView: View {
@@ -12,23 +12,21 @@ struct IslandTabsView: View {
     var app: TodayPresentation
     var tab: IslandTab
     @Binding var scope: IslandScope
-    @Binding var picked: Set<String>
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: sizes.gap * 1.5) {
                 switch tab {
-                case .timeline: IslandTimelineTab(pane: app.pane, runs: app.runs)
-                case .tasks, .updates:
-                    if case let .openTasks(tasks) = app.page(.openTasks), case let .updates(updates) = app.page(.updates) {
-                        let feed = IslandUpdateFeed(page: updates, runs: app.runs)
-                        let projects = IslandProject.options(tasks: tasks, updates: updates, tab: tab, feed: feed)
-                        if tab == .tasks {
-                            IslandTasksTab(page: tasks, runs: app.runs, projects: projects, scope: $scope, picked: $picked)
-                        } else {
-                            IslandUpdatesTab(page: updates, feed: feed, projects: projects, scope: $scope, picked: $picked)
-                        }
+                case .now: IslandNowTab(app: app)
+                case .tasks:
+                    if case let .openTasks(tasks) = app.page(.openTasks) {
+                        IslandTasksTab(app: app, page: tasks, projects: app.island.taskProjects, scope: $scope)
                     }
+                case .updates:
+                    if case let .updates(updates) = app.page(.updates) {
+                        IslandUpdatesTab(page: updates, feed: app.island.updates, projects: app.island.updateProjects, scope: $scope)
+                    }
+                case .moss: IslandMossTab(app: app)
                 }
             }
             .padding(.horizontal, sizes.side)
@@ -42,205 +40,335 @@ struct IslandTabsView: View {
     }
 }
 
-// MARK: - Timeline
-
-/// The day in time order: what is done folded at the top, then the meetings
-/// and routines ahead, and Close the day. No task: tasks are the Tasks tab's.
-struct IslandTimelineTab: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(\.pane) private var pane
-    @Environment(PaneViewState.self) private var state
-    var pane_: PanePresentation
-    var runs: [AgentRunPresentation] = []
-
-    init(pane: PanePresentation, runs: [AgentRunPresentation] = []) {
-        pane_ = pane
-        self.runs = runs
-    }
-
-    var body: some View {
-        let items = (pane_.above + pane_.today.items)
-        IslandHeader(title: "Today", line: pane_.bar.date)
-        if let earlier = items.compactMap(\.earlier).first {
-            let done = earlier.entries.filter(Self.keeps)
-            if !done.isEmpty {
-                IslandSection(id: "timeline:earlier", title: "Earlier today", count: "\(done.count)", startsFolded: true) {
-                    IslandList(items: done) { entry in earlierRow(entry) }
-                }
-            }
-        }
-        let ahead = items.filter(Self.ahead)
-        IslandSection(id: "timeline:ahead", title: "Coming up", count: ahead.isEmpty ? nil : "\(ahead.count)") {
-            if ahead.isEmpty {
-                Text("Nothing else today.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(12).islandCard()
-            } else {
-                IslandList(items: ahead) { item in aheadRow(item) }
-            }
-        }
-    }
-
-    /// What the timeline draws ahead: meetings, routines, the wrap.
-    static func ahead(_ item: PaneItem) -> Bool {
-        switch item {
-        case let .meeting(meeting): !meeting.off && !meeting.ended
-        case let .row(row):
-            switch row.body {
-            case .routine, .wrap, .session: true
-            default: false
-            }
-        default: false
-        }
-    }
-
-    /// What the folded "Earlier today" keeps: no task.
-    static func keeps(_ entry: EarlierPresentation.Entry) -> Bool {
-        switch entry {
-        case let .row(row):
-            switch row.body {
-            case .task, .heard, .urgent, .yesterday, .plan: false
-            default: true
-            }
-        case .meeting, .line: true
-        }
-    }
-
-    @ViewBuilder private func aheadRow(_ item: PaneItem) -> some View {
-        switch item {
-        case let .meeting(meeting): meetingRow(meeting)
-        case let .row(row): dayRow(row)
-        default: EmptyView()
-        }
-    }
-
-    @ViewBuilder private func earlierRow(_ entry: EarlierPresentation.Entry) -> some View {
-        switch entry {
-        case let .row(row): dayRow(row, done: true)
-        case let .meeting(meeting): meetingRow(meeting, done: true)
-        case let .line(line):
-            IslandRow(title: line.text, line: line.time, tap: .none) {
-                GlyphView(glyph: .done)
-            } accessory: {
-                EmptyView()
-            }
-        }
-    }
-
-    private func meetingRow(_ m: MeetingRow, done: Bool = false) -> some View {
-        let id = "island:meeting:" + m.id
-        var parts = ["\(m.start)–\(m.end)"]
-        if let subtype = m.card.subtype, subtype != .team { parts.append(subtype.label) }
-        if !m.people.isEmpty { parts.append(m.people.count == 1 ? "1 person" : "\(m.people.count) people") }
-        if let until = m.until, !done { parts.append(until) }
-        let matchingRuns = runs.filter { $0.subject == .meeting(m.id) }
-        return IslandRow(
-            title: m.title, line: parts.joined(separator: " · "), tap: .expand, open: IslandNav.shared.isOpen(id), dim: done,
-            action: { IslandNav.shared.flip(id) }
-        ) {
-            GlyphView(glyph: .meeting)
-        } accessory: {
-            if let join = m.card.join, !done, m.live || m.leads { IslandAction(button: join).padding(.leading, 8) }
-        } opened: {
-            VStack(alignment: .leading, spacing: 10) {
-                // Context strip: detected meeting subtype + full attendee names.
-                if m.card.subtype != nil || !m.card.attendeeNames.isEmpty {
-                    WrapLayout(spacing: 6) {
-                        if let subtype = m.card.subtype {
-                            PillView(Pill(subtype == .interview || subtype == .external ? .caution : .neutral, subtype.label), symbol: subtype.symbol)
-                        }
-                        ForEach(Array(zip(m.people, m.card.attendeeNames).prefix(6).enumerated()), id: \.offset) { _, pair in
-                            HStack(spacing: 5) {
-                                BadgeView(badge: pair.0)
-                                Text(pair.1).font(sizes.font(.caption, weight: .medium)).foregroundStyle(.ink).lineLimit(1)
-                            }
-                            .padding(.trailing, 8)
-                            .background(.inkQuiet.opacity(0.10), in: Capsule())
-                        }
-                    }
-                }
-                MeetingCardView(card: m.card, scope: m.id, runs: matchingRuns)
-            }
-            .padding(.leading, sizes.leadBox + sizes.gap)
-        }
-    }
-
-    private func dayRow(_ row: Row, done: Bool = false) -> some View {
-        let id = "island:row:" + row.id
-        let line = [row.context, row.line].compactMap(\.self).joined(separator: ", ")
-        return IslandRow(
-            title: row.title, line: line, tap: done ? .none : .expand, open: IslandNav.shared.isOpen(id), dim: done,
-            action: { IslandNav.shared.flip(id) }
-        ) {
-            GlyphView(glyph: done ? .done : row.glyph)
-        } accessory: {
-            if !done, case let .tick(tick) = row.trailing {
-                // PaneButton wires FinishingControl so top-level checkboxes get the countdown & undo animation.
-                PaneButton(tick)
-            }
-        } opened: {
-            RowBodyView(row: row).padding(.leading, sizes.leadBox + sizes.gap)
-        }
+/// Whether a project belongs to what the filter shows: the one picked, else
+/// what the scope says.
+private func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: String?, scope: IslandScope) -> Bool {
+    let key = IslandProjectOption.key(id)
+    if let picked { return key == IslandProjectOption.key(picked) }
+    let option = options.first { $0.id == key }
+    switch scope {
+    case .all: return true
+    case .important: return option?.important ?? false
+    case .noProject: return key == TodayKinds.unfiled
+    case .closed: return option.map { !$0.active } ?? false
     }
 }
 
-extension PaneItem {
-    var earlier: EarlierPresentation? {
-        if case let .earlier(e) = self { e } else { nil }
+/// A removable capsule that names an active filter.
+private struct IslandFilterChip: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    var remove: () -> Void
+
+    var body: some View {
+        Button(action: remove) {
+            HStack(spacing: 6) {
+                Text(title).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
+                Image(systemName: "xmark").font(sizes.text.footnote.weight(.bold)).foregroundStyle(.inkSecond)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .accessibilityLabel(title)
+        .accessibilityHint("Removes this filter")
+    }
+}
+
+/// A compact icon control in a head.
+private struct IslandIconButton: View {
+    @Environment(\.sizes) private var sizes
+    var symbol: String
+    var label: String
+    var on = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(sizes.font(.callout, weight: .medium)).foregroundStyle(on ? .ink : .inkSecond)
+                .frame(width: 32, height: 32).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(on ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Circle())
+        .accessibilityLabel(label)
     }
 }
 
 // MARK: - Tasks
 
-/// Every open task: the projects panel as the filter, then one folding
-/// section a project, its tasks as expandable record rows with animated
-/// top-level checkboxes, contextual actions, and full-page drill-in.
+/// Every open task: a head with add, search and a menu for grouping and
+/// source, one filter row (mode and project), then the tasks grouped as
+/// chosen, as expandable record rows.
 struct IslandTasksTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(\.islandColumns) private var columns
+    @Environment(IslandNav.self) private var envNav: IslandNav?
+    private var nav: IslandNav { envNav ?? IslandNav.shared }
+    var app: TodayPresentation
     var page: OpenTasksPage
-    var runs: [AgentRunPresentation] = []
-    var projects: [IslandProject]
+    var projects: [IslandProjectOption]
     @Binding var scope: IslandScope
-    @Binding var picked: Set<String>
+
+    @State private var adding = false
+    @State private var newTaskTitle = ""
+    @State private var searching = false
+    @State private var searchText = ""
+    @FocusState private var addFocused: Bool
+    @FocusState private var searchFocused: Bool
+
+    /// The tasks someone else has: waiting on someone, or in a session.
+    private var waitingIDs: Set<String> {
+        guard case let .notWithYou(away) = app.page(.notWithYou) else { return [] }
+        return Set(away.waiting.map(\.id) + away.sessions.flatMap { $0.tasks.map(\.id) })
+    }
+
+    private var selected: Binding<String?> {
+        Binding(get: { nav.selectedProject }, set: { nav.selectedProject = $0 })
+    }
 
     var body: some View {
-        let groups = page.everything.filter { group in
-            if !picked.isEmpty { return picked.contains(IslandProject.key(group.id)) }
-            return scope == .all || group.stripe.flag != nil
+        let inProject = page.everything.filter {
+            islandProjectShown($0.id, options: projects, picked: nav.selectedProject, scope: scope)
+        }
+        let waiting = waitingIDs
+        let scoped = inProject.flatMap(\.rows)
+        let openCount = scoped.filter { !$0.suggested }.count
+        let suggestedCount = scoped.filter(\.suggested).count
+        let waitingCount = scoped.filter { !$0.suggested && waiting.contains($0.id) }.count
+        let groups = inProject.compactMap { group -> OpenTasksPage.Group? in
+            var kept = group
+            kept.rows = group.rows.filter { keeps($0, waiting: waiting) }
+            return kept.rows.isEmpty ? nil : kept
         }
         let total = groups.reduce(0) { $0 + $1.rows.count }
-        IslandHeader(title: "Tasks", line: "\(total) open" + (scope == .important && picked.isEmpty ? " on important projects" : ""))
-            #if DEBUG
-        .task(id: groups.count) {
-            // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
-            guard !IslandNav.peeked, TodayDebug.value("SUBSTRATE_TODAY_PEEK") == "task", let row = groups.dropFirst().first?.rows.first
-            else { return }
-            IslandNav.peeked = true
-            try? await Task.sleep(for: .seconds(4))
-            pane.open(row.opens)
-        }
-            #endif
-        IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
-        ForEach(groups) { group in
-            IslandSection(id: "tasks:" + group.id, tile: group.tile, title: IslandProject.short(group.name), count: "\(group.rows.count)") {
-                IslandList(items: group.rows) { row in
-                    taskRow(row)
+        IslandHeader(title: "Tasks", line: subtitle(total)) {
+            HStack(spacing: 6) {
+                IslandIconButton(symbol: "plus", label: "Add a task", on: adding) {
+                    withAnimation(.snappy) { adding.toggle() }
+                    if adding { addFocused = true }
                 }
+                IslandIconButton(symbol: "magnifyingglass", label: "Search tasks", on: searching) {
+                    withAnimation(.snappy) {
+                        searching.toggle()
+                        if !searching { searchText = "" }
+                    }
+                    if searching { searchFocused = true }
+                }
+                overflow
             }
         }
+        if adding { addBar }
+        if searching { searchBar }
+        filterRow(open: openCount, suggested: suggestedCount, waiting: waitingCount)
+        if nav.tasksGroupBy != .project || nav.tasksSourceFilter != nil {
+            WrapLayout(spacing: 6) {
+                if nav.tasksGroupBy != .project {
+                    IslandFilterChip(title: "Grouped by \(nav.tasksGroupBy.title)") { nav.tasksGroupBy = .project }
+                }
+                if let kind = nav.tasksSourceFilter {
+                    IslandFilterChip(title: "Source: \(kind.label)") { nav.tasksSourceFilter = nil }
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        taskGroups(groups)
         if groups.isEmpty {
-            Text(page.empty ?? "No open task here.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
+            Text(emptyLine).font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
     }
 
+    private func subtitle(_ total: Int) -> String {
+        var line = "\(total) \(nav.tasksMode == .suggested ? "suggested" : nav.tasksMode == .waiting ? "waiting" : "open")"
+        if let id = nav.selectedProject, let name = projects.first(where: { $0.id == id })?.name {
+            line += ", " + name
+        } else {
+            line += ", " + scope.label.lowercased()
+        }
+        return line
+    }
+
+    private var emptyLine: String {
+        if !searchText.isEmpty { return page.search.none }
+        switch nav.tasksMode {
+        case .open: return page.empty ?? "No open task here."
+        case .suggested: return "No suggested task waits for an answer here."
+        case .waiting: return "Nobody is holding a task here."
+        }
+    }
+
+    private func keeps(_ row: OpenTasksPage.Row, waiting: Set<String>) -> Bool {
+        switch nav.tasksMode {
+        case .open: if row.suggested { return false }
+        case .suggested: if !row.suggested { return false }
+        case .waiting: if row.suggested || !waiting.contains(row.id) { return false }
+        }
+        if let kind = nav.tasksSourceFilter, row.originKind != kind { return false }
+        let typed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty, !SearchField.matches(row.title, typed: typed) { return false }
+        return true
+    }
+
+    // MARK: Head controls
+
+    private var overflow: some View {
+        let kinds = Set(page.everything.flatMap(\.rows).compactMap(\.originKind)).sorted { $0.label < $1.label }
+        return Menu {
+            Section("Group by") {
+                ForEach([IslandTasksGrouping.project, .priority, .flat], id: \.self) { grouping in
+                    Button {
+                        nav.tasksGroupBy = grouping
+                    } label: {
+                        if nav.tasksGroupBy == grouping { Label(grouping.title, systemImage: "checkmark") } else { Text(grouping.title) }
+                    }
+                }
+            }
+            if !kinds.isEmpty {
+                Section("Source") {
+                    Button {
+                        nav.tasksSourceFilter = nil
+                    } label: {
+                        if nav.tasksSourceFilter == nil { Label("All sources", systemImage: "checkmark") } else { Text("All sources") }
+                    }
+                    ForEach(kinds, id: \.self) { kind in
+                        Button {
+                            nav.tasksSourceFilter = kind
+                        } label: {
+                            if nav.tasksSourceFilter == kind { Label(kind.label, systemImage: "checkmark") } else { Text(kind.label) }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").font(sizes.font(.callout, weight: .medium)).foregroundStyle(.inkSecond)
+                .frame(width: 32, height: 32).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("More")
+    }
+
+    private var addBar: some View {
+        HStack(spacing: 8) {
+            TextField("New task\u{2026}", text: $newTaskTitle)
+                .textFieldStyle(.plain).font(sizes.text.body).focused($addFocused)
+                .onSubmit(submitTask)
+            Button("Add", action: submitTask).buttonStyle(.today(.small))
+                .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .islandCard()
+    }
+
+    private func submitTask() {
+        let trimmed = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let project = nav.selectedProject.flatMap { $0 == TodayKinds.unfiled || $0 == OpenTasksPage.noProject ? nil : $0 }
+        pane.send(.addTaskInProject(title: trimmed, listID: project))
+        newTaskTitle = ""
+        addFocused = true
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.inkQuiet).accessibilityHidden(true)
+            TextField(page.search.placeholder, text: $searchText).textFieldStyle(.plain).font(sizes.text.body).focused($searchFocused)
+            Button {
+                withAnimation(.snappy) {
+                    searchText = ""
+                    searching = false
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.inkQuiet)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close search")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .islandCard()
+    }
+
+    // MARK: Filter row
+
+    private func filterRow(open: Int, suggested: Int, waiting: Int) -> some View {
+        let mode = Binding(get: { nav.tasksMode }, set: { nav.tasksMode = $0 })
+        let picker = Picker("Show", selection: mode) {
+            Text(IslandTasksMode.open.title).tag(IslandTasksMode.open)
+            Text("\(IslandTasksMode.suggested.title) (\(suggested))").tag(IslandTasksMode.suggested)
+            Text("\(IslandTasksMode.waiting.title) (\(waiting))").tag(IslandTasksMode.waiting)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        let menu = IslandProjectMenu(
+            projects: projects, tab: .tasks, scope: $scope, selectedProject: selected, browseAll: { pane.open(.priorities) })
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                picker.frame(maxWidth: 360)
+                Spacer(minLength: 0)
+                menu
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                picker
+                menu
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: Groups
+
+    @ViewBuilder private func taskGroups(_ groups: [OpenTasksPage.Group]) -> some View {
+        switch nav.tasksGroupBy {
+        case .project:
+            ForEach(groups) { group in
+                IslandSection(id: "tasks:" + group.id, tile: group.tile, title: IslandProjectOption.short(group.name), count: "\(group.rows.count)") {
+                    IslandList(items: group.rows) { row in taskRow(row) }
+                }
+            }
+        case .priority:
+            let rows = groups.flatMap(\.rows)
+            ForEach(priorityBuckets(rows), id: \.title) { bucket in
+                IslandSection(id: "tasks:priority:" + bucket.title, title: bucket.title, count: "\(bucket.rows.count)") {
+                    IslandList(items: bucket.rows) { row in taskRow(row) }
+                }
+            }
+        case .flat:
+            let rows = groups.flatMap(\.rows)
+            if !rows.isEmpty { IslandList(items: rows) { row in taskRow(row) } }
+        }
+    }
+
+    private func priorityBuckets(_ rows: [OpenTasksPage.Row]) -> [(title: String, rows: [OpenTasksPage.Row])] {
+        let order: [(String, (OpenTasksPage.Row) -> Bool)] = [
+            ("Urgent", { $0.pill != nil }),
+            ("High", { $0.pill == nil && $0.stripe.flag == .high }),
+            ("Medium", { $0.pill == nil && $0.stripe.flag == .medium }),
+            ("Low", { $0.pill == nil && $0.stripe.flag == .low }),
+            ("No priority", { $0.pill == nil && $0.stripe.flag == nil }),
+        ]
+        return order.compactMap { title, test in
+            let kept = rows.filter(test)
+            return kept.isEmpty ? nil : (title, kept)
+        }
+    }
+
+    // MARK: Row
+
     private func taskRow(_ row: OpenTasksPage.Row) -> some View {
         let id = "island:task:" + row.id
-        let matchingRuns = runs.filter { $0.subject == .task(row.id) }
+        let wide = columns >= 2
+        let selected = wide && nav.selectedRoute == row.opens
+        let matchingRuns = app.runs.filter { $0.subject == .task(row.id) }
         var metaParts: [String] = []
         if let kind = row.originKind { metaParts.append(kind.label) }
         if let line = row.line ?? row.context, !line.isEmpty { metaParts.append(line) }
         return IslandRow(
-            title: row.title, line: metaParts.isEmpty ? nil : metaParts.joined(separator: " · "), tap: .expand,
-            open: IslandNav.shared.isOpen(id), action: { IslandNav.shared.flip(id) }
+            title: row.title, line: metaParts.isEmpty ? nil : metaParts.joined(separator: ", "), tap: wide ? .page : .expand,
+            open: !wide && nav.isOpen(id),
+            action: {
+                if wide { pane.open(row.opens) } else { nav.flip(id) }
+            }
         ) {
             if let kind = row.originKind {
                 Image(systemName: kind.symbol).font(sizes.font(.callout, weight: .medium)).foregroundStyle(.inkSecond)
@@ -251,189 +379,220 @@ struct IslandTasksTab: View {
             // PaneButton wires FinishingControl so top-level task checkboxes animate with countdown & undo.
             PaneButton(row.tick)
         } opened: {
-            VStack(alignment: .leading, spacing: 10) {
-                if row.originKind != nil || row.pill != nil || row.suggested {
-                    WrapLayout(spacing: 6) {
-                        if let kind = row.originKind { PillView(Pill(kind.tone, kind.label), symbol: kind.symbol) }
-                        if row.suggested { PillView(.suggested) }
-                        if let pill = row.pill { PillView(pill) }
-                    }
+            expanded(row, runs: matchingRuns).padding(.leading, sizes.leadBox + sizes.gap)
+        }
+        .background(selected ? AnyShapeStyle(.inkQuiet.opacity(0.14)) : AnyShapeStyle(.clear))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// The task's full card in place: what its own page draws, once, with no second Moss box.
+    @ViewBuilder private func expanded(_ row: OpenTasksPage.Row, runs: [AgentRunPresentation]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if row.originKind != nil || row.pill != nil || row.suggested {
+                WrapLayout(spacing: 6) {
+                    if let kind = row.originKind { PillView(Pill(kind.tone, kind.label), symbol: kind.symbol) }
+                    if row.suggested { PillView(.suggested) }
+                    if let pill = row.pill { PillView(pill) }
                 }
-                if let details = row.details, !details.isEmpty {
-                    DetailsText(details).lineLimit(6)
+            }
+            if case let .task(taskPage) = app.page(.task(row.id)) {
+                let card = taskCard(taskPage.card)
+                TaskCardView(card: card, scope: "island:" + row.id, runs: runs, related: row.related)
+                if card.actions.isEmpty, !row.actions.isEmpty || !row.links.isEmpty {
+                    RecordActionBar(actions: row.actions, links: row.links, openPage: row.opens)
                 }
-                if !row.related.isEmpty {
-                    RelatedRecordsView(records: row.related)
-                }
+            } else {
+                if let details = row.details, !details.isEmpty { DetailsText(details).lineLimit(6) }
+                if !row.related.isEmpty { RelatedRecordsView(records: row.related) }
                 if let closure = row.closure { TaskClosureView(proposal: closure) }
-                InlineAgentRunsView(runs: matchingRuns)
+                InlineAgentRunsView(runs: runs)
                 RecordActionBar(actions: row.actions, links: row.links, openPage: row.opens)
             }
-            .padding(.leading, sizes.leadBox + sizes.gap)
         }
+    }
+
+    /// The card without its Moss box where the row has actions of its own.
+    private func taskCard(_ card: TaskCard) -> TaskCard {
+        var card = card
+        card.moss = nil
+        return card
     }
 }
 
 // MARK: - Updates
 
-/// A source appears once per project. Its running or most recent investigation
-/// brings it to the top, including when there is no digest for that project.
-struct IslandUpdateFeed {
-    struct Entry: Identifiable {
-        var id: String
-        var item: UpdateItem
-        var runs: [AgentRunPresentation] = []
-        var origin: AgentRunOrigin? { runs.first?.origin }
-    }
-
-    struct Group: Identifiable {
-        var id: String
-        var name: String
-        var tile: Tile?
-        var important: Bool
-        var gotIt: ButtonPresentation?
-        var entries: [Entry] = []
-    }
-
-    var groups: [Group]
-
-    init(page: UpdatesPage, runs: [AgentRunPresentation]) {
-        let rows = page.groups.flatMap(\.rows)
-        var order = rows.map(\.id)
-        var groups = Dictionary(
-            uniqueKeysWithValues: rows.map { row in
-                (
-                    row.id,
-                    Group(
-                        id: row.id, name: row.name, tile: row.tile, important: row.stripe.flag != nil, gotIt: row.gotIt,
-                        entries: (row.items + row.earlier).map { Entry(id: $0.id, item: $0) })
-                )
-            })
-        let locations = rows.reduce(into: [String: String]()) { map, row in
-            for item in row.items + row.earlier { map[item.id] = row.id }
-        }
-        let sorted = runs.sorted {
-            if $0.isRunning != $1.isRunning { return $0.isRunning }
-            return $0.at == $1.at ? $0.id < $1.id : $0.at > $1.at
-        }
-        var ranks: [String: Int] = [:]
-        for (rank, run) in sorted.enumerated() {
-            let origin = run.origin
-            if case let .update(id) = run.subject, let project = locations[id],
-                let index = groups[project]?.entries.firstIndex(where: { $0.id == id }),
-                let item = groups[project]?.entries[index].item,
-                origin == nil || (origin?.path == item.recordPath && (item.recordPath != nil || origin?.title == item.text))
-            {
-                groups[project]?.entries[index].runs.append(run)
-                if ranks[id] == nil { ranks[id] = rank }
-                continue
-            }
-            let project = origin?.projectID ?? TodayKinds.unfiled
-            if groups[project] == nil {
-                order.append(project)
-                groups[project] = Group(id: project, name: origin?.projectName ?? "On no project", important: origin?.important ?? false)
-            }
-            // The conversation scope includes the record type; a task and an
-            // occurrence can have the same record ID.
-            let suffix = ":run:" + run.id
-            let subject = run.scope.hasSuffix(suffix) ? String(run.scope.dropLast(suffix.count)) : run.scope
-            var key = "agent:" + (subject.isEmpty ? run.id : subject)
-            if case .update = run.subject, let origin { key += ":" + (origin.path ?? origin.title) }
-            if let index = groups[project]?.entries.firstIndex(where: { $0.id == key }) {
-                groups[project]?.entries[index].runs.append(run)
-            } else {
-                let item = UpdateItem(
-                    id: key, time: run.at.formatted(date: .abbreviated, time: .shortened), text: origin?.title ?? run.title, source: origin?.source, read: true,
-                    links: origin?.links ?? [], recordPath: origin?.path, recordKind: origin?.kind ?? .record)
-                groups[project]?.entries.append(Entry(id: key, item: item, runs: [run]))
-                ranks[key] = rank
-            }
-        }
-        self.groups = order.compactMap { key in
-            guard var group = groups[key] else { return nil }
-            group.entries = group.entries.sorted { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
-            return group
-        }
-    }
-}
-
 /// What came in: typed records (Episodes, Summaries, Slack, Email, GitHub PRs,
-/// Linear, Notion) grouped by project, expanding with contextual actions.
+/// Linear, Notion), newest first with each one's project on it, or grouped
+/// by project, expanding with contextual actions.
 struct IslandUpdatesTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
+    @Environment(IslandNav.self) private var envNav: IslandNav?
+    private var nav: IslandNav { envNav ?? IslandNav.shared }
     var page: UpdatesPage
     var feed: IslandUpdateFeed
-    var projects: [IslandProject]
+    var projects: [IslandProjectOption]
     @Binding var scope: IslandScope
-    @Binding var picked: Set<String>
+
+    private var selected: Binding<String?> {
+        Binding(get: { nav.selectedProject }, set: { nav.selectedProject = $0 })
+    }
+
+    private func shown(_ entry: IslandUpdateEntry) -> Bool {
+        islandProjectShown(entry.projectID, options: projects, picked: nav.selectedProject, scope: scope)
+            && (!nav.updatesUnreadOnly || entry.isUnread)
+    }
 
     var body: some View {
-        let shown = feed.groups.filter { row in
-            if !picked.isEmpty { return picked.contains(IslandProject.key(row.id)) }
-            return scope == .all || row.important
-        }
-        let running = shown.reduce(0) { total, group in
-            total + group.entries.reduce(0) { $0 + $1.runs.filter(\.isRunning).count }
-        }
+        let newItems = feed.newEntries.filter(shown)
+        let earlierItems = feed.earlierEntries.filter(shown)
+        let running = (newItems + earlierItems).reduce(0) { $0 + $1.runs.filter(\.isRunning).count }
         IslandHeader(
             title: "Updates",
             line: running == 0 ? (page.coverage ?? page.read) : (running == 1 ? "1 agent run in progress" : "\(running) agent runs in progress")
         ) {
-            if picked.isEmpty, scope == .all, let gotIt = page.gotIt { IslandAction(button: gotIt) }
-        }
-        #if DEBUG
-        .task(id: shown.count) {
-            // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown.
-            guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update", let row = shown.first,
-                let item = row.entries.first
-            else { return }
-            IslandNav.peeked = true
-            IslandNav.shared.flip("island:update:" + item.id)
-        }
-        #endif
-        IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
-        let visible = Set(shown.map(\.id))
-        if feed.groups.contains(where: { !visible.contains($0.id) && $0.entries.contains(where: { !$0.runs.isEmpty }) }) {
-            Button("Show activity in all projects") {
-                scope = .all
-                picked.removeAll()
+            HStack(spacing: 6) {
+                if let gotIt = page.gotIt {
+                    Button("Mark all read") { pane.perform(gotIt) }.buttonStyle(.today(.small)).disabled(!gotIt.enabled)
+                }
+                overflow
             }
-            .buttonStyle(.today(.small))
         }
-        ForEach(shown) { row in
-            let items = row.entries
-            IslandSection(id: "updates:" + row.id, tile: row.tile, title: IslandProject.short(row.name), count: "\(items.count)") {
-                if let gotIt = row.gotIt { IslandAction(button: gotIt) }
-            } content: {
-                IslandList(items: items) { entry in
-                    updateRow(entry)
+        if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
+        filterRow(hasEarlier: !feed.earlierEntries.isEmpty)
+        hiddenActivity
+        switch nav.updatesGroupBy {
+        case .time:
+            if !newItems.isEmpty {
+                IslandSection(id: "updates:new", title: "New", count: "\(newItems.count)") {
+                    IslandList(items: newItems) { entry in updateRow(entry) }
                 }
             }
+            if !earlierItems.isEmpty {
+                IslandSection(id: "updates:earlier", title: "Earlier", count: "\(earlierItems.count)", startsFolded: !newItems.isEmpty) {
+                    IslandList(items: earlierItems) { entry in updateRow(entry) }
+                }
+            }
+            if newItems.isEmpty && earlierItems.isEmpty { emptyLine }
+        case .project:
+            let groups = feed.groups.compactMap { group -> IslandUpdateGroup? in
+                guard islandProjectShown(group.id, options: projects, picked: nav.selectedProject, scope: scope) else { return nil }
+                var kept = group
+                kept.entries = group.entries.filter { !nav.updatesUnreadOnly || $0.isUnread }
+                return kept.entries.isEmpty ? nil : kept
+            }
+            ForEach(groups) { group in
+                IslandSection(id: "updates:" + group.id, tile: group.tile, title: IslandProjectOption.short(group.name), count: "\(group.entries.count)") {
+                    if let gotIt = group.gotIt { IslandAction(button: gotIt) }
+                } content: {
+                    IslandList(items: group.entries) { entry in updateRow(entry) }
+                }
+            }
+            if groups.isEmpty { emptyLine }
         }
-        if shown.isEmpty {
-            Text(page.empty ?? "Nothing here.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
+        if nav.selectedProject == nil, scope == .all, let quiet = page.quiet {
+            Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
-        if picked.isEmpty, scope == .all, let quiet = page.quiet { Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12) }
     }
 
-    private func updateRow(_ entry: IslandUpdateFeed.Entry) -> some View {
+    private var emptyLine: some View {
+        Text(nav.updatesUnreadOnly ? "Nothing new here." : (page.empty ?? "Nothing here."))
+            .font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
+    }
+
+    private var overflow: some View {
+        Menu {
+            Section("Group by") {
+                ForEach([IslandUpdatesGrouping.time, .project], id: \.self) { grouping in
+                    Button {
+                        nav.updatesGroupBy = grouping
+                    } label: {
+                        if nav.updatesGroupBy == grouping { Label(grouping.title, systemImage: "checkmark") } else { Text(grouping.title) }
+                    }
+                }
+            }
+            Toggle("Unread only", isOn: Binding(get: { nav.updatesUnreadOnly }, set: { nav.updatesUnreadOnly = $0 }))
+        } label: {
+            Image(systemName: "ellipsis.circle").font(sizes.font(.callout, weight: .medium)).foregroundStyle(.inkSecond)
+                .frame(width: 32, height: 32).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("More")
+    }
+
+    private func filterRow(hasEarlier: Bool) -> some View {
+        HStack(spacing: 8) {
+            IslandProjectMenu(
+                projects: projects, tab: .updates, scope: $scope, selectedProject: selected, browseAll: { pane.open(.priorities) })
+            if hasEarlier {
+                let on = nav.updatesUnreadOnly
+                Button {
+                    withAnimation(.snappy) { nav.updatesUnreadOnly.toggle() }
+                } label: {
+                    Text("Unread").font(sizes.text.footnote.weight(on ? .semibold : .regular)).foregroundStyle(.ink)
+                        .padding(.horizontal, 10).padding(.vertical, 6).contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(on ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    /// Agent activity in a project the filter hides.
+    @ViewBuilder private var hiddenActivity: some View {
+        let hidden = feed.entries.contains {
+            !$0.runs.isEmpty && !islandProjectShown($0.projectID, options: projects, picked: nav.selectedProject, scope: scope)
+        }
+        if hidden {
+            Button("Show activity in all projects") {
+                scope = .all
+                nav.selectedProject = nil
+            }
+            .buttonStyle(.today(.small))
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private func updateRow(_ entry: IslandUpdateEntry) -> some View {
         let item = entry.item
         let id = "island:update:" + entry.id
         let run = entry.runs.first
-        let meta = [item.recordKind.label, item.day, item.time, item.source].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+        let meta = [item.recordKind.label, item.day, item.time, item.source].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+        let projectName = entry.projectID == TodayKinds.unfiled || nav.selectedProject == entry.projectID ? nil : entry.projectName
         return IslandRow(
-            title: item.text, line: meta, activity: run.map { "\($0.agentName) · \($0.actionTitle) · \($0.statusLabel)" },
-            preview: run?.text, lines: 3, tap: .expand, open: IslandNav.shared.isOpen(id),
-            action: { IslandNav.shared.flip(id) }
+            title: item.text, line: meta, activity: run.map { "\($0.agentName), \($0.actionTitle), \($0.statusLabel)" },
+            preview: run?.text, lines: 3, tap: .expand, open: nav.isOpen(id),
+            action: { nav.flip(id) }
         ) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: item.recordKind.symbol)
                     .font(sizes.font(.callout, weight: .medium))
-                    .foregroundStyle(item.read ? .inkQuiet : .ink)
-                if !item.read {
+                    .foregroundStyle(entry.isUnread ? .ink : .inkQuiet)
+                if entry.isUnread {
                     Circle().fill(TodayLook.ink.color).frame(width: 6, height: 6).offset(x: 4, y: -3)
                 }
+            }
+        } accessory: {
+            if let name = projectName {
+                Button {
+                    withAnimation(.snappy) { nav.selectProject(entry.projectID) }
+                } label: {
+                    HStack(spacing: 4) {
+                        if let tile = entry.projectTile { TileView(tile: tile, size: .row) }
+                        Text(IslandProjectOption.short(name)).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.inkSecond)
+                            .lineLimit(1).frame(maxWidth: 96, alignment: .leading)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.inkQuiet.opacity(0.10), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show updates for \(name)")
             }
         } opened: {
             VStack(alignment: .leading, spacing: 10) {
@@ -461,6 +620,7 @@ struct IslandUpdatesTab: View {
 struct IslandTaskPage: View {
     var page: TaskPage
     var back: (() -> Void)?
+    var runs: [AgentRunPresentation] = []
 
     var body: some View {
         IslandDetailHeader(back: back, place: page.eyebrow, symbol: page.card.originKind?.symbol, glyph: page.glyph, title: page.title, line: page.line) {
@@ -469,8 +629,9 @@ struct IslandTaskPage: View {
         if let within = page.within { WithinLink(button: within) }
         if page.suggestion != nil {
             TaskPageView(page: page, head: false)
+            if !runs.isEmpty { InlineAgentRunsView(runs: runs).padding(14).islandCard() }
         } else {
-            TaskCardView(card: page.card, scope: "page:" + page.id)
+            TaskCardView(card: page.card, scope: "page:" + page.id, runs: runs)
                 .padding(14)
                 .islandCard()
         }
@@ -482,10 +643,11 @@ struct IslandTaskPage: View {
 struct IslandMeetingPage: View {
     var page: MeetingPage
     var back: (() -> Void)?
+    var runs: [AgentRunPresentation] = []
 
     var body: some View {
         IslandDetailHeader(back: back, place: page.eyebrow, glyph: .meeting, title: page.title, line: page.card.meta) { EmptyView() }
-        MeetingCardView(card: page.card, scope: "page:" + page.id)
+        MeetingCardView(card: page.card, scope: "page:" + page.id, runs: runs)
             .padding(14)
             .islandCard()
     }

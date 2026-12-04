@@ -23,7 +23,7 @@ public extension TodayApp {
 
         /// A write goes to the outbox only where the repository holds its kind.
         func wrote(_ write: LocalWrite) {
-            let entries = write.entries.filter { $0.kind == TodayKinds.patchRequest || day.discovery.holds($0.kind) }
+            let entries = write.entries.filter { $0.kind == TodayKinds.patchRequest || $0.kind == TodayKinds.approval || day.discovery.holds($0.kind) }
             guard !entries.isEmpty else { return }
             out.append(.records(.wrote(LocalWrite(entries: entries, replacing: write.replacing))))
         }
@@ -46,12 +46,12 @@ public extension TodayApp {
 
         /// Words as a task at once: one name on one line, where the
         /// assistant would have kept their lines.
-        func add(_ text: String) {
+        func add(_ text: String, in list: String? = nil) {
             let typed = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 .joined(separator: " ")
             guard !typed.isEmpty else { return }
             let id = writes.writes.newID()
-            wrote(writes.add(Words.cap(typed), id: id))
+            wrote(list == nil ? writes.add(Words.cap(typed), id: id) : writes.add(Words.cap(typed), in: list, id: id))
             notes.added.append(id)
         }
 
@@ -549,6 +549,20 @@ public extension TodayApp {
             notes.sent[id] = now
 
         // MARK: Settings
+        case let .decideApproval(id, approve):
+            guard let approval = day.approvals.first(where: { $0.id == id }), approval.isPending else { break }
+            wrote(writes.decide(approval, approve: approve))
+            out.append(.approvalsDecided([approval.id]))
+        case let .decideRequest(id, version, accept):
+            if let request = day.suggestions.first(where: { $0.id == id && $0.version == version }) { settle(request, accept: accept) }
+        case let .toggleRule(id):
+            guard let rule = day.rules.first(where: { $0.id == id }) else { break }
+            wrote(writes.rule(rule, enabled: !rule.enabled))
+        case let .toggleMemory(id):
+            guard let memory = day.memories.first(where: { $0.id == id }) else { break }
+            wrote(writes.memory(memory, active: !memory.active))
+        case let .addTaskInProject(title, listID):
+            add(title, in: listID)
         case let .instruction(id, on):
             guard let instruction = day.instructions.first(where: { $0.id == id }), instruction.active != on else { break }
             wrote(writes.instruction(instruction, ["active": .bool(on)]))

@@ -178,6 +178,33 @@ struct TodayWrites {
         return writes.edit(TodayKinds.patchRequest, suggestion.id, properties: out, seen: suggestion.version)
     }
 
+    /// A tool call allowed or refused, on the version the owner saw. The
+    /// owner's two transitions are `approved` and `denied`; running, done
+    /// and failed are the engine's.
+    func decide(_ approval: ApprovalItem, approve: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.approval, approval.id, properties: ["state": .string(approve ? "approved" : "denied")], seen: approval.version)
+    }
+
+    /// An attention rule turned on or off, on the version the owner saw.
+    func rule(_ rule: RuleItem, enabled: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.rule, rule.id, properties: ["enabled": .bool(enabled)], seen: rule.version)
+    }
+
+    /// A remembered fact turned on or off, on the version the owner saw.
+    func memory(_ memory: MemoryItem, active: Bool) -> LocalWrite {
+        writes.edit(TodayKinds.memory, memory.id, properties: ["active": .bool(active)], seen: memory.version)
+    }
+
+    /// A task typed into a project's field: a task at once, with no flag, in
+    /// the project where one is named.
+    func add(_ name: String, in list: String?, id: String) -> LocalWrite {
+        var properties: JSONObject = ["name": .string(name)]
+        if let list, !list.isEmpty, list != OpenTasksPage.noProject, list != TodayKinds.unfiled {
+            properties["list"] = Self.reference("\(TodayKinds.list)/\(list)")
+        }
+        return writes.create(TodayKinds.task, id, properties: properties)
+    }
+
     // MARK: The plan, the marks and the preference
 
     func plan(_ change: JSONObject) -> LocalWrite {

@@ -16,6 +16,12 @@ public enum AssistantEvent: Codable, Equatable, Sendable {
     /// The assistant began a step of work: what it said before it is a
     /// paragraph of its own.
     case step
+    /// A tool call began (`toolStarted`): `id` pairs it with its finish, since a
+    /// turn may call the same tool twice. Like `.step`, it ends the paragraph
+    /// the assistant was writing.
+    case toolStarted(id: String, tool: String, callable: String?, argsSummary: String?, startedAt: Date?)
+    /// A tool call ended (`toolFinished`), with what it answered, shortened.
+    case toolFinished(id: String, tool: String, ok: Bool, outputPreview: String?, finishedAt: Date?)
     /// The turn settled: the whole reply, where the server gives it.
     case done(String?)
     /// It could not be asked, or the turn failed: why, in the app's words.
@@ -76,7 +82,20 @@ enum Assistant {
         switch kind {
         case "thread": return value["thread"]?.text.map(AssistantEvent.thread)
         case "delta": return value["text"]?.string.map(AssistantEvent.delta)
-        case "toolStarted": return .step
+        case "toolStarted":
+            let tool = value["tool"]?.text ?? ""
+            let id = value["id"]?.text ?? ""
+            guard !tool.isEmpty || !id.isEmpty else { return .step }
+            return .toolStarted(
+                id: id.isEmpty ? tool : id, tool: tool, callable: value["callable"]?.text.flatMap { $0.isEmpty ? nil : $0 },
+                argsSummary: summary(ofArguments: value["args"]), startedAt: value["startedAt"]?.text.flatMap(Timestamp.parse))
+        case "toolFinished":
+            let tool = value["tool"]?.text ?? ""
+            let id = value["id"]?.text ?? ""
+            guard !tool.isEmpty || !id.isEmpty else { return nil }
+            return .toolFinished(
+                id: id.isEmpty ? tool : id, tool: tool, ok: value["ok"]?.bool ?? true, outputPreview: preview(ofOutput: value["output"]),
+                finishedAt: value["finishedAt"]?.text.flatMap(Timestamp.parse))
         case "done":
             if let result = value["result"] {
                 let status = result["status"]?.text
@@ -92,6 +111,60 @@ enum Assistant {
         case "lagged": return .failed("The answer fell behind. It is in Chat, under Moss.")
         default: return nil
         }
+    }
+
+    /// How long a tool call's arguments and its output are said in a step.
+    static let argumentsLimit = 140
+    static let outputLimit = 220
+
+    /// The words of a text cut to `limit` characters at a word where it can
+    /// be, with an ellipsis.
+    static func cut(_ text: String, to limit: Int) -> String {
+        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard flat.count > limit else { return flat }
+        let head = String(flat.prefix(limit))
+        if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) > limit * 2 / 3 {
+            return String(head[..<space]) + "…"
+        }
+        return head + "…"
+    }
+
+    /// A value as one short phrase: a string as it is, a list by its count of
+    /// items or its first few, an object by its keys.
+    private static func phrase(_ value: JSONValue) -> String {
+        if let text = value.text { return text }
+        if let array = value.array { return array.count == 1 ? phrase(array[0]) : "\(array.count) items" }
+        if let object = value.object { return object.keys.sorted().joined(separator: "/") }
+        return value.jsonText
+    }
+
+    /// Arguments as `key: value` pairs, in the order of their keys, joined,
+    /// and cut. The wire sends them as JSON text; a text that is not JSON
+    /// is said as it is.
+    static func summary(ofArguments value: JSONValue?) -> String? {
+        guard let value else { return nil }
+        var object = value.object
+        if object == nil, let text = value.text, let data = text.data(using: .utf8), let parsed = try? JSONValue(data: data) {
+            if let found = parsed.object {
+                object = found
+            } else {
+                return text.isEmpty ? nil : cut(text, to: argumentsLimit)
+            }
+        }
+        guard let object else { return value.text.flatMap { $0.isEmpty ? nil : cut($0, to: argumentsLimit) } }
+        let pairs = object.keys.sorted().compactMap { key -> String? in
+            guard let item = object[key], item != .null else { return nil }
+            return "\(key): \(phrase(item))"
+        }
+        return pairs.isEmpty ? nil : cut(pairs.joined(separator: ", "), to: argumentsLimit)
+    }
+
+    /// What a tool answered, flattened to one line and cut.
+    static func preview(ofOutput value: JSONValue?) -> String? {
+        guard let value else { return nil }
+        let text = value.text ?? value.jsonText
+        let flat = cut(text, to: outputLimit)
+        return flat.isEmpty ? nil : flat
     }
 
     /// Asks, and yields the turn's events until it settles. Every way it

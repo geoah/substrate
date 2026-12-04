@@ -40,6 +40,7 @@ struct PaneView<Header: View>: View {
     @ViewBuilder var header: () -> Header
 
     @Environment(PaneViewState.self) private var state
+    @Environment(\.islandOpenSettings) private var islandOpenSettings
     @AppStorage(Island.key) private var island = true
 
     var body: some View {
@@ -51,10 +52,12 @@ struct PaneView<Header: View>: View {
                         VStack(alignment: .leading, spacing: sizes.gap) {
                             header()
                             if island {
-                                // The island's Timeline: the head every tab has.
-                                IslandHeader(title: "Timeline", line: pane.bar.date) {
+                                // The island's Now head when legacy PaneView is drawn in island mode.
+                                IslandHeader(title: "Now", line: pane.bar.date) {
                                     PaneButton(pane.bar.projects, small: true).fixedSize()
-                                    IconButton(Symbol.settings, label: "Settings", small: true) { IslandNav.shared.show(.settings) }
+                                    if let open = openSettings ?? islandOpenSettings {
+                                        IconButton(Symbol.settings, label: "Settings", small: true, action: open)
+                                    }
                                 }
                             } else {
                                 BarView(bar: pane.bar, openSettings: openSettings)

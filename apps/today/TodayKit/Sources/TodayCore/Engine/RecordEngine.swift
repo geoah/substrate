@@ -75,6 +75,7 @@ extension DayEngine {
             }
             if case let .task(id) = ex.subject, let task = day.task(id) { run.closure = closureProposal(for: task) }
             run.stoppedByOwner = ex.stoppedByOwner
+            run.steps = ex.steps
             return run
         }
     }

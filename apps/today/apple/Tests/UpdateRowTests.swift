@@ -50,12 +50,12 @@ import SubstrateCore
         var onlyUpdates = Self.busy
         onlyUpdates.id = "updates-only"
         updates.groups = [.init(id: "new", label: "New", rows: [onlyUpdates])]
-        let taskChoices = IslandProject.options(tasks: tasks, updates: updates, tab: .tasks)
-        let updateChoices = IslandProject.options(tasks: tasks, updates: updates, tab: .updates)
+        let taskChoices = IslandProjectOption.options(tasks: tasks, updates: updates, tab: .tasks)
+        let updateChoices = IslandProjectOption.options(tasks: tasks, updates: updates, tab: .updates)
         #expect(taskChoices.map(\.id) == updateChoices.map(\.id))
         #expect(taskChoices.last?.id == onlyUpdates.id && taskChoices.last?.counted == "0 open")
         #expect(updateChoices.last?.counted == "9 new")
-        #expect(IslandProject.key(OpenTasksPage.noProject) == TodayKinds.unfiled)
+        #expect(IslandProjectOption.key(OpenTasksPage.noProject) == TodayKinds.unfiled)
     }
 
     @Test func theLineListsTheEarlierOnesAndClosingTheRowForgetsThem() {

@@ -15,16 +15,18 @@ struct InlineAgentRunsView: View {
     }
 }
 
-private struct AgentRunCard: View {
+struct AgentRunCard: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     @Environment(\.colorScheme) private var scheme
     var run: AgentRunPresentation
+    @State private var showSteps = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
 
             header
+            if !run.steps.isEmpty { lineage }
             if !run.text.isEmpty {
                 RecordMarkdownText(run.text)
                     .font(sizes.text.footnote)
@@ -82,6 +84,93 @@ private struct AgentRunCard: View {
             Text(run.statusLabel)
                 .font(sizes.font(.caption2, weight: .semibold))
                 .foregroundStyle(run.state == .failed ? Color.urgentWords : Color.inkSecond)
+        }
+    }
+
+    private var lineage: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let current = run.isRunning ? run.steps.last(where: \.isRunning) : nil
+            if let current, !showSteps || run.steps.count == 1 {
+                stepRow(current)
+            }
+            if run.steps.count > 1 || current == nil {
+                Button {
+                    withAnimation(.snappy) { showSteps.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "wrench.and.screwdriver")
+                        Text(showSteps ? "Hide steps" : stepCount)
+                        Image(systemName: showSteps ? "chevron.up" : "chevron.down")
+                    }
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .foregroundStyle(.inkSecond)
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showSteps ? "Expanded" : "Collapsed")
+                if showSteps {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(run.steps) { step in
+                            stepRow(step)
+                        }
+                    }
+                    .padding(.leading, 8)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(TodayLook.line(scheme)).frame(width: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private var stepCount: String {
+        run.steps.count == 1 ? "1 step" : "\(run.steps.count) steps"
+    }
+
+    private func stepRow(_ step: AgentRunStep) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            stepStatus(step).frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(step.tool)
+                        .font(sizes.font(.caption, weight: .semibold))
+                        .foregroundStyle(.ink)
+                    if let duration = step.duration {
+                        Text(String(format: "%.1fs", duration))
+                            .font(sizes.font(.caption2).monospacedDigit())
+                            .foregroundStyle(.inkSecond)
+                            .fixedSize()
+                    }
+                }
+                if let args = step.argsSummary, !args.isEmpty {
+                    Text(args)
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(2)
+                }
+                if step.ok == false, let output = step.outputPreview, !output.isEmpty {
+                    Text(output)
+                        .font(sizes.font(.caption2))
+                        .foregroundStyle(.urgentWords)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func stepStatus(_ step: AgentRunStep) -> some View {
+        switch step.ok {
+        case true?:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.inkSecond)
+                .accessibilityLabel("Succeeded")
+        case false?:
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.urgentWords)
+                .accessibilityLabel("Failed")
+        case nil:
+            ProgressView().controlSize(.mini)
+                .accessibilityLabel("Running")
         }
     }
 

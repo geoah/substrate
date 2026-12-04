@@ -602,6 +602,10 @@ struct TaskCardView: View {
     var chips: Chips = .none
     /// What keeps this card's open lines apart from another's.
     var scope: String
+    /// The agent runs on this task, drawn in place under the card's parts.
+    var runs: [AgentRunPresentation] = []
+    /// The records it relates to (the one it was made from, its sub-steps).
+    var related: [RelatedRecord] = []
 
     @Environment(PaneViewState.self) private var state
     @Environment(\.colorScheme) private var scheme
@@ -670,6 +674,9 @@ struct TaskCardView: View {
                 SourceLinksView(links: card.links)
             }
             if let said = card.said { SavedLine(said) }
+            if !related.isEmpty { RelatedRecordsView(records: related) }
+            if !runs.isEmpty { InlineAgentRunsView(runs: runs) }
+            // One box of the assistant's: its actions where the card has them, else its Moss box, never both.
             if !card.actions.isEmpty {
                 RecordActionBar(actions: card.actions)
             } else if let moss = card.moss {

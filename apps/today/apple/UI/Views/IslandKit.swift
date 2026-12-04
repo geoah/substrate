@@ -5,7 +5,7 @@ import TodayCore
 // these, and nothing else draws a row, a group or a head:
 //
 // - `IslandHeader`: a tab's or a page's head on the ground.
-// - `IslandProjectsPanel`: the projects, important or all, as the filter.
+// - `IslandProjectMenu`: the one compact project filter of Tasks and Updates.
 // - `IslandSection`: a group whose head folds it, and only its head.
 // - `IslandList`: rows on one card, hairlines between rows and never above the first.
 // - `IslandRow`: one row; its end says what a tap does (`RowTap`).
@@ -176,13 +176,15 @@ struct IslandSection<Trailing: View, Content: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
 
-    private var folded: Bool { IslandNav.shared.isOpen("island:fold:" + id) != startsFolded }
+    @Environment(IslandNav.self) private var envNav: IslandNav?
+    private var nav: IslandNav { envNav ?? IslandNav.shared }
+    private var folded: Bool { nav.isOpen("island:fold:" + id) != startsFolded }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sizes.gap) {
             HStack(spacing: 8) {
                 Button {
-                    IslandNav.shared.flip("island:fold:" + id)
+                    nav.flip("island:fold:" + id)
                 } label: {
                     HStack(alignment: .center, spacing: sizes.gap) {
                         if let tile { TileView(tile: tile, size: .row) }
@@ -213,144 +215,127 @@ extension IslandSection where Trailing == EmptyView {
 
 // MARK: - Projects
 
-/// One project as the panel and the tabs see it.
-struct IslandProject: Identifiable, Equatable {
-    var id: String
-    /// Its own name, without the projects above it: "EU AI Act compliance".
-    var name: String
-    var tile: Tile?
-    var important: Bool
-    /// How the count is said: "3 tasks", "2 new".
-    var counted: String
+/// Which projects a tab shows when none is picked.
+enum IslandScope: String, CaseIterable {
+    case important, all, noProject, closed
 
-    static func key(_ id: String) -> String { id == OpenTasksPage.noProject ? TodayKinds.unfiled : id }
-
-    static func options(tasks: OpenTasksPage, updates: UpdatesPage, tab: IslandTab, feed: IslandUpdateFeed? = nil) -> [Self] {
-        var options: [Self] = []
-        var seen: Set<String> = []
-        let groups = tasks.everything
-        let rows = updates.groups.flatMap(\.rows)
-        for group in groups {
-            let id = key(group.id)
-            guard seen.insert(id).inserted else { continue }
-            options.append(
-                Self(
-                    id: id, name: short(group.name), tile: group.tile, important: group.stripe.flag != nil,
-                    counted: tab == .tasks ? "\(group.rows.count) open" : "Nothing new"))
+    var label: String {
+        switch self {
+        case .important: "Important projects"
+        case .all: "All projects"
+        case .noProject: "On no project"
+        case .closed: "Closed projects"
         }
-        let indices = Dictionary(uniqueKeysWithValues: options.indices.map { (options[$0].id, $0) })
-        for row in rows {
-            let id = key(row.id)
-            let count = (row.items + row.earlier).filter { !$0.read }.count
-            let line = count == 0 ? "Nothing new" : "\(count) new"
-            if let index = indices[id] {
-                if tab == .updates { options[index].counted = line }
-            } else if seen.insert(id).inserted {
-                options.append(
-                    Self(
-                        id: id, name: short(row.name), tile: row.tile, important: row.stripe.flag != nil,
-                        counted: tab == .tasks ? "0 open" : line))
-            }
-        }
-        for group in feed?.groups ?? [] {
-            let count = group.entries.reduce(0) { $0 + $1.runs.count }
-            guard count > 0 else { continue }
-            let activity = count == 1 ? "1 agent update" : "\(count) agent updates"
-            if let index = options.firstIndex(where: { $0.id == group.id }) {
-                if tab == .updates { options[index].counted = options[index].counted == "Nothing new" ? activity : options[index].counted + " · " + activity }
-            } else {
-                options.append(
-                    Self(id: group.id, name: short(group.name), tile: group.tile, important: group.important, counted: tab == .updates ? activity : "0 open"))
-            }
-        }
-        return options
-    }
-
-    /// "Reflection › Security › EU AI Act compliance" as its own name.
-    static func short(_ name: String) -> String {
-        name.components(separatedBy: " › ").last ?? name
     }
 }
 
-/// Which projects a tab shows: the important ones (flagged), or all.
-enum IslandScope: String, CaseIterable { case important, all }
-
-/// The projects, as a summary and the tab's filter: important or all, and
-/// an optional selection shared by Tasks and Updates.
-struct IslandProjectsPanel: View {
+/// The one project filter of Tasks and Updates, as a compact menu: the scope
+/// ("Important projects") or the project picked, with a one-tap clear.
+struct IslandProjectMenu: View {
     @Environment(\.sizes) private var sizes
-    var projects: [IslandProject]
+    var projects: [IslandProjectOption]
+    var tab: IslandProjectTab
     @Binding var scope: IslandScope
-    @Binding var picked: Set<String>
+    @Binding var selectedProject: String?
+    var browseAll: () -> Void
+
+    private var picked: IslandProjectOption? {
+        guard let id = selectedProject else { return nil }
+        return projects.first { $0.id == id }
+    }
 
     var body: some View {
-        let shown = scope == .important ? projects.filter(\.important) : projects
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("Filter projects").font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
-                Spacer(minLength: 4)
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 4) {
-                        scopeChip(.important, "Important")
-                        scopeChip(.all, "All")
-                    }
-                }
+        HStack(spacing: 6) {
+            Menu {
+                menuItems
+            } label: {
+                pill
             }
-            Text("Applies to Tasks and Updates.").font(sizes.text.footnote).foregroundStyle(.inkSecond)
-            if shown.isEmpty {
-                Text(scope == .important ? "No project is flagged. Flag one on its page." : "No projects.")
-                    .font(sizes.text.footnote).foregroundStyle(.inkSecond)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            if selectedProject != nil {
+                Button {
+                    withAnimation(.snappy) { selectedProject = nil }
+                } label: {
+                    Image(systemName: "xmark").font(sizes.text.footnote.weight(.bold)).foregroundStyle(.inkSecond)
+                        .padding(8).contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .accessibilityLabel("Clear project filter")
+            }
+        }
+    }
+
+    @ViewBuilder private var pill: some View {
+        HStack(spacing: 6) {
+            if let picked {
+                if let tile = picked.tile { TileView(tile: tile, size: .row) }
+                Text(picked.name).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
+            } else if selectedProject != nil {
+                Text("Project").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150 * sizes.scale), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(shown) { cell($0) }
-                }
+                Text(scope.label).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
             }
+            Image(systemName: "chevron.down").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
         }
-        .padding(12)
-        .islandCard()
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .contentShape(Capsule())
+        .glassEffect(
+            selectedProject != nil ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
     }
 
-    private func scopeChip(_ value: IslandScope, _ title: String) -> some View {
+    @ViewBuilder private var menuItems: some View {
+        let ranked = projects.filter { $0.id != TodayKinds.unfiled && $0.active }
+        let flagged = ranked.filter(\.important)
+        let others = ranked.filter { !$0.important }
         Button {
-            withAnimation(.snappy) {
-                scope = value
-                picked.removeAll()
-            }
+            choose(nil, .important)
         } label: {
-            Text(title).font(sizes.text.footnote.weight(scope == value ? .semibold : .regular)).foregroundStyle(.ink)
-                .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Capsule())
+            check("Important projects", selectedProject == nil && scope == .important)
         }
-        .buttonStyle(.plain)
-        .glassEffect(scope == value ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
+        Button {
+            choose(nil, .all)
+        } label: {
+            check("All projects", selectedProject == nil && scope == .all)
+        }
+        if !ranked.isEmpty {
+            Divider()
+            ForEach(flagged + others) { project in
+                Button {
+                    choose(project.id, scope)
+                } label: {
+                    check(project.counted.isEmpty ? project.name : "\(project.name), \(project.counted)", selectedProject == project.id)
+                }
+            }
+        }
+        Divider()
+        Button {
+            choose(nil, .noProject)
+        } label: {
+            check("On no project", selectedProject == nil && scope == .noProject)
+        }
+        if projects.contains(where: { !$0.active }) {
+            Button {
+                choose(nil, .closed)
+            } label: {
+                check("Closed with open work", selectedProject == nil && scope == .closed)
+            }
+        }
+        Divider()
+        Button("Browse all projects\u{2026}", action: browseAll)
     }
 
-    private func cell(_ project: IslandProject) -> some View {
-        let on = picked.contains(project.id)
-        return Button {
-            withAnimation(.snappy) {
-                if on { picked.remove(project.id) } else { picked.insert(project.id) }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                if let tile = project.tile { TileView(tile: tile, size: .row) }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(project.name).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
-                    Text(project.counted).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if on { Image(systemName: "checkmark").accessibilityHidden(true) }
-            }
-            .padding(8)
-            .background(
-                on ? AnyShapeStyle(TodayLook.ink.color.opacity(0.14)) : AnyShapeStyle(.inkQuiet.opacity(0.10)),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(on ? TodayLook.ink.color.opacity(0.5) : .clear, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    @ViewBuilder private func check(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
+    }
+
+    private func choose(_ project: String?, _ value: IslandScope) {
+        withAnimation(.snappy) {
+            selectedProject = project
+            scope = value
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(on ? "Remove from the filter for Tasks and Updates" : "Select for Tasks and Updates")
     }
 }
 

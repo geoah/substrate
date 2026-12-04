@@ -106,6 +106,18 @@ struct DayRoot: View {
                 .help(app.words.settings)
             }
         }
+        // The island's Settings is a sheet with a Done and Esc, as on a phone: never a page that can trap the window.
+        .sheet(isPresented: Binding(get: { settings && island }, set: { settings = $0 })) {
+            NavigationStack {
+                SettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { settings = false }.keyboardShortcut(.escape, modifiers: [])
+                    }
+                }
+            }
+            .frame(minWidth: 540, idealWidth: 620, minHeight: 560, idealHeight: 720)
+        }
         #endif
         #if os(iOS)
         // Under Settings' sheet nothing of the window is seen: a reply's card there shows its send to nobody.
@@ -148,11 +160,12 @@ struct DayRoot: View {
 }
 
 extension DayRoot {
-    /// The Mac has Settings in its menu and in the window's toolbar; an
-    /// iPhone and an iPad reach it from a button under the day.
+    /// Settings from the day: a button under it on an iPhone and an iPad, and the island's own ways to it on every
+    /// platform (the palette, the Now tab, Moss), which the Mac's menu and toolbar do not replace.
     private var settingsButton: (() -> Void)? {
         #if os(macOS)
-        nil
+        // Outside the island the Mac's toolbar button is the one, and a second in the day's bar would repeat it.
+        island ? showSettings : nil
         #else
         showSettings
         #endif
@@ -162,7 +175,7 @@ extension DayRoot {
         #if os(macOS)
         let open = openSettingsWindow
         let island = island
-        return { if island { IslandNav.shared.show(.settings) } else { open() } }
+        return { if island { settings = true } else { open() } }
         #else
         return { settings = true }
         #endif

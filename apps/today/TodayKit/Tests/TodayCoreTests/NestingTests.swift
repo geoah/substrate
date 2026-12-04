@@ -622,6 +622,9 @@ struct StepWriteTests {
         // Nor whether one can say the owner is waiting on someone (today 8).
         #expect(fresh.stale(at: Date()) && fresh.correctionWaiting == nil)
         fresh.correctionWaiting = false
+        // Nor whether the repository holds the device calendar's events.
+        #expect(fresh.stale(at: Date()) && fresh.appleEvents == nil)
+        fresh.appleEvents = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

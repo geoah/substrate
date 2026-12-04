@@ -128,6 +128,8 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
     public var stoppedByOwner: Bool?
     /// Action label that started this run ("Prep 1:1", "Review PR", etc.).
     public var actionTitle: String = ""
+    /// The tool calls the run made, as the stream reported them.
+    public var steps: [AgentRunStep] = []
 
     public init(
         id: String, subject: MossSubject, scope: String = "", question: String, text: String = "", state: AnswerCard.State = .waiting,
@@ -164,6 +166,7 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
         origin = try container.decodeIfPresent(AgentRunOrigin.self, forKey: .origin)
         stoppedByOwner = try container.decodeIfPresent(Bool.self, forKey: .stoppedByOwner)
         actionTitle = try container.decodeIfPresent(String.self, forKey: .actionTitle) ?? ""
+        steps = try container.decodeIfPresent([AgentRunStep].self, forKey: .steps) ?? []
     }
 }
 
@@ -248,6 +251,13 @@ public struct Day: Sendable {
     /// The assistant's standing instructions, oldest first: the order it
     /// reads them in.
     public var instructions: [Instruction] = []
+    /// The tool calls waiting for the owner, oldest first.
+    public var approvals: [ApprovalItem] = []
+    /// The attention rules, and what the assistant remembers, by their id.
+    public var rules: [RuleItem] = []
+    public var memories: [MemoryItem] = []
+    /// What the connected sources delivered in the last three days, newest first.
+    public var recentSources: [Record] = []
     public var occurrences: [Occurrence] = []
     public var logs: [String: LogItem] = [:]
     public var meetings: [Meeting] = []
@@ -369,6 +379,9 @@ public struct Day: Sendable {
                     strengths["\(record.kind)/\(record.id)"] = Words.amount(amount, record["strengthUnit"]?.text)
                 }
             case TodayKinds.instruction: if let item = Instruction(record) { instructions.append(item) }
+            case TodayKinds.approval: if let item = ApprovalItem(record) { approvals.append(item) }
+            case TodayKinds.rule: if let item = RuleItem(record) { rules.append(item) }
+            case TodayKinds.memory: if let item = MemoryItem(record) { memories.append(item) }
             case TodayKinds.digest: if let item = Digest(record) { digests.append(item) }
             case TodayKinds.reviewmark:
                 if let through = record["through"]?.text.flatMap(Timestamp.parse) { marks[record["project"]?.referenceID ?? record.id] = through }
@@ -393,5 +406,8 @@ public struct Day: Sendable {
         digests.sort { $0.key < $1.key }
         suggestions.sort { $0.id < $1.id }
         instructions.sort { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        approvals.sort { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        rules.sort { ($0.text.lowercased(), $0.id) < ($1.text.lowercased(), $1.id) }
+        memories.sort { ($0.text.lowercased(), $0.id) < ($1.text.lowercased(), $1.id) }
     }
 }

@@ -26,7 +26,10 @@ struct DayScreen<Notices: View>: View {
 
     /// What the views keep to themselves, the pages opened among it.
     @State private var state: PaneViewState
-    @State private var selectedProjects: Set<String> = []
+    /// What this window's island has open: its tab, the record beside it, the palette, the filters. One a window.
+    @State private var nav = IslandNav()
+    /// How many columns the island has now (`Island.columns`), for what a tap opens (`actions`).
+    @State private var currentColumns = 1
     @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .important
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
@@ -207,10 +210,12 @@ struct DayScreen<Notices: View>: View {
                         parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
                     }
                 }
-                if island, let over = IslandNav.shared.page {
+                if island, let over = nav.page {
                     islandPage(over).transition(.opacity).zIndex(2)
                 }
             }
+            .environment(\.islandColumns, Island.columns(proxy.size.width))
+            .onChange(of: Island.columns(proxy.size.width), initial: true) { _, count in currentColumns = count }
             // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
             // whatever the system's mode, the conversation's card with the rest.
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
@@ -220,9 +225,15 @@ struct DayScreen<Notices: View>: View {
                 if island {
                     let count = Island.columns(proxy.size.width)
                     ZStack(alignment: .bottom) {
-                        IslandBar(
-                            tab: IslandNav.shared.page == nil ? Island.picked(count, tab: IslandNav.shared.tab) : nil, tabs: Island.offered(count),
-                            chatting: asking != nil, pick: pickTab, chat: chatScreen == nil ? nil : islandAsk)
+                        VStack(spacing: 0) {
+                            // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
+                            SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                            IslandBar(
+                                tab: nav.page == nil ? Island.picked(count, tab: nav.tab) : nil, tabs: Island.offered(count),
+                                mossBadge: app.island.moss.pendingCount, chatting: asking != nil, paletteOpen: nav.commandPaletteOpen,
+                                pick: pickTab, openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
+                                chat: chatScreen == nil ? nil : islandAsk)
+                        }
                         if let asking {
                             islandChat(asking).transition(.move(edge: .bottom))
                         }
@@ -230,6 +241,18 @@ struct DayScreen<Notices: View>: View {
                     .animation(Island.motion, value: asking?.id)
                 }
             }
+            .overlay {
+                if island, nav.commandPaletteOpen {
+                    IslandCommandPalette(
+                        app: app, askMoss: askMossAbout, openSettings: openSettings,
+                        close: { withAnimation(Island.motion) { nav.commandPaletteOpen = false } }
+                    )
+                    // An overlay stands outside the ground's scheme, which is the one the palette is drawn in.
+                    .environment(\.colorScheme, app.pane.ground.scheme(in: system))
+                    .zIndex(3)
+                }
+            }
+            .background { if island { islandShortcuts } }
             // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
             // to nobody, and the sheet has the send's line.
             .covered(sheetAsking.wrappedValue != nil)
@@ -255,8 +278,17 @@ struct DayScreen<Notices: View>: View {
         // What was just sent is in the day now: it is drawn from its records again. And what the replies on
         // their way did since is followed: a screen reader hears it.
         .onChange(of: app.pane) { before, pane in
-            state.followed(open: pane.unfinished)
+            state.followed(open: stillOpen(pane))
             state.followed(sends: pane.sends, after: before.sends, reply: reply(of:))
+        }
+        // A task the island's Tasks tab ticked leaves the open ones in its own drawing, which is not the pane's.
+        .onChange(of: app.island.openTaskIDs) { _, _ in
+            state.followed(open: stillOpen(app.pane))
+        }
+        // A tab chosen from anywhere (the palette) stands in place of whatever page was open.
+        .onChange(of: nav.tab) { _, _ in
+            if !state.path.isEmpty { state.path = [] }
+            nav.page = nil
         }
         // A line of a reply that did not go asked for it, from here or from a sheet over the window.
         .onChange(of: state.wanted) { _, wanted in
@@ -279,6 +311,9 @@ struct DayScreen<Notices: View>: View {
         }
         #endif
         .environment(state)
+        .environment(nav)
+        .environment(\.islandOpenSettings, openSettings)
+        .environment(\.islandAskMoss, chatScreen == nil ? nil : islandAsk)
         .environment(\.pane, actions)
         .environment(\.words, app.words)
         .environment(\.ground, app.pane.ground)
@@ -341,6 +376,15 @@ struct DayScreen<Notices: View>: View {
                 if chatOverPage { asking = nil }
                 // Another page is asked for: what a step asked to see of the one before is asked for no more.
                 state.sought = nil
+                // With a column to spare a record opens beside the tabs, in the inspector, and a tab's own page is that tab.
+                if island, currentColumns >= 2 {
+                    switch route {
+                    case .openTasks: pickTab(.tasks)
+                    case .updates: pickTab(.updates)
+                    default: nav.inspect(route)
+                    }
+                    return
+                }
                 guard state.path.last != route else { return }
                 withAnimation(state.motion) { state.path.append(route) }
             },
@@ -373,27 +417,61 @@ struct DayScreen<Notices: View>: View {
         reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }
 
-    /// The island's tabs as columns, as many as the window's width has (`Island.columns`), and a page opened
-    /// from one over the last column (IslandTabs.swift).
+    /// The island's columns, as many as the window's width has (`Island.columns`), under what stands in the way of
+    /// the link. One column is the tab chosen; two are the tab and the inspector (Now or Tasks while nothing is
+    /// selected); three are Now, the workspace tab and the inspector. A page opened from a link covers the last.
     private func islandContent(_ page: PagePresentation?) -> AnyView {
         AnyView(
             erasing: GeometryReader { proxy in
-                let tabs = Island.shown(Island.columns(proxy.size.width), tab: IslandNav.shared.tab)
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
-                        islandColumn(tab, last: index == tabs.count - 1, page: page)
+                let count = Island.columns(proxy.size.width)
+                let second: Column = {
+                    if let route = nav.selectedRoute { return .inspector(route) }
+                    return .tab(nav.tab == .now ? .tasks : .now)
+                }()
+                VStack(spacing: 0) {
+                    // Empty while nothing is said: horizontal room only, so it takes no height.
+                    notices().padding(.horizontal, sizes.side)
+                    HStack(alignment: .top, spacing: 0) {
+                        switch count {
+                        case 1:
+                            islandColumn(.tab(nav.tab), page: page)
+                        case 2:
+                            islandColumn(.tab(nav.tab), last: false, page: page)
+                            IslandHairline()
+                            islandColumn(second, page: page)
+                        default:
+                            islandColumn(.tab(.now), last: false, page: page)
+                            IslandHairline()
+                            islandColumn(.tab(Island.picked(count, tab: nav.tab) ?? .tasks), last: false, page: page)
+                            IslandHairline()
+                            islandColumn(.inspector(nav.selectedRoute), page: page)
+                        }
                     }
                 }
             })
     }
 
-    private func islandColumn(_ tab: IslandTab, last: Bool, page: PagePresentation?) -> AnyView {
+    /// What a column of the island holds.
+    private enum Column {
+        case tab(IslandTab)
+        case inspector(TodayRoute?)
+    }
+
+    private func islandColumn(_ column: Column, last: Bool = true, page: PagePresentation?) -> AnyView {
         let covered = last && page != nil
         return AnyView(
             erasing: ZStack {
-                IslandTabsView(app: app, tab: tab, scope: $projectScope, picked: $selectedProjects)
-                    .opacity(covered ? 0 : 1)
-                    .allowsHitTesting(!covered)
+                Group {
+                    switch column {
+                    case let .tab(tab):
+                        IslandTabsView(app: app, tab: tab, scope: $projectScope)
+                    case let .inspector(route):
+                        IslandInspector(app: app, route: route, close: { nav.inspect(nil) })
+                            .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+                    }
+                }
+                .opacity(covered ? 0 : 1)
+                .allowsHitTesting(!covered)
                 if last, let route = state.path.last, let page {
                     PageView(page: page, back: back) { EmptyView() }
                         .frame(maxWidth: 760)
@@ -405,6 +483,46 @@ struct DayScreen<Notices: View>: View {
                 }
             }
             .frame(maxWidth: .infinity))
+    }
+
+    /// ⌘K, ⌘F and Esc, from a hardware keyboard: buttons with no size, since a shortcut needs a control to stand on.
+    @ViewBuilder private var islandShortcuts: some View {
+        let escapes = !nav.commandPaletteOpen && (asking != nil || nav.selectedRoute != nil || nav.page != nil)
+        ZStack {
+            Button("Search and add") { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } }
+                .keyboardShortcut("k", modifiers: .command)
+            Button("Find") {
+                // The Now tab alone has no search of its own: ⌘F is then the palette's.
+                if currentColumns < 2, nav.tab == .now {
+                    withAnimation(Island.motion) { nav.commandPaletteOpen = true }
+                } else {
+                    nav.searchRequested = true
+                }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            // While the palette stands it has its own Esc: two would be one too many.
+            if escapes {
+                Button("Close") { escape() }.keyboardShortcut(.escape, modifiers: [])
+            }
+        }
+        .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+    }
+
+    /// Esc closes one thing: the conversation, else the inspector, else a page of the island's.
+    private func escape() {
+        if asking != nil {
+            withAnimation(Island.motion) { asking = nil }
+        } else if nav.selectedRoute != nil {
+            nav.inspect(nil)
+        } else if nav.page != nil {
+            withAnimation(Island.motion) { nav.page = nil }
+        }
+    }
+
+    /// What can still be finished, as a finish names it (`TodayCommand.finishing`, "task:" and the id): the day's
+    /// own, and every open task the island's tabs list, whichever tab ticked it.
+    private func stillOpen(_ pane: PanePresentation) -> Set<String> {
+        pane.unfinished.union(app.island.openTaskIDs.map { "task:" + $0 })
     }
 
     /// The conversation asked for, as the island's panel from the bottom: the day's from the island's pill, a
@@ -438,7 +556,13 @@ struct DayScreen<Notices: View>: View {
                     }
                 case .settings:
                     VStack(alignment: .leading, spacing: 0) {
-                        IslandHeader(title: "Settings", line: nil).padding(.horizontal, sizes.side).padding(.top, sizes.columnTop)
+                        // Done and Esc: Settings is never a page with no way out.
+                        IslandHeader(title: "Settings", line: nil) {
+                            Button("Done") { withAnimation(Island.motion) { nav.page = nil } }
+                                .keyboardShortcut(.escape, modifiers: [])
+                                .fixedSize()
+                        }
+                        .padding(.horizontal, sizes.side).padding(.top, sizes.columnTop)
                         SettingsView().scrollContentBackground(.hidden)
                     }
                 }
@@ -459,12 +583,22 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
+    /// The palette's "Ask Moss": the conversation opens with the words sent as it does; where the app has no chat the
+    /// words go to the assistant from the core.
+    private func askMossAbout(_ words: String) {
+        if let door = app.pane.composer.chat, let chat {
+            chat(door, words)
+        } else {
+            actions.ask(.day, words)
+        }
+    }
+
     /// A tab of the island: its page in place of whatever was open, or the day.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
         withAnimation(state.motion) {
-            IslandNav.shared.page = nil
-            IslandNav.shared.tab = tab
+            nav.page = nil
+            nav.tab = tab
             state.path = []
         }
     }
@@ -1141,6 +1275,15 @@ private struct Drawn: Equatable {
     /// The page in the page column, where the arrangement leads with Next.
     var beside: PagePresentation?
     var notices: [NoticeLine]
+}
+
+/// A line between two of the island's columns: the ground's own, not a card's edge.
+private struct IslandHairline: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Rectangle().fill(TodayLook.line(scheme)).frame(width: 1).frame(maxHeight: .infinity).ignoresSafeArea(.container, edges: .vertical)
+    }
 }
 
 extension DayScreen where Notices == EmptyView {

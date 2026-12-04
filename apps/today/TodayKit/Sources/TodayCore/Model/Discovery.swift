@@ -48,6 +48,10 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// (`ReplyPlaces.functions`), the ones the repository holds. Absent in
     /// what an earlier build kept.
     public var functions: [String]?
+    /// The repository holds the device calendar's event kind
+    /// (`TodayKinds.appleEvent`): its events are meetings too. Absent in
+    /// what an earlier build kept, which is then asked again.
+    public var appleEvents: Bool?
 
     public init(
         present: [String] = [], series: [String] = [], calendars: [String] = [], taskMoves: Bool = true, listPriority: Bool = true,
@@ -83,7 +87,7 @@ public struct Discovery: Codable, Equatable, Sendable {
     /// answer is more than six hours old (a package may have been added
     /// since).
     public func stale(at now: Date) -> Bool {
-        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil
+        known != TodayKinds.linkable || taskParent == nil || correctionReason == nil || correctionWaiting == nil || appleEvents == nil
             || now.timeIntervalSince(at ?? .distantPast) > 6 * 3600
     }
 

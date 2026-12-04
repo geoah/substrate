@@ -47,6 +47,19 @@ public enum TodayKinds {
     /// app sent is written under, which names its thread.
     public static let thread = "\(authority)/llm/thread"
     public static let message = "\(authority)/llm/message"
+    /// A tool call that waits for the owner to allow or refuse it.
+    public static let approval = "\(authority)/llm/approval"
+    /// A fact the assistant remembers about the owner.
+    public static let memory = "\(authority)/llm/memory"
+    /// An event pushed from the owner's device calendar (EventKit).
+    public static let appleEvent = "providers.\(authority)/apple/event"
+
+    /// The raw source kinds a read of what just arrived may find: a
+    /// repository holds any part of this list.
+    public static let sourceKinds = [
+        "providers.\(authority)/github/pullrequest", "providers.\(authority)/google/gmailmessage", "providers.\(authority)/slack/message",
+        "providers.\(authority)/beeper/message", "providers.\(authority)/linear/issue", "providers.\(authority)/notion/page",
+    ]
 
     /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"
@@ -59,7 +72,7 @@ public enum TodayKinds {
     /// repository holds them; the series kinds join them once discovered.
     public static let linkable = [
         list, task, log, medication, preference, plan, advice, digest, reviewmark, dossier, returnpoint, instruction, correction, session,
-        receipt,
+        receipt, rule, memory,
     ]
 
     /// The one preference record, and the digest and review mark that
