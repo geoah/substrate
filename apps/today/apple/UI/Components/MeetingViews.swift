@@ -120,9 +120,10 @@ struct MeetingRowView: View {
                 }
             }
             if meeting.hasOverlap {
-                indented { PillView(Pill(.caution, "Overlap"), symbol: "rectangle.on.rectangle") }
-                if let note = meeting.overlapNote {
-                    indented { Text(note).font(sizes.text.second).foregroundStyle(.inkSecond) }
+                indented {
+                    Text(meeting.overlapNote ?? "Overlaps another meeting")
+                        .font(sizes.text.footnote.weight(.medium))
+                        .foregroundStyle(.cautionWords)
                 }
             }
             if let purpose, meeting.hasOverlap || !meeting.off {
@@ -606,15 +607,6 @@ extension MeetingRow {
 extension View {
     @ViewBuilder
     func meetingOverlapHighlight(_ overlaps: Bool) -> some View {
-        if overlaps {
-            background(Color.cautionFill.opacity(0.45))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(Color.cautionWords).frame(width: 3)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-        } else {
-            self
-        }
+        self
     }
 }

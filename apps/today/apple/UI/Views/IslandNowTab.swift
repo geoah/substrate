@@ -2,57 +2,194 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
+/// Page 1 (`Now`):
+/// - `Needs you`: one grouped card list of actionable items with typed icons, subtitles,
+///   substrate record links (`IslandDetailPanel` sliding up from bottom), and uniform actions.
+///   Completed sessions stay out; waiting/failed sessions use a checkbox to settle inline or open.
+/// - `Earlier today`: folded summary of earlier completed items.
+/// - `Schedule`: today's timeline (meetings + routines + now indicator), with clean subtle overlap text
+///   and direct click-to-open in the bottom sliding panel.
 struct IslandNowTab: View {
     @Environment(\.pane) private var pane
     @Environment(PaneViewState.self) private var state: PaneViewState?
     @Environment(\.sizes) private var sizes
     @Environment(\.islandOpenSettings) private var openSettings
-    @Environment(\.islandColumns) private var islandColumns
     @Environment(IslandNav.self) private var envNav: IslandNav?
 
     var app: TodayPresentation
 
     private var nav: IslandNav { envNav ?? IslandNav.shared }
     private var now: IslandNowPresentation { app.island.now }
-    private var usesInspector: Bool { islandColumns >= 2 }
 
     var body: some View {
         IslandHeader(title: "Now", line: app.pane.bar.date) {
+            #if !os(macOS)
             if let openSettings {
-                IconButton(.settings, label: "Settings", small: true, action: openSettings)
+                IslandIconButton(symbol: Symbol.settings.systemName, label: "Settings", action: openSettings)
             }
+            #endif
         }
         needsYou
+        inProgress
         schedule
     }
 
+    // MARK: - Needs you
+
     @ViewBuilder private var needsYou: some View {
-        let approvals = now.approvals.prefix(3)
-        let approvalCount = app.island.moss.approvals.count
-        let next = now.topNext.prefix(3).filter { item in
-            guard case let .session(session) = item.row.body else { return true }
-            return !now.sessions.contains { $0.id == session.id }
-        }
-        let count = now.approvals.count + now.sessions.count + now.urgentTasks.count + next.count
-        if count > 0 {
-            IslandSection(id: "now:needs-you", title: "Needs you", count: "\(count)") {
-                ForEach(approvals) { IslandApprovalCard(approval: $0, compact: true) }
-                if approvalCount > 3 {
-                    Button("View all \(approvalCount) in Moss") { nav.tab = .moss }
-                        .buttonStyle(.today(.small))
-                }
-                ForEach(now.sessions) { IslandSessionCard(session: $0, needsAttention: true) }
-                if !now.urgentTasks.isEmpty {
-                    IslandList(items: now.urgentTasks) { urgentTask($0) }
-                }
-                if !next.isEmpty {
-                    IslandList(items: next) { item in
-                        dayRow(item.row, route: nextTaskRoute(item.row), key: "next")
-                    }
+        if !now.needsYou.isEmpty {
+            let groups = IslandProjectGroup.group(now.needsYou, preserveItemOrder: true) { $0.project }
+            IslandSection(id: "now:needs-you", title: "Needs you", count: "\(now.needsYou.count)") {
+                IslandGroupedList(groups: groups) { item in
+                    needsYouRow(item)
                 }
             }
         }
     }
+
+    private func needsYouRow(_ item: IslandNeedsYouItem) -> some View {
+        let baseSubtitle = item.subtitle.isEmpty ? item.kind.label : item.subtitle
+        let line =
+            if item.kind == .proposedChange && !baseSubtitle.hasPrefix("✨") {
+                "✨ " + baseSubtitle
+            } else {
+                baseSubtitle
+            }
+        let picker = projectPicker(for: item)
+        return IslandRow(
+            title: item.title,
+            line: line,
+            assignProject: item.project == nil ? picker : nil,
+            tap: .page,
+            action: { openDetail(for: item.target) },
+            lead: {
+                IslandTypeBadge(symbol: item.kind.symbol, tone: badgeTone(item.kind))
+            },
+            accessory: {
+                needsYouAccessory(item)
+            }
+        )
+        .islandProjectContextMenu(chip: item.project, picker: picker)
+    }
+
+    private func projectPicker(for item: IslandNeedsYouItem) -> IslandRowProjectPicker? {
+        switch item.kind {
+        case .urgentTask, .actionTask:
+            guard case let .route(.task(taskID)) = item.target else { return nil }
+            let selected = item.project?.suggested == false ? item.project?.id : nil
+            return IslandRowProjectPicker(
+                projects: app.island.activeProjects,
+                selectedID: selected,
+                enabled: !app.island.activeProjects.isEmpty
+            ) { projectID in
+                pane.send(.setProject(task: taskID, project: projectID))
+            }
+        case .waitingSession, .failedSession:
+            guard case let .session(session) = item.target else { return nil }
+            return IslandRowProjectPicker(
+                projects: app.island.activeProjects,
+                selectedID: session.list,
+                enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+                disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
+            ) { projectID in
+                pane.send(.setSessionProject(session: session.id, project: projectID))
+            }
+        case .toolApproval, .proposedChange:
+            return nil
+        }
+    }
+
+    @ViewBuilder private func needsYouAccessory(_ item: IslandNeedsYouItem) -> some View {
+        if let secondary = item.secondaryAction {
+            IslandRowActionButton(button: secondary, symbol: Symbol.dismiss.systemName, role: .secondary)
+            if let primary = item.primaryAction {
+                IslandRowActionButton(button: primary, symbol: Symbol.tick.systemName, role: .primary)
+            }
+        } else {
+            if case let .session(session) = item.target, let url = session.url, !url.isEmpty {
+                IslandRowActionButton(
+                    symbol: Symbol.leaves.systemName,
+                    label: session.tool.map { "Open in \($0)" } ?? "Open session",
+                    role: .secondary
+                ) {
+                    pane.openURL(url)
+                }
+            }
+            if let primary = item.primaryAction {
+                if primary.iconOnly && primary.glyph == .done {
+                    IslandRowTick(button: primary)
+                } else {
+                    IslandRowActionButton(button: primary)
+                }
+            }
+        }
+    }
+
+    private func badgeTone(_ kind: IslandNeedsYouKind) -> IslandTypeBadge.Tone {
+        switch kind {
+        case .toolApproval, .waitingSession: .caution
+        case .proposedChange: .moss
+        case .failedSession, .urgentTask: .urgent
+        case .actionTask: .accent
+        }
+    }
+
+    private func openDetail(for target: IslandNeedsYouTarget) {
+        switch target {
+        case let .route(route): nav.openDetail(.route(route))
+        case let .approval(approval): nav.openDetail(.approval(approval))
+        case let .session(session): nav.openDetail(.session(session))
+        }
+    }
+
+    // MARK: - In progress
+
+    @ViewBuilder private var inProgress: some View {
+        if !now.runningSessions.isEmpty {
+            let groups = IslandProjectGroup.group(now.runningSessions, preserveItemOrder: true) { app.island.sessionProjects[$0.id] }
+            IslandSection(id: "now:in-progress", title: "In progress", count: "\(now.runningSessions.count)") {
+                IslandGroupedList(groups: groups) { runningSessionRow($0) }
+            }
+        }
+    }
+
+    private func runningSessionRow(_ session: AgentSession) -> some View {
+        let chip = app.island.sessionProjects[session.id]
+        let detail = [chip == nil ? session.project : nil, session.tool, session.lastLine]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let picker = IslandRowProjectPicker(
+            projects: app.island.activeProjects,
+            selectedID: session.list,
+            enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+            disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
+        ) { projectID in
+            pane.send(.setSessionProject(session: session.id, project: projectID))
+        }
+        return IslandRow(
+            title: session.name,
+            line: detail.isEmpty ? "Running" : detail,
+            assignProject: chip == nil ? picker : nil,
+            tap: .page,
+            action: { nav.openDetail(.session(session)) },
+            lead: {
+                IslandTypeBadge(symbol: "terminal.fill", tone: .moss)
+            },
+            accessory: {
+                if let url = session.url, !url.isEmpty {
+                    IslandRowActionButton(
+                        symbol: Symbol.leaves.systemName,
+                        label: session.tool.map { "Open in \($0)" } ?? "Open session",
+                        role: .secondary
+                    ) {
+                        pane.openURL(url)
+                    }
+                }
+            }
+        )
+        .islandProjectContextMenu(chip: chip, picker: picker)
+    }
+
+    // MARK: - Schedule & Earlier today
 
     @ViewBuilder private var schedule: some View {
         let earlier = earlierEntries
@@ -72,14 +209,16 @@ struct IslandNowTab: View {
         IslandSection(id: "now:schedule", title: "Schedule", count: count == 0 ? nil : "\(count)") {
             if timeline.isEmpty {
                 Text("Nothing else today.")
-                    .font(sizes.text.body).foregroundStyle(.inkSecond).padding(12).islandCard()
+                    .font(sizes.text.body)
+                    .foregroundStyle(.inkSecond)
+                    .padding(12)
+                    .islandCard()
             } else {
                 IslandList(items: timeline) { item in
                     switch item {
                     case let .meeting(meeting): meetingRow(meeting, done: meeting.ended)
                     case let .row(row): dayRow(row, key: "schedule", done: row.state == .done)
                     case let .now(line): NowLineView(now: line).padding(.vertical, 6)
-                    case let .unfinished(card): UnfinishedCardView(card: card).padding(8)
                     case let .note(note): NoteLineView(note: note).padding(12)
                     default: EmptyView()
                     }
@@ -104,7 +243,7 @@ struct IslandNowTab: View {
 
     private static func showsInSchedule(_ item: PaneItem) -> Bool {
         switch item {
-        case .now, .note, .unfinished: true
+        case .now, .note: true
         default: isScheduledRow(item)
         }
     }
@@ -121,128 +260,96 @@ struct IslandNowTab: View {
         }
     }
 
-    private func urgentTask(_ row: OpenTasksPage.Row) -> some View {
-        let id = "island:urgent:" + row.id
-        return IslandRow(
-            title: row.title, line: [row.line, row.context].compactMap(\.self).joined(separator: ", "),
-            tap: usesInspector ? .page : .expand, open: !usesInspector && nav.isOpen(id),
-            action: { open(row.opens, inline: id) },
-            lead: {
-                GlyphView(glyph: .urgent)
-            },
-            accessory: {
-                PaneButton(row.tick)
-            },
-            opened: {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let pill = row.pill { PillView(pill) }
-                    if let details = row.details, !details.isEmpty { DetailsText(details) }
-                    RelatedRecordsView(records: row.related)
-                    if let closure = row.closure { TaskClosureView(proposal: closure) }
-                    InlineAgentRunsView(runs: app.runs.filter { $0.subject == .task(row.id) })
-                    RecordActionBar(actions: row.actions, links: row.links, openPage: row.opens)
-                }
-                .padding(.leading, sizes.leadBox + sizes.gap)
-            })
-    }
-
-    private func nextTaskRoute(_ row: Row) -> TodayRoute? {
-        if case let .heard(item) = row.body { return .task(item.id) }
-        if case .task = row.body {
-            return .task(row.id.hasPrefix("task:") ? String(row.id.dropFirst("task:".count)) : row.id)
-        }
-        return nil
-    }
-
     private func dayRow(_ row: Row, route: TodayRoute? = nil, key: String, done: Bool = false) -> some View {
         let id = "island:\(key):" + row.id
-        let hasPage = usesInspector && route != nil
+        let resolvedRoute = route ?? routeForRow(row)
+        let hasPage = resolvedRoute != nil
         let openInline = !hasPage && row.trailing != .waits && nav.isOpen(id)
-        let line = [row.time, row.project?.name ?? row.place ?? row.context, openInline && row.lineInCard ? nil : row.line]
-            .compactMap(\.self).joined(separator: ", ")
+        let line = [
+            row.time,
+            row.project.map { IslandProjectOption.short($0.name) } ?? row.place ?? row.context,
+            openInline && row.lineInCard ? nil : row.line,
+        ]
+        .compactMap(\.self).joined(separator: " · ")
         let settled = state?.phase(row.id) == .settled
         return IslandRow(
-            title: row.title, line: line, tap: row.trailing == .waits ? .none : (hasPage ? .page : .expand),
-            open: openInline, dim: done || settled, action: { open(route, inline: id) },
+            title: row.title,
+            line: line,
+            tap: row.trailing == .waits ? .none : (hasPage ? .page : .expand),
+            open: openInline,
+            dim: done || settled,
+            action: {
+                if let resolvedRoute {
+                    nav.openDetail(.route(resolvedRoute))
+                } else {
+                    nav.flip(id)
+                }
+            },
             lead: {
-                GlyphView(glyph: done ? .done : row.glyph)
+                dayRowBadge(row, done: done)
             },
             accessory: {
-                if case let .tick(tick) = row.trailing { PaneButton(tick) }
+                if case let .tick(tick) = row.trailing { IslandRowTick(button: tick) }
             },
             opened: {
-                RowBodyView(row: row).padding(.leading, sizes.leadBox + sizes.gap)
-            })
+                RowBodyView(row: row).padding(.leading, max(sizes.leadBox, 32) + 12)
+            }
+        )
+    }
+
+    private func routeForRow(_ row: Row) -> TodayRoute? {
+        switch row.body {
+        case let .heard(heard): return .task(heard.id)
+        case .task:
+            let raw = row.id.hasPrefix("task:") ? String(row.id.dropFirst("task:".count)) : row.id
+            return .task(raw)
+        default:
+            return nil
+        }
+    }
+
+    private func dayRowBadge(_ row: Row, done: Bool) -> some View {
+        switch row.body {
+        case .routine: return IslandTypeBadge(symbol: "repeat", tone: done ? .neutral : .accent)
+        case .wrap: return IslandTypeBadge(symbol: "moon.stars", tone: .neutral)
+        case .session: return IslandTypeBadge(symbol: "terminal.fill", tone: done ? .neutral : .caution)
+        default: return IslandTypeBadge(symbol: Glyph.task.systemName, tone: .neutral)
+        }
     }
 
     private func meetingRow(_ meeting: MeetingRow, done: Bool) -> some View {
-        let id = "island:meeting:" + meeting.id
-        let route = TodayRoute.meeting(meeting.id)
         let overlaps = meeting.hasOverlap
         let timing = "\(meeting.start)–\(meeting.end)"
-        let line = [timing, meeting.overlapNote ?? (overlaps ? "Overlap" : nil), meeting.line ?? meeting.card.purpose, meeting.attendance]
-            .compactMap(\.self).joined(separator: " · ")
+        let line = [
+            timing,
+            meeting.project.map { IslandProjectOption.short($0.name) },
+            meeting.line ?? meeting.card.purpose,
+            meeting.attendance,
+        ]
+        .compactMap(\.self).joined(separator: " · ")
+        let caution: String? = overlaps ? (meeting.overlapNote ?? "Overlaps another meeting") : nil
         return IslandRow(
-            title: meeting.title, line: line,
-            tap: usesInspector ? .page : .expand, open: !usesInspector && nav.isOpen(id), dim: done || meeting.off,
-            action: { open(route, inline: id) },
+            title: meeting.title,
+            line: line,
+            cautionLine: caution,
+            tap: .page,
+            dim: done,
+            action: { nav.openDetail(.route(.meeting(meeting.id))) },
             lead: {
-                GlyphView(glyph: .meeting)
+                IslandTypeBadge(
+                    symbol: overlaps ? "calendar.badge.exclamationmark" : "calendar",
+                    tone: overlaps ? .caution : .neutral
+                )
             },
             accessory: {
-                VStack(alignment: .trailing, spacing: 4) {
-                    if overlaps {
-                        Button {
-                            open(route, inline: id)
-                        } label: {
-                            PillView(Pill(.caution, "Overlap"), symbol: "rectangle.on.rectangle")
-                                .padding(.leading, 4)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHidden(true)
-                    }
-                    if let join = meeting.card.join, !done, meeting.live || meeting.leads {
-                        PaneButton(join, small: true)
-                    }
+                if let join = meeting.card.join, !done {
+                    IslandRowActionButton(
+                        button: join,
+                        symbol: "video.fill",
+                        role: (meeting.live || join.role == .primary) ? .primary : .secondary
+                    )
                 }
-            },
-            opened: {
-                VStack(alignment: .leading, spacing: 8) {
-                    meetingContext(meeting.card)
-                    MeetingCardView(
-                        card: meeting.card, scope: meeting.id, runs: app.runs.filter { $0.subject == .meeting(meeting.id) },
-                        overlapsWith: meeting.overlapsWith)
-                }
-                .padding(.leading, sizes.leadBox + sizes.gap)
             }
         )
-        .meetingOverlapHighlight(overlaps)
-    }
-
-    @ViewBuilder private func meetingContext(_ card: MeetingCard) -> some View {
-        if card.subtype != nil || !card.attendeeNames.isEmpty {
-            WrapLayout(spacing: sizes.betweenChips) {
-                if let subtype = card.subtype {
-                    PillView(Pill(subtype == .interview || subtype == .external ? .caution : .neutral, subtype.label), symbol: subtype.symbol)
-                }
-                ForEach(Array(card.attendeeNames.enumerated()), id: \.offset) { _, name in
-                    Text(name)
-                        .font(sizes.font(.caption, weight: .medium))
-                        .foregroundStyle(.inkSecond)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.inkQuiet.opacity(0.10), in: Capsule())
-                }
-            }
-        }
-    }
-
-    private func open(_ route: TodayRoute?, inline id: String) {
-        if usesInspector, let route {
-            pane.open(route)
-        } else {
-            nav.flip(id)
-        }
     }
 }

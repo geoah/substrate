@@ -179,12 +179,86 @@ struct IslandApprovalTests {
         }
         let engine = engine { TodayFixtures.starts(&$0) }
         #expect(app.island.moss.sessions.map(\.id).sorted() == engine.sessions.map(\.id).sorted())
-        #expect(app.island.now.sessions.map(\.id) == engine.sessionsNeeding.map(\.id))
-        #expect(app.island.moss.pendingCount == app.island.moss.approvals.count + engine.sessionsNeeding.count)
+        #expect(app.island.now.sessions.map(\.id) == engine.sessionsBlocking.map(\.id))
+        #expect(app.island.moss.pendingCount == app.island.moss.approvals.count + engine.sessionsBlocking.count)
         #expect(!app.island.moss.runs.isEmpty || app.runs.isEmpty)
         // The palette can jump to each approval and session.
         #expect(app.island.commands.contains { $0.kind == .approval && $0.id == "approval:ap1" })
         #expect(app.island.commands.filter { $0.kind == .session }.count == app.island.moss.sessions.count)
+    }
+
+    @Test func finishedUnseenT3SessionsNeverBlockNeedsYouAndSettleWritesSettledAt() async throws {
+        let finishedT3 = Record(
+            id: "arakasa-mcp:d21b4faa-1b05-4fa5-ac6b-fbbd08c06fcf",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Substrate request 01m900kxkbe5abwhkyw440dx07",
+                "tool": "t3",
+                "host": "arakasa",
+                "project": "geoah/substrate",
+                "state": "finished",
+                "at": "2026-11-19T11:25:00Z",
+                "visitedAt": "2026-11-19T11:20:00Z",
+                "lastLine": "T3 launch verified",
+                "url": "https://app.t3.codes/threads/example/launch",
+            ],
+            version: 1
+        )
+        let waitingSession = Record(
+            id: "wait-1",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Auth check",
+                "tool": "t3",
+                "host": "arakasa",
+                "project": "geoah/substrate",
+                "state": "waiting",
+                "at": "2026-11-19T11:28:00Z",
+                "question": "Should I apply migration 0034?",
+                "url": "https://app.t3.codes/threads/example/wait",
+            ],
+            version: 4
+        )
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30") { state in
+            state.approvals = [approval()]
+            for record in [finishedT3, waitingSession] {
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+        }
+        let now = await harness.presentation.island.now
+        #expect(now.sessions.map(\.id) == ["wait-1"], "completed sessions never surface as blockers")
+        #expect(!now.needsYou.contains { $0.id == "session:\(finishedT3.id)" })
+        #expect(
+            !now.topNext.contains {
+                if case let .session(s) = $0.row.body { s.id == finishedT3.id } else { false }
+            })
+
+        let sessionItem = try #require(now.needsYou.first { $0.id == "session:wait-1" })
+        #expect(sessionItem.kind == .waitingSession)
+        #expect(sessionItem.recordPath == "\(TodayKinds.session)/wait-1")
+        #expect(sessionItem.subtitle.contains("Should I apply migration 0034?"))
+        let primary = try #require(sessionItem.primaryAction)
+        #expect(primary.iconOnly && primary.glyph == .done)
+        #expect(sessionItem.secondaryAction == nil)
+        let settleCommand = try #require(primary.command)
+        #expect(settleCommand == .settleSession(id: "wait-1"))
+
+        await harness.send(settleCommand)
+        let entry = try #require(writes(harness).flatMap(\.entries).first { $0.kind == TodayKinds.session && $0.recordID == "wait-1" })
+        #expect(entry.guarded)
+        #expect(entry.properties?["settledAt"] != nil && entry.properties?["visitedAt"] != nil)
+        #expect(await harness.presentation.island.now.sessions.isEmpty)
+        #expect(!(await harness.presentation.island.now.needsYou.contains { $0.id == "session:wait-1" }))
+
+        // Urgent tasks never duplicate into topNext action items, and every Needs You row names a record path.
+        let urgentIDs = Set(now.urgentTasks.map(\.id))
+        let actionTaskIDs = Set(
+            now.needsYou.compactMap { item -> String? in
+                item.kind == .actionTask && item.id.hasPrefix("next:") ? String(item.id.dropFirst("next:".count)) : nil
+            })
+        #expect(urgentIDs.isDisjoint(with: actionTaskIDs))
+        #expect(now.needsYou.allSatisfy { $0.recordPath != nil })
     }
 }
 
@@ -413,7 +487,17 @@ struct IslandSourceTests {
         fresh.correctionWaiting = true
         #expect(fresh.stale(at: Date()))
         fresh.appleEvents = true
+        fresh.sessionList = true
         #expect(!fresh.stale(at: Date()))
+        var upgrading = fresh
+        upgrading.present = [TodayKinds.session]
+        upgrading.sessionList = false
+        let discoveredAt = Date()
+        upgrading.at = discoveredAt
+        #expect(!upgrading.stale(at: discoveredAt.addingTimeInterval(10)))
+        #expect(upgrading.stale(at: discoveredAt.addingTimeInterval(90)))
+        upgrading.sessionList = true
+        #expect(!upgrading.stale(at: discoveredAt.addingTimeInterval(90)))
         #expect(
             TodayKinds.linkable.contains(TodayKinds.rule) && TodayKinds.linkable.contains(TodayKinds.memory)
                 && TodayKinds.linkable.contains(TodayKinds.instruction))
@@ -509,6 +593,14 @@ struct IslandFeedTests {
         }
         let flagged = try #require(app.island.taskProjects.first { $0.flag != nil })
         #expect(flagged.important && flagged.active && flagged.opens == .project(flagged.id))
+        // The update project tree keeps active projects that hold updates or flags in DFS order.
+        let updateIDs = Set(app.island.updates.entries.map { IslandProjectOption.key($0.projectID) })
+        let activeUpdated = app.island.updateProjectTree.filter { $0.id != TodayKinds.unfiled && $0.active }
+        #expect(
+            !activeUpdated.isEmpty
+                && activeUpdated.allSatisfy { item in
+                    item.important || updateIDs.contains(item.id) || activeUpdated.contains { child in child.parentID == item.id }
+                })
         // The unread count is what the updates page calls new.
         for option in app.island.updateProjects {
             let row = updates.groups.flatMap(\.rows).first { IslandProjectOption.key($0.id) == option.id }
@@ -546,5 +638,143 @@ struct IslandFeedTests {
         #expect(meetings.filter { others.contains($0.id) }.allSatisfy { $0.overlapsWith.contains(standup.title) && $0.overlapsWith.count == 3 })
         // One that overlaps nothing says none.
         #expect(meetings.contains { $0.tie == nil && $0.overlapsWith.isEmpty })
+    }
+
+    @Test func sessionsLinkToProjectsHoldTasksAndSurfaceRunningOnNow() async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let substrateList = Record(
+            id: "proj-sub",
+            kind: TodayKinds.list,
+            properties: [
+                "name": "Substrate",
+                "status": "active",
+                "priority": "high",
+            ],
+            version: 1
+        )
+        let explicitProject = Record(
+            id: "proj-homelab",
+            kind: TodayKinds.list,
+            properties: [
+                "name": "Homelab",
+                "status": "active",
+            ],
+            version: 1
+        )
+        state.linked.records[RecordFold.key(substrateList.kind, substrateList.id)] = substrateList
+        state.linked.records[RecordFold.key(explicitProject.kind, explicitProject.id)] = explicitProject
+
+        let prTask = TodayFixtures.task(
+            "t-pr", "Review island PR", list: "proj-homelab", created: TodayFixtures.at("10:00"),
+            extra: ["origin": .string("providers.substrate.reamde.dev/github/pullrequest/pr-42")])
+        state.linked.records[RecordFold.key(prTask.kind, prTask.id)] = prTask
+        state.sources["providers.substrate.reamde.dev/github/pullrequest/pr-42"] = SourcePage(
+            name: "GitHub", url: "https://github.com/geoah/rxtx.dev/pull/42")
+
+        let runningInferred = Record(
+            id: "run-sub",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Polish Page 1",
+                "project": "geoah/substrate",
+                "state": "running",
+                "at": "2026-11-19T11:29:00Z",
+            ],
+            version: 1
+        )
+        let waitingHeldTask = Record(
+            id: "wait-held",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Check PR comments",
+                "project": "geoah/rxtx.dev",
+                "state": "waiting",
+                "at": "2026-11-19T11:28:00Z",
+                "question": "Merge now?",
+                "links": ["https://github.com/geoah/rxtx.dev/pull/42"],
+            ],
+            version: 2
+        )
+        let waitingExplicit = Record(
+            id: "wait-exp",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Storage move",
+                "project": "geoah/rxtx.dev",
+                "list": .string("\(TodayKinds.list)/proj-homelab"),
+                "state": "waiting",
+                "at": "2026-11-19T11:27:00Z",
+                "question": "Ready?",
+            ],
+            version: 3
+        )
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30") { s in
+            for record in [substrateList, explicitProject, prTask, runningInferred, waitingHeldTask, waitingExplicit] {
+                s.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+            s.sources["providers.substrate.reamde.dev/github/pullrequest/pr-42"] = SourcePage(
+                name: "GitHub", url: "https://github.com/geoah/rxtx.dev/pull/42")
+        }
+
+        let island = await harness.presentation.island
+        #expect(island.canSetSessionProject)
+        #expect(island.activeProjects.contains { $0.id == "proj-sub" && $0.name == "Substrate" })
+        #expect(island.now.runningSessions.map(\.id) == ["run-sub"])
+        #expect(!island.now.sessions.contains { $0.id == "run-sub" })
+        #expect(!island.now.timeline.contains { if case .unfinished = $0 { true } else { false } })
+
+        // Inferred match carries suggested == true, explicit/task-linked carries suggested == false.
+        let inferredChip = try #require(island.sessionProjects["run-sub"])
+        #expect(inferredChip.id == "proj-sub" && inferredChip.suggested)
+        let heldChip = try #require(island.sessionProjects["wait-held"])
+        #expect(heldChip.id == "proj-homelab" && !heldChip.suggested)
+        #expect(island.sessionTasks["wait-held"]?.map(\.id) == ["t-pr"])
+        let explicitChip = try #require(island.sessionProjects["wait-exp"])
+        #expect(explicitChip.id == "proj-homelab" && !explicitChip.suggested)
+
+        // NeedsYou session items carry resolved project chip without duplicating project name into subtitle.
+        let explicitItem = try #require(island.now.needsYou.first { $0.id == "session:wait-exp" })
+        #expect(explicitItem.project?.id == "proj-homelab")
+        #expect(explicitItem.subtitle == "Ready?")
+
+        // Open task that already has a project still offers the Project door.
+        guard case let .task(taskPage) = await harness.presentation.page(.task("t-pr")) else {
+            Issue.record("missing task page")
+            return
+        }
+        #expect(taskPage.card.doors.contains { $0.id == "project" })
+
+        // Updating a session's explicit project writes `list` ref when discovery supports it.
+        await harness.send(.setSessionProject(session: "run-sub", project: "proj-sub"))
+        let entry = try #require(writes(harness).flatMap(\.entries).first { $0.kind == TodayKinds.session && $0.recordID == "run-sub" })
+        #expect(entry.properties?["list"]?.text == "\(TodayKinds.list)/proj-sub")
+        #expect(await harness.presentation.island.sessionProjects["run-sub"]?.suggested == false)
+    }
+
+    @Test func projectTreePreservesHierarchyEvenWhenParentHasNoDirectTasks() throws {
+        let app = present { state in
+            state.linked.records = state.linked.records.filter {
+                $0.value.kind != TodayKinds.list && $0.value.kind != TodayKinds.task
+            }
+            let parentList = TodayFixtures.list("parent-empty", "Operations", "medium")
+            let childList = TodayFixtures.list("child-busy", "Cloud Migration", parent: "parent-empty")
+            let emptyChild = TodayFixtures.list("child-empty", "Runbooks", parent: "parent-empty")
+            let childTask = TodayFixtures.task("t-child", "Cut over DNS", list: "child-busy", created: TodayFixtures.at("08:00"))
+            for record in [parentList, childList, emptyChild, childTask] {
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+        }
+        let tree = app.island.projectTree
+        #expect(tree.filter { $0.id != TodayKinds.unfiled }.map(\.id) == ["parent-empty", "child-busy"])
+        let parent = try #require(tree.first { $0.id == "parent-empty" })
+        let child = try #require(tree.first { $0.id == "child-busy" })
+        #expect(parent.depth == 0 && parent.parentID == nil && parent.path == nil && parent.openCount == 0 && parent.flag == .medium)
+        #expect(child.depth == 1 && child.parentID == "parent-empty" && child.path == "Operations" && child.openCount == 1)
+
+        let activeTree = app.island.activeProjectTree
+        #expect(activeTree.map(\.id) == ["parent-empty", "child-busy", "child-empty"])
+        let runbooks = try #require(activeTree.first { $0.id == "child-empty" })
+        #expect(runbooks.depth == 1 && runbooks.parentID == "parent-empty" && runbooks.path == "Operations" && runbooks.openCount == 0 && runbooks.flag == nil)
     }
 }

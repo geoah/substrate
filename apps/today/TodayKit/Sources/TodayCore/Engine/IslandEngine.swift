@@ -12,7 +12,7 @@ extension DayEngine {
     /// is urgent, or "Earlier today", which counts the tasks done.
     static func islandKeeps(_ item: PaneItem) -> Bool {
         switch item {
-        case .earlier: false
+        case .earlier, .unfinished: false
         case let .row(row):
             switch row.body {
             case .task, .heard, .urgent, .yesterday, .plan: false
@@ -115,6 +115,10 @@ extension DayEngine {
         let feed = IslandUpdateFeed(page: updates, runs: runs, recent: recentEntries)
         out.updates = feed
         out.openTaskIDs = listedTasks.map(\.id)
+        out.canSetSessionProject = day.discovery.sessionList ?? false
+        out.activeProjects = self.projects.roots.flatMap { self.projects.branch($0).map(\.id) }.compactMap(day.list).filter(\.active).map {
+            ProjectChip(id: $0.id, name: pathName($0), tile: tile($0))
+        }
 
         // The projects, with what the pages alone do not say: who waits, and what the lists say of themselves.
         var waiting: [String: Int] = [:]
@@ -128,31 +132,55 @@ extension DayEngine {
                     options[index].flag = list.flag
                     options[index].important = list.flag != nil
                     options[index].active = list.active
+                    options[index].parentID = self.projects.parents[id]
+                    let ancestors = self.projects.ancestors(of: id).reversed().compactMap { day.list($0)?.name }
+                    options[index].depth = ancestors.count
+                    options[index].path = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
                 }
             }
             return options
         }
+        let updateIDs = Set(feed.entries.map { IslandProjectOption.key($0.projectID) })
         out.taskProjects = projects(.tasks)
         out.updateProjects = projects(.updates)
+        out.projectTree = buildProjectTree(from: out.taskProjects, includeEmpty: false)
+        out.updateProjectTree = buildProjectTree(from: out.updateProjects, includeIDs: updateIDs, includeEmpty: false)
+        out.activeProjectTree = buildProjectTree(from: out.taskProjects, includeEmpty: true)
 
-        // Needs You: tool calls, and the closures the assistant suggests, then the sessions that wait.
+        // Needs You: tool calls, proposed closures, blocking sessions, urgent tasks, and top actionable tasks.
         let calls = toolApprovals
         let suggested = day.suggestions.sorted { $0.id < $1.id }.map(patchPresentation)
         let closures = suggested.filter { if case let .patch(_, _, _, _, _, _, isClosure, _, _) = $0 { isClosure } else { false } }
-        let needing = sessionsNeeding
-        out.now.approvals = calls + closures
-        out.now.sessions = needing
-        out.now.urgentTasks = day.tasks.filter { $0.isOpen && $0.urgent }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        let blocking = sessionsBlocking
+        let running = sessionsRunning
+        let urgent = day.tasks.filter { $0.isOpen && $0.urgent }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
             .map { openRow($0, with: facts) }
-        out.now.topNext = Array(pane.next.rows.prefix(5))
+        let urgentIDs = Set(urgent.map(\.id))
+        let blockingIDs = Set(blocking.map(\.id))
+        let filteredNext = pane.next.rows.filter { item in
+            guard case let .session(sessionRow) = item.row.body else { return true }
+            return blockingIDs.contains(sessionRow.id)
+        }
+        out.now.approvals = calls + closures
+        out.now.sessions = blocking
+        out.now.runningSessions = running
+        out.now.urgentTasks = urgent
+        out.now.topNext = Array(filteredNext.prefix(5))
         out.now.timeline = (pane.above + pane.today.items).filter(Self.islandKeeps)
+        out.now.needsYou = needsYouItems(
+            approvals: out.now.approvals, sessions: blocking, urgentTasks: urgent, topNext: out.now.topNext, urgentIDs: urgentIDs)
 
         // Moss.
         out.moss.approvals = calls + suggested
         out.moss.runs = runs
         let held = sessions.sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
         out.moss.sessions = held
-        out.moss.pendingCount = out.moss.approvals.count + needing.count
+        for session in held {
+            if let chip = sessionProject(session) { out.sessionProjects[session.id] = chip }
+            let linkedTasks = self.tasks(of: session).map { taskLine($0) }
+            if !linkedTasks.isEmpty { out.sessionTasks[session.id] = linkedTasks }
+        }
+        out.moss.pendingCount = out.moss.approvals.count + blocking.count
         out.moss.rules = day.rules.map { rule in
             RulePresentation(
                 id: rule.id, text: rule.text, scope: Self.capitalised(rule.scope), match: rule.match, effect: Self.capitalised(rule.effect),
@@ -210,6 +238,184 @@ extension DayEngine {
         }
         out.commands = commands
         return out
+    }
+
+    private func needsYouItems(
+        approvals: [ApprovalPresentation], sessions: [AgentSession], urgentTasks: [OpenTasksPage.Row], topNext: [NextRow], urgentIDs: Set<String>
+    ) -> [IslandNeedsYouItem] {
+        var items: [IslandNeedsYouItem] = []
+        for approval in approvals {
+            switch approval {
+            case let .toolCall(id, _, tool, callable, _, argumentsSummary, _, _, approve, deny):
+                let detail = [callable ?? tool, argumentsSummary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                var allow = approve
+                allow.title = "Allow"
+                items.append(
+                    IslandNeedsYouItem(
+                        id: approval.id, kind: .toolApproval, title: approval.title, subtitle: detail, recordPath: "\(TodayKinds.approval)/\(id)",
+                        target: .approval(approval), primaryAction: allow, secondaryAction: deny))
+            case let .patch(_, _, targetPath, targetTitle, summary, rationale, _, accept, reject):
+                let reference = RecordReference(path: targetPath)
+                let projectID: String? =
+                    switch reference?.kind {
+                    case TodayKinds.task?: day.task(reference!.recordID)?.list
+                    case TodayKinds.list?: reference?.recordID
+                    default: nil
+                    }
+                let projectChip = chip(projectID)
+                let project =
+                    projectChip?.name
+                    ?? reference.flatMap { $0.kind == TodayKinds.task ? day.task($0.recordID)?.list : nil }
+                    .flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+                let detail = [projectChip == nil ? project : nil, summary, rationale].compactMap { $0 }.filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                items.append(
+                    IslandNeedsYouItem(
+                        id: approval.id, kind: .proposedChange, title: targetTitle, subtitle: detail, recordPath: targetPath, projectName: project,
+                        project: projectChip, target: .approval(approval), primaryAction: accept, secondaryAction: reject))
+            }
+        }
+        for session in sessions {
+            let kind: IslandNeedsYouKind = session.state == .waiting ? .waitingSession : .failedSession
+            let projectChip = sessionProject(session)
+            let detail = [projectChip == nil ? session.project : nil, session.tool, session.question ?? session.lastLine]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            items.append(
+                IslandNeedsYouItem(
+                    id: "session:" + session.id,
+                    kind: kind,
+                    title: session.name,
+                    subtitle: detail,
+                    recordPath: session.path,
+                    projectName: projectChip?.name ?? session.project,
+                    project: projectChip,
+                    target: .session(session),
+                    primaryAction: ButtonPresentation(
+                        "Mark session done",
+                        glyph: .done,
+                        iconOnly: true,
+                        role: .quiet,
+                        command: .settleSession(id: session.id),
+                        said: "Mark \(session.name) done"
+                    )
+                )
+            )
+        }
+        var seenTaskIDs = Set<String>()
+        for row in urgentTasks {
+            seenTaskIDs.insert(row.id)
+            let projectChip = day.task(row.id)?.list.flatMap { chip($0) }
+            let project = projectChip?.name ?? day.task(row.id)?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
+            let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            items.append(
+                IslandNeedsYouItem(
+                    id: "urgent:" + row.id, kind: .urgentTask, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(row.id)",
+                    projectName: project, project: projectChip, target: .route(row.opens), primaryAction: row.tick))
+        }
+        var addedNext = 0
+        for item in topNext {
+            guard addedNext < 5 else { break }
+            let row = item.row
+            let taskID: String? =
+                switch row.body {
+                case let .heard(heard): heard.id
+                case .task: row.id.hasPrefix("task:") ? String(row.id.dropFirst("task:".count)) : row.id
+                default: nil
+                }
+            guard let taskID, !urgentIDs.contains(taskID), seenTaskIDs.insert(taskID).inserted else { continue }
+            let projectChip = day.task(taskID)?.list.flatMap { chip($0) } ?? row.project
+            let project =
+                projectChip?.name
+                ?? row.project.map(\.name).map(IslandProjectOption.short)
+                ?? day.task(taskID)?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
+            let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
+            items.append(
+                IslandNeedsYouItem(
+                    id: "next:" + taskID, kind: .actionTask, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)",
+                    projectName: project, project: projectChip, target: .route(.task(taskID)), primaryAction: tick))
+            addedNext += 1
+        }
+        return items
+    }
+
+    private func buildProjectTree(
+        from options: [IslandProjectOption],
+        includeIDs: Set<String>? = nil,
+        includeEmpty: Bool = false
+    ) -> [IslandProjectOption] {
+        let byID = Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0) })
+        var included = Set<String>()
+        for list in day.lists where list.active {
+            let option = byID[list.id]
+            let hasWork: Bool =
+                if let includeIDs {
+                    includeIDs.contains(list.id)
+                } else {
+                    (option?.openCount ?? 0) + (option?.suggestedCount ?? 0) > 0
+                }
+            if includeEmpty || hasWork || list.flag != nil {
+                included.insert(list.id)
+                for ancestor in self.projects.ancestors(of: list.id) {
+                    included.insert(ancestor)
+                }
+            }
+        }
+        func branchBestRank(_ rootID: String) -> Int {
+            ([rootID] + self.projects.descendants(of: rootID))
+                .compactMap { day.list($0)?.flag?.rank }
+                .min() ?? 3
+        }
+        let sortedRoots = self.projects.roots
+            .filter { included.contains($0) }
+            .compactMap(day.list)
+            .sorted { (branchBestRank($0.id), $0.name.lowercased(), $0.id) < (branchBestRank($1.id), $1.name.lowercased(), $1.id) }
+
+        var result: [IslandProjectOption] = []
+        for root in sortedRoots {
+            for (id, depth) in self.projects.branch(root.id) where included.contains(id) {
+                guard let list = day.list(id) else { continue }
+                let existing = byID[id]
+                let ancestors = self.projects.ancestors(of: id).reversed().compactMap { day.list($0)?.name }
+                let path = ancestors.isEmpty ? nil : ancestors.joined(separator: " › ")
+                result.append(
+                    IslandProjectOption(
+                        id: list.id,
+                        name: list.name,
+                        tile: existing?.tile ?? tile(list),
+                        important: list.flag != nil,
+                        counted: existing?.counted ?? "",
+                        flag: list.flag,
+                        openCount: existing?.openCount ?? 0,
+                        suggestedCount: existing?.suggestedCount ?? 0,
+                        waitingCount: existing?.waitingCount ?? 0,
+                        unreadUpdatesCount: existing?.unreadUpdatesCount ?? 0,
+                        active: true,
+                        opens: .project(list.id),
+                        parentID: self.projects.parents[list.id],
+                        path: path,
+                        depth: depth
+                    )
+                )
+            }
+        }
+        guard !includeEmpty else { return result }
+        if includeIDs == nil || includeIDs?.contains(TodayKinds.unfiled) == true {
+            if let unlinked = byID[TodayKinds.unfiled] {
+                result.append(unlinked)
+            } else if includeIDs?.contains(TodayKinds.unfiled) == true {
+                result.append(IslandProjectOption(id: TodayKinds.unfiled, name: "Unlinked"))
+            }
+        }
+        for option in options where !option.active && option.id != TodayKinds.unfiled {
+            if let includeIDs, !includeIDs.contains(option.id) { continue }
+            result.append(option)
+        }
+        return result
     }
 
     static func capitalised(_ word: String) -> String { word.prefix(1).uppercased() + word.dropFirst() }

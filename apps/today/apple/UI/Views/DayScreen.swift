@@ -30,7 +30,7 @@ struct DayScreen<Notices: View>: View {
     @State private var nav = IslandNav()
     /// How many columns the island has now (`Island.columns`), for what a tap opens (`actions`).
     @State private var currentColumns = 1
-    @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .important
+    @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .all
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -234,11 +234,38 @@ struct DayScreen<Notices: View>: View {
                                 pick: pickTab, openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
                                 chat: chatScreen == nil ? nil : islandAsk)
                         }
+                        if nav.detail != nil || asking != nil {
+                            Color.black.opacity(0.32)
+                                .ignoresSafeArea()
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if asking != nil {
+                                        withAnimation(Island.motion) { self.asking = nil }
+                                    } else {
+                                        nav.closeDetail()
+                                    }
+                                }
+                                .transition(.opacity)
+                                .zIndex(1)
+                                .accessibilityHidden(true)
+                        }
+                        if let detail = nav.detail {
+                            IslandDetailPanel(
+                                app: app, detail: detail, canGoBack: nav.detailStack.count > 1,
+                                back: { nav.popDetail() }, close: { nav.closeDetail() }
+                            )
+                            .transition(.move(edge: .bottom))
+                            .zIndex(2)
+                        }
                         if let asking {
-                            islandChat(asking).transition(.move(edge: .bottom))
+                            islandChat(asking)
+                                .transition(.move(edge: .bottom))
+                                .zIndex(3)
                         }
                     }
-                    .animation(Island.motion, value: asking?.id)
+                    .animation(.easeOut(duration: 0.22), value: nav.detail != nil || asking != nil)
+                    .animation(.snappy(duration: 0.28), value: nav.detail?.id)
+                    .animation(.snappy(duration: 0.28), value: asking?.id)
                 }
             }
             .overlay {
@@ -376,12 +403,20 @@ struct DayScreen<Notices: View>: View {
                 if chatOverPage { asking = nil }
                 // Another page is asked for: what a step asked to see of the one before is asked for no more.
                 state.sought = nil
-                // With a column to spare a record opens beside the tabs, in the inspector, and a tab's own page is that tab.
-                if island, currentColumns >= 2 {
+                // In island mode every record opens in the bottom sliding panel; tab routes switch tabs.
+                if island {
                     switch route {
-                    case .openTasks: pickTab(.tasks)
-                    case .updates: pickTab(.updates)
-                    default: nav.inspect(route)
+                    case .openTasks:
+                        pickTab(.tasks)
+                    case .updates:
+                        pickTab(.updates)
+                    default:
+                        nav.page = nil
+                        if nav.detail != nil {
+                            nav.pushDetail(.route(route))
+                        } else {
+                            nav.openDetail(.route(route))
+                        }
                     }
                     return
                 }
@@ -417,37 +452,13 @@ struct DayScreen<Notices: View>: View {
         reduced || (island && Island.root(state.path)) ? .opacity : .move(edge: .trailing).combined(with: .opacity)
     }
 
-    /// The island's columns, as many as the window's width has (`Island.columns`), under what stands in the way of
-    /// the link. One column is the tab chosen; two are the tab and the inspector (Now or Tasks while nothing is
-    /// selected); three are Now, the workspace tab and the inspector. A page opened from a link covers the last.
+    /// Single-column centered canvas across iPhone, iPad and Mac under the notice bar.
     private func islandContent(_ page: PagePresentation?) -> AnyView {
         AnyView(
-            erasing: GeometryReader { proxy in
-                let count = Island.columns(proxy.size.width)
-                let second: Column = {
-                    if let route = nav.selectedRoute { return .inspector(route) }
-                    return .tab(nav.tab == .now ? .tasks : .now)
-                }()
-                VStack(spacing: 0) {
-                    // Empty while nothing is said: horizontal room only, so it takes no height.
-                    notices().padding(.horizontal, sizes.side)
-                    HStack(alignment: .top, spacing: 0) {
-                        switch count {
-                        case 1:
-                            islandColumn(.tab(nav.tab), page: page)
-                        case 2:
-                            islandColumn(.tab(nav.tab), last: false, page: page)
-                            IslandHairline()
-                            islandColumn(second, page: page)
-                        default:
-                            islandColumn(.tab(.now), last: false, page: page)
-                            IslandHairline()
-                            islandColumn(.tab(Island.picked(count, tab: nav.tab) ?? .tasks), last: false, page: page)
-                            IslandHairline()
-                            islandColumn(.inspector(nav.selectedRoute), page: page)
-                        }
-                    }
-                }
+            erasing: VStack(spacing: 0) {
+                // Empty while nothing is said: horizontal room only, so it takes no height.
+                notices().padding(.horizontal, sizes.side)
+                islandColumn(.tab(nav.tab), page: page)
             })
     }
 
@@ -466,7 +477,7 @@ struct DayScreen<Notices: View>: View {
                     case let .tab(tab):
                         IslandTabsView(app: app, tab: tab, scope: $projectScope)
                     case let .inspector(route):
-                        IslandInspector(app: app, route: route, close: { nav.inspect(nil) })
+                        IslandInspector(app: app, route: route, close: { nav.closeDetail() })
                             .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
                     }
                 }
@@ -487,13 +498,13 @@ struct DayScreen<Notices: View>: View {
 
     /// ⌘K, ⌘F and Esc, from a hardware keyboard: buttons with no size, since a shortcut needs a control to stand on.
     @ViewBuilder private var islandShortcuts: some View {
-        let escapes = !nav.commandPaletteOpen && (asking != nil || nav.selectedRoute != nil || nav.page != nil)
+        let escapes = !nav.commandPaletteOpen && (asking != nil || nav.detail != nil || nav.page != nil)
         ZStack {
             Button("Search and add") { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } }
                 .keyboardShortcut("k", modifiers: .command)
             Button("Find") {
                 // The Now tab alone has no search of its own: ⌘F is then the palette's.
-                if currentColumns < 2, nav.tab == .now {
+                if nav.tab == .now {
                     withAnimation(Island.motion) { nav.commandPaletteOpen = true }
                 } else {
                     nav.searchRequested = true
@@ -508,12 +519,14 @@ struct DayScreen<Notices: View>: View {
         .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
     }
 
-    /// Esc closes one thing: the conversation, else the inspector, else a page of the island's.
+    /// Esc closes one thing: the conversation, else the top detail panel, else a page of the island's.
     private func escape() {
         if asking != nil {
             withAnimation(Island.motion) { asking = nil }
-        } else if nav.selectedRoute != nil {
-            nav.inspect(nil)
+        } else if nav.detailStack.count > 1 {
+            nav.popDetail()
+        } else if nav.detail != nil {
+            nav.closeDetail()
         } else if nav.page != nil {
             withAnimation(Island.motion) { nav.page = nil }
         }
@@ -599,6 +612,7 @@ struct DayScreen<Notices: View>: View {
         withAnimation(state.motion) {
             nav.page = nil
             nav.tab = tab
+            nav.detailStack.removeAll()
             state.path = []
         }
     }

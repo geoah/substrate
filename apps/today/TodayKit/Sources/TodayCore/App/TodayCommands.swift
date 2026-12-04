@@ -561,6 +561,12 @@ public extension TodayApp {
         case let .toggleMemory(id):
             guard let memory = day.memories.first(where: { $0.id == id }) else { break }
             wrote(writes.memory(memory, active: !memory.active))
+        case let .settleSession(id):
+            guard let session = day.starts.sessions.first(where: { $0.id == id }), !session.putAway else { break }
+            wrote(writes.settleSession(session))
+        case let .setSessionProject(id, project):
+            guard let session = day.starts.sessions.first(where: { $0.id == id }) else { break }
+            wrote(writes.sessionProject(session, project))
         case let .addTaskInProject(title, listID):
             add(title, in: listID)
         case let .instruction(id, on):

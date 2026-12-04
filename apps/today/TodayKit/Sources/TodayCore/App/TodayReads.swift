@@ -67,6 +67,7 @@ enum TodayReads {
                     found.correctionWithMe = reasons.contains(Correction.withMe)
                     found.correctionWaiting = reasons.contains(Correction.waiting)
                 }
+                if kind == TodayKinds.session { found.sessionList = properties["list"] != nil }
             }
         }
         found.present.sort()
@@ -85,6 +86,7 @@ enum TodayReads {
         }
         if !found.present.contains(TodayKinds.list) { found.listPriority = false }
         if !found.present.contains(TodayKinds.correction) { found.correctionReason = false }
+        if !found.present.contains(TodayKinds.session) { found.sessionList = false }
         // A trait the repository does not hold answers 404: no series then.
         found.series = ((try? await client.implementors(of: TodayKinds.series)) ?? []).map(\.identity).sorted()
         var calendars: Set<String> = []

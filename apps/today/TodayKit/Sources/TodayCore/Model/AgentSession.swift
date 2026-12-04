@@ -23,6 +23,8 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     public var tool: String?
     public var host: String?
     public var project: String?
+    /// The project (`tasks/list`) ID explicitly linked to this session (`today` 10).
+    public var list: String?
     public var state: State
     public var startedAt: Date?
     /// When anything last happened in it: the record's own `at`, which is
@@ -52,6 +54,7 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         tool = record["tool"]?.text.flatMap(Advice.kept)
         host = record["host"]?.text.flatMap(Advice.kept)
         project = record["project"]?.text.flatMap(Advice.kept)
+        list = record["list"]?.referenceID
         state = record["state"]?.text.flatMap(State.init(rawValue:)) ?? .running
         startedAt = record["startedAt"]?.text.flatMap(Timestamp.parse)
         activeAt = record["at"]?.text.flatMap(Timestamp.parse) ?? record["activeAt"]?.text.flatMap(Timestamp.parse)
@@ -63,6 +66,28 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         // A writer may send one address where the kind takes several.
         links = (record["links"]?.array ?? [record["links"]].compactMap { $0 }).compactMap { $0.text ?? $0["url"]?.text }.compactMap(AgentSession.address)
     }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        tool = try values.decodeIfPresent(String.self, forKey: .tool)
+        host = try values.decodeIfPresent(String.self, forKey: .host)
+        project = try values.decodeIfPresent(String.self, forKey: .project)
+        list = try values.decodeIfPresent(String.self, forKey: .list)
+        state = try values.decodeIfPresent(State.self, forKey: .state) ?? .running
+        startedAt = try values.decodeIfPresent(Date.self, forKey: .startedAt)
+        activeAt = try values.decodeIfPresent(Date.self, forKey: .activeAt)
+        visitedAt = try values.decodeIfPresent(Date.self, forKey: .visitedAt)
+        settledAt = try values.decodeIfPresent(Date.self, forKey: .settledAt)
+        lastLine = try values.decodeIfPresent(String.self, forKey: .lastLine)
+        question = try values.decodeIfPresent(String.self, forKey: .question)
+        url = try values.decodeIfPresent(String.self, forKey: .url)
+        links = try values.decodeIfPresent([String].self, forKey: .links) ?? []
+    }
+
+    /// Whether the session is actively running and not put away.
+    public var isRunning: Bool { !putAway && state == .running }
 
     /// A web address, as written; nil for anything else.
     static func address(_ text: String) -> String? {
@@ -96,6 +121,19 @@ public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
         case .running: false
         case .waiting: true
         case .finished, .failed: unseen
+        }
+    }
+
+    /// Whether this session genuinely blocks on the owner: it explicitly
+    /// asked a question (`waiting`), or it failed and has not been seen or
+    /// settled yet. Completed (`finished`) sessions belong in updates, never
+    /// as blockers in Needs You.
+    public var blocksOwner: Bool {
+        guard !putAway else { return false }
+        return switch state {
+        case .waiting: true
+        case .failed: unseen
+        case .running, .finished: false
         }
     }
 }

@@ -106,7 +106,7 @@ struct PaneOrderTests {
         // Each thing whose place the order decides is drawn in some fixture, so the loop above has read it.
         #expect(
             seen.isSuperset(of: [
-                "earlier", "urgent", "owed", "meeting", "plan", "update", "yesterday", "plan door", "routine", "unfinished", "wrap",
+                "earlier", "urgent", "owed", "meeting", "plan", "update", "yesterday", "plan door", "routine", "wrap",
             ]), "\(seen)")
     }
 

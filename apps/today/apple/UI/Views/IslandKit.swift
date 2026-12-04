@@ -1,3 +1,4 @@
+import SubstrateUI
 import SwiftUI
 import TodayCore
 
@@ -5,7 +6,8 @@ import TodayCore
 // these, and nothing else draws a row, a group or a head:
 //
 // - `IslandHeader`: a tab's or a page's head on the ground.
-// - `IslandProjectMenu`: the one compact project filter of Tasks and Updates.
+// - `IslandGlassPill`: canonical capsule pill/chip primitive shared across tabs.
+// - `IslandProjectTreePicker`: searchable multi-select nested project filter.
 // - `IslandSection`: a group whose head folds it, and only its head.
 // - `IslandList`: rows on one card, hairlines between rows and never above the first.
 // - `IslandRow`: one row; its end says what a tap does (`RowTap`).
@@ -26,10 +28,347 @@ enum RowTap: Equatable {
 /// accessory of its own (a tick, Join), and the mark of what a tap does.
 /// Opened in place, what it holds stands under it on the same card, and a
 /// tap on the row's head closes it again.
+struct IslandTypeBadge: View {
+    enum Tone {
+        case neutral, accent, caution, urgent, moss
+    }
+
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var symbol: String
+    var tone: Tone = .neutral
+    var size: CGFloat = 32
+
+    var body: some View {
+        let radius = (size * 0.28).rounded()
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: (size * 0.44) * min(sizes.scale, 1.25), weight: .semibold))
+            .foregroundStyle(foreground)
+            .frame(width: size, height: size)
+            .background(background, in: shape)
+            .overlay(shape.strokeBorder(foreground.opacity(scheme == .dark ? 0.22 : 0.12), lineWidth: 0.5))
+            .accessibilityHidden(true)
+    }
+
+    private var foreground: Color {
+        switch tone {
+        case .neutral: .inkSecond
+        case .accent: .ink
+        case .caution: .cautionWords
+        case .urgent: .urgentWords
+        case .moss: .mossWords
+        }
+    }
+
+    private var background: Color {
+        switch tone {
+        case .neutral: TodayLook.fillQuiet.color
+        case .accent: TodayLook.ink.color.opacity(scheme == .dark ? 0.16 : 0.08)
+        case .caution: TodayLook.cautionFill.color
+        case .urgent: TodayLook.urgentFill.color
+        case .moss: TodayLook.mossFill.color
+        }
+    }
+}
+
+/// Shared circular Liquid Glass icon control used across tab headers.
+struct IslandIconButton: View {
+    @Environment(\.sizes) private var sizes
+    var symbol: String
+    var label: String
+    var on = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(sizes.font(.callout, weight: .medium)).foregroundStyle(on ? .ink : .inkSecond)
+                .frame(width: 32, height: 32).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(on ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Circle())
+        .accessibilityLabel(label)
+    }
+}
+
+/// Inline project picker configuration for a row or context menu.
+struct IslandRowProjectPicker {
+    var projects: [ProjectChip]
+    var selectedID: String?
+    var enabled = true
+    var disabledReason: String?
+    var select: (String?) -> Void
+}
+
+/// Shared geometry and spacing for trailing icon-only row actions (matching `TickMark`).
+enum IslandRowActionMetrics {
+    static func slotWidth(_ sizes: PaneSizes) -> CGFloat { sizes.tick + sizes(6) }
+
+    static func slotHeight(_ sizes: PaneSizes) -> CGFloat {
+        #if os(macOS)
+        sizes(36)
+        #else
+        sizes.target
+        #endif
+    }
+
+    static func spacing(_ sizes: PaneSizes) -> CGFloat { sizes(2) }
+}
+
+/// Visual prominence for a trailing icon-only row button.
+enum IslandRowActionRole {
+    case primary
+    case secondary
+}
+
+/// Unified icon-only row action matching `TickButton`'s rounded-square geometry.
+struct IslandRowActionButton: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.pane) private var pane
+
+    var symbol: String
+    var title: String
+    var spokenLabel: String
+    var role: IslandRowActionRole = .secondary
+    var enabled = true
+    var button: ButtonPresentation?
+    var action: (() -> Void)?
+
+    @State private var hovering = false
+
+    init(
+        symbol: String,
+        label: String,
+        tooltip: String? = nil,
+        role: IslandRowActionRole = .secondary,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.title = tooltip ?? label
+        self.spokenLabel = label
+        self.role = role
+        self.enabled = enabled
+        self.button = nil
+        self.action = action
+    }
+
+    init(button: ButtonPresentation, symbol: String? = nil, role: IslandRowActionRole? = nil) {
+        self.symbol = symbol ?? button.glyph?.systemName ?? Symbol.tick.systemName
+        self.title = button.title
+        self.spokenLabel = button.spoken
+        self.role = role ?? (button.role == .primary ? .primary : .secondary)
+        self.enabled = button.enabled
+        self.button = button
+        self.action = nil
+    }
+
+    var body: some View {
+        let box = TickMark.box(sizes)
+        Button {
+            if let action {
+                action()
+            } else if let button {
+                pane.perform(button)
+            }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: sizes(role == .primary ? 12.5 : 12), weight: .bold))
+                .foregroundStyle(role == .primary ? .onAction : (hovering ? .ink : .inkSecond))
+                .frame(width: sizes.tick, height: sizes.tick)
+                .background(fill, in: box)
+                .overlay {
+                    if role == .secondary {
+                        box.strokeBorder(borderColor, lineWidth: 1.5)
+                    }
+                }
+                .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? (role == .primary && hovering ? 0.86 : 1) : 0.35)
+        .onHover { hovering = $0 }
+        .help(title)
+        .accessibilityLabel(spokenLabel)
+    }
+
+    private var fill: Color {
+        switch role {
+        case .primary:
+            .action
+        case .secondary:
+            hovering ? TodayLook.ink.color.opacity(scheme == .dark ? 0.14 : 0.08) : TodayLook.fillQuiet.color
+        }
+    }
+
+    private var borderColor: Color {
+        hovering ? TodayLook.inkSecond.color : TodayLook.inkQuiet.color.opacity(0.55)
+    }
+}
+
+/// Wraps `PaneButton` tick inside the unified row action slot so countdown/undo stays aligned.
+struct IslandRowTick: View {
+    @Environment(\.sizes) private var sizes
+    var button: ButtonPresentation
+
+    var body: some View {
+        PaneButton(button)
+            .environment(\.tickSide, sizes.tick)
+            .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
+            .help(button.title)
+    }
+}
+
+/// Dashed rounded-square `+` menu matching `TickButton` geometry on unlinked rows.
+struct IslandAssignProjectButton: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var picker: IslandRowProjectPicker
+    @State private var hovering = false
+
+    var body: some View {
+        let box = TickMark.box(sizes)
+        Menu {
+            if picker.enabled && !picker.projects.isEmpty {
+                Section("Assign project") {
+                    ForEach(picker.projects) { option in
+                        Button {
+                            picker.select(option.id)
+                        } label: {
+                            if picker.selectedID == option.id {
+                                Label(option.name, systemImage: "checkmark")
+                            } else {
+                                Text(option.name)
+                            }
+                        }
+                    }
+                }
+            } else if let reason = picker.disabledReason {
+                Button(reason) {}
+                    .disabled(true)
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: sizes(12), weight: .bold))
+                .foregroundStyle(hovering ? .ink : .inkSecond)
+                .frame(width: sizes.tick, height: sizes.tick)
+                .background(
+                    hovering ? TodayLook.ink.color.opacity(scheme == .dark ? 0.14 : 0.08) : Color.clear,
+                    in: box
+                )
+                .overlay(
+                    box.strokeBorder(
+                        TodayLook.inkQuiet.color.opacity(hovering ? 0.95 : 0.70),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [3.5, 2.5])
+                    )
+                )
+                .frame(width: IslandRowActionMetrics.slotWidth(sizes), height: IslandRowActionMetrics.slotHeight(sizes))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .onHover { hovering = $0 }
+        .help("Assign project")
+        .accessibilityLabel("Assign project")
+    }
+}
+
+private struct IslandRowContextMenu: ViewModifier {
+    @Environment(\.pane) private var pane
+    var chip: ProjectChip?
+    var picker: IslandRowProjectPicker?
+    var actions: [ButtonPresentation]
+    var currentFlag: Flag?
+    var onSetFlag: ((Flag) -> Void)?
+
+    func body(content: Content) -> some View {
+        if picker == nil && actions.isEmpty && onSetFlag == nil {
+            content
+        } else {
+            content.contextMenu {
+                if let picker {
+                    if picker.enabled && !picker.projects.isEmpty {
+                        Menu(chip == nil ? "Assign project" : "Change project") {
+                            ForEach(picker.projects) { option in
+                                Button {
+                                    picker.select(option.id)
+                                } label: {
+                                    if picker.selectedID == option.id {
+                                        Label(option.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(option.name)
+                                    }
+                                }
+                            }
+                        }
+                        if picker.selectedID != nil {
+                            Button("Remove project") {
+                                picker.select(nil)
+                            }
+                        }
+                    } else if let reason = picker.disabledReason {
+                        Button(reason) {}
+                            .disabled(true)
+                    }
+                }
+                if let onSetFlag {
+                    if picker != nil {
+                        Divider()
+                    }
+                    Menu("Flag") {
+                        ForEach(Flag.allCases, id: \.self) { flag in
+                            Button {
+                                onSetFlag(flag)
+                            } label: {
+                                if currentFlag == flag {
+                                    Label(flag.word, systemImage: "checkmark")
+                                } else {
+                                    Text(flag.word)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (picker != nil || onSetFlag != nil) && !actions.isEmpty {
+                    Divider()
+                }
+                ForEach(actions, id: \.title) { entry in
+                    Button(entry.title, role: entry.role == .destructive ? .destructive : nil) {
+                        pane.perform(entry)
+                    }
+                    .said(entry.said)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Context menu for assigning, changing, or removing a row's project, flag, and row actions.
+    func islandProjectContextMenu(
+        chip: ProjectChip?,
+        picker: IslandRowProjectPicker?,
+        actions: [ButtonPresentation] = [],
+        currentFlag: Flag? = nil,
+        onSetFlag: ((Flag) -> Void)? = nil
+    ) -> some View {
+        modifier(
+            IslandRowContextMenu(
+                chip: chip, picker: picker, actions: actions, currentFlag: currentFlag, onSetFlag: onSetFlag
+            )
+        )
+    }
+}
+
 struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @Environment(\.sizes) private var sizes
     var title: String
     var line: String?
+    var cautionLine: String? = nil
+    var stripe: Stripe = .none
+    var assignProject: IslandRowProjectPicker? = nil
     var activity: String?
     var preview: String?
     var lines = 2
@@ -41,17 +380,25 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var opened: () -> Opened
 
+    @State private var hovering = false
+
+    private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 0) {
                 Button(action: action) {
-                    HStack(alignment: .center, spacing: sizes.gap) {
-                        lead().frame(width: sizes.leadBox)
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .center, spacing: 12) {
+                        lead().frame(width: leadWidth, height: leadWidth)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             if let line, !line.isEmpty {
                                 Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            if let cautionLine, !cautionLine.isEmpty {
+                                Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
                                     .multilineTextAlignment(.leading)
                             }
                             if let activity, !open {
@@ -73,17 +420,41 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(tap == .none)
-                accessory()
+
+                Group(subviews: trailingActions) { subviews in
+                    if !subviews.isEmpty {
+                        HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                            ForEach(subviews.prefix(3)) { subview in
+                                subview
+                            }
+                        }
+                        .padding(.leading, 8)
+                    }
+                }
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 12)
             .opacity(dim ? 0.55 : 1)
             if open {
                 opened().padding(.bottom, 12).transition(Island.reveal)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 16)
+        .overlay(alignment: .leading) {
+            StripeView(stripe: stripe)
+                .padding(.leading, 5)
+                .padding(.vertical, 10)
+        }
+        .background(hovering && tap != .none ? TodayLook.ink.color.opacity(0.035) : Color.clear, in: Rectangle())
+        .onHover { hovering = $0 }
         .clipped()
         .accessibilityHint(hint)
+    }
+
+    @ViewBuilder private var trailingActions: some View {
+        if let assignProject {
+            IslandAssignProjectButton(picker: assignProject)
+        }
+        accessory()
     }
 
     @ViewBuilder private var mark: some View {
@@ -109,28 +480,35 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
 
 extension IslandRow where Accessory == EmptyView {
     init(
-        title: String, line: String?, activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap, open: Bool = false, dim: Bool = false,
-        action: @escaping () -> Void = {},
+        title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
+        activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap,
+        open: Bool = false, dim: Bool = false, action: @escaping () -> Void = {},
         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder opened: @escaping () -> Opened
     ) {
         self.init(
-            title: title, line: line, activity: activity, preview: preview, lines: lines, tap: tap, open: open, dim: dim, action: action, lead: lead,
-            accessory: { EmptyView() }, opened: opened)
+            title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
+            activity: activity, preview: preview, lines: lines, tap: tap, open: open, dim: dim,
+            action: action, lead: lead, accessory: { EmptyView() }, opened: opened)
     }
 }
 
 extension IslandRow where Opened == EmptyView {
     init(
-        title: String, line: String?, lines: Int = 2, tap: RowTap, dim: Bool = false, action: @escaping () -> Void = {},
-        @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder accessory: @escaping () -> Accessory
+        title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
+        activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap, dim: Bool = false,
+        action: @escaping () -> Void = {}, @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder accessory: @escaping () -> Accessory
     ) {
-        self.init(title: title, line: line, lines: lines, tap: tap, dim: dim, action: action, lead: lead, accessory: accessory, opened: { EmptyView() })
+        self.init(
+            title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
+            activity: activity, preview: preview, lines: lines, tap: tap, dim: dim, action: action, lead: lead,
+            accessory: accessory, opened: { EmptyView() })
     }
 }
 
 /// Rows on one card: a hairline between two rows, none above the first.
 struct IslandList<Item: Identifiable, Row: View>: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
     var items: [Item]
     @ViewBuilder var row: (Item) -> Row
 
@@ -138,12 +516,195 @@ struct IslandList<Item: Identifiable, Row: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
-                    Rectangle().fill(.inkQuiet.opacity(0.35)).frame(height: 0.5).padding(.leading, 12 + sizes.leadBox + sizes.gap)
+                    Rectangle()
+                        .fill(TodayLook.line(scheme))
+                        .frame(height: 0.5)
+                        .padding(.leading, 16 + max(sizes.leadBox, 32) + 12)
                 }
                 row(item)
             }
         }
         .islandCard()
+    }
+}
+
+/// Reusable project bucket used across tabs to group items on one card.
+struct IslandProjectGroup<Item: Identifiable>: Identifiable {
+    var id: String
+    var name: String
+    var tile: Tile?
+    var route: TodayRoute?
+    var suggested = false
+    var stripe: Stripe = .none
+    var items: [Item]
+
+    static func group(
+        _ items: [Item],
+        projectOrder: [ProjectChip] = [],
+        preserveItemOrder: Bool = true,
+        unlinkedTitle: String = "Unlinked",
+        unlinkedFirst: Bool = false,
+        project: (Item) -> ProjectChip?
+    ) -> [IslandProjectGroup<Item>] {
+        var order: [String] = []
+        var buckets: [String: IslandProjectGroup<Item>] = [:]
+
+        for item in items {
+            let chip = project(item)
+            let key = chip?.id ?? TodayKinds.unfiled
+            if var existing = buckets[key] {
+                if let chip, !chip.suggested {
+                    existing.suggested = false
+                    existing.tile = chip.tile
+                }
+                existing.items.append(item)
+                buckets[key] = existing
+            } else {
+                order.append(key)
+                buckets[key] = IslandProjectGroup(
+                    id: key,
+                    name: chip.map { IslandProjectOption.short($0.name) } ?? unlinkedTitle,
+                    tile: chip?.tile,
+                    route: chip?.route,
+                    suggested: chip?.suggested ?? false,
+                    items: [item]
+                )
+            }
+        }
+
+        if preserveItemOrder {
+            return order.compactMap { buckets[$0] }
+        }
+
+        var result: [IslandProjectGroup<Item>] = []
+        var used = Set<String>()
+        if unlinkedFirst, let unlinked = buckets[TodayKinds.unfiled] {
+            result.append(unlinked)
+            used.insert(TodayKinds.unfiled)
+        }
+        for chip in projectOrder {
+            if let bucket = buckets[chip.id], used.insert(chip.id).inserted {
+                result.append(bucket)
+            }
+        }
+        for key in order where key != TodayKinds.unfiled && used.insert(key).inserted {
+            if let bucket = buckets[key] { result.append(bucket) }
+        }
+        if !unlinkedFirst, let unlinked = buckets[TodayKinds.unfiled], used.insert(TodayKinds.unfiled).inserted {
+            result.append(unlinked)
+        }
+        return result
+    }
+}
+
+/// Project-grouped card list: slim project sub-headers with black rounded-square monogram tiles (`TileView`).
+struct IslandGroupedList<Item: Identifiable, GroupTrailing: View, Row: View>: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    var groups: [IslandProjectGroup<Item>]
+    @ViewBuilder var groupTrailing: (IslandProjectGroup<Item>) -> GroupTrailing
+    @ViewBuilder var row: (Item) -> Row
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
+                if groupIndex > 0 {
+                    Rectangle()
+                        .fill(TodayLook.line(scheme))
+                        .frame(height: 0.5)
+                }
+                IslandGroupHeader(group: group, trailing: groupTrailing)
+                Rectangle()
+                    .fill(TodayLook.line(scheme))
+                    .frame(height: 0.5)
+                ForEach(Array(group.items.enumerated()), id: \.element.id) { itemIndex, item in
+                    if itemIndex > 0 {
+                        Rectangle()
+                            .fill(TodayLook.line(scheme))
+                            .frame(height: 0.5)
+                            .padding(.leading, 16 + max(sizes.leadBox, 32) + 12)
+                    }
+                    row(item)
+                }
+            }
+        }
+        .islandCard()
+    }
+}
+
+private struct IslandGroupHeader<Item: Identifiable, Trailing: View>: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
+    @Environment(\.colorScheme) private var scheme
+    var group: IslandProjectGroup<Item>
+    @ViewBuilder var trailing: (IslandProjectGroup<Item>) -> Trailing
+    @State private var hovering = false
+
+    private var headerOpacity: Double {
+        let base = scheme == .dark ? 0.55 : 0.72
+        guard group.route != nil, hovering else { return base }
+        return scheme == .dark ? 0.78 : 0.96
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        HStack(spacing: 8) {
+            Group {
+                if let route = group.route {
+                    Button {
+                        pane.open(route)
+                    } label: {
+                        headerTitle(shape: shape)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    headerTitle(shape: shape)
+                }
+            }
+            Spacer(minLength: 6)
+            trailing(group)
+            Text("\(group.items.count)")
+                .font(sizes.font(.caption, weight: .semibold))
+                .foregroundStyle(.inkSecond)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            StripeView(stripe: group.stripe)
+                .padding(.leading, 5)
+                .padding(.vertical, 7)
+        }
+        .background(TodayLook.fillQuiet.color.opacity(headerOpacity), in: Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private func headerTitle(shape: RoundedRectangle) -> some View {
+        HStack(spacing: 8) {
+            if let tile = group.tile {
+                TileView(tile: tile, size: .chip)
+            } else {
+                Image(systemName: "plus")
+                    .font(sizes.font(.caption2, weight: .bold))
+                    .foregroundStyle(.inkSecond)
+                    .frame(width: 20, height: 20)
+                    .overlay(
+                        shape.strokeBorder(TodayLook.line(scheme), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    )
+                    .accessibilityHidden(true)
+            }
+            Text(group.suggested ? "✨ \(group.name)" : group.name)
+                .font(sizes.text.footnote.weight(.bold))
+                .foregroundStyle(group.suggested ? .mossWords : .ink)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension IslandGroupedList where GroupTrailing == EmptyView {
+    init(groups: [IslandProjectGroup<Item>], @ViewBuilder row: @escaping (Item) -> Row) {
+        self.init(groups: groups, groupTrailing: { _ in EmptyView() }, row: row)
     }
 }
 
@@ -153,11 +714,14 @@ extension View {
 }
 
 struct IslandCard: ViewModifier {
-    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.card, in: RoundedRectangle(cornerRadius: sizes.cardRadius, style: .continuous))
+            .background(.card, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
             .cardShadow()
     }
 }
@@ -189,7 +753,7 @@ struct IslandSection<Trailing: View, Content: View>: View {
                     HStack(alignment: .center, spacing: sizes.gap) {
                         if let tile { TileView(tile: tile, size: .row) }
                         Text(title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink).lineLimit(1)
-                        if let count { Text(count).font(sizes.font(.headline)).foregroundStyle(.inkSecond) }
+                        if let count { Text(count).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond) }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.down").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
                             .rotationEffect(.degrees(folded ? 0 : 180))
@@ -200,7 +764,7 @@ struct IslandSection<Trailing: View, Content: View>: View {
                 .accessibilityHint(folded ? "Shows what it holds" : "Hides what it holds")
                 trailing()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 6)
             .frame(minHeight: sizes.target)
             if !folded { content().transition(Island.reveal) }
         }
@@ -221,121 +785,615 @@ enum IslandScope: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .important: "Important projects"
+        case .important: "Flagged projects"
         case .all: "All projects"
-        case .noProject: "On no project"
+        case .noProject: "Unlinked"
         case .closed: "Closed projects"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .important: "Flagged projects"
+        case .all: "All"
+        case .noProject: "Unlinked"
+        case .closed: "Closed"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .important: "flag.fill"
+        case .all: "folder"
+        case .noProject: "plus.square.dashed"
+        case .closed: "archivebox"
         }
     }
 }
 
-/// The one project filter of Tasks and Updates, as a compact menu: the scope
-/// ("Important projects") or the project picked, with a one-tap clear.
-struct IslandProjectMenu: View {
-    @Environment(\.sizes) private var sizes
-    var projects: [IslandProjectOption]
-    var tab: IslandProjectTab
-    @Binding var scope: IslandScope
-    @Binding var selectedProject: String?
-    var browseAll: () -> Void
+/// Canonical capsule dimensions shared by every Island bar pill, removable filter chip,
+/// filter toggle pill, and compact menu capsule (`28pt` at default scale, matching
+/// `TodayButtonStyle.small`).
+enum IslandPillMetrics {
+    static func height(_ sizes: PaneSizes) -> CGFloat { sizes(28) }
+    static func horizontalPadding(_ sizes: PaneSizes) -> CGFloat { sizes(11) }
+    static func spacing(_ sizes: PaneSizes) -> CGFloat { sizes(6) }
+}
 
-    private var picked: IslandProjectOption? {
-        guard let id = selectedProject else { return nil }
-        return projects.first { $0.id == id }
+/// Shared Liquid Glass capsule surface for every Island bar pill (`Filters`, filter menus,
+/// toggles, back pills, and removable chips) so all pills share the exact same height and type.
+struct IslandGlassPill<Lead: View, Trail: View>: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    var highlighted = false
+    var quiet = false
+    @ViewBuilder var lead: () -> Lead
+    @ViewBuilder var trail: () -> Trail
+
+    var body: some View {
+        HStack(spacing: IslandPillMetrics.spacing(sizes)) {
+            lead()
+            Text(title)
+                .font(sizes.text.footnote.weight(.semibold))
+                .foregroundStyle(quiet ? .inkSecond : .ink)
+                .lineLimit(1)
+            trail()
+        }
+        .padding(.horizontal, IslandPillMetrics.horizontalPadding(sizes))
+        .frame(height: IslandPillMetrics.height(sizes))
+        .contentShape(Capsule())
+        .glassEffect(
+            highlighted
+                ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive()
+                : .regular.interactive(),
+            in: Capsule()
+        )
+    }
+}
+
+extension IslandGlassPill where Lead == EmptyView, Trail == EmptyView {
+    init(title: String, highlighted: Bool = false, quiet: Bool = false) {
+        self.init(title: title, highlighted: highlighted, quiet: quiet, lead: { EmptyView() }, trail: { EmptyView() })
+    }
+}
+
+extension IslandGlassPill where Trail == EmptyView {
+    init(title: String, highlighted: Bool = false, quiet: Bool = false, @ViewBuilder lead: @escaping () -> Lead) {
+        self.init(title: title, highlighted: highlighted, quiet: quiet, lead: lead, trail: { EmptyView() })
+    }
+}
+
+/// Removable capsule chip built on `IslandGlassPill` so active filter chips always match
+/// bar pills in height, typography, and trailing glyph sizing.
+struct IslandFilterChip<Lead: View>: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    @ViewBuilder var lead: () -> Lead
+    var remove: () -> Void
+
+    var body: some View {
+        Button(action: remove) {
+            IslandGlassPill(title: title) {
+                lead()
+            } trail: {
+                Image(systemName: "xmark")
+                    .font(sizes.font(.caption2, weight: .bold))
+                    .foregroundStyle(.inkSecond)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint("Removes this filter")
+    }
+}
+
+extension IslandFilterChip where Lead == EmptyView {
+    init(title: String, remove: @escaping () -> Void) {
+        self.init(title: title, lead: { EmptyView() }, remove: remove)
+    }
+}
+
+/// A compact removable project chip representing a single project or a whole selected subtree.
+struct IslandCompactProjectChip: Identifiable {
+    var id: String
+    var title: String
+    var tile: Tile?
+    var removedIDs: Set<String>
+}
+
+/// Shared parent-to-children lookup, subtree walk, and chip compaction for the nested project tree.
+enum IslandProjectTreeHelper {
+    static func childrenByParent(in options: [IslandProjectOption]) -> [String: [String]] {
+        var map: [String: [String]] = [:]
+        for option in options {
+            if let parentID = option.parentID {
+                map[parentID, default: []].append(option.id)
+            }
+        }
+        return map
+    }
+
+    static func descendants(of id: String, children: [String: [String]]) -> [String] {
+        var out: [String] = []
+        var stack = Array((children[id] ?? []).reversed())
+        var seen = Set<String>([id])
+        while let next = stack.popLast() {
+            guard seen.insert(next).inserted else { continue }
+            out.append(next)
+            if let kids = children[next] {
+                stack.append(contentsOf: kids.reversed())
+            }
+        }
+        return out
+    }
+
+    static func compactSelectedChips(
+        selected: Set<String>,
+        tree: [IslandProjectOption],
+        fallback: [IslandProjectOption],
+        children: [String: [String]]
+    ) -> [IslandCompactProjectChip] {
+        var covered = Set<String>()
+        var chips: [IslandCompactProjectChip] = []
+        for option in tree {
+            guard selected.contains(option.id), !covered.contains(option.id) else { continue }
+            let desc = descendants(of: option.id, children: children)
+            if desc.isEmpty || desc.allSatisfy({ selected.contains($0) }) {
+                let removed = Set([option.id] + desc)
+                covered.formUnion(removed)
+                chips.append(IslandCompactProjectChip(id: option.id, title: option.name, tile: option.tile, removedIDs: removed))
+            } else {
+                covered.insert(option.id)
+                chips.append(IslandCompactProjectChip(id: option.id, title: option.name, tile: option.tile, removedIDs: [option.id]))
+            }
+        }
+        let treeIDs = Set(tree.map(\.id))
+        for id in selected.subtracting(treeIDs).sorted() {
+            let option = fallback.first { $0.id == id }
+            let label = option?.name ?? (id == TodayKinds.unfiled ? "Unlinked" : id)
+            chips.append(IslandCompactProjectChip(id: id, title: label, tile: option?.tile, removedIDs: [id]))
+        }
+        return chips
+    }
+}
+
+/// Compact color swatch shared by task flag filter pills/chips and project priority rows.
+struct IslandFlagSwatch: View {
+    private enum Kind {
+        case urgent
+        case flag(Flag)
+    }
+
+    private var kind: Kind
+    private var active: Bool
+
+    init(flag: Flag, active: Bool = false) {
+        self.kind = .flag(flag)
+        self.active = active
+    }
+
+    init(filter: IslandTaskFlagFilter, active: Bool = false) {
+        if let flag = filter.flag {
+            self.kind = .flag(flag)
+        } else {
+            self.kind = .urgent
+        }
+        self.active = active
     }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Menu {
-                menuItems
-            } label: {
-                pill
+        switch kind {
+        case .urgent:
+            Circle()
+                .fill(active ? Color.onAction : TodayLook.urgent.color)
+                .frame(width: 7, height: 7)
+        case let .flag(flag):
+            Capsule()
+                .fill(active ? Color.onAction : flag.color)
+                .frame(width: 4, height: 11)
+        }
+    }
+}
+
+/// Compact capsule toggle pill used across the inline filter panel and priorities rows.
+struct IslandFilterPill<Lead: View>: View {
+    @Environment(\.sizes) private var sizes
+    var title: String
+    var count: Int? = nil
+    var active: Bool
+    @ViewBuilder var lead: () -> Lead
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                lead()
+                Text(title)
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .lineLimit(1)
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(sizes.font(.caption2, weight: .medium).monospacedDigit())
+                        .foregroundStyle(active ? Color.onAction.opacity(0.82) : TodayLook.inkSecond.color)
+                }
             }
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            if selectedProject != nil {
+            .foregroundStyle(active ? .onAction : .ink)
+            .padding(.horizontal, sizes(10))
+            .frame(height: IslandPillMetrics.height(sizes))
+            .background(active ? Color.action : TodayLook.fillQuiet.color, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+extension IslandFilterPill where Lead == EmptyView {
+    init(title: String, count: Int? = nil, active: Bool, action: @escaping () -> Void) {
+        self.init(title: title, count: count, active: active, lead: { EmptyView() }, action: action)
+    }
+}
+
+enum IslandProjectCheckState { case off, mixed, on }
+
+/// Reusable searchable nested project tree list with folding chevrons, leading priority
+/// stripes, optional task counts, and tri-state or binary checkboxes.
+struct IslandProjectTreeList: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    var projectTree: [IslandProjectOption]
+    var countForOption: (IslandProjectOption, [String: IslandProjectOption], [String: [String]]) -> Int = { option, _, _ in
+        option.openCount + option.suggestedCount
+    }
+    var checkState: (IslandProjectOption, [String: [String]]) -> IslandProjectCheckState
+    var onToggle: (IslandProjectOption, [String: [String]]) -> Void
+    var focusSearchTrigger: Int = 0
+    var maxScrollHeight: CGFloat? = 236
+    var emptyText: String = "No projects yet."
+
+    @State private var query = ""
+    @State private var foldedBranches: Set<String> = []
+    @FocusState private var searchFocused: Bool
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func hasFoldedAncestor(_ option: IslandProjectOption, byID: [String: IslandProjectOption]) -> Bool {
+        var cursor = option.parentID
+        var visited = Set<String>()
+        while let current = cursor, visited.insert(current).inserted {
+            if foldedBranches.contains(current) { return true }
+            cursor = byID[current]?.parentID
+        }
+        return false
+    }
+
+    private func visibleOptions(byID: [String: IslandProjectOption]) -> [IslandProjectOption] {
+        if !trimmedQuery.isEmpty {
+            return projectTree.filter { option in
+                SearchField.matches(option.name, typed: trimmedQuery)
+                    || (option.path.map { SearchField.matches($0, typed: trimmedQuery) } ?? false)
+            }
+        }
+        return projectTree.filter { !hasFoldedAncestor($0, byID: byID) }
+    }
+
+    var body: some View {
+        let byID = Dictionary(uniqueKeysWithValues: projectTree.map { ($0.id, $0) })
+        let children = IslandProjectTreeHelper.childrenByParent(in: projectTree)
+        let shown = visibleOptions(byID: byID)
+        let hasTreeChildren = trimmedQuery.isEmpty && shown.contains { !(children[$0.id] ?? []).isEmpty }
+
+        VStack(alignment: .leading, spacing: 8) {
+            searchField
+            if shown.isEmpty {
+                Text(trimmedQuery.isEmpty ? emptyText : "No matching projects.")
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.inkSecond)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let maxScrollHeight, shown.count > 6 {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        treeRows(shown: shown, byID: byID, children: children, reserveChevronRoom: hasTreeChildren)
+                    }
+                }
+                .frame(height: maxScrollHeight)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    treeRows(shown: shown, byID: byID, children: children, reserveChevronRoom: hasTreeChildren)
+                }
+            }
+        }
+        .onAppear {
+            if focusSearchTrigger > 0 { searchFocused = true }
+        }
+        .onChange(of: focusSearchTrigger) { _, newValue in
+            if newValue > 0 { searchFocused = true }
+        }
+    }
+
+    @ViewBuilder private func treeRows(
+        shown: [IslandProjectOption],
+        byID: [String: IslandProjectOption],
+        children: [String: [String]],
+        reserveChevronRoom: Bool
+    ) -> some View {
+        ForEach(shown) { option in
+            let kids = children[option.id] ?? []
+            IslandProjectTreeRow(
+                option: option,
+                hasChildren: !kids.isEmpty,
+                isSearching: !trimmedQuery.isEmpty,
+                reserveChevronRoom: reserveChevronRoom,
+                isFolded: foldedBranches.contains(option.id),
+                taskCount: countForOption(option, byID, children),
+                checkState: checkState(option, children),
+                onToggleFold: {
+                    withAnimation(.snappy) {
+                        if foldedBranches.contains(option.id) {
+                            foldedBranches.remove(option.id)
+                        } else {
+                            foldedBranches.insert(option.id)
+                        }
+                    }
+                },
+                onToggleSelect: {
+                    onToggle(option, children)
+                }
+            )
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(sizes.font(.footnote, weight: .medium))
+                .foregroundStyle(.inkQuiet)
+                .accessibilityHidden(true)
+            TextField("Search projects\u{2026}", text: $query)
+                .textFieldStyle(.plain)
+                .font(sizes.text.footnote)
+                .focused($searchFocused)
+                .autocorrectionDisabled()
+                #if os(iOS)
+            .textInputAutocapitalization(.never)
+                #endif
+            if !query.isEmpty {
                 Button {
-                    withAnimation(.snappy) { selectedProject = nil }
+                    query = ""
                 } label: {
-                    Image(systemName: "xmark").font(sizes.text.footnote.weight(.bold)).foregroundStyle(.inkSecond)
-                        .padding(8).contentShape(Circle())
+                    Image(systemName: "xmark.circle.fill")
+                        .font(sizes.font(.footnote))
+                        .foregroundStyle(.inkQuiet)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("Clear project filter")
+                .accessibilityLabel("Clear project search")
             }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(TodayLook.bed(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Reusable scope presets, inline project search, and clean multi-select nested tree picker.
+struct IslandProjectTreePicker: View {
+    var projectTree: [IslandProjectOption]
+    @Binding var scope: IslandScope
+    @Binding var selectedProjects: Set<String>
+    var countForOption: ((IslandProjectOption, [String: IslandProjectOption], [String: [String]]) -> Int)? = nil
+    var focusSearchTrigger: Int = 0
+
+    private var hasClosed: Bool {
+        projectTree.contains { !$0.active && $0.id != TodayKinds.unfiled }
+    }
+
+    private func subtreeTaskCount(
+        for option: IslandProjectOption,
+        byID: [String: IslandProjectOption],
+        children: [String: [String]]
+    ) -> Int {
+        let kids = children[option.id] ?? []
+        if kids.isEmpty {
+            return option.openCount + option.suggestedCount
+        }
+        let ids = [option.id] + IslandProjectTreeHelper.descendants(of: option.id, children: children)
+        return ids.reduce(0) { sum, id in
+            guard let item = byID[id] else { return sum }
+            return sum + item.openCount + item.suggestedCount
         }
     }
 
-    @ViewBuilder private var pill: some View {
-        HStack(spacing: 6) {
-            if let picked {
-                if let tile = picked.tile { TileView(tile: tile, size: .row) }
-                Text(picked.name).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
-            } else if selectedProject != nil {
-                Text("Project").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink)
+    private func checkState(for id: String, children: [String: [String]]) -> IslandProjectCheckState {
+        let selectedSelf = selectedProjects.contains(id)
+        let desc = IslandProjectTreeHelper.descendants(of: id, children: children)
+        if desc.isEmpty {
+            return selectedSelf ? .on : .off
+        }
+        let allChildrenSelected = desc.allSatisfy { selectedProjects.contains($0) }
+        if selectedSelf && allChildrenSelected {
+            return .on
+        }
+        if selectedSelf || desc.contains(where: { selectedProjects.contains($0) }) {
+            return .mixed
+        }
+        return .off
+    }
+
+    private func toggleProject(_ id: String, children: [String: [String]]) {
+        let ids = [id] + IslandProjectTreeHelper.descendants(of: id, children: children)
+        withAnimation(.snappy) {
+            if checkState(for: id, children: children) == .on {
+                selectedProjects.subtract(ids)
             } else {
-                Text(scope.label).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
+                selectedProjects.formUnion(ids)
             }
-            Image(systemName: "chevron.down").font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkQuiet)
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .contentShape(Capsule())
-        .glassEffect(
-            selectedProject != nil ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
     }
 
-    @ViewBuilder private var menuItems: some View {
-        let ranked = projects.filter { $0.id != TodayKinds.unfiled && $0.active }
-        let flagged = ranked.filter(\.important)
-        let others = ranked.filter { !$0.important }
-        Button {
-            choose(nil, .important)
-        } label: {
-            check("Important projects", selectedProject == nil && scope == .important)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            scopePills
+            IslandProjectTreeList(
+                projectTree: projectTree,
+                countForOption: countForOption ?? subtreeTaskCount,
+                checkState: { option, children in
+                    checkState(for: option.id, children: children)
+                },
+                onToggle: { option, children in
+                    toggleProject(option.id, children: children)
+                },
+                focusSearchTrigger: focusSearchTrigger,
+                maxScrollHeight: 236
+            )
         }
-        Button {
-            choose(nil, .all)
-        } label: {
-            check("All projects", selectedProject == nil && scope == .all)
-        }
-        if !ranked.isEmpty {
-            Divider()
-            ForEach(flagged + others) { project in
-                Button {
-                    choose(project.id, scope)
-                } label: {
-                    check(project.counted.isEmpty ? project.name : "\(project.name), \(project.counted)", selectedProject == project.id)
+    }
+
+    private var scopePills: some View {
+        let presets: [IslandScope] = hasClosed ? [.all, .important, .noProject, .closed] : [.all, .important, .noProject]
+        return WrapLayout(spacing: 6) {
+            ForEach(presets, id: \.self) { preset in
+                let active = selectedProjects.isEmpty && scope == preset
+                IslandFilterPill(title: preset.shortLabel, active: active) {
+                    Image(systemName: preset.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                } action: {
+                    withAnimation(.snappy) {
+                        scope = preset
+                        selectedProjects.removeAll()
+                    }
                 }
             }
         }
-        Divider()
-        Button {
-            choose(nil, .noProject)
-        } label: {
-            check("On no project", selectedProject == nil && scope == .noProject)
+    }
+}
+
+private struct IslandProjectTreeRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    var option: IslandProjectOption
+    var hasChildren: Bool
+    var isSearching: Bool
+    var reserveChevronRoom: Bool
+    var isFolded: Bool
+    var taskCount: Int
+    var checkState: IslandProjectCheckState
+    var onToggleFold: () -> Void
+    var onToggleSelect: () -> Void
+
+    @State private var hovering = false
+
+    private var indent: CGFloat {
+        isSearching ? 0 : CGFloat(min(option.depth, 4)) * 16
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        HStack(spacing: 4) {
+            if !isSearching && hasChildren {
+                Button(action: onToggleFold) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.inkQuiet)
+                        .rotationEffect(.degrees(isFolded ? 0 : 90))
+                        .frame(width: 16, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFolded ? "Show child projects" : "Hide child projects")
+            } else if !isSearching && reserveChevronRoom {
+                Color.clear
+                    .frame(width: 16, height: 24)
+                    .accessibilityHidden(true)
+            }
+
+            Button(action: onToggleSelect) {
+                HStack(spacing: 8) {
+                    if let tile = option.tile {
+                        TileView(tile: tile, size: .chip)
+                    } else {
+                        Image(systemName: "plus")
+                            .font(sizes.font(.caption2, weight: .bold))
+                            .foregroundStyle(.inkSecond)
+                            .frame(width: 20, height: 20)
+                            .overlay(
+                                shape.strokeBorder(TodayLook.line(scheme), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                            )
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(option.name)
+                            .font(sizes.text.footnote.weight(option.depth == 0 ? .semibold : .medium))
+                            .foregroundStyle(.ink)
+                            .lineLimit(1)
+                        if isSearching, let path = option.path, !path.isEmpty {
+                            Text(path)
+                                .font(sizes.font(.caption2))
+                                .foregroundStyle(.inkSecond)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    if !option.active && option.id != TodayKinds.unfiled {
+                        Text("Closed")
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                    }
+                    if taskCount > 0 {
+                        Text("\(taskCount)")
+                            .font(sizes.font(.caption, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.inkQuiet)
+                    }
+                    checkBox
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(option.name)
+            .accessibilityAddTraits(checkState == .on ? .isSelected : [])
         }
-        if projects.contains(where: { !$0.active }) {
-            Button {
-                choose(nil, .closed)
-            } label: {
-                check("Closed with open work", selectedProject == nil && scope == .closed)
+        .padding(.leading, 12 + indent)
+        .padding(.trailing, 8)
+        .overlay(alignment: .leading) {
+            if let flag = option.flag {
+                StripeView(stripe: Stripe(flag))
+                    .padding(.leading, 4)
+                    .padding(.vertical, 6)
             }
         }
-        Divider()
-        Button("Browse all projects\u{2026}", action: browseAll)
+        .background(
+            checkState == .on
+                ? TodayLook.ink.color.opacity(scheme == .dark ? 0.10 : 0.05)
+                : (hovering ? TodayLook.fillQuiet.color.opacity(0.85) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .onHover { hovering = $0 }
     }
 
-    @ViewBuilder private func check(_ title: String, _ on: Bool) -> some View {
-        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
-    }
-
-    private func choose(_ project: String?, _ value: IslandScope) {
-        withAnimation(.snappy) {
-            selectedProject = project
-            scope = value
+    private var checkBox: some View {
+        let box = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return ZStack {
+            switch checkState {
+            case .off:
+                box.strokeBorder(TodayLook.inkQuiet.color.opacity(0.45), lineWidth: 1.25)
+            case .mixed:
+                box.fill(Color.action.opacity(0.75))
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.onAction)
+            case .on:
+                box.fill(Color.action)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.onAction)
+            }
         }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
     }
 }
 
@@ -396,15 +1454,15 @@ struct IslandDetailHeader<Trailing: View>: View {
                 Button {
                     back?()
                 } label: {
-                    HStack(spacing: 4) {
-                        if back != nil { Image(systemName: "chevron.left").font(sizes.text.footnote.weight(.bold)) }
-                        Text(place ?? words.back).font(sizes.text.footnote.weight(.semibold)).lineLimit(1)
+                    IslandGlassPill(title: place ?? words.back, quiet: true) {
+                        if back != nil {
+                            Image(systemName: "chevron.left")
+                                .font(sizes.font(.caption2, weight: .bold))
+                                .foregroundStyle(.inkSecond)
+                        }
                     }
-                    .foregroundStyle(.inkSecond)
-                    .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
                 .disabled(back == nil)
                 .accessibilityLabel(words.back)
             }
