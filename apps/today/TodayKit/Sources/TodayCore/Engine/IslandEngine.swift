@@ -147,10 +147,18 @@ extension DayEngine {
         out.updateProjectTree = buildProjectTree(from: out.updateProjects, includeIDs: updateIDs, includeEmpty: false)
         out.activeProjectTree = buildProjectTree(from: out.taskProjects, includeEmpty: true)
 
-        // Needs You: tool calls, proposed closures, blocking sessions, urgent tasks, and top actionable tasks.
+        // Needs You: tool calls, all proposed record changes, blocking sessions, urgent tasks, and top actionable tasks.
         let calls = toolApprovals
         let suggested = day.suggestions.sorted { $0.id < $1.id }.map(patchPresentation)
-        let closures = suggested.filter { if case let .patch(_, _, _, _, _, _, isClosure, _, _) = $0 { isClosure } else { false } }
+        var taskSuggestions: [String: [ApprovalPresentation]] = [:]
+        for approval in suggested {
+            if case let .patch(_, _, targetPath, _, _, _, _, _, _) = approval,
+                let reference = RecordReference(path: targetPath),
+                reference.kind == TodayKinds.task
+            {
+                taskSuggestions[reference.recordID, default: []].append(approval)
+            }
+        }
         let blocking = sessionsBlocking
         let running = sessionsRunning
         let urgent = day.tasks.filter { $0.isOpen && $0.urgent }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
@@ -161,26 +169,32 @@ extension DayEngine {
             guard case let .session(sessionRow) = item.row.body else { return true }
             return blockingIDs.contains(sessionRow.id)
         }
-        out.now.approvals = calls + closures
+        out.now.approvals = calls + suggested
         out.now.sessions = blocking
         out.now.runningSessions = running
+        out.now.runningRuns = runs.filter(\.isRunning)
         out.now.urgentTasks = urgent
         out.now.topNext = Array(filteredNext.prefix(5))
         out.now.timeline = (pane.above + pane.today.items).filter(Self.islandKeeps)
+        out.taskSuggestions = taskSuggestions
         out.now.needsYou = needsYouItems(
-            approvals: out.now.approvals, sessions: blocking, urgentTasks: urgent, topNext: out.now.topNext, urgentIDs: urgentIDs)
+            approvals: out.now.approvals, sessions: blocking, urgentTasks: urgent, topNext: out.now.topNext, urgentIDs: urgentIDs,
+            facts: facts)
 
-        // Moss.
-        out.moss.approvals = calls + suggested
-        out.moss.runs = runs
+        // Coding sessions (external T3/Claude sessions belong to projects & tasks, not Moss).
         let held = sessions.sorted { ($0.lastActive ?? .distantPast, $0.id) > ($1.lastActive ?? .distantPast, $1.id) }
-        out.moss.sessions = held
+        out.sessions = held
         for session in held {
             if let chip = sessionProject(session) { out.sessionProjects[session.id] = chip }
             let linkedTasks = self.tasks(of: session).map { taskLine($0) }
             if !linkedTasks.isEmpty { out.sessionTasks[session.id] = linkedTasks }
         }
-        out.moss.pendingCount = out.moss.approvals.count + blocking.count
+
+        // Moss.
+        out.moss.approvals = calls + suggested
+        out.moss.runs = runs
+        out.moss.sessions = []
+        out.moss.pendingCount = out.moss.approvals.count
         out.moss.rules = day.rules.map { rule in
             RulePresentation(
                 id: rule.id, text: rule.text, scope: Self.capitalised(rule.scope), match: rule.match, effect: Self.capitalised(rule.effect),
@@ -240,10 +254,25 @@ extension DayEngine {
         return out
     }
 
+    private func taskRecordSymbol(for task: TaskItem?) -> String {
+        guard let task else { return RecordKind.task.symbol }
+        if let kind = taskEnrichment(task).originKind, kind != .record && kind != .summary {
+            return kind.symbol
+        }
+        return RecordKind.task.symbol
+    }
+
     private func needsYouItems(
-        approvals: [ApprovalPresentation], sessions: [AgentSession], urgentTasks: [OpenTasksPage.Row], topNext: [NextRow], urgentIDs: Set<String>
+        approvals: [ApprovalPresentation], sessions: [AgentSession], urgentTasks: [OpenTasksPage.Row], topNext: [NextRow],
+        urgentIDs: Set<String>, facts: NextFacts
     ) -> [IslandNeedsYouItem] {
         var items: [IslandNeedsYouItem] = []
+        var taskOrder: [String] = []
+        var taskPatches: [String: [ApprovalPresentation]] = [:]
+        var listOrder: [String] = []
+        var listPatches: [String: [ApprovalPresentation]] = [:]
+        var otherPatches: [ApprovalPresentation] = []
+
         for approval in approvals {
             switch approval {
             case let .toolCall(id, _, tool, callable, _, argumentsSummary, _, _, approve, deny):
@@ -254,25 +283,20 @@ extension DayEngine {
                     IslandNeedsYouItem(
                         id: approval.id, kind: .toolApproval, title: approval.title, subtitle: detail, recordPath: "\(TodayKinds.approval)/\(id)",
                         target: .approval(approval), primaryAction: allow, secondaryAction: deny))
-            case let .patch(_, _, targetPath, targetTitle, summary, rationale, _, accept, reject):
+            case let .patch(_, _, targetPath, _, _, _, _, _, _):
                 let reference = RecordReference(path: targetPath)
-                let projectID: String? =
-                    switch reference?.kind {
-                    case TodayKinds.task?: day.task(reference!.recordID)?.list
-                    case TodayKinds.list?: reference?.recordID
-                    default: nil
-                    }
-                let projectChip = chip(projectID)
-                let project =
-                    projectChip?.name
-                    ?? reference.flatMap { $0.kind == TodayKinds.task ? day.task($0.recordID)?.list : nil }
-                    .flatMap(day.list).map(pathName).map(IslandProjectOption.short)
-                let detail = [projectChip == nil ? project : nil, summary, rationale].compactMap { $0 }.filter { !$0.isEmpty }
-                    .joined(separator: " · ")
-                items.append(
-                    IslandNeedsYouItem(
-                        id: approval.id, kind: .proposedChange, title: targetTitle, subtitle: detail, recordPath: targetPath, projectName: project,
-                        project: projectChip, target: .approval(approval), primaryAction: accept, secondaryAction: reject))
+                switch reference?.kind {
+                case TodayKinds.task?:
+                    let taskID = reference!.recordID
+                    if taskPatches[taskID] == nil { taskOrder.append(taskID) }
+                    taskPatches[taskID, default: []].append(approval)
+                case TodayKinds.list?:
+                    let listID = reference!.recordID
+                    if listPatches[listID] == nil { listOrder.append(listID) }
+                    listPatches[listID, default: []].append(approval)
+                default:
+                    otherPatches.append(approval)
+                }
             }
         }
         for session in sessions {
@@ -309,10 +333,71 @@ extension DayEngine {
             let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
             let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
+            let patches = taskPatches[row.id] ?? []
             items.append(
                 IslandNeedsYouItem(
                     id: "urgent:" + row.id, kind: .urgentTask, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(row.id)",
-                    projectName: project, project: projectChip, target: .route(row.opens), primaryAction: row.tick))
+                    projectName: project, project: projectChip, target: .route(row.opens), primaryAction: row.tick,
+                    suggestedChanges: patches))
+        }
+        for taskID in taskOrder where seenTaskIDs.insert(taskID).inserted {
+            let patches = taskPatches[taskID] ?? []
+            let task = day.task(taskID)
+            let open = task.map { openRow($0, with: facts) }
+            let projectChip = task?.list.flatMap { chip($0) }
+            let project = projectChip?.name ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let contextLine = open?.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
+            let baseDetail = [projectChip == nil ? project : nil, contextLine, open?.line].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            let countLabel = patches.count == 1 ? "1 suggested change" : "\(patches.count) suggested changes"
+            let subtitle = baseDetail.isEmpty ? countLabel : baseDetail
+            let fallbackTitle = if case let .patch(_, _, _, targetTitle, _, _, _, _, _) = patches.first { targetTitle } else { "Task" }
+            let target: IslandNeedsYouTarget =
+                task != nil ? .route(.task(taskID)) : (patches.first.map { .approval($0) } ?? .route(.task(taskID)))
+            items.append(
+                IslandNeedsYouItem(
+                    id: "task-suggestion:" + taskID,
+                    kind: .proposedChange,
+                    recordSymbol: taskRecordSymbol(for: task),
+                    title: task?.name ?? fallbackTitle,
+                    subtitle: subtitle,
+                    recordPath: "\(TodayKinds.task)/\(taskID)",
+                    projectName: project,
+                    project: projectChip,
+                    target: target,
+                    suggestedChanges: patches
+                )
+            )
+        }
+        for listID in listOrder {
+            let patches = listPatches[listID] ?? []
+            let list = day.list(listID)
+            let parentName = list?.parent.flatMap(day.list).map(pathName)
+            let subtitle = parentName.map { "Project · \($0)" } ?? "Project"
+            let fallbackTitle = if case let .patch(_, _, _, targetTitle, _, _, _, _, _) = patches.first { targetTitle } else { "Project" }
+            let target: IslandNeedsYouTarget =
+                list != nil ? .route(.project(listID)) : (patches.first.map { .approval($0) } ?? .route(.project(listID)))
+            items.append(
+                IslandNeedsYouItem(
+                    id: "project-suggestion:" + listID,
+                    kind: .proposedChange,
+                    recordSymbol: "folder.fill",
+                    title: list.map(pathName) ?? fallbackTitle,
+                    subtitle: subtitle,
+                    recordPath: "\(TodayKinds.list)/\(listID)",
+                    target: target,
+                    suggestedChanges: patches
+                )
+            )
+        }
+        for approval in otherPatches {
+            if case let .patch(_, _, targetPath, targetTitle, summary, rationale, _, accept, reject) = approval {
+                let detail = [summary, rationale].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                items.append(
+                    IslandNeedsYouItem(
+                        id: approval.id, kind: .proposedChange, title: targetTitle, subtitle: detail, recordPath: targetPath,
+                        target: .approval(approval), primaryAction: accept, secondaryAction: reject))
+            }
         }
         var addedNext = 0
         for item in topNext {
@@ -325,19 +410,21 @@ extension DayEngine {
                 default: nil
                 }
             guard let taskID, !urgentIDs.contains(taskID), seenTaskIDs.insert(taskID).inserted else { continue }
-            let projectChip = day.task(taskID)?.list.flatMap { chip($0) } ?? row.project
+            let task = day.task(taskID)
+            let projectChip = task?.list.flatMap { chip($0) } ?? row.project
             let project =
                 projectChip?.name
                 ?? row.project.map(\.name).map(IslandProjectOption.short)
-                ?? day.task(taskID)?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+                ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
             let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
             let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
             let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
             items.append(
                 IslandNeedsYouItem(
-                    id: "next:" + taskID, kind: .actionTask, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)",
-                    projectName: project, project: projectChip, target: .route(.task(taskID)), primaryAction: tick))
+                    id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task), title: row.title, subtitle: detail,
+                    recordPath: "\(TodayKinds.task)/\(taskID)", projectName: project, project: projectChip, target: .route(.task(taskID)),
+                    primaryAction: tick))
             addedNext += 1
         }
         return items

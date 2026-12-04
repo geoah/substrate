@@ -50,20 +50,23 @@ struct IslandNowTab: View {
     private func needsYouRow(_ item: IslandNeedsYouItem) -> some View {
         let baseSubtitle = item.subtitle.isEmpty ? item.kind.label : item.subtitle
         let line =
-            if item.kind == .proposedChange && !baseSubtitle.hasPrefix("✨") {
+            if item.kind == .proposedChange && item.suggestedChanges.isEmpty && !baseSubtitle.hasPrefix("✨") {
                 "✨ " + baseSubtitle
             } else {
                 baseSubtitle
             }
+        let hasSparkle = item.kind == .proposedChange || item.kind == .toolApproval || !item.suggestedChanges.isEmpty
         let picker = projectPicker(for: item)
         return IslandRow(
             title: item.title,
             line: line,
             assignProject: item.project == nil ? picker : nil,
             tap: .page,
+            suggestions: item.suggestedChanges,
+            onInspectSuggestion: { nav.openDetail(.approval($0)) },
             action: { openDetail(for: item.target) },
             lead: {
-                IslandTypeBadge(symbol: item.kind.symbol, tone: badgeTone(item.kind))
+                IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: badgeTone(item.kind), sparkle: hasSparkle)
             },
             accessory: {
                 needsYouAccessory(item)
@@ -74,7 +77,7 @@ struct IslandNowTab: View {
 
     private func projectPicker(for item: IslandNeedsYouItem) -> IslandRowProjectPicker? {
         switch item.kind {
-        case .urgentTask, .actionTask:
+        case .urgentTask, .actionTask, .proposedChange:
             guard case let .route(.task(taskID)) = item.target else { return nil }
             let selected = item.project?.suggested == false ? item.project?.id : nil
             return IslandRowProjectPicker(
@@ -94,7 +97,7 @@ struct IslandNowTab: View {
             ) { projectID in
                 pane.send(.setSessionProject(session: session.id, project: projectID))
             }
-        case .toolApproval, .proposedChange:
+        case .toolApproval:
             return nil
         }
     }
@@ -145,12 +148,45 @@ struct IslandNowTab: View {
     // MARK: - In progress
 
     @ViewBuilder private var inProgress: some View {
-        if !now.runningSessions.isEmpty {
-            let groups = IslandProjectGroup.group(now.runningSessions, preserveItemOrder: true) { app.island.sessionProjects[$0.id] }
-            IslandSection(id: "now:in-progress", title: "In progress", count: "\(now.runningSessions.count)") {
-                IslandGroupedList(groups: groups) { runningSessionRow($0) }
+        let total = now.runningSessions.count + now.runningRuns.count
+        if total > 0 {
+            IslandSection(id: "now:in-progress", title: "In progress", count: "\(total)") {
+                VStack(spacing: sizes.gap) {
+                    if !now.runningSessions.isEmpty {
+                        let groups = IslandProjectGroup.group(now.runningSessions, preserveItemOrder: true) { app.island.sessionProjects[$0.id] }
+                        IslandGroupedList(groups: groups) { runningSessionRow($0) }
+                    }
+                    if !now.runningRuns.isEmpty {
+                        IslandList(items: now.runningRuns) { runningRunRow($0) }
+                    }
+                }
             }
         }
+    }
+
+    private func runningRunRow(_ run: AgentRunPresentation) -> some View {
+        let lastStep = run.steps.last.map { $0.callable ?? $0.tool }
+        let detail = [run.agentName, run.statusLabel, lastStep]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return IslandRow(
+            title: run.title.isEmpty ? run.actionTitle : run.title,
+            line: detail.isEmpty ? run.statusLabel : detail,
+            tap: .page,
+            action: { nav.openDetail(.run(run)) },
+            lead: {
+                IslandTypeBadge(symbol: "sparkles", tone: .moss)
+            },
+            accessory: {
+                if let door = run.chat, let chat = pane.chat {
+                    IslandRowActionButton(symbol: "bubble.left.fill", label: "Open thread", role: .secondary) {
+                        chat(door, nil)
+                    }
+                }
+                if let stop = run.stop {
+                    IslandRowActionButton(button: stop, symbol: "stop.fill", role: .secondary)
+                }
+            }
+        )
     }
 
     private func runningSessionRow(_ session: AgentSession) -> some View {
@@ -172,7 +208,7 @@ struct IslandNowTab: View {
             tap: .page,
             action: { nav.openDetail(.session(session)) },
             lead: {
-                IslandTypeBadge(symbol: "terminal.fill", tone: .moss)
+                IslandTypeBadge(symbol: "terminal.fill", tone: .accent)
             },
             accessory: {
                 if let url = session.url, !url.isEmpty {

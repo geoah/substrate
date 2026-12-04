@@ -8,6 +8,7 @@ struct IslandCommandPalette: View {
     @Environment(\.pane) private var pane
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.islandAskMoss) private var islandAskMoss
     var app: TodayPresentation
     var askMoss: (String) -> Void
     var openSettings: (() -> Void)?
@@ -97,11 +98,17 @@ struct IslandCommandPalette: View {
 
     @ViewBuilder private var quick: some View {
         if trimmed.isEmpty {
-            ForEach([IslandTab.now, .tasks, .updates, .moss]) { tab in
+            ForEach([IslandTab.now, .tasks, .updates]) { tab in
                 paletteRow(symbol: tab.symbol, title: tab.title, note: "Go to") {
                     close()
                     nav.page = nil
                     nav.tab = tab
+                }
+            }
+            if let islandAskMoss {
+                paletteRow(symbol: "sparkles", title: "Chat with Moss", note: "Open", tint: true) {
+                    close()
+                    islandAskMoss()
                 }
             }
             if let openSettings {
@@ -179,12 +186,12 @@ struct IslandCommandPalette: View {
         } else if item.kind == .approval, let approval = app.island.moss.approvals.first(where: { $0.id == item.id }) {
             nav.openDetail(.approval(approval))
         } else if item.kind == .session, item.id.hasPrefix("session:"),
-            let session = app.island.moss.sessions.first(where: { "session:" + $0.id == item.id })
+            let session = app.island.sessions.first(where: { "session:" + $0.id == item.id })
         {
             nav.openDetail(.session(session))
         } else if item.kind == .approval {
             nav.page = nil
-            nav.tab = .moss
+            nav.tab = .now
         } else if let url = item.url {
             pane.openURL(url)
         }

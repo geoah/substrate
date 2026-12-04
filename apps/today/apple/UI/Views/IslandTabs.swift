@@ -34,7 +34,6 @@ struct IslandTabsView: View {
                             prioritiesPage: prioritiesPage
                         )
                     }
-                case .moss: IslandMossTab(app: app)
                 }
             }
             .padding(.horizontal, sizes.side)
@@ -157,14 +156,25 @@ struct IslandTasksTab: View {
         let matchingNonMode = inProject.flatMap(\.rows).filter { matchesNonModeFilters($0) }
         let openCount = matchingNonMode.filter { !$0.suggested }.count
         let suggestedCount = matchingNonMode.filter(\.suggested).count
-        let waitingCount = matchingNonMode.filter { !$0.suggested && waiting.contains($0.id) }.count
+        let activeSessions: [AgentSession] =
+            if nav.tasksFlagFilters.isEmpty && nav.tasksSourceFilter == nil {
+                app.island.sessions.filter { session in
+                    guard !session.putAway && session.state != .finished else { return false }
+                    let projectID = app.island.sessionProjects[session.id]?.id ?? TodayKinds.unfiled
+                    return islandProjectShown(projectID, options: tree, picked: nav.selectedProjects, scope: scope)
+                }
+            } else {
+                []
+            }
+        let waitingSessions = nav.tasksMode == .waiting ? activeSessions : []
+        let waitingCount = matchingNonMode.filter { !$0.suggested && waiting.contains($0.id) }.count + activeSessions.count
 
         let groups = inProject.compactMap { group -> OpenTasksPage.Group? in
             var kept = group
             kept.rows = group.rows.filter { keeps($0, waiting: waiting) }
             return kept.rows.isEmpty ? nil : kept
         }
-        let total = groups.reduce(0) { $0 + $1.rows.count }
+        let total = groups.reduce(0) { $0 + $1.rows.count } + waitingSessions.count
 
         IslandHeader(
             title: "Tasks",
@@ -220,7 +230,15 @@ struct IslandTasksTab: View {
             )
         }
         taskGroups(groups, tree: tree, waiting: waiting)
-        if groups.isEmpty {
+        if !waitingSessions.isEmpty {
+            let sessionGroups = IslandProjectGroup.group(waitingSessions, preserveItemOrder: true) {
+                app.island.sessionProjects[$0.id]
+            }
+            IslandSection(id: "tasks:waiting-sessions", title: "Coding sessions", count: "\(waitingSessions.count)") {
+                IslandGroupedList(groups: sessionGroups) { sessionRow($0) }
+            }
+        }
+        if groups.isEmpty && waitingSessions.isEmpty {
             emptyState(activeCount: activeCount)
         }
     }
@@ -821,10 +839,19 @@ struct IslandTasksTab: View {
             } else {
                 fallbackSubtitle
             }
-        let caution: String? = row.closure.map {
-            let reason = $0.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return "✨ \(reason.isEmpty ? "Looks finished" : reason)"
+        let suggestions = app.island.taskSuggestions[row.id] ?? []
+        let hasClosureSuggestion = suggestions.contains {
+            if case let .patch(_, _, _, _, _, _, isClosure, _, _) = $0 { isClosure } else { false }
         }
+        let caution: String? =
+            if hasClosureSuggestion {
+                nil
+            } else {
+                row.closure.map {
+                    let reason = $0.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return "✨ \(reason.isEmpty ? "Looks finished" : reason)"
+                }
+            }
         let picker = IslandRowProjectPicker(
             projects: app.island.activeProjects,
             selectedID: project?.id,
@@ -840,9 +867,11 @@ struct IslandTasksTab: View {
             stripe: row.stripe,
             assignProject: project == nil ? picker : nil,
             tap: .page,
+            suggestions: suggestions,
+            onInspectSuggestion: { nav.openDetail(.approval($0)) },
             action: { nav.openDetail(.route(row.opens)) },
             lead: {
-                IslandTypeBadge(symbol: badge.symbol, tone: badge.tone)
+                IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: row.suggested || !suggestions.isEmpty)
             },
             accessory: {
                 if row.suggested {
@@ -879,12 +908,75 @@ struct IslandTasksTab: View {
             return (row.originKind?.symbol ?? Glyph.urgent.systemName, .urgent)
         }
         if row.suggested {
-            return (row.originKind?.symbol ?? "sparkles", .moss)
+            let symbol = row.originKind.flatMap { $0 != .record && $0 != .summary ? $0.symbol : nil } ?? Glyph.task.systemName
+            return (symbol, .moss)
         }
         if isWaiting {
             return (row.originKind?.symbol ?? "hourglass", .caution)
         }
         return (row.originKind?.symbol ?? Glyph.task.systemName, .accent)
+    }
+
+    private func sessionRow(_ session: AgentSession) -> some View {
+        let chip = app.island.sessionProjects[session.id]
+        let statusLabel =
+            switch session.state {
+            case .failed: "Failed"
+            case .waiting: "Waiting"
+            case .running, .finished: "Running"
+            }
+        let detail = [chip == nil ? session.project : nil, session.tool, session.question ?? session.lastLine ?? statusLabel]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let picker = IslandRowProjectPicker(
+            projects: app.island.activeProjects,
+            selectedID: session.list,
+            enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+            disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
+        ) { projectID in
+            pane.send(.setSessionProject(session: session.id, project: projectID))
+        }
+        let tone: IslandTypeBadge.Tone =
+            switch session.state {
+            case .failed: .urgent
+            case .waiting: .caution
+            case .running, .finished: .moss
+            }
+        let settleTick = ButtonPresentation(
+            "Mark session done",
+            glyph: .done,
+            iconOnly: true,
+            role: .quiet,
+            command: .settleSession(id: session.id),
+            said: "Mark \(session.name) done"
+        )
+        return IslandRow(
+            title: session.name,
+            line: detail,
+            assignProject: chip == nil ? picker : nil,
+            tap: .page,
+            action: { nav.openDetail(.session(session)) }
+        ) {
+            IslandTypeBadge(
+                symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill",
+                tone: tone
+            )
+        } accessory: {
+            if let url = session.url, !url.isEmpty {
+                IslandRowActionButton(
+                    symbol: Symbol.leaves.systemName,
+                    label: session.tool.map { "Open in \($0)" } ?? "Open session",
+                    role: .secondary
+                ) {
+                    pane.openURL(url)
+                }
+            }
+            if !session.putAway {
+                IslandRowTick(button: settleTick)
+            }
+        }
+        .islandProjectContextMenu(chip: chip, picker: picker)
     }
 }
 
