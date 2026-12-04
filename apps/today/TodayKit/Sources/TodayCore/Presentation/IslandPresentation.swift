@@ -451,6 +451,7 @@ public enum IslandNeedsYouTarget: Codable, Equatable, Sendable {
 public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var kind: IslandNeedsYouKind
+    public var recordSymbol: String? = nil
     public var title: String
     public var subtitle: String
     public var recordPath: String?
@@ -459,14 +460,16 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var target: IslandNeedsYouTarget
     public var primaryAction: ButtonPresentation?
     public var secondaryAction: ButtonPresentation?
+    public var suggestedChanges: [ApprovalPresentation] = []
 
     public init(
-        id: String, kind: IslandNeedsYouKind, title: String, subtitle: String, recordPath: String? = nil, projectName: String? = nil,
-        project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
-        secondaryAction: ButtonPresentation? = nil
+        id: String, kind: IslandNeedsYouKind, recordSymbol: String? = nil, title: String, subtitle: String, recordPath: String? = nil,
+        projectName: String? = nil, project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
+        secondaryAction: ButtonPresentation? = nil, suggestedChanges: [ApprovalPresentation] = []
     ) {
         self.id = id
         self.kind = kind
+        self.recordSymbol = recordSymbol
         self.title = title
         self.subtitle = subtitle
         self.recordPath = recordPath
@@ -475,12 +478,14 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         self.target = target
         self.primaryAction = primaryAction
         self.secondaryAction = secondaryAction
+        self.suggestedChanges = suggestedChanges
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
         kind = try values.decode(IslandNeedsYouKind.self, forKey: .kind)
+        recordSymbol = try values.decodeIfPresent(String.self, forKey: .recordSymbol)
         title = try values.decode(String.self, forKey: .title)
         subtitle = try values.decode(String.self, forKey: .subtitle)
         recordPath = try values.decodeIfPresent(String.self, forKey: .recordPath)
@@ -489,6 +494,7 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         target = try values.decode(IslandNeedsYouTarget.self, forKey: .target)
         primaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .primaryAction)
         secondaryAction = try values.decodeIfPresent(ButtonPresentation.self, forKey: .secondaryAction)
+        suggestedChanges = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .suggestedChanges) ?? []
     }
 }
 
@@ -496,12 +502,14 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
 public struct IslandNowPresentation: Codable, Equatable, Sendable {
     /// Unified rows for the single-list Needs You section.
     public var needsYou: [IslandNeedsYouItem] = []
-    /// Tool calls and closures that wait for a yes or no, the oldest first.
+    /// Tool calls and proposed record changes that wait for a yes or no, the oldest first.
     public var approvals: [ApprovalPresentation] = []
     /// Agent sessions that block on the owner (`waiting`, or unseen `failed`).
     public var sessions: [AgentSession] = []
     /// Agent sessions currently running (`state == .running`, unsettled).
     public var runningSessions: [AgentSession] = []
+    /// Background agent runs currently waiting or writing.
+    public var runningRuns: [AgentRunPresentation] = []
     /// Open tasks marked urgent.
     public var urgentTasks: [OpenTasksPage.Row] = []
     /// The first of what Next says to work on.
@@ -517,6 +525,7 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
         approvals = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .approvals) ?? []
         sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
         runningSessions = try values.decodeIfPresent([AgentSession].self, forKey: .runningSessions) ?? []
+        runningRuns = try values.decodeIfPresent([AgentRunPresentation].self, forKey: .runningRuns) ?? []
         urgentTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .urgentTasks) ?? []
         topNext = try values.decodeIfPresent([NextRow].self, forKey: .topNext) ?? []
         timeline = try values.decodeIfPresent([PaneItem].self, forKey: .timeline) ?? []
@@ -524,12 +533,15 @@ public struct IslandNowPresentation: Codable, Equatable, Sendable {
 }
 
 /// The Moss page: what waits for a decision, what agents are doing, and what
-/// the assistant holds as rules and memory.
+/// the assistant holds as rules and memory. External coding sessions live on
+/// `IslandPresentation.sessions`, and `pendingCount` counts pending Moss
+/// approvals only.
 public struct IslandMossPresentation: Codable, Equatable, Sendable {
-    /// What needs the owner's answer: the approvals and the sessions that wait.
+    /// What needs the owner's answer from Moss (pending approvals & suggested changes).
     public var pendingCount = 0
     public var approvals: [ApprovalPresentation] = []
     public var runs: [AgentRunPresentation] = []
+    /// Deprecated: external coding sessions live on `IslandPresentation.sessions`.
     public var sessions: [AgentSession] = []
     public var rules: [RulePresentation] = []
     public var memories: [MemoryPresentation] = []
@@ -598,6 +610,8 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     /// The ids of every open task and every suggested task that waits for an
     /// answer, which the day's unfinished part counts whatever tab ticked it.
     public var openTaskIDs: [String] = []
+    /// Every unsettled external coding session (`today/session`), newest active first.
+    public var sessions: [AgentSession] = []
     /// Resolved project chip for each agent session (`session.id` -> `ProjectChip`).
     public var sessionProjects: [String: ProjectChip] = [:]
     /// Held open tasks linked to each agent session (`session.id` -> `[TaskLine]`).
@@ -606,6 +620,8 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var activeProjects: [ProjectChip] = []
     /// Whether `today/session` accepts an explicit `list` reference.
     public var canSetSessionProject = false
+    /// Pending proposed changes grouped by target task ID (`task.id` -> `[ApprovalPresentation]`).
+    public var taskSuggestions: [String: [ApprovalPresentation]] = [:]
 
     public init() {}
 
@@ -621,10 +637,12 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         activeProjectTree = try values.decodeIfPresent([IslandProjectOption].self, forKey: .activeProjectTree) ?? []
         commands = try values.decodeIfPresent([IslandCommandItem].self, forKey: .commands) ?? []
         openTaskIDs = try values.decodeIfPresent([String].self, forKey: .openTaskIDs) ?? []
+        sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
         sessionProjects = try values.decodeIfPresent([String: ProjectChip].self, forKey: .sessionProjects) ?? [:]
         sessionTasks = try values.decodeIfPresent([String: [TaskLine]].self, forKey: .sessionTasks) ?? [:]
         activeProjects = try values.decodeIfPresent([ProjectChip].self, forKey: .activeProjects) ?? []
         canSetSessionProject = try values.decodeIfPresent(Bool.self, forKey: .canSetSessionProject) ?? false
+        taskSuggestions = try values.decodeIfPresent([String: [ApprovalPresentation]].self, forKey: .taskSuggestions) ?? [:]
     }
 
     /// The projects for a tab.

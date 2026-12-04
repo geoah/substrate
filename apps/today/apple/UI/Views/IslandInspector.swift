@@ -17,6 +17,7 @@ struct IslandDetailPanel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.windowHeight) private var windowHeight
     @Environment(\.islandAskMoss) private var islandAskMoss
+    @Environment(IslandNav.self) private var envNav: IslandNav?
     @Environment(PaneViewState.self) private var envState: PaneViewState?
 
     var app: TodayPresentation
@@ -34,13 +35,17 @@ struct IslandDetailPanel: View {
 
     private var state: PaneViewState { envState ?? fallbackState }
 
+    private var showsFooter: Bool {
+        if case .mossSettings = detail { false } else { true }
+    }
+
     private var maxPanelHeight: CGFloat {
         let available = windowHeight ?? 760
         return max(260, min(available * 0.82, available - 64))
     }
 
     private var maxBodyHeight: CGFloat {
-        max(120, maxPanelHeight - headerHeight - footerHeight - 2)
+        max(120, maxPanelHeight - headerHeight - (showsFooter ? footerHeight + 1 : 0) - 1)
     }
 
     private var resolvedBodyHeight: CGFloat {
@@ -71,13 +76,15 @@ struct IslandDetailPanel: View {
                         })
             hairline
             content
-            hairline
-            footer
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: {
-                    footerHeight = $0
-                }
+            if showsFooter {
+                hairline
+                footer
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        footerHeight = $0
+                    }
+            }
         }
         .frame(maxWidth: 680)
         .background(.card.opacity(0.96), in: shape)
@@ -186,7 +193,7 @@ struct IslandDetailPanel: View {
             let page = app.page(route)
             switch (route, page) {
             case let (.task, .task(task)):
-                let symbol = task.card.originKind?.symbol ?? (task.suggestion != nil ? "sparkles" : "checkmark.circle")
+                let symbol = task.card.originKind.flatMap { $0 != .record && $0 != .summary ? $0.symbol : nil } ?? "checkmark.circle"
                 let urgent = task.card.chips.pills.contains { $0.kind == .urgent }
                 let tone: IslandTypeBadge.Tone = task.suggestion != nil ? .moss : (urgent ? .urgent : .neutral)
                 let eyebrow = task.eyebrow.map { "Task · \($0)" } ?? (task.suggestion != nil ? "✨ Suggested task" : "Task")
@@ -194,7 +201,7 @@ struct IslandDetailPanel: View {
                     eyebrow: eyebrow,
                     title: task.title,
                     subtitle: task.line,
-                    lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36, sparkle: task.suggestion != nil)),
                     trailing: AnyView(
                         Group {
                             if let tick = task.tick { PaneButton(tick, small: true) }
@@ -262,14 +269,14 @@ struct IslandDetailPanel: View {
                     eyebrow: "Approval · \(agentName)",
                     title: approval.title,
                     subtitle: detailLine,
-                    lead: AnyView(IslandTypeBadge(symbol: "hand.raised.fill", tone: .caution, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: "hand.raised.fill", tone: .caution, size: 36, sparkle: true)),
                     trailing: AnyView(EmptyView()))
-            case let .patch(_, _, _, targetTitle, summary, _, _, _, _):
+            case let .patch(_, _, targetPath, targetTitle, summary, _, _, _, _):
                 return HeaderInfo(
                     eyebrow: "✨ Suggested change",
                     title: targetTitle,
                     subtitle: summary,
-                    lead: AnyView(IslandTypeBadge(symbol: "wand.and.stars", tone: .moss, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: approvalTargetSymbol(targetPath), tone: .moss, size: 36, sparkle: true)),
                     trailing: AnyView(EmptyView()))
             }
 
@@ -327,6 +334,56 @@ struct IslandDetailPanel: View {
                 subtitle: subtitle.isEmpty ? nil : subtitle,
                 lead: AnyView(IslandTypeBadge(symbol: item.recordKind.symbol, tone: updateBadgeTone(entry), size: 36)),
                 trailing: AnyView(EmptyView()))
+
+        case let .run(rawRun):
+            let run = liveRun(rawRun)
+            let symbol: String
+            let tone: IslandTypeBadge.Tone
+            if run.stoppedByOwner == true {
+                symbol = "stop.circle"
+                tone = .neutral
+            } else if run.state == .failed {
+                symbol = "exclamationmark.triangle.fill"
+                tone = .urgent
+            } else {
+                symbol = "sparkles"
+                tone = .moss
+            }
+            let subtitle = [run.agentName, run.actionTitle, run.statusLabel]
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            return HeaderInfo(
+                eyebrow: "Agent run",
+                title: run.title.isEmpty ? run.actionTitle : run.title,
+                subtitle: subtitle.isEmpty ? nil : subtitle,
+                lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36)),
+                trailing: AnyView(EmptyView()))
+
+        case .mossSettings:
+            return HeaderInfo(
+                eyebrow: "Moss",
+                title: "Configure Moss",
+                subtitle: "Instructions, attention rules, and memory",
+                lead: AnyView(IslandTypeBadge(symbol: "slider.horizontal.3", tone: .moss, size: 36, sparkle: true)),
+                trailing: AnyView(EmptyView()))
+        }
+    }
+
+    private func approvalTargetSymbol(_ targetPath: String) -> String {
+        guard let reference = RecordReference(path: targetPath) else { return "doc" }
+        switch reference.kind {
+        case TodayKinds.task:
+            if case let .task(task) = app.page(.task(reference.recordID)),
+                let kind = task.card.originKind,
+                kind != .record && kind != .summary
+            {
+                return kind.symbol
+            }
+            return "checkmark.circle"
+        case TodayKinds.list:
+            return "folder.fill"
+        default:
+            return "doc"
         }
     }
 
@@ -358,6 +415,10 @@ struct IslandDetailPanel: View {
             measuredScroll { sessionDetail(liveSession(rawSession)) }
         case let .update(raw):
             measuredScroll { updateDetail(liveUpdate(raw)) }
+        case let .run(rawRun):
+            measuredScroll { runDetail(liveRun(rawRun)) }
+        case .mossSettings:
+            measuredScroll { IslandMossSettingsView(app: app) }
         }
     }
 
@@ -373,9 +434,9 @@ struct IslandDetailPanel: View {
                 measuredScroll {
                     meetingDetail(meeting, runs: app.runs.filter { $0.subject == .meeting(id) })
                 }
-            case let (.project, .project(project)):
+            case let (.project(id), .project(project)):
                 measuredScroll {
-                    ProjectPageView(page: project, head: false, showMoss: false)
+                    projectDetail(project, id: id)
                 }
             case let (.priorities, .priorities(priorities)):
                 measuredScroll {
@@ -661,7 +722,7 @@ struct IslandDetailPanel: View {
         let card = page.card
         let scope = "page:" + page.id
         let flagDoor = "door:\(scope):flag"
-        let linkRows = taskRelatedRows(card: card, suggestion: page.suggestion)
+        let linkRows = taskRelatedRows(taskID: page.id, card: card, suggestion: page.suggestion)
         let nonChatActions = nonChatActions(card.actions)
         let hasInlineControls = !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false
 
@@ -930,7 +991,8 @@ struct IslandDetailPanel: View {
     // MARK: - Session Detail (1. Info, 2. Related records, 3. Actions)
 
     private func liveSession(_ session: AgentSession) -> AgentSession {
-        app.island.moss.sessions.first { $0.id == session.id }
+        app.island.sessions.first { $0.id == session.id }
+            ?? app.island.moss.sessions.first { $0.id == session.id }
             ?? app.island.now.sessions.first { $0.id == session.id }
             ?? app.island.now.runningSessions.first { $0.id == session.id }
             ?? session
@@ -1213,6 +1275,10 @@ struct IslandDetailPanel: View {
                 name: entry.item.text,
                 sends: true,
                 about: entry.item.recordPath.map { [$0] } ?? [])
+        case let .run(rawRun):
+            return liveRun(rawRun).chat
+        case .mossSettings:
+            return nil
         }
     }
 
@@ -1259,6 +1325,7 @@ struct IslandDetailPanel: View {
         var quote: String?
         var agentNote: String?
         var isInferred = false
+        var detail: IslandDetail? = nil
         var route: TodayRoute?
         var url: String?
         var extraLinks: [SourceLink] = []
@@ -1282,14 +1349,16 @@ struct IslandDetailPanel: View {
     }
 
     private func detailRecordRow(_ item: DetailRecordRow) -> some View {
-        let canTap = item.route != nil || item.url != nil
+        let canTap = item.detail != nil || item.route != nil || item.url != nil
         let unlinkedSparkle = !canTap && !item.isInferred
         let removeEntries = [item.remove].compactMap { $0 }
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 Button {
-                    if let route = item.route {
+                    if let detail = item.detail {
+                        (envNav ?? IslandNav.shared).pushDetail(detail)
+                    } else if let route = item.route {
                         pane.open(route)
                     } else if let url = item.url {
                         pane.openURL(url)
@@ -1336,7 +1405,7 @@ struct IslandDetailPanel: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if item.route != nil {
+                        if item.detail != nil || item.route != nil {
                             Image(systemName: "chevron.right")
                                 .font(sizes.font(.caption, weight: .semibold))
                                 .foregroundStyle(.inkQuiet)
@@ -1463,7 +1532,7 @@ struct IslandDetailPanel: View {
             tick: task.tick)
     }
 
-    private func taskRelatedRows(card: TaskCard, suggestion: SuggestedItem?) -> [DetailRecordRow] {
+    private func taskRelatedRows(taskID: String, card: TaskCard, suggestion: SuggestedItem?) -> [DetailRecordRow] {
         var rows: [DetailRecordRow] = []
         var seenRoutes = Set<TodayRoute>()
         var seenURLs = Set<String>()
@@ -1501,6 +1570,244 @@ struct IslandDetailPanel: View {
                             tick: task.tick))
                 }
                 appendSourceLinks(evidence.links, kindHint: nil, prefix: "evidence-link")
+            }
+        }
+        let linkedSessions = app.island.sessions.filter { session in
+            (app.island.sessionTasks[session.id] ?? []).contains { $0.id == taskID }
+        }
+        for session in linkedSessions {
+            rows.append(sessionDetailRow(session))
+        }
+        return rows
+    }
+
+    @ViewBuilder private func projectDetail(_ project: ProjectPage, id: String) -> some View {
+        let sessions = app.island.sessions.filter { app.island.sessionProjects[$0.id]?.id == id }
+        VStack(alignment: .leading, spacing: 16) {
+            ProjectPageView(page: project, head: false, showMoss: false)
+            if !sessions.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Coding sessions")
+                    detailRecordList(sessions.map { sessionDetailRow($0, inferred: app.island.sessionProjects[$0.id]?.suggested ?? false) })
+                }
+            }
+        }
+    }
+
+    private func sessionDetailRow(_ session: AgentSession, inferred: Bool = false) -> DetailRecordRow {
+        let statusWord: String =
+            switch session.state {
+            case .waiting: "Waiting for you"
+            case .running: "Running"
+            case .failed: "Failed"
+            case .finished: "Finished"
+            }
+        let subtitle = [statusWord, session.tool, session.question ?? session.lastLine]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+        let tone: IslandTypeBadge.Tone =
+            switch session.state {
+            case .failed: .urgent
+            case .waiting: .caution
+            case .running, .finished: .neutral
+            }
+        return DetailRecordRow(
+            id: "session-link:" + session.id,
+            symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill",
+            tone: tone,
+            title: session.name,
+            typeLabel: "Coding session",
+            subtitle: subtitle,
+            isInferred: inferred,
+            detail: .session(session))
+    }
+
+    // MARK: - Run Detail (1. Info, 2. Related records, 3. Actions)
+
+    private func liveRun(_ raw: AgentRunPresentation) -> AgentRunPresentation {
+        app.island.moss.runs.first { $0.id == raw.id }
+            ?? app.runs.first { $0.id == raw.id }
+            ?? raw
+    }
+
+    @ViewBuilder private func runDetail(_ run: AgentRunPresentation) -> some View {
+        let related = runRelatedRows(run)
+        VStack(alignment: .leading, spacing: 16) {
+            // 1. Top-level run info, steps, and Markdown output
+            VStack(alignment: .leading, spacing: 12) {
+                WrapLayout(spacing: sizes.betweenChips) {
+                    PillView(runPill(run))
+                    PillView(Pill(.neutral, run.agentName), symbol: "sparkles")
+                    PillView(Pill(.neutral, run.at.formatted(date: .abbreviated, time: .shortened)), symbol: "clock")
+                }
+
+                if !run.steps.isEmpty {
+                    runStepsCard(run.steps)
+                }
+
+                if let closure = run.closure {
+                    closureCallout(closure)
+                }
+
+                if !run.text.isEmpty {
+                    agentCallout(title: "✨ \(run.agentName) output") {
+                        RecordMarkdownText(run.text)
+                            .font(sizes.text.body)
+                            .foregroundStyle(run.state == .failed ? AnyShapeStyle(.urgentWords) : AnyShapeStyle(.ink))
+                    }
+                } else if run.isRunning {
+                    agentCallout(title: "✨ \(run.agentName) is working") {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(run.statusLabel)
+                                .font(sizes.text.footnote)
+                                .foregroundStyle(.inkSecond)
+                        }
+                    }
+                }
+            }
+
+            // 2. Related records
+            if !related.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Related records")
+                    detailRecordList(related)
+                }
+            }
+
+            // 3. Actions
+            if run.stop != nil || run.close != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("Actions")
+                    WrapLayout(spacing: 10) {
+                        if let stop = run.stop {
+                            Button(stop.title) {
+                                pane.perform(stop)
+                            }
+                            .buttonStyle(.today(.secondary))
+                            .disabled(!stop.enabled)
+                        }
+                        if let closeButton = run.close {
+                            Button(closeButton.title) {
+                                pane.perform(closeButton)
+                                close()
+                            }
+                            .buttonStyle(.today(.secondary))
+                            .disabled(!closeButton.enabled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func runPill(_ run: AgentRunPresentation) -> Pill {
+        if run.stoppedByOwner == true { return Pill(.neutral, run.statusLabel) }
+        return switch run.state {
+        case .waiting, .writing: Pill(.caution, run.statusLabel)
+        case .failed: Pill(.urgent, run.statusLabel)
+        case .done: Pill(.neutral, run.statusLabel)
+        }
+    }
+
+    private func runStepsCard(_ steps: [AgentRunStep]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(steps.count == 1 ? "1 tool step" : "\(steps.count) tool steps")
+                .font(sizes.font(.caption, weight: .semibold))
+                .foregroundStyle(.inkSecond)
+
+            ForEach(steps) { step in
+                HStack(alignment: .top, spacing: 8) {
+                    Group {
+                        switch step.ok {
+                        case true?:
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.inkSecond)
+                        case false?:
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.urgentWords)
+                        case nil:
+                            ProgressView().controlSize(.mini)
+                        }
+                    }
+                    .frame(width: 16, height: 18)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(step.tool)
+                                .font(sizes.font(.caption, weight: .semibold))
+                                .foregroundStyle(.ink)
+                            if let duration = step.duration {
+                                Text(String(format: "%.1fs", duration))
+                                    .font(sizes.font(.caption2).monospacedDigit())
+                                    .foregroundStyle(.inkSecond)
+                            }
+                        }
+                        if let args = step.argsSummary, !args.isEmpty {
+                            Text(args)
+                                .font(sizes.font(.caption2))
+                                .foregroundStyle(.inkSecond)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if step.ok == false, let output = step.outputPreview, !output.isEmpty {
+                            Text(output)
+                                .font(sizes.font(.caption2))
+                                .foregroundStyle(.urgentWords)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TodayLook.fillQuiet.color.opacity(0.65), in: shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+    }
+
+    private func runRelatedRows(_ run: AgentRunPresentation) -> [DetailRecordRow] {
+        var rows: [DetailRecordRow] = []
+        var seenURLs = Set<String>()
+        if let origin = run.origin {
+            if let route = origin.opens {
+                let title = origin.title.isEmpty ? run.title : origin.title
+                rows.append(
+                    DetailRecordRow(
+                        id: "run-origin:" + run.id,
+                        symbol: origin.kind.symbol,
+                        tone: .neutral,
+                        title: title,
+                        typeLabel: origin.kind.label,
+                        subtitle: origin.source,
+                        route: route))
+            }
+            if !origin.projectID.isEmpty, origin.projectID != TodayKinds.unfiled {
+                let shortName = IslandProjectOption.short(origin.projectName)
+                let projectName = shortName.isEmpty ? origin.projectID : shortName
+                rows.append(
+                    DetailRecordRow(
+                        id: "run-project:" + origin.projectID,
+                        symbol: "folder",
+                        tone: .accent,
+                        title: projectName,
+                        typeLabel: "Project",
+                        route: .project(origin.projectID)))
+            }
+            for link in origin.links {
+                guard seenURLs.insert(link.url).inserted else { continue }
+                let kind = RecordKind.classify(links: [link], text: link.title)
+                rows.append(
+                    DetailRecordRow(
+                        id: "run-link:\(link.id)",
+                        symbol: kind.symbol,
+                        tone: .neutral,
+                        title: link.title,
+                        typeLabel: kind.label,
+                        subtitle: link.label == link.title ? nil : link.label,
+                        url: link.url))
             }
         }
         return rows

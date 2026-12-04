@@ -38,6 +38,7 @@ struct IslandTypeBadge: View {
     var symbol: String
     var tone: Tone = .neutral
     var size: CGFloat = 32
+    var sparkle = false
 
     var body: some View {
         let radius = (size * 0.28).rounded()
@@ -48,6 +49,17 @@ struct IslandTypeBadge: View {
             .frame(width: size, height: size)
             .background(background, in: shape)
             .overlay(shape.strokeBorder(foreground.opacity(scheme == .dark ? 0.22 : 0.12), lineWidth: 0.5))
+            .overlay(alignment: .topTrailing) {
+                if sparkle {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: max(8, size * 0.28), weight: .bold))
+                        .foregroundStyle(.mossWords)
+                        .padding(2)
+                        .background(TodayLook.mossFill.color, in: Circle())
+                        .overlay(Circle().strokeBorder(TodayLook.moss.color.opacity(0.45), lineWidth: 0.5))
+                        .offset(x: 4, y: -4)
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -362,6 +374,91 @@ extension View {
     }
 }
 
+/// One pending Moss suggested change rendered flush beneath its parent task or project row.
+struct IslandNestedSuggestionRow: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    var approval: ApprovalPresentation
+    var onInspect: (() -> Void)? = nil
+
+    @State private var hovering = false
+
+    private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
+
+    private var details: (summary: String, rationale: String?) {
+        switch approval {
+        case let .patch(_, _, _, _, summary, rationale, _, _, _):
+            (summary, rationale)
+        case let .toolCall(_, _, tool, callable, _, argumentsSummary, _, _, _, _):
+            (callable ?? tool, argumentsSummary)
+        }
+    }
+
+    var body: some View {
+        let info = details
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+            HStack(alignment: .center, spacing: 0) {
+                Button {
+                    onInspect?()
+                } label: {
+                    HStack(alignment: .center, spacing: 12) {
+                        HStack(spacing: 5) {
+                            Capsule()
+                                .fill(TodayLook.moss.color.opacity(0.7))
+                                .frame(width: 2, height: 18)
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11 * min(sizes.scale, 1.2), weight: .semibold))
+                                .foregroundStyle(.mossWords)
+                        }
+                        .frame(width: leadWidth, alignment: .trailing)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(info.summary)
+                                .font(sizes.text.footnote.weight(.semibold))
+                                .foregroundStyle(.mossWords)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            if let rationale = info.rationale, !rationale.isEmpty {
+                                Text(rationale)
+                                    .font(sizes.text.footnote)
+                                    .foregroundStyle(.inkSecond)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                        if onInspect != nil {
+                            Image(systemName: "chevron.right")
+                                .font(sizes.text.footnote.weight(.semibold))
+                                .foregroundStyle(.inkQuiet)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(onInspect == nil)
+
+                HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                    IslandRowActionButton(button: approval.no, symbol: Symbol.dismiss.systemName, role: .secondary)
+                    IslandRowActionButton(button: approval.yes, symbol: Symbol.tick.systemName, role: .primary)
+                }
+                .padding(.leading, 8)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                TodayLook.mossFill.color.opacity(
+                    hovering && onInspect != nil ? (scheme == .dark ? 0.55 : 0.48) : (scheme == .dark ? 0.30 : 0.24)),
+                in: Rectangle()
+            )
+            .onHover { hovering = $0 }
+        }
+    }
+}
+
 struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @Environment(\.sizes) private var sizes
     var title: String
@@ -375,6 +472,8 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     var tap: RowTap
     var open = false
     var dim = false
+    var suggestions: [ApprovalPresentation] = []
+    var onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil
     var action: () -> Void = {}
     @ViewBuilder var lead: () -> Lead
     @ViewBuilder var accessory: () -> Accessory
@@ -386,66 +485,77 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 0) {
-                Button(action: action) {
-                    HStack(alignment: .center, spacing: 12) {
-                        lead().frame(width: leadWidth, height: leadWidth)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
-                                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                            if let line, !line.isEmpty {
-                                Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            if let cautionLine, !cautionLine.isEmpty {
-                                Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            if let activity, !open {
-                                Label(activity, systemImage: "sparkles")
-                                    .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
-                                    .multilineTextAlignment(.leading)
-                                if let text = preview?.split(whereSeparator: \.isNewline).first {
-                                    let snippet = String(text.prefix(240))
-                                    let parsed = try? AttributedString(markdown: snippet, options: .init(interpretedSyntax: .inlineOnly))
-                                    Text(parsed.map { String($0.characters) } ?? snippet)
-                                        .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 0) {
+                    Button(action: action) {
+                        HStack(alignment: .center, spacing: 12) {
+                            lead().frame(width: leadWidth, height: leadWidth)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(title).font(sizes.text.rowTitle).foregroundStyle(.ink).lineLimit(open ? nil : lines)
+                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                if let line, !line.isEmpty {
+                                    Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                if let cautionLine, !cautionLine.isEmpty {
+                                    Text(cautionLine).font(sizes.text.footnote.weight(.medium)).foregroundStyle(.cautionWords).lineLimit(1)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                if let activity, !open {
+                                    Label(activity, systemImage: "sparkles")
+                                        .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
+                                        .multilineTextAlignment(.leading)
+                                    if let text = preview?.split(whereSeparator: \.isNewline).first {
+                                        let snippet = String(text.prefix(240))
+                                        let parsed = try? AttributedString(markdown: snippet, options: .init(interpretedSyntax: .inlineOnly))
+                                        Text(parsed.map { String($0.characters) } ?? snippet)
+                                            .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
+                                    }
                                 }
                             }
+                            Spacer(minLength: 4)
+                            mark
                         }
-                        Spacer(minLength: 4)
-                        mark
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(tap == .none)
+                    .buttonStyle(.plain)
+                    .disabled(tap == .none)
 
-                Group(subviews: trailingActions) { subviews in
-                    if !subviews.isEmpty {
-                        HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
-                            ForEach(subviews.prefix(3)) { subview in
-                                subview
+                    Group(subviews: trailingActions) { subviews in
+                        if !subviews.isEmpty {
+                            HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                                ForEach(subviews.prefix(3)) { subview in
+                                    subview
+                                }
                             }
+                            .padding(.leading, 8)
                         }
-                        .padding(.leading, 8)
                     }
+                }
+                .padding(.vertical, 12)
+                .opacity(dim ? 0.55 : 1)
+                if open {
+                    opened().padding(.bottom, 12).transition(Island.reveal)
                 }
             }
-            .padding(.vertical, 12)
-            .opacity(dim ? 0.55 : 1)
-            if open {
-                opened().padding(.bottom, 12).transition(Island.reveal)
+            .padding(.horizontal, 16)
+            .background(hovering && tap != .none ? TodayLook.ink.color.opacity(0.035) : Color.clear, in: Rectangle())
+            .onHover { hovering = $0 }
+
+            if !suggestions.isEmpty {
+                ForEach(suggestions) { suggestion in
+                    IslandNestedSuggestionRow(
+                        approval: suggestion,
+                        onInspect: onInspectSuggestion.map { inspect in { inspect(suggestion) } }
+                    )
+                }
             }
         }
-        .padding(.horizontal, 16)
         .overlay(alignment: .leading) {
             StripeView(stripe: stripe)
                 .padding(.leading, 5)
                 .padding(.vertical, 10)
         }
-        .background(hovering && tap != .none ? TodayLook.ink.color.opacity(0.035) : Color.clear, in: Rectangle())
-        .onHover { hovering = $0 }
         .clipped()
         .accessibilityHint(hint)
     }
@@ -482,13 +592,15 @@ extension IslandRow where Accessory == EmptyView {
     init(
         title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
         activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap,
-        open: Bool = false, dim: Bool = false, action: @escaping () -> Void = {},
+        open: Bool = false, dim: Bool = false, suggestions: [ApprovalPresentation] = [],
+        onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil, action: @escaping () -> Void = {},
         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder opened: @escaping () -> Opened
     ) {
         self.init(
             title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
             activity: activity, preview: preview, lines: lines, tap: tap, open: open, dim: dim,
-            action: action, lead: lead, accessory: { EmptyView() }, opened: opened)
+            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion, action: action,
+            lead: lead, accessory: { EmptyView() }, opened: opened)
     }
 }
 
@@ -496,11 +608,13 @@ extension IslandRow where Opened == EmptyView {
     init(
         title: String, line: String?, cautionLine: String? = nil, stripe: Stripe = .none, assignProject: IslandRowProjectPicker? = nil,
         activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap, dim: Bool = false,
+        suggestions: [ApprovalPresentation] = [], onInspectSuggestion: ((ApprovalPresentation) -> Void)? = nil,
         action: @escaping () -> Void = {}, @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder accessory: @escaping () -> Accessory
     ) {
         self.init(
             title: title, line: line, cautionLine: cautionLine, stripe: stripe, assignProject: assignProject,
-            activity: activity, preview: preview, lines: lines, tap: tap, dim: dim, action: action, lead: lead,
+            activity: activity, preview: preview, lines: lines, tap: tap, dim: dim,
+            suggestions: suggestions, onInspectSuggestion: onInspectSuggestion, action: action, lead: lead,
             accessory: accessory, opened: { EmptyView() })
     }
 }

@@ -10,8 +10,8 @@ import TodayCore
 
 /// Integration coverage for Wave U0 + Wave U1 + B0 views:
 /// - overlapping meetings stay directly clickable (no Choose-overlap trap)
-/// - the four-tab IslandBar + ⌘K + chat button fit a 375pt iPhone width
-/// - Now, Tasks, Updates, Moss, Command Palette and Inspector lay out cleanly
+/// - the three-tab IslandBar + ⌘K + floating Moss chat fit a 375pt iPhone width
+/// - Now, Tasks, Updates, floating Chat, Moss settings, Command Palette and Inspector lay out cleanly
 @MainActor
 @Suite struct IslandWaveTests {
     private static func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {
@@ -62,16 +62,15 @@ import TodayCore
         #expect(secondOpenSize.height > secondClosedSize.height)
     }
 
-    @Test func islandBarFourTabsFitNarrowIPhoneWidth() {
+    @Test func islandBarThreeTabsAndChatFitNarrowIPhoneWidth() {
         let bar = IslandBar(
             tab: .now,
             tabs: IslandTab.allCases,
-            mossBadge: 3,
-            chatting: false,
+            chatOpen: false,
             paletteOpen: false,
             pick: { _ in },
             openPalette: {},
-            chat: {}
+            openChat: {}
         )
         .environment(\.horizontalSizeClass, .compact)
 
@@ -80,7 +79,7 @@ import TodayCore
         #expect(measured.height > 40)
     }
 
-    @Test func allFourTabsPaletteAndInspectorLayoutWithApprovalsStepsAndSessions() {
+    @Test func allThreeTabsPaletteAndInspectorLayoutWithApprovalsStepsAndSessions() {
         var state = TodayFixtures.state(at: "11:30")
         state.approvals = [
             Record(
@@ -555,6 +554,207 @@ import TodayCore
                 .environment(nav)
             let sheetSize = Self.size(sheet, width: width)
             #expect(sheetSize.width <= width && sheetSize.height > 0)
+        }
+    }
+
+    @Test func needsYouNestedSuggestionsChatPanelAndMossSettingsLayout() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.approvals = [
+            Record(
+                id: "ap-moss",
+                kind: TodayKinds.approval,
+                properties: [
+                    "thread": .string("\(TodayKinds.thread)/t-moss"),
+                    "agent": .string("core/agent/\(TodayKinds.assistant)"),
+                    "function": .string("substrate.reamde.dev/core/function/providers.substrate.reamde.dev%2Fslack%2Fpostmessage"),
+                    "tool": "slack_post_message",
+                    "arguments": ["channel": "#eng", "text": "Deploying fix"],
+                    "writes": ["substrate.reamde.dev/tasks/task"],
+                    "state": "pending",
+                ],
+                version: 1
+            )
+        ]
+        state.requests = [
+            Record(
+                id: "p-flag",
+                kind: TodayKinds.patchRequest,
+                properties: [
+                    "target": .string("\(TodayKinds.task)/t-wei"),
+                    "decision": "proposed",
+                    "diff": ["properties": ["priority": "high"]],
+                    "rationale": "Blocking this week.",
+                ],
+                version: 1
+            ),
+            Record(
+                id: "p-close",
+                kind: TodayKinds.patchRequest,
+                properties: [
+                    "target": .string("\(TodayKinds.task)/t-wei"),
+                    "decision": "proposed",
+                    "diff": ["properties": ["status": "done"]],
+                    "rationale": "Merged in PR 4188.",
+                ],
+                version: 1
+            ),
+            Record(
+                id: "p-proj",
+                kind: TodayKinds.patchRequest,
+                properties: [
+                    "target": .string("\(TodayKinds.list)/lantern"),
+                    "decision": "proposed",
+                    "diff": ["properties": ["priority": "high"]],
+                    "rationale": "Key launch project.",
+                ],
+                version: 1
+            ),
+        ]
+        var runningExchange = Exchange(
+            id: "ex-running",
+            subject: .task("t-wei"),
+            scope: "task:t-wei:run:ex-running",
+            question: "Inspect CI failure",
+            text: "Checking workflow logs…",
+            state: .writing,
+            at: TodayFixtures.at("11:29"),
+            title: "Inspect CI failure",
+            actionTitle: "Check CI"
+        )
+        runningExchange.steps = [
+            AgentRunStep(
+                id: "s-run",
+                tool: "github_get_pull_request",
+                argsSummary: "repo: lantern, pr: 4188",
+                startedAt: TodayFixtures.at("11:29")
+            )
+        ]
+        var doneExchange = Exchange(
+            id: "ex-moss",
+            subject: .task("t-wei"),
+            scope: "task:t-wei:run:ex-moss",
+            question: "Check PR 4188 status",
+            text: "PR merged cleanly with all checks passing.",
+            state: .done,
+            at: TodayFixtures.at("11:25"),
+            title: "Check PR 4188 status",
+            actionTitle: "Check status"
+        )
+        doneExchange.steps = [
+            AgentRunStep(
+                id: "s1",
+                tool: "github_get_pull_request",
+                argsSummary: "repo: lantern, pr: 4188",
+                ok: true,
+                startedAt: TodayFixtures.at("11:25"),
+                finishedAt: TodayFixtures.at("11:26")
+            )
+        ]
+        state.exchanges = [runningExchange, doneExchange]
+        let rule = Record(
+            id: "rule-moss",
+            kind: TodayKinds.rule,
+            properties: ["text": "Hold messages from vendors", "scope": "sender", "match": "vendor.example", "effect": "hold", "enabled": true],
+            version: 1
+        )
+        let memory = Record(
+            id: "mem-moss",
+            kind: TodayKinds.memory,
+            properties: ["text": "Prefer concise morning summaries", "active": true, "source": "agent"],
+            version: 1
+        )
+        let instruction = Record(
+            id: "inst-moss",
+            kind: TodayKinds.instruction,
+            properties: ["text": "Never use exclamation marks", "enabled": true, "source": "owner"],
+            version: 1
+        )
+        let codingSession = Record(
+            id: "sess-lantern",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Fix Lantern CI pipeline",
+                "project": "geoah/lantern",
+                "tool": "t3",
+                "state": "waiting",
+                "at": "2026-11-19T11:28:00Z",
+                "question": "Apply database index migration?",
+                "url": "https://app.t3.codes/threads/lantern-ci",
+            ],
+            version: 1
+        )
+        for record in [rule, memory, instruction, codingSession] {
+            state.linked.records["\(record.kind)/\(record.id)"] = record
+        }
+
+        let app = TodayFixtures.present(state, at: "11:30")
+        #expect(app.island.moss.sessions.isEmpty)
+        #expect(app.island.moss.pendingCount == app.island.moss.approvals.count)
+        #expect(app.island.now.approvals.count >= 4)
+        #expect(app.island.now.runningRuns.map(\.id) == ["ex-running"])
+        let weiNeedsYou = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.task)/t-wei" })
+        #expect(weiNeedsYou.suggestedChanges.count == 2)
+        let lanternNeedsYou = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.list)/lantern" })
+        #expect(lanternNeedsYou.recordSymbol == "folder.fill" && lanternNeedsYou.suggestedChanges.count == 1)
+        #expect(app.island.sessions.contains { $0.id == "sess-lantern" })
+        #expect(app.island.sessionProjects["sess-lantern"]?.id == "lantern")
+
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+
+        let nowView = VStack(alignment: .leading, spacing: 14) {
+            IslandNowTab(app: app)
+        }
+        .padding(.horizontal, 14)
+        .environment(paneState)
+        .environment(nav)
+        let nowMeasured = Self.size(nowView, width: 402)
+        #expect(nowMeasured.width <= 402 && nowMeasured.height > 0)
+
+        for width: CGFloat in [402, 680] {
+            let dayChatPanel = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", onOpenSettings: {}, close: {}) {
+                Text("Day chat body")
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            let dayMeasured = Self.size(dayChatPanel, width: width)
+            #expect(dayMeasured.width <= width && dayMeasured.height >= 320)
+
+            let scopedPanel = IslandChatPanel(about: "Review Wei's refactor, PR 4188", close: {}) {
+                Text("Conversation body")
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            let scopedMeasured = Self.size(scopedPanel, width: width)
+            #expect(scopedMeasured.width <= width && scopedMeasured.height >= 320)
+        }
+
+        let sampleRun = try #require(app.island.moss.runs.first)
+        let patchApproval = try #require(weiNeedsYou.suggestedChanges.first)
+        for width: CGFloat in [402, 480] {
+            for detail: IslandDetail in [.mossSettings, .run(sampleRun), .approval(patchApproval), .route(.project("lantern"))] {
+                let panel = IslandDetailPanel(app: app, detail: detail, close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                let measured = Self.size(panel, width: width)
+                #expect(measured.width <= width && measured.height > 0, "Detail \(detail.id) failed at width \(width)")
+            }
+        }
+
+        if case let .openTasks(tasksPage) = app.page(.openTasks) {
+            for mode in IslandTasksMode.allCases {
+                nav.tasksMode = mode
+                let tasksView = VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let measured = Self.size(tasksView, width: 402)
+                #expect(measured.width <= 402 && measured.height > 0, "Tasks mode \(mode.rawValue) failed layout")
+            }
+        } else {
+            Issue.record("Missing openTasks fixture")
         }
     }
 }

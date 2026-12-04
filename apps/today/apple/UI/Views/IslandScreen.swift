@@ -17,14 +17,13 @@ enum Island {
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
-    case now, tasks, updates, moss
+    case now, tasks, updates
     var id: String { rawValue }
     var title: String {
         switch self {
         case .now: "Now"
         case .tasks: "Tasks"
         case .updates: "Updates"
-        case .moss: "Moss"
         }
     }
 
@@ -33,17 +32,15 @@ enum IslandTab: String, CaseIterable, Identifiable {
         case .now: "sun.horizon"
         case .tasks: "checklist"
         case .updates: "tray.full"
-        case .moss: "sparkles"
         }
     }
 
-    /// The page the tab is; nil for the day itself and for Moss.
+    /// The page the tab is; nil for the day itself.
     var route: TodayRoute? {
         switch self {
         case .now: nil
         case .tasks: .openTasks
         case .updates: .updates
-        case .moss: nil
         }
     }
 
@@ -160,8 +157,8 @@ extension PanePresentation {
     }
 }
 
-/// A page of the island's that is no tab: the conversation, Settings.
-enum IslandPage: Equatable { case chat, settings }
+/// A page of the island's that is no tab: Settings.
+enum IslandPage: Equatable { case settings }
 
 /// What opens in the bottom sliding detail panel over any tab.
 enum IslandDetail: Equatable, Identifiable {
@@ -169,6 +166,8 @@ enum IslandDetail: Equatable, Identifiable {
     case approval(ApprovalPresentation)
     case session(AgentSession)
     case update(IslandUpdateEntry)
+    case run(AgentRunPresentation)
+    case mossSettings
 
     var id: String {
         switch self {
@@ -176,6 +175,8 @@ enum IslandDetail: Equatable, Identifiable {
         case let .approval(approval): approval.id
         case let .session(session): "session:\(session.id)"
         case let .update(entry): "update:\(entry.id)"
+        case let .run(run): "run:\(run.id)"
+        case .mossSettings: "moss-settings"
         }
     }
 }
@@ -309,16 +310,16 @@ extension Island {
     /// Only the active tab is drawn in the single centered column.
     static func shown(_ columns: Int, tab: IslandTab) -> [IslandTab] { [tab] }
 
-    /// All four tabs remain in the floating glass island bar across every width.
-    static func offered(_ columns: Int) -> [IslandTab] { [.now, .tasks, .updates, .moss] }
+    /// All three tabs remain in the floating glass island bar across every width.
+    static func offered(_ columns: Int) -> [IslandTab] { [.now, .tasks, .updates] }
 
     /// The tab marked active in the floating island bar.
     static func picked(_ columns: Int, tab: IslandTab) -> IslandTab? { tab }
 }
 
-/// The island: the tabs in one capsule of glass, the palette's ⌘K beside it and the chat's button beside that, each
-/// in another; the chosen tab is a lens of tinted glass that moves from tab to tab. Four tabs and both buttons fit an
-/// iPhone's width at the largest text size: the tabs share what is left and shrink their words before they overflow.
+/// The island: the tabs in one capsule of glass with the ⌘K search pill and the
+/// floating Moss chat button beside it. Three tabs, ⌘K, and Chat fit an iPhone's
+/// width at the largest text size; swiping up on the bar also opens Today's chat.
 struct IslandBar: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -327,13 +328,11 @@ struct IslandBar: View {
     let tab: IslandTab?
     /// The tabs to offer: the ones the window's columns do not already show.
     var tabs: [IslandTab] = IslandTab.allCases
-    /// What waits for a yes or no in Moss, as a mark on its tab.
-    var mossBadge = 0
-    var chatting = false
+    var chatOpen = false
     var paletteOpen = false
     let pick: (IslandTab) -> Void
     let openPalette: () -> Void
-    let chat: (() -> Void)?
+    var openChat: (() -> Void)? = nil
 
     /// A fixed size drawn at the text size's scale, but never past what an iPhone has room for.
     private var scale: CGFloat { min(sizes.scale, 1.15) }
@@ -346,8 +345,8 @@ struct IslandBar: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 if tabs.count > 1 {
                     HStack(spacing: 0) {
                         ForEach(tabs) { t in tabButton(t) }
@@ -358,9 +357,19 @@ struct IslandBar: View {
                     .layoutPriority(1)
                 }
                 paletteButton
-                if let chat { chatButton(chat) }
+                if let openChat {
+                    chatButton(openChat)
+                }
             }
             .padding(.horizontal, 12)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onEnded { value in
+                        if value.translation.height < -24, abs(value.translation.height) > abs(value.translation.width) {
+                            openChat?()
+                        }
+                    }
+            )
         }
         .padding(.bottom, 14)
     }
@@ -372,14 +381,11 @@ struct IslandBar: View {
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: t.symbol).font(.system(size: 17 * scale, weight: .medium))
-                    .overlay(alignment: .topTrailing) {
-                        if t == .moss, mossBadge > 0 { badge.offset(x: 9, y: -6) }
-                    }
                 Text(t.title).font(.system(size: 10.5 * scale, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(chosen ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
             .padding(.horizontal, 4)
-            .frame(minWidth: 48, maxWidth: 68 * scale, minHeight: 48 * scale)
+            .frame(minWidth: 48, maxWidth: 64 * scale, minHeight: 48 * scale)
             .background {
                 if chosen {
                     Capsule().fill(TodayLook.ink.color.opacity(0.13)).matchedGeometryEffect(id: "lens", in: lens)
@@ -388,16 +394,8 @@ struct IslandBar: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(t == .moss && mossBadge > 0 ? "\(t.title), \(mossBadge) waiting" : t.title)
+        .accessibilityLabel(t.title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-
-    private var badge: some View {
-        Text(mossBadge > 9 ? "9+" : "\(mossBadge)")
-            .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-            .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-            .background(Color.red, in: Capsule())
-            .accessibilityHidden(true)
     }
 
     /// Search and capture: "⌘K" where there is a keyboard and room, a magnifier otherwise.
@@ -419,76 +417,137 @@ struct IslandBar: View {
         .accessibilityAddTraits(paletteOpen ? .isSelected : [])
     }
 
-    /// Moss is always there: a round button that slides the conversation up.
+    /// Always-present floating Moss button (tap or swipe up on the bar) for Today's persistent chat.
     private func chatButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: chatting ? "chevron.down" : "bubble.left.fill").font(.system(size: 16 * scale, weight: .medium))
-                .foregroundStyle(.ink)
-                .frame(width: 48, height: 48 * scale)
+            Image(systemName: "sparkles")
+                .font(.system(size: 16 * scale, weight: .semibold))
+                .foregroundStyle(chatOpen ? AnyShapeStyle(.ink) : AnyShapeStyle(.mossWords))
+                .frame(minWidth: 48, minHeight: 48 * scale)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(chatting ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Circle())
-        .help("Ask Moss")
-        .accessibilityLabel(chatting ? "Close the conversation" : "Ask Moss")
-        .accessibilityAddTraits(chatting ? .isSelected : [])
+        .glassEffect(
+            chatOpen ? .regular.tint(TodayLook.moss.color.opacity(0.30)).interactive() : .regular.interactive(),
+            in: Circle()
+        )
+        .help("Chat with Moss")
+        .accessibilityLabel("Chat with Moss")
+        .accessibilityAddTraits(chatOpen ? .isSelected : [])
     }
 }
 
-/// The conversation as a panel that slides up from the bottom over what is
-/// on the screen, which stays where it was: what it is about at its top,
-/// a way to slide it down, and the chat's own screen under them.
+/// Persistent day-chat or record-scoped conversation panel sliding up from the
+/// bottom when opened, matching `IslandDetailPanel` styling with a single
+/// header and no inner navigation bar chrome.
 struct IslandChatPanel<Conversation: View>: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.windowHeight) private var windowHeight
     var about: String?
+    var subtitle: String? = nil
+    var onOpenSettings: (() -> Void)? = nil
     var close: () -> Void
     @ViewBuilder var conversation: () -> Conversation
     @State private var drag: CGFloat = 0
 
+    private var panelHeight: CGFloat {
+        let available = windowHeight ?? 760
+        return max(320, min(available * 0.80, max(460, available - 72)))
+    }
+
     var body: some View {
-        GeometryReader { proxy in
-            VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    Capsule().fill(.inkQuiet).frame(width: 36, height: 5).padding(.top, 8)
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles").foregroundStyle(.ink)
-                        Text("Moss").font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
-                        if let about {
-                            Text(about).font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.ink).lineLimit(1)
-                                .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(TodayLook.ink.color.opacity(0.14), in: Capsule())
+        #if os(macOS)
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        #else
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
+        #endif
+
+        VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                HStack {
+                    Spacer()
+                    Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
+                    Spacer()
+                }
+                .padding(.top, 8)
+
+                HStack(spacing: 10) {
+                    IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(about == nil ? "MOSS" : "CHAT WITH MOSS")
+                            .font(sizes.font(.caption2, weight: .semibold))
+                            .foregroundStyle(.inkSecond)
+                            .lineLimit(1)
+                        Text(about ?? "Today's chat")
+                            .font(sizes.font(.headline, weight: .bold))
+                            .foregroundStyle(.ink)
+                            .lineLimit(1)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(sizes.font(.caption))
+                                .foregroundStyle(.inkSecond)
+                                .lineLimit(1)
                         }
-                        Spacer(minLength: 4)
-                        Button(action: close) {
-                            Image(systemName: "chevron.down").font(sizes.text.body.weight(.semibold)).foregroundStyle(.ink)
-                                .frame(width: 32, height: 32).contentShape(Circle())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let onOpenSettings {
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(sizes.font(.caption, weight: .bold))
+                                .foregroundStyle(.ink)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: Circle())
-                        .accessibilityLabel("Close the conversation")
+                        .help("Configure Moss")
+                        .accessibilityLabel("Configure Moss")
                     }
-                    .padding(.horizontal, 16)
+
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(sizes.font(.caption, weight: .bold))
+                            .foregroundStyle(.ink)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: Circle())
+                    .accessibilityLabel("Close the conversation")
                 }
-                .padding(.bottom, 6)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
-                        .onChanged { drag = max(0, $0.translation.height) }
-                        .onEnded { value in
-                            if value.translation.height > 120 { close() }
-                            withAnimation(Island.motion) { drag = 0 }
-                        })
-                conversation()
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
             }
-            .frame(maxWidth: 720)
-            .frame(height: min(proxy.size.height * 0.72, max(420, proxy.size.height - 80)))
-            .background(.card.opacity(0.92), in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-            .glassEffect(.regular, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-            .shadow(color: .black.opacity(0.25), radius: 24, y: -4)
-            .offset(y: drag)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture()
+                    .onChanged { drag = max(0, $0.translation.height) }
+                    .onEnded { value in
+                        if value.translation.height > 120 { close() }
+                        withAnimation(Island.motion) { drag = 0 }
+                    })
+
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+
+            conversation()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: 680)
+        .frame(height: panelHeight)
+        .background(.card.opacity(0.96), in: shape)
+        .glassEffect(.regular, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
+        .offset(y: drag)
+        #if os(macOS)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        #else
         .ignoresSafeArea(.container, edges: .bottom)
+        #endif
     }
 }
 

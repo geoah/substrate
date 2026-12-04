@@ -223,49 +223,7 @@ struct DayScreen<Notices: View>: View {
             .environment(\.windowHeight, height)
             .overlay(alignment: .bottom) {
                 if island {
-                    let count = Island.columns(proxy.size.width)
-                    ZStack(alignment: .bottom) {
-                        VStack(spacing: 0) {
-                            // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
-                            SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
-                            IslandBar(
-                                tab: nav.page == nil ? Island.picked(count, tab: nav.tab) : nil, tabs: Island.offered(count),
-                                mossBadge: app.island.moss.pendingCount, chatting: asking != nil, paletteOpen: nav.commandPaletteOpen,
-                                pick: pickTab, openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
-                                chat: chatScreen == nil ? nil : islandAsk)
-                        }
-                        if nav.detail != nil || asking != nil {
-                            Color.black.opacity(0.32)
-                                .ignoresSafeArea()
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if asking != nil {
-                                        withAnimation(Island.motion) { self.asking = nil }
-                                    } else {
-                                        nav.closeDetail()
-                                    }
-                                }
-                                .transition(.opacity)
-                                .zIndex(1)
-                                .accessibilityHidden(true)
-                        }
-                        if let detail = nav.detail {
-                            IslandDetailPanel(
-                                app: app, detail: detail, canGoBack: nav.detailStack.count > 1,
-                                back: { nav.popDetail() }, close: { nav.closeDetail() }
-                            )
-                            .transition(.move(edge: .bottom))
-                            .zIndex(2)
-                        }
-                        if let asking {
-                            islandChat(asking)
-                                .transition(.move(edge: .bottom))
-                                .zIndex(3)
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.22), value: nav.detail != nil || asking != nil)
-                    .animation(.snappy(duration: 0.28), value: nav.detail?.id)
-                    .animation(.snappy(duration: 0.28), value: asking?.id)
+                    islandBottomOverlay(width: proxy.size.width)
                 }
             }
             .overlay {
@@ -429,9 +387,8 @@ struct DayScreen<Notices: View>: View {
             chat: chat)
     }
 
-    /// Opens a conversation over the day, where the app has the chat's
-    /// screen. What waits to be finished is sent first: the assistant then
-    /// reads the day as it stands.
+    /// Opens a conversation over the day in `IslandChatPanel`, where the app
+    /// has the chat's screen.
     private var chat: (@MainActor @Sendable (ChatDoor, String?) -> Void)? {
         guard chatScreen != nil else { return nil }
         let state = state
@@ -503,7 +460,7 @@ struct DayScreen<Notices: View>: View {
             Button("Search and add") { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } }
                 .keyboardShortcut("k", modifiers: .command)
             Button("Find") {
-                // The Now tab alone has no search of its own: ⌘F is then the palette's.
+                // Now has no list search filter of its own: ⌘F opens the command palette.
                 if nav.tab == .now {
                     withAnimation(Island.motion) { nav.commandPaletteOpen = true }
                 } else {
@@ -538,35 +495,97 @@ struct DayScreen<Notices: View>: View {
         pane.unfinished.union(app.island.openTaskIDs.map { "task:" + $0 })
     }
 
-    /// The conversation asked for, as the island's panel from the bottom: the day's from the island's pill, a
-    /// thing's from its "Ask Moss" (`chat`), with what it is about at its top.
+    /// Persistent day chat or record-scoped conversation sliding up from the bottom over the active tab or detail panel.
     private func islandChat(_ asking: Asking) -> AnyView {
-        let about: String? = asking.door.scope.hasPrefix("day:") ? nil : asking.door.name
-        return AnyView(
-            erasing: IslandChatPanel(about: about, close: { withAnimation(Island.motion) { self.asking = nil } }) {
-                NavigationStack {
-                    conversation(asking.door, request: asking.id, closes: false, writes: true)
+        let isDay = asking.door.scope.hasPrefix("day:")
+        let about: String? = isDay ? nil : asking.door.name
+        let subtitle: String? = isDay ? app.pane.bar.date : nil
+        let openMossSettings: (() -> Void)? =
+            isDay
+            ? {
+                withAnimation(Island.motion) {
+                    self.asking = nil
+                    nav.openDetail(.mossSettings)
                 }
-                .id(asking.id)
+            }
+            : nil
+        return AnyView(
+            erasing: IslandChatPanel(
+                about: about,
+                subtitle: subtitle,
+                onOpenSettings: openMossSettings,
+                close: { withAnimation(Island.motion) { self.asking = nil } }
+            ) {
+                conversation(asking.door, request: asking.id, closes: false, writes: true)
+                    .id(asking.id)
             })
     }
 
-    /// Chat or Settings, as a page of the island's in place of the tabs' content: on the day's ground, its column
+    @ViewBuilder private func islandBottomOverlay(width: CGFloat) -> some View {
+        let count = Island.columns(width)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
+                SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                IslandBar(
+                    tab: nav.page == nil ? Island.picked(count, tab: nav.tab) : nil,
+                    tabs: Island.offered(count),
+                    chatOpen: asking != nil,
+                    paletteOpen: nav.commandPaletteOpen,
+                    pick: pickTab,
+                    openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
+                    openChat: chatScreen != nil ? { toggleDayChat() } : nil
+                )
+            }
+            if nav.detail != nil || asking != nil {
+                Color.black.opacity(0.32)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if asking != nil {
+                            withAnimation(Island.motion) { self.asking = nil }
+                        } else {
+                            nav.closeDetail()
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(1)
+                    .accessibilityHidden(true)
+            }
+            if let detail = nav.detail {
+                IslandDetailPanel(
+                    app: app, detail: detail, canGoBack: nav.detailStack.count > 1,
+                    back: { nav.popDetail() }, close: { nav.closeDetail() }
+                )
+                .transition(.move(edge: .bottom))
+                .zIndex(2)
+            }
+            if let asking {
+                islandChat(asking)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(3)
+            }
+        }
+        .animation(.easeOut(duration: 0.22), value: nav.detail != nil || asking != nil)
+        .animation(.snappy(duration: 0.28), value: nav.detail?.id)
+        .animation(.snappy(duration: 0.28), value: asking?.id)
+    }
+
+    private func toggleDayChat() {
+        if asking != nil {
+            withAnimation(Island.motion) { asking = nil }
+        } else if let door = app.pane.composer.chat, let chat {
+            chat(door, nil)
+        }
+    }
+
+    /// Settings, as a page of the island's in place of the tabs' content: on the day's ground, its column
     /// no wider than a page's, ending above the island.
     @ViewBuilder private func islandPage(_ over: IslandPage) -> some View {
         ZStack {
             GroundView(ground: app.pane.ground)
             Group {
                 switch over {
-                case .chat:
-                    if chatScreen != nil, let door = app.pane.composer.chat {
-                        NavigationStack {
-                            conversation(door, request: nil, closes: false, writes: true)
-                                #if os(iOS)
-                            .containerBackground(.clear, for: .navigation)
-                                #endif
-                        }
-                    }
                 case .settings:
                     VStack(alignment: .leading, spacing: 0) {
                         // Done and Esc: Settings is never a page with no way out.
@@ -585,14 +604,10 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
-    /// The island's pill: the day's conversation slides up, or the one open slides down.
+    /// Opens Today's persistent Moss chat panel when "Ask Moss" is triggered without a specific record door.
     private var islandAsk: () -> Void {
         {
-            if asking != nil {
-                withAnimation(Island.motion) { asking = nil }
-            } else if let door = app.pane.composer.chat {
-                chat?(door, nil)
-            }
+            if let door = app.pane.composer.chat, let chat { chat(door, nil) }
         }
     }
 

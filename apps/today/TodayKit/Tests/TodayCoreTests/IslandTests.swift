@@ -172,19 +172,20 @@ struct IslandApprovalTests {
         #expect(entry.kind == TodayKinds.patchRequest && entry.properties?["decision"]?.text == "accepted" && entry.baseVersion == 3)
     }
 
-    @Test func theMossPageCountsWhatWaitsAndListsEverySession() throws {
+    @Test func theMossPageCountsOnlyApprovalsAndExternalSessionsLiveOnIsland() throws {
         let app = present { state in
             TodayFixtures.starts(&state)
             state.approvals = [approval()]
         }
         let engine = engine { TodayFixtures.starts(&$0) }
-        #expect(app.island.moss.sessions.map(\.id).sorted() == engine.sessions.map(\.id).sorted())
+        #expect(app.island.sessions.map(\.id).sorted() == engine.sessions.map(\.id).sorted())
+        #expect(app.island.moss.sessions.isEmpty)
         #expect(app.island.now.sessions.map(\.id) == engine.sessionsBlocking.map(\.id))
-        #expect(app.island.moss.pendingCount == app.island.moss.approvals.count + engine.sessionsBlocking.count)
+        #expect(app.island.moss.pendingCount == app.island.moss.approvals.count)
         #expect(!app.island.moss.runs.isEmpty || app.runs.isEmpty)
         // The palette can jump to each approval and session.
         #expect(app.island.commands.contains { $0.kind == .approval && $0.id == "approval:ap1" })
-        #expect(app.island.commands.filter { $0.kind == .session }.count == app.island.moss.sessions.count)
+        #expect(app.island.commands.filter { $0.kind == .session }.count == app.island.sessions.count)
     }
 
     @Test func finishedUnseenT3SessionsNeverBlockNeedsYouAndSettleWritesSettledAt() async throws {
@@ -776,5 +777,118 @@ struct IslandFeedTests {
         #expect(activeTree.map(\.id) == ["parent-empty", "child-busy", "child-empty"])
         let runbooks = try #require(activeTree.first { $0.id == "child-empty" })
         #expect(runbooks.depth == 1 && runbooks.parentID == "parent-empty" && runbooks.path == "Operations" && runbooks.openCount == 0 && runbooks.flag == nil)
+    }
+
+    @Test func suggestedUpdatesGroupUnderTypedRecordsInNeedsYouWithoutDuplicatesAndRunningRunsSurfaceOnNow() throws {
+        let app = present { state in
+            let prOrigin = Record(
+                id: "pr-99",
+                kind: "github.pull_request",
+                properties: ["title": "Fix OAuth redirect", "url": "https://github.com/org/repo/pull/99"],
+                version: 1
+            )
+            let prTask = TodayFixtures.task("t-pr", "Review PR #99", list: "lantern", created: TodayFixtures.at("09:00"))
+            var prWithOrigin = prTask
+            prWithOrigin.properties["origin"] = .string("\(prOrigin.kind)/\(prOrigin.id)")
+            state.linked.records[RecordFold.key(prOrigin.kind, prOrigin.id)] = prOrigin
+            state.linked.records[RecordFold.key(prWithOrigin.kind, prWithOrigin.id)] = prWithOrigin
+
+            state.requests = [
+                Record(
+                    id: "p-key-flag",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "high"]],
+                        "rationale": "Blocking production deploys.",
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "p-key-close",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["status": "done"]],
+                        "rationale": "Confirmed done in Slack.",
+                    ],
+                    version: 2
+                ),
+                Record(
+                    id: "p-pr-flag",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-pr"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "medium"]],
+                        "rationale": "Requested before release.",
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "p-proj-flag",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.list)/lantern"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "high"]],
+                        "rationale": "Active milestone this week.",
+                    ],
+                    version: 1
+                ),
+            ]
+            state.exchanges = [
+                Exchange(
+                    id: "ex-running",
+                    subject: .task("t-pr"),
+                    scope: "task:t-pr:run:ex-running",
+                    question: "Check CI logs",
+                    text: "Inspecting test job…",
+                    state: .writing,
+                    at: TodayFixtures.at("11:29"),
+                    title: "Check CI logs",
+                    actionTitle: "Check CI"
+                ),
+                Exchange(
+                    id: "ex-finished",
+                    subject: .day,
+                    scope: "day:2026-11-19:run:ex-finished",
+                    question: "Morning prep",
+                    text: "All clear.",
+                    state: .done,
+                    at: TodayFixtures.at("09:00"),
+                    title: "Morning prep",
+                    actionTitle: "Prep"
+                ),
+            ]
+        }
+
+        // All suggested patches surface in now.approvals (not only closures).
+        #expect(Set(app.island.now.approvals.map(\.id)) == Set(["patch:p-key-flag", "patch:p-key-close", "patch:p-pr-flag", "patch:p-proj-flag"]))
+
+        // taskSuggestions groups task patches by task ID.
+        #expect(app.island.taskSuggestions["t-keys"]?.count == 2)
+        #expect(app.island.taskSuggestions["t-pr"]?.count == 1)
+
+        // Each task appears at most once in needsYou with nested suggestions and real record icon.
+        let keysRows = app.island.now.needsYou.filter { $0.recordPath == "\(TodayKinds.task)/t-keys" }
+        #expect(keysRows.count == 1)
+        let keysRow = try #require(keysRows.first)
+        #expect(keysRow.suggestedChanges.count == 2)
+
+        let prRow = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.task)/t-pr" })
+        #expect(prRow.recordSymbol == RecordKind.githubPR.symbol)
+        #expect(prRow.suggestedChanges.count == 1)
+        #expect(prRow.target == .route(.task("t-pr")))
+
+        let projectRow = try #require(app.island.now.needsYou.first { $0.recordPath == "\(TodayKinds.list)/lantern" })
+        #expect(projectRow.recordSymbol == "folder.fill")
+        #expect(projectRow.suggestedChanges.count == 1)
+        #expect(projectRow.target == .route(.project("lantern")))
+
+        // Running background runs surface on Now; finished runs do not.
+        #expect(app.island.now.runningRuns.map(\.id) == ["ex-running"])
     }
 }
