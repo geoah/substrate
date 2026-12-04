@@ -35,7 +35,7 @@ private enum RecordAgent: String {
 
 private extension RecordAction {
     static func askMoss(_ door: ChatDoor) -> Self {
-        Self(id: "ask-moss", title: "Ask Moss", symbol: "bubble.left.and.sparkles", kind: .askMoss(door))
+        Self(id: "ask-moss", title: "Ask Moss", symbol: "sparkles", kind: .askMoss(door))
     }
 }
 
