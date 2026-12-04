@@ -12,7 +12,9 @@ public enum TodayPresenter {
         day.discovery = state.discovery ?? Discovery()
         day.take(state.linked.records.values)
         day.take(state.requests)
+        day.take(state.approvals.filter { !state.decidedApprovals.contains($0.id) })
         day.take(state.contacts.values)
+        day.recentSources = state.recentRecords
         day.occurrences = state.windows.occurrences.compactMap(Occurrence.init)
         // Only what is on the owner's own calendars is a meeting of theirs.
         day.meetings = Meeting.merged(state.windows.ownMeetings.compactMap(Meeting.init))
@@ -53,6 +55,7 @@ public enum TodayPresenter {
         out.briefs = TodaySettings.briefs(day)
         out.writing = state.exchanges.contains { $0.state == .writing }
         out.runs = engine.agentRuns
+        out.island = engine.island(pane: out.pane, runs: out.runs)
         return out
     }
 

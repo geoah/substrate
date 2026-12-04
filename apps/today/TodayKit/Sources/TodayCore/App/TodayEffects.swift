@@ -81,7 +81,7 @@ public extension TodayApp {
             // an answer hours old, asks the repository again: a package may
             // have been added since.
             if signedIn, state.linked.link?.online != false, let discovery = state.discovery, discovery.stale(at: at) { out.append(.discover) }
-        case let .windowsRead(windows, _, _):
+        case let .windowsRead(windows, _, _, _, _):
             out.append(.saveWindows(windows))
         case let .sourcesRead(found, _, _):
             if !found.isEmpty { out.append(.saveSources(state.sources)) }
@@ -241,7 +241,9 @@ public extension TodayApp {
                     let windows = try await TodayReads.windows(client, discovery: discovery, now: clock.now, calendar: Self.calendar(timeZone))
                     async let requests = TodayReads.requests(client)
                     async let stale = TodayReads.stale(client)
-                    return .windowsRead(windows, requests: await requests, stale: await stale)
+                    async let approvals = TodayReads.approvals(client)
+                    async let recent = TodayReads.recentSourceRecords(client, now: clock.now)
+                    return .windowsRead(windows, requests: await requests, stale: await stale, approvals: await approvals, recent: await recent)
                 } catch {
                     return .windowsFailed(explain(error, app: Self.appName, server: client.server))
                 }

@@ -456,21 +456,37 @@ public struct Meeting: Equatable, Sendable {
     /// event, a day-long one, a working location, focus time, time out of
     /// office.
     init?(_ record: Record) {
-        guard let start = record["at"]?.text.flatMap(Timestamp.parse) else { return nil }
-        let end = record["endsAt"]?.text.flatMap(Timestamp.parse) ?? start
+        guard let start = (record["at"]?.text ?? record["startDate"]?.text).flatMap(Timestamp.parse) else { return nil }
+        let end = (record["endsAt"]?.text ?? record["endDate"]?.text).flatMap(Timestamp.parse) ?? start
         guard end > start, end.timeIntervalSince(start) < 20 * 3600 else { return nil }
-        if record["status"]?.text == "cancelled" { return nil }
+        if record["isAllDay"]?.bool == true { return nil }
+        if record["status"]?.text == "cancelled" || record["status"]?.text == "canceled" { return nil }
         if let type = record["eventType"]?.text, type != "default" { return nil }
         let attendees = record["attendees"]?.array ?? []
-        if attendees.contains(where: { $0["self"]?.bool == true && $0["responseStatus"]?.text == "declined" }) { return nil }
+        /// The owner's own entry, in either provider's words.
+        func isSelf(_ value: JSONValue) -> Bool { value["self"]?.bool == true || value["isCurrentUser"]?.bool == true }
+        func answer(_ value: JSONValue) -> String? { value["responseStatus"]?.text ?? value["participantStatus"]?.text }
+        if attendees.contains(where: { isSelf($0) && answer($0) == "declined" }) { return nil }
         id = record.id
         kind = record.kind
-        title = record.title ?? "Untitled event"
+        title = record.title ?? record["eventTitle"]?.text ?? "Untitled event"
         self.start = start
         self.end = end
-        people = attendees.filter { $0["self"]?.bool != true && $0["resource"]?.bool != true }.compactMap { value in
+        /// An Apple attendee's address is the `mailto:` of its url.
+        func address(_ value: JSONValue) -> String? {
+            if let email = value["value"]?.text ?? value["email"]?.text { return email }
+            guard let url = value["url"]?.text, url.lowercased().hasPrefix("mailto:") else { return nil }
+            let email = String(url.dropFirst("mailto:".count))
+            return email.isEmpty ? nil : email
+        }
+        func isResource(_ value: JSONValue) -> Bool {
+            if value["resource"]?.bool == true { return true }
+            let type = value["participantType"]?.text
+            return type == "room" || type == "resource"
+        }
+        people = attendees.filter { !isSelf($0) && !isResource($0) }.compactMap { value in
             if let path = value.referencePath, RecordReference(path: path) != nil { return Person(name: "", email: nil, contact: path) }
-            let email = value["value"]?.text ?? value["email"]?.text
+            let email = address(value)
             // An attendee with no name written out is named by the handle of the address.
             let written = Words.personName(name: value["displayName"]?.text ?? value["name"]?.text, given: nil, family: nil, title: nil, nickname: nil)
             guard let name = written ?? email.map(Words.handleName) else { return nil }
@@ -481,8 +497,8 @@ public struct Meeting: Equatable, Sendable {
             let domain = email[email.index(after: separator)...].lowercased()
             return domain.isEmpty ? nil : domain
         }
-        let owner = attendees.first { $0["self"]?.bool == true }
-        if let ownerDomain = domain(owner?["email"]?.text ?? owner?["value"]?.text) {
+        let owner = attendees.first { isSelf($0) }
+        if let ownerDomain = domain(owner.flatMap(address)) {
             external = people.compactMap { domain($0.email) }.contains { $0 != ownerDomain }
         }
         count = attendees.count
@@ -878,6 +894,96 @@ public struct StaleSource: Codable, Equatable, Sendable {
     public init(name: String, since: Date? = nil) {
         self.name = name
         self.since = since
+    }
+
+    /// The words (lowercased) a sync status, state, health or token status
+    /// takes when the source is not syncing.
+    static let broken: Set<String> = ["failed", "error", "erroring", "failing", "throttled", "refused", "stopped", "unreachable", "stale"]
+}
+
+/// A tool call that waits for the owner: an `llm/approval`. What the owner
+/// reads is what runs, so its arguments are kept as they came.
+public struct ApprovalItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    /// The conversation's thread (id), where the call was asked.
+    public var thread: String?
+    /// The agent's path (`.../core/agent/<id>` or the assistant's kind path).
+    public var agent: String?
+    /// The function's path the call would run.
+    public var function: String?
+    /// The name the agent called it by.
+    public var tool: String
+    public var arguments: JSONValue?
+    /// The kinds the call may write.
+    public var writes: [String]
+    /// `pending`, `approved`, `denied`, then the engine's own.
+    public var state: String
+    public var createdAt: Date
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.approval)/\(id)" }
+    public var isPending: Bool { state == "pending" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.approval, let tool = record["tool"]?.text, !tool.isEmpty else { return nil }
+        id = record.id
+        self.tool = tool
+        thread = record["thread"]?.referenceID
+        agent = record["agent"]?.referencePath
+        function = record["function"]?.referencePath
+        arguments = record["arguments"]
+        writes = (record["writes"]?.array ?? [record["writes"]].compactMap { $0 }).compactMap(\.text)
+        state = record["state"]?.text ?? "pending"
+        createdAt = record.createdDate
+        version = record.version
+    }
+}
+
+/// An attention rule: a `today/rule`, which says what the assistant holds
+/// back, raises or skips.
+public struct RuleItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    /// `source`, `person`, `channel`, `kind` or `sender`.
+    public var scope: String
+    public var match: String?
+    /// `hold`, `raise`, `briefing`, `skip`, `include` or `urgent`.
+    public var effect: String
+    public var enabled: Bool
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.rule)/\(id)" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.rule else { return nil }
+        id = record.id
+        match = record["match"]?.text
+        scope = record["scope"]?.text ?? "source"
+        effect = record["effect"]?.text ?? "hold"
+        text = record["text"]?.text ?? [effect, match].compactMap { $0 }.joined(separator: " ")
+        enabled = record["enabled"]?.bool ?? true
+        version = record.version
+    }
+}
+
+/// A fact the assistant remembers: an `llm/memory`.
+public struct MemoryItem: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    public var active: Bool
+    /// `owner`, `agent` or `import`.
+    public var source: String
+    public var version: Int
+
+    public var path: String { "\(TodayKinds.memory)/\(id)" }
+
+    init?(_ record: Record) {
+        guard record.kind == TodayKinds.memory, let text = record["text"]?.text else { return nil }
+        id = record.id
+        self.text = text
+        active = record["active"]?.bool ?? true
+        source = record["source"]?.text ?? "owner"
+        version = record.version
     }
 }
 

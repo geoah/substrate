@@ -17,30 +17,33 @@ enum Island {
 }
 
 enum IslandTab: String, CaseIterable, Identifiable {
-    case timeline, tasks, updates
+    case now, tasks, updates, moss
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .timeline: "Timeline"
+        case .now: "Now"
         case .tasks: "Tasks"
         case .updates: "Updates"
+        case .moss: "Moss"
         }
     }
 
     var symbol: String {
         switch self {
-        case .timeline: "calendar.day.timeline.left"
+        case .now: "sun.horizon"
         case .tasks: "checklist"
         case .updates: "tray.full"
+        case .moss: "sparkles"
         }
     }
 
-    /// The page the tab is; nil for the day itself.
+    /// The page the tab is; nil for the day itself and for Moss.
     var route: TodayRoute? {
         switch self {
-        case .timeline: nil
+        case .now: nil
         case .tasks: .openTasks
         case .updates: .updates
+        case .moss: nil
         }
     }
 
@@ -49,8 +52,80 @@ enum IslandTab: String, CaseIterable, Identifiable {
         switch path.first {
         case .openTasks: .tasks
         case .updates: .updates
-        default: .timeline
+        default: .now
         }
+    }
+}
+
+/// What the Tasks tab lists: the open tasks, the suggested ones that wait for an answer, or the ones waiting on someone.
+enum IslandTasksMode: String, CaseIterable, Identifiable {
+    case open, suggested, waiting
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .open: "Open"
+        case .suggested: "Suggested"
+        case .waiting: "Waiting"
+        }
+    }
+}
+
+/// How the Tasks tab groups what it lists.
+enum IslandTasksGrouping: String, CaseIterable, Identifiable {
+    case project, priority, flat
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .project: "Project"
+        case .priority: "Priority"
+        case .flat: "Flat"
+        }
+    }
+}
+
+/// How the Updates tab groups its feed.
+enum IslandUpdatesGrouping: String, CaseIterable, Identifiable {
+    case time, project
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .time: "Time"
+        case .project: "Project"
+        }
+    }
+}
+
+// MARK: - What the screen tells the views under it
+
+private struct IslandOpenSettingsKey: EnvironmentKey {
+    nonisolated(unsafe) static let defaultValue: (() -> Void)? = nil
+}
+
+private struct IslandAskMossKey: EnvironmentKey {
+    nonisolated(unsafe) static let defaultValue: (() -> Void)? = nil
+}
+
+private struct IslandColumnsKey: EnvironmentKey {
+    static let defaultValue = 1
+}
+
+extension EnvironmentValues {
+    /// Opens Settings, where the screen has a way to; nil in a drawing.
+    var islandOpenSettings: (() -> Void)? {
+        get { self[IslandOpenSettingsKey.self] }
+        set { self[IslandOpenSettingsKey.self] = newValue }
+    }
+
+    /// Opens the day's conversation with Moss; nil where the app has no chat.
+    var islandAskMoss: (() -> Void)? {
+        get { self[IslandAskMossKey.self] }
+        set { self[IslandAskMossKey.self] = newValue }
+    }
+
+    /// How many columns the window has (`Island.columns`).
+    var islandColumns: Int {
+        get { self[IslandColumnsKey.self] }
+        set { self[IslandColumnsKey.self] = newValue }
     }
 }
 
@@ -71,7 +146,7 @@ extension Island {
 
     /// The tab whose page this is, at the bottom of what is open: drawn with no way back, since the island is it.
     static func root(_ path: [TodayRoute]) -> Bool {
-        path.count == 1 && IslandTab.of(path) != .timeline
+        path.count == 1 && IslandTab.of(path) != .now
     }
 }
 
@@ -88,25 +163,49 @@ extension PanePresentation {
 /// A page of the island's that is no tab: the conversation, Settings.
 enum IslandPage: Equatable { case chat, settings }
 
-/// Which of the island's own pages stands over the tabs; nil for the tab.
+/// What one window of the island has open: the tab, the page over it, the record the inspector shows, the
+/// palette, and the Tasks and Updates tabs' filters. Each window holds its own (`DayScreen`).
 @MainActor @Observable final class IslandNav {
     #if DEBUG
     /// The one peek SUBSTRATE_TODAY_PEEK asks for has been made.
     static var peeked = false
     #endif
+    /// Kept for the tests that read it; the screens use the one in their environment.
     static let shared = IslandNav()
     var page: IslandPage?
-    /// The Timeline at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
-    var tab: IslandTab = .timeline
+    /// Now at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
+    var tab: IslandTab = .now
+    /// The record the inspector (or the second column) shows, where the window has room for one.
+    var selectedRoute: TodayRoute?
+    var commandPaletteOpen = false
+    /// ⌘F asked for the search: the tab that has one takes the keyboard and puts this down.
+    var searchRequested = false
+    /// The project the Tasks and Updates tabs are narrowed to; nil for none.
+    var selectedProject: String?
+    var tasksMode: IslandTasksMode = .open
+    var tasksGroupBy: IslandTasksGrouping = .project
+    var tasksSourceFilter: RecordKind?
+    var updatesGroupBy: IslandUpdatesGrouping = .time
+    var updatesUnreadOnly = false
 
     init() {
         #if DEBUG
-        tab = TodayDebug.value("SUBSTRATE_TODAY_TAB").flatMap(IslandTab.init(rawValue:)) ?? .timeline
+        if let name = TodayDebug.value("SUBSTRATE_TODAY_TAB") {
+            tab = name == "timeline" ? .now : IslandTab(rawValue: name) ?? .now
+        }
         #endif
     }
 
     func show(_ page: IslandPage) { self.page = page }
     func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
+
+    func selectProject(_ id: String?) { selectedProject = id }
+    func clearProject() { selectedProject = nil }
+
+    /// A record in the inspector; nil closes it.
+    func inspect(_ route: TodayRoute?) {
+        withAnimation(Island.motion) { selectedRoute = route }
+    }
 
     /// What is open in place, by id: rows and folded sections. The island's own, not the day's
     /// (`PaneViewState`), whose opening also selects rows and moves the scroll.
@@ -129,95 +228,139 @@ extension Island {
     /// How many columns a window this wide has: one, two from 860 points, three from 1280.
     static func columns(_ width: CGFloat) -> Int { width >= 1280 ? 3 : width >= 860 ? 2 : 1 }
 
-    /// The tabs drawn as columns: the chosen one; the Timeline and the chosen one of the other two; all three.
+    /// The tabs drawn as columns of tabs: the chosen one in one and two columns (the second column is the inspector,
+    /// or Now beside the chosen tab, which `DayScreen` decides); Now and the chosen workspace tab in three.
     static func shown(_ columns: Int, tab: IslandTab) -> [IslandTab] {
-        switch columns {
-        case 1: [tab]
-        case 2: [.timeline, tab == .timeline ? .tasks : tab]
-        default: IslandTab.allCases
-        }
+        columns >= 3 ? [.now, picked(columns, tab: tab) ?? .tasks] : [tab]
     }
 
     /// The tabs the island offers: the ones a column does not always show.
     static func offered(_ columns: Int) -> [IslandTab] {
-        switch columns {
-        case 1: IslandTab.allCases
-        case 2: [.tasks, .updates]
-        default: []
-        }
+        columns >= 3 ? [.tasks, .updates, .moss] : [.now, .tasks, .updates, .moss]
     }
 
-    /// The tab the island marks as chosen.
+    /// The tab the island marks as chosen: with three columns Now is pinned, so the workspace tab stands for it.
     static func picked(_ columns: Int, tab: IslandTab) -> IslandTab? {
-        columns == 2 && tab == .timeline ? .tasks : columns >= 3 ? nil : tab
+        columns >= 3 && tab == .now ? .tasks : tab
     }
 }
 
-/// The island: the three tabs in one capsule of glass, the chat's button
-/// beside it in another; the chosen tab is a lens of tinted glass that
-/// moves from tab to tab.
+/// The island: the tabs in one capsule of glass, the palette's ⌘K beside it and the chat's button beside that, each
+/// in another; the chosen tab is a lens of tinted glass that moves from tab to tab. Four tabs and both buttons fit an
+/// iPhone's width at the largest text size: the tabs share what is left and shrink their words before they overflow.
 struct IslandBar: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Namespace private var lens
     /// The tab chosen; nil while one of the island's own pages stands.
     let tab: IslandTab?
     /// The tabs to offer: the ones the window's columns do not already show.
     var tabs: [IslandTab] = IslandTab.allCases
+    /// What waits for a yes or no in Moss, as a mark on its tab.
+    var mossBadge = 0
     var chatting = false
+    var paletteOpen = false
     let pick: (IslandTab) -> Void
+    let openPalette: () -> Void
     let chat: (() -> Void)?
 
+    /// A fixed size drawn at the text size's scale, but never past what an iPhone has room for.
+    private var scale: CGFloat { min(sizes.scale, 1.15) }
+    private var roomy: Bool {
+        #if os(macOS)
+        true
+        #else
+        sizeClass == .regular
+        #endif
+    }
+
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
                 if tabs.count > 1 {
                     HStack(spacing: 0) {
-                        ForEach(tabs) { t in
-                            Button {
-                                pick(t)
-                            } label: {
-                                VStack(spacing: 2) {
-                                    Image(systemName: t.symbol).font(.system(size: 17 * sizes.scale, weight: .medium))
-                                    Text(t.title).font(.system(size: 10.5 * sizes.scale, weight: .semibold))
-                                }
-                                .foregroundStyle(tab == t ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
-                                .frame(width: 76 * sizes.scale, height: 48 * sizes.scale)
-                                .background {
-                                    if tab == t {
-                                        Capsule().fill(TodayLook.ink.color.opacity(0.13)).matchedGeometryEffect(id: "lens", in: lens)
-                                    }
-                                }
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(tab == t ? .isSelected : [])
-                        }
+                        ForEach(tabs) { t in tabButton(t) }
                     }
-                    .padding(5)
+                    .padding(4)
                     .glassEffect(.regular.interactive(), in: Capsule())
                     .animation(.spring(response: 0.35, dampingFraction: 0.8), value: tab)
+                    .layoutPriority(1)
                 }
-
-                if let chat {
-                    // Moss is always there: a field-like pill that slides the conversation up.
-                    Button(action: chat) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "sparkles").font(.system(size: 16 * sizes.scale, weight: .medium))
-                            Text(chatting ? "Close" : "Ask Moss").font(.system(size: 14 * sizes.scale, weight: .semibold))
-                        }
-                        .foregroundStyle(.ink)
-                        .padding(.horizontal, 18)
-                        .frame(minWidth: (tabs.count > 1 ? 120 : 260) * sizes.scale, minHeight: 58 * sizes.scale)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(chatting ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Capsule())
-                    .help("Ask Moss")
-                    .accessibilityAddTraits(chatting ? .isSelected : [])
-                }
+                paletteButton
+                if let chat { chatButton(chat) }
             }
+            .padding(.horizontal, 12)
         }
         .padding(.bottom, 14)
+    }
+
+    private func tabButton(_ t: IslandTab) -> some View {
+        let chosen = tab == t
+        return Button {
+            pick(t)
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: t.symbol).font(.system(size: 17 * scale, weight: .medium))
+                    .overlay(alignment: .topTrailing) {
+                        if t == .moss, mossBadge > 0 { badge.offset(x: 9, y: -6) }
+                    }
+                Text(t.title).font(.system(size: 10.5 * scale, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(chosen ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
+            .padding(.horizontal, 4)
+            .frame(minWidth: 48, maxWidth: 68 * scale, minHeight: 48 * scale)
+            .background {
+                if chosen {
+                    Capsule().fill(TodayLook.ink.color.opacity(0.13)).matchedGeometryEffect(id: "lens", in: lens)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(t == .moss && mossBadge > 0 ? "\(t.title), \(mossBadge) waiting" : t.title)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private var badge: some View {
+        Text(mossBadge > 9 ? "9+" : "\(mossBadge)")
+            .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+            .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+            .background(Color.red, in: Capsule())
+            .accessibilityHidden(true)
+    }
+
+    /// Search and capture: "⌘K" where there is a keyboard and room, a magnifier otherwise.
+    private var paletteButton: some View {
+        Button(action: openPalette) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").font(.system(size: 16 * scale, weight: .medium))
+                if roomy { Text("⌘K").font(.system(size: 13 * scale, weight: .semibold)) }
+            }
+            .foregroundStyle(.ink)
+            .padding(.horizontal, roomy ? 14 : 0)
+            .frame(minWidth: 48, minHeight: 48 * scale)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(paletteOpen ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Capsule())
+        .help("Search and add (⌘K)")
+        .accessibilityLabel("Search, add or ask")
+        .accessibilityAddTraits(paletteOpen ? .isSelected : [])
+    }
+
+    /// Moss is always there: a round button that slides the conversation up.
+    private func chatButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: chatting ? "chevron.down" : "bubble.left.fill").font(.system(size: 16 * scale, weight: .medium))
+                .foregroundStyle(.ink)
+                .frame(width: 48, height: 48 * scale)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(chatting ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(), in: Circle())
+        .help("Ask Moss")
+        .accessibilityLabel(chatting ? "Close the conversation" : "Ask Moss")
+        .accessibilityAddTraits(chatting ? .isSelected : [])
     }
 }
 
@@ -322,146 +465,3 @@ struct IslandSizes: View {
     }
 }
 #endif
-
-// MARK: - One pattern for the three tabs
-
-/// One small chip: a filter's choice, or a line that opens a page.
-struct IslandChip: View {
-    @Environment(\.sizes) private var sizes
-    var glyph: Glyph?
-    var title: String
-    var count: String?
-    var selected = false
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let glyph { Image(systemName: glyph.systemName).font(sizes.text.footnote) }
-                Text(title).font(sizes.text.footnote.weight(selected ? .semibold : .regular))
-                if let count { Text(count).font(sizes.text.footnote).foregroundStyle(.inkSecond) }
-            }
-            .foregroundStyle(.ink)
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(selected ? .regular.tint(TodayLook.ink.color.opacity(0.22)).interactive() : .regular.interactive(), in: Capsule())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// A row of chips under a tab's head, scrolled sideways where they do not fit.
-struct IslandChips<Content: View>: View {
-    @Environment(\.sizes) private var sizes
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) { content() }.padding(.horizontal, sizes.row.leading).padding(.vertical, 2)
-            }
-        }
-    }
-}
-
-/// A group's head, folded or open: the project's tile where it is one, its
-/// name, how many it holds, and the arrow of what opens in place.
-struct IslandFoldHead: View {
-    @Environment(\.sizes) private var sizes
-    var tile: Tile?
-    var title: String
-    var count: Int
-    var folded: Bool
-    var toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(alignment: .center, spacing: sizes.gap) {
-                if let tile { TileView(tile: tile, size: .row) }
-                Text(title).font(sizes.font(.headline, weight: .bold)).foregroundStyle(.ink)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Text("\(count)").font(sizes.font(.headline)).foregroundStyle(.inkSecond)
-                Spacer(minLength: 4)
-                RowChevron(turn: folded ? .closed : .open).frame(width: sizes.target)
-            }
-            .padding(.leading, sizes.row.leading)
-            .padding(.trailing, sizes.row.trailing + (sizes.target - sizes.tick) / 2 - (sizes.target - sizes.tick) / 2)
-            .frame(minHeight: sizes.target)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(folded ? "Shows what it holds" : "Hides what it holds")
-    }
-}
-
-/// Every open task as the island's tab: the head, the filter and the two
-/// pages it leads to as chips, then one folding group a project.
-struct IslandTasksPage: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(\.pane) private var pane
-    @Environment(PaneViewState.self) private var state
-    var page: OpenTasksPage
-
-    var body: some View {
-        let count = page.groups.reduce(0) { $0 + $1.rows.count }
-        VStack(alignment: .leading, spacing: sizes.gap) {
-            IslandHeader(title: "Tasks", line: "\(count) open, \(page.filter.value.lowercased())")
-            IslandChips {
-                ForEach(page.filter.options.rows.filter { $0.count != "0" }, id: \.id) { option in
-                    IslandChip(title: option.name, count: option.count, selected: option.selected) { pane.send(option.command) }
-                }
-                ForEach(page.lines) { line in
-                    if case let .page(route) = line.opens {
-                        IslandChip(glyph: line.glyph, title: line.title) { pane.open(route) }
-                    }
-                }
-            }
-            if page.groups.isEmpty, let empty = page.empty { PageText(empty, quiet: true) }
-            ForEach(page.groups) { group in
-                let id = "island:tasks:fold:" + group.id
-                let folded = state.isOpen(id)
-                VStack(alignment: .leading, spacing: sizes.gap) {
-                    IslandFoldHead(tile: group.tile, title: group.name, count: group.rows.count, folded: folded) { state.toggle(id) }
-                        .contextMenu { if let route = group.opens { Button("Open the project") { pane.open(route) } } }
-                    if !folded {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(group.rows) { OpenTaskRowView(row: $0) }
-                        }
-                        .card()
-                        .transition(.opacity)
-                    }
-                }
-                .padding(.top, sizes(6))
-            }
-        }
-    }
-}
-
-/// Updates as the island's tab: the head with "Got it" as its one small
-/// button, then one folding group of project rows each, "The rest" folded.
-struct IslandUpdatesPage: View {
-    @Environment(\.sizes) private var sizes
-    @Environment(PaneViewState.self) private var state
-    var page: UpdatesPage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: sizes.gap) {
-            IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
-                if let gotIt = page.gotIt { PaneButton(gotIt, small: true).fixedSize() }
-            }
-            if let stale = page.stale { StaleNoteView(note: stale) }
-            if let empty = page.empty { PageText(empty, quiet: true) }
-            ForEach(page.groups) { group in
-                let id = UpdatesGroupView.foldID(group.id)
-                // "The rest" starts folded: a tap flips each group from how it starts.
-                let folded = state.isOpen(id) != (group.id == "rest")
-                VStack(alignment: .leading, spacing: sizes.gap) {
-                    IslandFoldHead(tile: nil, title: group.label, count: group.rows.count, folded: folded) { state.toggle(id) }
-                    if !folded { UpdatesGroupRows(group: group).transition(.opacity) }
-                }
-                .padding(.top, sizes(6))
-            }
-            if let quiet = page.quiet { NoteText(quiet).padding(.leading, sizes.row.leading).padding(.top, sizes(6)) }
-        }
-    }
-}

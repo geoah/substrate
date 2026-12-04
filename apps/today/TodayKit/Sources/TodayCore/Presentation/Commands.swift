@@ -278,6 +278,9 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// assistant, which adds a task where the words are one and answers
     /// where they ask.
     case addOrAsk(String)
+    /// A task typed into a project's field in Tasks: a task at once, in that
+    /// project (the list's id) where one is named.
+    case addTaskInProject(title: String, listID: String?)
     /// The words of an exchange about the day that the assistant could not
     /// take become a task at once, so they are not lost: by the exchange's
     /// id. Its card says so.
@@ -304,6 +307,17 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
 
     // MARK: Settings (choices, at once)
 
+    /// A tool call waiting for the owner is allowed or refused (an
+    /// `llm/approval`, by its id), at once.
+    case decideApproval(id: String, approve: Bool)
+    /// A change the assistant suggests on a record that exists is accepted
+    /// or turned down, on the version the owner saw: the request's id.
+    case decideRequest(id: String, version: Int, accept: Bool)
+    /// An attention rule (`today/rule`, by its id) is turned on or off.
+    case toggleRule(String)
+    /// A fact the assistant remembers (`llm/memory`, by its id) is turned on
+    /// or off.
+    case toggleMemory(String)
     /// One of the assistant's standing instructions is turned on or off.
     case instruction(String, on: Bool)
     /// Its text is rewritten.

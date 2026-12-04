@@ -17,6 +17,9 @@ public extension TodayApp {
             case .cleared:
                 next.windows = Windows()
                 next.requests = []
+                next.approvals = []
+                next.decidedApprovals = []
+                next.recentRecords = []
                 next.contacts = [:]
                 next.contactsAsked = []
                 next.sources = [:]
@@ -58,9 +61,12 @@ public extension TodayApp {
             next.zone = zone
             next.notes = Self.rolled(notes, at: at, today: today)
             if let windows, next.windows.readAt == nil { next.windows = windows }
-        case let .windowsRead(windows, requests, stale):
+        case let .windowsRead(windows, requests, stale, approvals, recent):
             next.windows = windows
             next.requests = requests
+            next.approvals = approvals
+            next.decidedApprovals = []
+            next.recentRecords = recent
             next.stale = stale
             next.windowsProblem = nil
         case let .windowsFailed(words):
@@ -89,6 +95,8 @@ public extension TodayApp {
             next.notes = notes
         case let .decided(ids):
             next.requests.removeAll { ids.contains($0.id) }
+        case let .approvalsDecided(ids):
+            for id in ids where !next.decidedApprovals.contains(id) { next.decidedApprovals.append(id) }
         case let .asked(exchange, _, _):
             // A conversation takes one question at a time. What was still being answered in it is closed where it
             // stands: the server takes the new message into the same turn, and its answer covers both.
@@ -117,6 +125,28 @@ public extension TodayApp {
             case .step:
                 let said = next.exchanges[index].text
                 if !said.isEmpty, !said.hasSuffix("\n") { next.exchanges[index].text += "\n\n" }
+            case let .toolStarted(id, tool, callable, argsSummary, startedAt):
+                let said = next.exchanges[index].text
+                if !said.isEmpty, !said.hasSuffix("\n") { next.exchanges[index].text += "\n\n" }
+                let step = AgentRunStep(id: id, tool: tool, callable: callable, argsSummary: argsSummary, startedAt: startedAt)
+                // A replay may deliver the same call twice: it is one step.
+                if let at = next.exchanges[index].steps.firstIndex(where: { $0.id == id }) {
+                    next.exchanges[index].steps[at].callable = next.exchanges[index].steps[at].callable ?? callable
+                    next.exchanges[index].steps[at].argsSummary = next.exchanges[index].steps[at].argsSummary ?? argsSummary
+                    next.exchanges[index].steps[at].startedAt = next.exchanges[index].steps[at].startedAt ?? startedAt
+                } else {
+                    next.exchanges[index].steps.append(step)
+                }
+            case let .toolFinished(id, tool, ok, outputPreview, finishedAt):
+                if let at = next.exchanges[index].steps.firstIndex(where: { $0.id == id }) {
+                    next.exchanges[index].steps[at].ok = ok
+                    next.exchanges[index].steps[at].outputPreview = outputPreview
+                    next.exchanges[index].steps[at].finishedAt = finishedAt
+                } else {
+                    // Its start was missed: the step is known by its end.
+                    next.exchanges[index].steps.append(
+                        AgentRunStep(id: id, tool: tool, ok: ok, outputPreview: outputPreview, startedAt: nil, finishedAt: finishedAt))
+                }
             case let .done(reply):
                 if let reply, !reply.isEmpty { next.exchanges[index].text = reply }
                 next.exchanges[index].state = .done

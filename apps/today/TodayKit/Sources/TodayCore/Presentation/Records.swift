@@ -243,6 +243,46 @@ public struct AgentRunOrigin: Codable, Equatable, Sendable {
     public var important = false
 }
 
+/// One tool call of an agent run, as the stream reported it: what ran, with
+/// what, how it ended and what it answered, each said briefly.
+public struct AgentRunStep: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// The call's id: pairs its start with its end.
+    public var id: String
+    /// The name the agent called it by.
+    public var tool: String
+    /// The identity behind the name, in the actor's spelling, where known.
+    public var callable: String?
+    /// The arguments as `key: value` pairs, cut.
+    public var argsSummary: String?
+    /// Nil while it runs.
+    public var ok: Bool?
+    public var outputPreview: String?
+    public var startedAt: Date?
+    public var finishedAt: Date?
+
+    public var isRunning: Bool { ok == nil }
+
+    public init(
+        id: String, tool: String, callable: String? = nil, argsSummary: String? = nil, ok: Bool? = nil, outputPreview: String? = nil,
+        startedAt: Date? = nil, finishedAt: Date? = nil
+    ) {
+        self.id = id
+        self.tool = tool
+        self.callable = callable
+        self.argsSummary = argsSummary
+        self.ok = ok
+        self.outputPreview = outputPreview
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+    }
+
+    /// How long it took, once it ended and both instants are known.
+    public var duration: TimeInterval? {
+        guard let startedAt, let finishedAt else { return nil }
+        return max(0, finishedAt.timeIntervalSince(startedAt))
+    }
+}
+
 /// One background run on an originating record in Updates.
 public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -262,6 +302,8 @@ public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
     public var stop: ButtonPresentation?
     public var close: ButtonPresentation?
     public var chat: ChatDoor?
+    /// The tool calls the run made, in the order they began.
+    public var steps: [AgentRunStep] = []
 
     public var isRunning: Bool { state == .waiting || state == .writing }
 
@@ -294,5 +336,28 @@ public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
         self.stop = stop
         self.close = close
         self.chat = chat
+    }
+
+    /// What an earlier build kept holds no steps.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        agent = try values.decode(String.self, forKey: .agent)
+        agentName = try values.decode(String.self, forKey: .agentName)
+        title = try values.decode(String.self, forKey: .title)
+        actionTitle = try values.decode(String.self, forKey: .actionTitle)
+        scope = try values.decode(String.self, forKey: .scope)
+        subject = try values.decode(MossSubject.self, forKey: .subject)
+        origin = try values.decodeIfPresent(AgentRunOrigin.self, forKey: .origin)
+        closure = try values.decodeIfPresent(TaskClosureProposal.self, forKey: .closure)
+        stoppedByOwner = try values.decodeIfPresent(Bool.self, forKey: .stoppedByOwner)
+        state = try values.decode(AnswerCard.State.self, forKey: .state)
+        text = try values.decode(String.self, forKey: .text)
+        thread = try values.decodeIfPresent(String.self, forKey: .thread)
+        at = try values.decode(Date.self, forKey: .at)
+        stop = try values.decodeIfPresent(ButtonPresentation.self, forKey: .stop)
+        close = try values.decodeIfPresent(ButtonPresentation.self, forKey: .close)
+        chat = try values.decodeIfPresent(ChatDoor.self, forKey: .chat)
+        steps = try values.decodeIfPresent([AgentRunStep].self, forKey: .steps) ?? []
     }
 }

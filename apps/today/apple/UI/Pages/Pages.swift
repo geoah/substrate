@@ -15,19 +15,7 @@ struct PageView<Bottom: View>: View {
     @AppStorage(Island.key) private var island = true
 
     var body: some View {
-        if island, case let .openTasks(open) = page {
-            PageScaffold(back: back, carded: false) {
-                IslandTasksPage(page: open)
-            } bottom: {
-                field()
-            }
-        } else if island, case let .updates(updates) = page {
-            PageScaffold(back: back, carded: false) {
-                IslandUpdatesPage(page: updates)
-            } bottom: {
-                field()
-            }
-        } else if island, case let .task(task) = page {
+        if island, case let .task(task) = page {
             PageScaffold(back: nil, carded: false) {
                 IslandTaskPage(page: task, back: back)
             } bottom: {

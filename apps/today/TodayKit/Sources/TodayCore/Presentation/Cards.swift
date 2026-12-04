@@ -266,12 +266,15 @@ public struct UpdateItem: Codable, Equatable, Sendable, Identifiable {
     public var recordKind: RecordKind = .summary
     /// Contextual action buttons for this update record.
     public var actions: [RecordAction] = []
+    /// When it happened, for a list in time order; nil where only `time` is known.
+    public var at: Date? = nil
 
     public init(
         id: String, time: String, day: String? = nil, text: String, source: String? = nil, read: Bool = false, pill: Pill? = nil,
         marked: MarkedBlock? = nil, links: [SourceLink] = [], recordPath: String? = nil, recordKind: RecordKind = .summary,
-        actions: [RecordAction] = []
+        actions: [RecordAction] = [], at: Date? = nil
     ) {
+        self.at = at
         self.id = id
         self.time = time
         self.day = day
@@ -763,6 +766,10 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// one that is on now or starts within ten minutes.
     public var step: FirstStep?
     public var card: MeetingCard
+    /// The titles of the other meetings it shares time with, in the order
+    /// drawn; empty for one that overlaps nothing. `tie` keeps the ids and
+    /// what the lines of an overlap do together.
+    public var overlapsWith: [String] = []
 
     public init(
         id: String, start: String, end: String, title: String, people: [Badge] = [], attendance: String? = nil, line: String? = nil,
@@ -784,6 +791,29 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
         self.ended = ended
         self.project = project
         self.card = card
+    }
+
+    /// What an earlier build kept holds no overlaps.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        tie = try values.decodeIfPresent(MeetingTie.self, forKey: .tie)
+        id = try values.decode(String.self, forKey: .id)
+        start = try values.decode(String.self, forKey: .start)
+        end = try values.decode(String.self, forKey: .end)
+        title = try values.decode(String.self, forKey: .title)
+        people = try values.decode([Badge].self, forKey: .people)
+        attendance = try values.decodeIfPresent(String.self, forKey: .attendance)
+        line = try values.decodeIfPresent(String.self, forKey: .line)
+        until = try values.decodeIfPresent(String.self, forKey: .until)
+        detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        live = try values.decode(Bool.self, forKey: .live)
+        leads = try values.decode(Bool.self, forKey: .leads)
+        off = try values.decode(Bool.self, forKey: .off)
+        ended = try values.decode(Bool.self, forKey: .ended)
+        project = try values.decodeIfPresent(ProjectChip.self, forKey: .project)
+        step = try values.decodeIfPresent(FirstStep.self, forKey: .step)
+        card = try values.decode(MeetingCard.self, forKey: .card)
+        overlapsWith = try values.decodeIfPresent([String].self, forKey: .overlapsWith) ?? []
     }
 }
 

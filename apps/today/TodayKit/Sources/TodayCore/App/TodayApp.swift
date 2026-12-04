@@ -32,7 +32,9 @@ public struct TodayApp: LinkedRecordsApp {
         /// with the instant, the owner's day and time zone as the device
         /// has them.
         case localRead(notes: DayNotes?, windows: Windows?, sources: [String: SourcePage]?, moss: MossKept?, at: Date, today: CivilDay, zone: String)
-        case windowsRead(Windows, requests: [Record], stale: [StaleSource])
+        /// What the window reads returned, and beside them the open requests, the sources that have not synced, the tool
+        /// calls waiting for the owner and what the sources delivered in the last three days.
+        case windowsRead(Windows, requests: [Record], stale: [StaleSource], approvals: [Record] = [], recent: [Record] = [])
         case windowsFailed(String)
         case contactsRead([Record], asked: [String])
         /// The pages of the records asked for: the ones found, the ones
@@ -46,6 +48,8 @@ public struct TodayApp: LinkedRecordsApp {
         case noted(DayNotes)
         /// Requests decided here: hidden until they are read again.
         case decided([String])
+        /// Tool calls the owner allowed or refused here: hidden until they are read again.
+        case approvalsDecided([String])
         case asked(Exchange, message: String, context: [String])
         /// The chat's screen opened a conversation's thread, or found it.
         case threadKept(scope: String, thread: String, at: Date)
@@ -119,6 +123,11 @@ public struct TodayApp: LinkedRecordsApp {
         public var windowsProblem: String?
         /// The open requests, as last read.
         public var requests: [Record] = []
+        /// The tool calls waiting for the owner, as last read, and the ones decided here since (hidden at once).
+        public var approvals: [Record] = []
+        public var decidedApprovals: [String] = []
+        /// What the connected sources delivered in the last three days, newest first, as last read.
+        public var recentRecords: [Record] = []
         /// The contacts the rows name, by path, and the paths asked for.
         public var contacts: [String: Record] = [:]
         public var contactsAsked: Set<String> = []

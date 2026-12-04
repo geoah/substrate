@@ -1,0 +1,492 @@
+import Foundation
+
+// The island's three tabs and its Moss page, as values (proposal 112):
+// what each draws, made by the engine (`Engine/IslandEngine.swift`). A view
+// reads these and sends `TodayCommand`s; it decides nothing.
+
+// MARK: - Projects
+
+/// Which tab a project's count is said for.
+public enum IslandProjectTab: String, Codable, Hashable, Sendable {
+    case tasks, updates
+}
+
+/// One project as the Tasks and Updates tabs' filter sees it.
+public struct IslandProjectOption: Codable, Identifiable, Equatable, Sendable {
+    /// The list's id, or `TodayKinds.unfiled`.
+    public var id: String
+    /// Its own name, without the projects above it: "EU AI Act compliance".
+    public var name: String
+    public var tile: Tile?
+    /// It is flagged: one of the owner's priorities.
+    public var important: Bool
+    /// How the count is said for the tab asked: "3 open", "2 new".
+    public var counted: String
+    /// Its flag, where it has one.
+    public var flag: Flag?
+    /// Its open tasks, not counting the suggested ones.
+    public var openCount: Int
+    /// The suggested tasks that wait for an answer in it.
+    public var suggestedCount: Int
+    /// Its open tasks the owner is waiting on someone for.
+    public var waitingCount: Int
+    /// What is new in its updates.
+    public var unreadUpdatesCount: Int
+    /// Not closed.
+    public var active: Bool
+    /// Its page.
+    public var opens: TodayRoute?
+
+    public init(
+        id: String, name: String, tile: Tile? = nil, important: Bool = false, counted: String = "", flag: Flag? = nil, openCount: Int = 0,
+        suggestedCount: Int = 0, waitingCount: Int = 0, unreadUpdatesCount: Int = 0, active: Bool = true, opens: TodayRoute? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.tile = tile
+        self.important = important
+        self.counted = counted
+        self.flag = flag
+        self.openCount = openCount
+        self.suggestedCount = suggestedCount
+        self.waitingCount = waitingCount
+        self.unreadUpdatesCount = unreadUpdatesCount
+        self.active = active
+        self.opens = opens
+    }
+
+    /// The id a project goes by in a filter: the tasks' "no project" is the updates' "unfiled".
+    public static func key(_ id: String) -> String { id == OpenTasksPage.noProject ? TodayKinds.unfiled : id }
+
+    /// "Reflection › Security › EU AI Act compliance" as its own name.
+    public static func short(_ name: String) -> String {
+        name.components(separatedBy: " › ").last ?? name
+    }
+
+    /// The projects the two pages and the agents' activity name, in the order
+    /// the tasks page lists them, then the updates' that it does not, then
+    /// the ones only an agent run names. Counts are said for `tab`.
+    public static func options(tasks: OpenTasksPage, updates: UpdatesPage, tab: IslandProjectTab, feed: IslandUpdateFeed? = nil) -> [Self] {
+        var options: [Self] = []
+        var seen: Set<String> = []
+        let rows = updates.groups.flatMap(\.rows)
+        for group in tasks.everything {
+            let id = key(group.id)
+            guard seen.insert(id).inserted else { continue }
+            let suggested = group.rows.filter(\.suggested).count
+            options.append(
+                Self(
+                    id: id, name: short(group.name), tile: group.tile, important: group.stripe.flag != nil,
+                    counted: tab == .tasks ? "\(group.rows.count) open" : "Nothing new", flag: group.stripe.flag,
+                    openCount: group.rows.count - suggested, suggestedCount: suggested, active: group.pill == nil,
+                    opens: group.opens ?? (id == TodayKinds.unfiled ? nil : .project(id))))
+        }
+        let indices = Dictionary(uniqueKeysWithValues: options.indices.map { (options[$0].id, $0) })
+        for row in rows {
+            let id = key(row.id)
+            let count = (row.items + row.earlier).filter { !$0.read }.count
+            let line = count == 0 ? "Nothing new" : "\(count) new"
+            if let index = indices[id] {
+                options[index].unreadUpdatesCount = count
+                if tab == .updates { options[index].counted = line }
+            } else if seen.insert(id).inserted {
+                options.append(
+                    Self(
+                        id: id, name: short(row.name), tile: row.tile, important: row.stripe.flag != nil, counted: tab == .tasks ? "0 open" : line,
+                        flag: row.stripe.flag, unreadUpdatesCount: count, opens: row.open?.opens ?? (id == TodayKinds.unfiled ? nil : .project(id))))
+            }
+        }
+        for group in feed?.groups ?? [] {
+            let count = group.entries.reduce(0) { $0 + $1.runs.count }
+            guard count > 0 else { continue }
+            let activity = count == 1 ? "1 agent update" : "\(count) agent updates"
+            if let index = options.firstIndex(where: { $0.id == group.id }) {
+                // Said with a comma where it was said with a middot: no inline stat list is joined by one.
+                if tab == .updates { options[index].counted = options[index].counted == "Nothing new" ? activity : options[index].counted + ", " + activity }
+            } else {
+                options.append(
+                    Self(
+                        id: group.id, name: short(group.name), tile: group.tile, important: group.important, counted: tab == .updates ? activity : "0 open",
+                        opens: group.id == TodayKinds.unfiled ? nil : .project(group.id)))
+            }
+        }
+        return options
+    }
+}
+
+// MARK: - Updates
+
+/// One thing in the Updates feed: a digest's item, an agent run's, or a
+/// record a source delivered, with the project it belongs to and when.
+public struct IslandUpdateEntry: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var item: UpdateItem
+    /// The agent runs on it, the one running or the latest first.
+    public var runs: [AgentRunPresentation]
+    /// The project's id (its list's), or `TodayKinds.unfiled`.
+    public var projectID: String
+    /// Nil where it is on no project.
+    public var projectName: String?
+    public var projectTile: Tile?
+    /// New to the owner: not read, or an agent is running on it.
+    public var isUnread: Bool
+    public var originKind: RecordKind?
+    public var title: String
+    /// What it is and where it came from, in words: "Slack, #api-reliability".
+    public var subtitle: String?
+    /// When it happened, or when an agent last worked on it.
+    public var at: Date
+
+    public var origin: AgentRunOrigin? { runs.first?.origin }
+
+    public init(
+        id: String, item: UpdateItem, runs: [AgentRunPresentation] = [], projectID: String = TodayKinds.unfiled, projectName: String? = nil,
+        projectTile: Tile? = nil
+    ) {
+        self.id = id
+        self.item = item
+        self.runs = runs
+        self.projectID = projectID
+        self.projectName = projectName
+        self.projectTile = projectTile
+        isUnread = !item.read || runs.contains(where: \.isRunning)
+        originKind = item.recordKind
+        title = item.text
+        subtitle = [item.recordKind.label, item.source].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        at = ([item.at].compactMap { $0 } + runs.map(\.at)).max() ?? .distantPast
+    }
+
+    /// Whether an agent is running on it now.
+    public var isRunning: Bool { runs.contains(where: \.isRunning) }
+}
+
+/// One project's entries in the Updates feed.
+public struct IslandUpdateGroup: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var tile: Tile?
+    public var important: Bool
+    public var gotIt: ButtonPresentation?
+    public var entries: [IslandUpdateEntry]
+
+    public init(
+        id: String, name: String, tile: Tile? = nil, important: Bool = false, gotIt: ButtonPresentation? = nil, entries: [IslandUpdateEntry] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.tile = tile
+        self.important = important
+        self.gotIt = gotIt
+        self.entries = entries
+    }
+
+    /// How many of its entries are new.
+    public var unreadCount: Int { entries.filter(\.isUnread).count }
+}
+
+/// A source appears once per project. Its running or most recent
+/// investigation brings it to the top, including when there is no digest for
+/// that project. The same entries are also listed in time order, newest
+/// first, new ones apart from earlier ones, each with its project's badge
+/// (`newEntries`, `earlierEntries`).
+public struct IslandUpdateFeed: Codable, Equatable, Sendable {
+    public typealias Entry = IslandUpdateEntry
+    public typealias Group = IslandUpdateGroup
+
+    /// By project.
+    public var groups: [IslandUpdateGroup]
+    /// What the sources delivered lately that no digest names, on no project.
+    public var recent: [IslandUpdateEntry] = []
+
+    public init() { groups = [] }
+
+    public init(page: UpdatesPage, runs: [AgentRunPresentation], recent: [IslandUpdateEntry] = []) {
+        let rows = page.groups.flatMap(\.rows)
+        var order = rows.map(\.id)
+        var groups = Dictionary(
+            uniqueKeysWithValues: rows.map { row in
+                (
+                    row.id,
+                    IslandUpdateGroup(
+                        id: row.id, name: row.name, tile: row.tile, important: row.stripe.flag != nil, gotIt: row.gotIt,
+                        entries: (row.items + row.earlier).map {
+                            IslandUpdateEntry(id: $0.id, item: $0, projectID: row.id, projectName: row.name, projectTile: row.tile)
+                        })
+                )
+            })
+        let locations = rows.reduce(into: [String: String]()) { map, row in
+            for item in row.items + row.earlier { map[item.id] = row.id }
+        }
+        let sorted = runs.sorted {
+            if $0.isRunning != $1.isRunning { return $0.isRunning }
+            return $0.at == $1.at ? $0.id < $1.id : $0.at > $1.at
+        }
+        var ranks: [String: Int] = [:]
+        // Appending a run to an entry recomputes what is derived from it.
+        func attach(_ run: AgentRunPresentation, project: String, at index: Int) {
+            guard var entry = groups[project]?.entries[index] else { return }
+            entry = IslandUpdateEntry(
+                id: entry.id, item: entry.item, runs: entry.runs + [run], projectID: entry.projectID, projectName: entry.projectName,
+                projectTile: entry.projectTile)
+            groups[project]?.entries[index] = entry
+        }
+        for (rank, run) in sorted.enumerated() {
+            let origin = run.origin
+            if case let .update(id) = run.subject, let project = locations[id],
+                let index = groups[project]?.entries.firstIndex(where: { $0.id == id }),
+                let item = groups[project]?.entries[index].item,
+                origin == nil || (origin?.path == item.recordPath && (item.recordPath != nil || origin?.title == item.text))
+            {
+                attach(run, project: project, at: index)
+                if ranks[id] == nil { ranks[id] = rank }
+                continue
+            }
+            let project = origin?.projectID ?? TodayKinds.unfiled
+            if groups[project] == nil {
+                order.append(project)
+                groups[project] = IslandUpdateGroup(id: project, name: origin?.projectName ?? "On no project", important: origin?.important ?? false)
+            }
+            // The conversation scope includes the record type; a task and an
+            // occurrence can have the same record ID.
+            let suffix = ":run:" + run.id
+            let subject = run.scope.hasSuffix(suffix) ? String(run.scope.dropLast(suffix.count)) : run.scope
+            var key = "agent:" + (subject.isEmpty ? run.id : subject)
+            if case .update = run.subject, let origin { key += ":" + (origin.path ?? origin.title) }
+            if let index = groups[project]?.entries.firstIndex(where: { $0.id == key }) {
+                attach(run, project: project, at: index)
+            } else {
+                let item = UpdateItem(
+                    id: key, time: run.at.formatted(date: .abbreviated, time: .shortened), text: origin?.title ?? run.title, source: origin?.source, read: true,
+                    links: origin?.links ?? [], recordPath: origin?.path, recordKind: origin?.kind ?? .record, at: run.at)
+                let group = groups[project]
+                groups[project]?.entries.append(
+                    IslandUpdateEntry(id: key, item: item, runs: [run], projectID: project, projectName: group?.name, projectTile: group?.tile))
+                ranks[key] = rank
+            }
+        }
+        self.groups = order.compactMap { key in
+            guard var group = groups[key] else { return nil }
+            group.entries = group.entries.sorted { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
+            return group
+        }
+        // A record a digest or a run already names is not listed twice.
+        var known: Set<String> = []
+        for entry in self.groups.flatMap(\.entries) {
+            if let path = entry.item.recordPath { known.insert(path) }
+            for run in entry.runs { if let path = run.origin?.path { known.insert(path) } }
+        }
+        self.recent = recent.filter { entry in entry.item.recordPath.map { !known.contains($0) } ?? true }
+    }
+
+    /// Every entry, newest first.
+    public var entries: [IslandUpdateEntry] {
+        (groups.flatMap(\.entries) + recent).sorted { ($0.at, $1.id) > ($1.at, $0.id) }
+    }
+
+    /// What is new or has an agent running on it, newest first.
+    public var newEntries: [IslandUpdateEntry] { entries.filter(\.isUnread) }
+
+    /// What was read, newest first.
+    public var earlierEntries: [IslandUpdateEntry] { entries.filter { !$0.isUnread } }
+}
+
+// MARK: - Approvals
+
+/// One thing that waits for the owner's yes or no: a tool call an agent
+/// wants to make, or a change the assistant suggests on a record that exists.
+public enum ApprovalPresentation: Codable, Equatable, Sendable, Identifiable {
+    case toolCall(
+        id: String, version: Int, tool: String, callable: String?, agentName: String, argumentsSummary: String?, writes: [String],
+        createdAt: Date, approve: ButtonPresentation, deny: ButtonPresentation)
+    case patch(
+        id: String, version: Int, targetPath: String, targetTitle: String, summary: String, rationale: String?, isClosure: Bool,
+        accept: ButtonPresentation, reject: ButtonPresentation)
+
+    public var id: String {
+        switch self {
+        case let .toolCall(id, _, _, _, _, _, _, _, _, _): "approval:" + id
+        case let .patch(id, _, _, _, _, _, _, _, _): "patch:" + id
+        }
+    }
+
+    /// What it asks, in a few words.
+    public var title: String {
+        switch self {
+        case let .toolCall(_, _, tool, _, agentName, _, _, _, _, _): "\(agentName) wants to run \(tool)"
+        case let .patch(_, _, _, targetTitle, summary, _, _, _, _): "\(summary): \(targetTitle)"
+        }
+    }
+
+    /// The button that says yes, and the one that says no.
+    public var yes: ButtonPresentation {
+        switch self {
+        case let .toolCall(_, _, _, _, _, _, _, _, approve, _): approve
+        case let .patch(_, _, _, _, _, _, _, accept, _): accept
+        }
+    }
+
+    public var no: ButtonPresentation {
+        switch self {
+        case let .toolCall(_, _, _, _, _, _, _, _, _, deny): deny
+        case let .patch(_, _, _, _, _, _, _, _, reject): reject
+        }
+    }
+}
+
+// MARK: - Rules and memory
+
+/// An attention rule, as the Moss page lists it.
+public struct RulePresentation: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    /// "Source", "Person", "Channel", "Kind", "Sender".
+    public var scope: String
+    public var match: String?
+    /// "Hold", "Raise", "Briefing", "Skip", "Include", "Urgent".
+    public var effect: String
+    public var enabled: Bool
+    /// Turns it on or off.
+    public var toggle: ButtonPresentation
+
+    public init(id: String, text: String, scope: String, match: String?, effect: String, enabled: Bool, toggle: ButtonPresentation) {
+        self.id = id
+        self.text = text
+        self.scope = scope
+        self.match = match
+        self.effect = effect
+        self.enabled = enabled
+        self.toggle = toggle
+    }
+}
+
+/// A fact the assistant remembers, as the Moss page lists it.
+public struct MemoryPresentation: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var text: String
+    public var active: Bool
+    /// "You", "Moss" or "Imported".
+    public var source: String
+    public var toggle: ButtonPresentation
+
+    public init(id: String, text: String, active: Bool, source: String, toggle: ButtonPresentation) {
+        self.id = id
+        self.text = text
+        self.active = active
+        self.source = source
+        self.toggle = toggle
+    }
+}
+
+// MARK: - The tabs
+
+/// The Now tab: what needs the owner, the next things to do, and the day.
+public struct IslandNowPresentation: Codable, Equatable, Sendable {
+    /// Tool calls and closures that wait for a yes or no, the oldest first.
+    public var approvals: [ApprovalPresentation] = []
+    /// Agent sessions that asked something, or ended with nobody looking.
+    public var sessions: [AgentSession] = []
+    /// Open tasks marked urgent.
+    public var urgentTasks: [OpenTasksPage.Row] = []
+    /// The first of what Next says to work on.
+    public var topNext: [NextRow] = []
+    /// The day in time order: meetings, routines and the line that says now.
+    public var timeline: [PaneItem] = []
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        approvals = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .approvals) ?? []
+        sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
+        urgentTasks = try values.decodeIfPresent([OpenTasksPage.Row].self, forKey: .urgentTasks) ?? []
+        topNext = try values.decodeIfPresent([NextRow].self, forKey: .topNext) ?? []
+        timeline = try values.decodeIfPresent([PaneItem].self, forKey: .timeline) ?? []
+    }
+}
+
+/// The Moss page: what waits for a decision, what agents are doing, and what
+/// the assistant holds as rules and memory.
+public struct IslandMossPresentation: Codable, Equatable, Sendable {
+    /// What needs the owner's answer: the approvals and the sessions that wait.
+    public var pendingCount = 0
+    public var approvals: [ApprovalPresentation] = []
+    public var runs: [AgentRunPresentation] = []
+    public var sessions: [AgentSession] = []
+    public var rules: [RulePresentation] = []
+    public var memories: [MemoryPresentation] = []
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pendingCount = try values.decodeIfPresent(Int.self, forKey: .pendingCount) ?? 0
+        approvals = try values.decodeIfPresent([ApprovalPresentation].self, forKey: .approvals) ?? []
+        runs = try values.decodeIfPresent([AgentRunPresentation].self, forKey: .runs) ?? []
+        sessions = try values.decodeIfPresent([AgentSession].self, forKey: .sessions) ?? []
+        rules = try values.decodeIfPresent([RulePresentation].self, forKey: .rules) ?? []
+        memories = try values.decodeIfPresent([MemoryPresentation].self, forKey: .memories) ?? []
+    }
+}
+
+/// One thing the command palette (⌘K) can jump to.
+public struct IslandCommandItem: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, Hashable, Sendable {
+        case task, meeting, project, update, approval, session
+    }
+
+    public var id: String
+    public var kind: Kind
+    public var title: String
+    public var subtitle: String?
+    /// The page it opens in the app.
+    public var route: TodayRoute?
+    /// The address it opens outside the app.
+    public var url: String?
+    public var projectID: String?
+
+    public init(
+        id: String, kind: Kind, title: String, subtitle: String? = nil, route: TodayRoute? = nil, url: String? = nil, projectID: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.route = route
+        self.url = url
+        self.projectID = projectID
+    }
+}
+
+/// Everything the island draws beside the day's own pane: its Now tab, the
+/// Tasks and Updates tabs' projects and feed, the Moss page and the command
+/// palette's items.
+public struct IslandPresentation: Codable, Equatable, Sendable {
+    public var now = IslandNowPresentation()
+    public var moss = IslandMossPresentation()
+    /// The Updates feed, by project and in time order.
+    public var updates = IslandUpdateFeed()
+    /// The projects, with their counts said for each tab.
+    public var taskProjects: [IslandProjectOption] = []
+    public var updateProjects: [IslandProjectOption] = []
+    /// What ⌘K searches and jumps to.
+    public var commands: [IslandCommandItem] = []
+    /// The ids of every open task and every suggested task that waits for an
+    /// answer, which the day's unfinished part counts whatever tab ticked it.
+    public var openTaskIDs: [String] = []
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        now = try values.decodeIfPresent(IslandNowPresentation.self, forKey: .now) ?? IslandNowPresentation()
+        moss = try values.decodeIfPresent(IslandMossPresentation.self, forKey: .moss) ?? IslandMossPresentation()
+        updates = try values.decodeIfPresent(IslandUpdateFeed.self, forKey: .updates) ?? IslandUpdateFeed()
+        taskProjects = try values.decodeIfPresent([IslandProjectOption].self, forKey: .taskProjects) ?? []
+        updateProjects = try values.decodeIfPresent([IslandProjectOption].self, forKey: .updateProjects) ?? []
+        commands = try values.decodeIfPresent([IslandCommandItem].self, forKey: .commands) ?? []
+        openTaskIDs = try values.decodeIfPresent([String].self, forKey: .openTaskIDs) ?? []
+    }
+
+    /// The projects for a tab.
+    public func projects(for tab: IslandProjectTab) -> [IslandProjectOption] { tab == .tasks ? taskProjects : updateProjects }
+}

@@ -6,7 +6,7 @@ import SubstrateCore
 /// only reads it. Decoded tolerantly, as every record is: a state this
 /// build does not know reads as running, which hides nothing and brings
 /// nothing back.
-public struct AgentSession: Equatable, Sendable, Identifiable {
+public struct AgentSession: Codable, Equatable, Sendable, Identifiable {
     public enum State: String, Codable, Hashable, Sendable {
         /// It works, and needs nobody.
         case running

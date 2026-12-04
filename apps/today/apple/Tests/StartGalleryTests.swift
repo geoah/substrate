@@ -446,18 +446,17 @@ extension GalleryTests {
         }
         let feed = IslandUpdateFeed(page: page, runs: app.runs)
         let group = try #require(feed.groups.first { $0.entries.contains { !$0.runs.isEmpty } })
-        let nav = IslandNav.shared
-        let old = nav.opened
+        let nav = IslandNav()
+        nav.selectedProject = group.id
         nav.opened.insert("island:update:agent:task:t-keys")
-        defer { nav.opened = old }
-        let projects = IslandProject.options(tasks: tasks, updates: page, tab: .updates, feed: feed)
+        let projects = IslandProjectOption.options(tasks: tasks, updates: page, tab: .updates, feed: feed)
         try await gallery.write(
             "updates-agent-result",
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    IslandUpdatesTab(page: page, feed: feed, projects: projects, scope: .constant(.all), picked: .constant([group.id]))
+                    IslandUpdatesTab(page: page, feed: feed, projects: projects, scope: .constant(.all))
                 }.padding()
-            }.environment(PaneViewState(showsDone: false)), size: CGSize(width: 560, height: 1200))
+            }.environment(PaneViewState(showsDone: false)).environment(nav), size: CGSize(width: 560, height: 1200))
     }
 
     @Test func taskPageDrawsMarkdownAndAnActionableClosure() async throws {

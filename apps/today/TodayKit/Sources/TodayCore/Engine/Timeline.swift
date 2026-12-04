@@ -437,6 +437,8 @@ extension DayEngine {
             until: isNext ? Words.until(meeting.start, now: now) : nil, live: meeting.start <= now && meeting.end > now, leads: leads,
             off: attends == false, card: meetingCard(meeting))
         row.tie = tie
+        // The titles of the others it shares time with, for the line that says what it overlaps.
+        row.overlapsWith = overlap(of: meeting)?.meetings.filter { $0.id != meeting.id }.map(\.title) ?? []
         return row
     }
 
