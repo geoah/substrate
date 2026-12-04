@@ -56,7 +56,7 @@ import TodayCore
                     }
                     .onDisappear { seen.conversations -= 1 })
         }
-        let day = DayScreen(app: app) { Probe(seen: seen) }
+        let day = DayScreen(app: app) { Probe(seen: seen) }.testingColumnLayout()
             .environment(\.chatScreen, screen)
             .environment(\.chatColumn, true)
             .environment(\.arrangement, .next)

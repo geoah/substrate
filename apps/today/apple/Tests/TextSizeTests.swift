@@ -62,14 +62,15 @@ import TodayCore
         let words = ControlWords()
         for chosen in TextSize.allCases {
             let list = TextSize.options(chosen: chosen, words: words)
-            #expect(list.mark == .round && list.rows.map(\.id) == ["standard", "smaller", "smallest"])
-            #expect(list.rows.map(\.name) == [words.textSizeDefault, words.textSizeSmaller, words.textSizeSmallest])
+            #expect(list.mark == .round && list.rows.map(\.id) == ["largest", "larger", "standard", "smaller", "smallest"])
+            #expect(
+                list.rows.map(\.name) == [words.textSizeLargest, words.textSizeLarger, words.textSizeDefault, words.textSizeSmaller, words.textSizeSmallest])
             #expect(list.selected?.id == chosen.rawValue && list.rows.filter(\.selected).count == 1)
             #expect(list.rows.map { TextSize.chosen(by: $0.command) } == TextSize.allCases)
         }
         // A choice of columns is no choice of size, nor the other way round.
         #expect(TextSize.chosen(by: Arrangement.next.command) == nil && Arrangement.chosen(by: TextSize.smaller.command) == nil)
-        #expect(TextSize.chosen(by: .settings(.choose(row: .app(TextSize.key), option: "larger"))) == nil && TextSize.chosen(by: .refresh) == nil)
+        #expect(TextSize.chosen(by: .settings(.choose(row: .app(TextSize.key), option: "unknown"))) == nil && TextSize.chosen(by: .refresh) == nil)
     }
 
     @Test func aNewSizeKeepsTheOpenPagesAndTheConversation() async throws {
@@ -84,6 +85,7 @@ import TodayCore
         let seen = Seen()
         let screen = ChatScreen { _, take, _, _, _ in AnyView(Conversation(seen: seen, take: take)) }
         let day = DayScreen(app: working.app, path: [first], send: { seen.sent.append($0) })
+            .testingColumnLayout()
             .environment(\.chatScreen, screen)
             .environment(\.chatColumn, true)
             .followingTextSize(in: defaults)
