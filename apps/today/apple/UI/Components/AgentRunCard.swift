@@ -37,7 +37,7 @@ private struct AgentRunCard: View {
                     Button {
                         pane.chat?(chat, nil)
                     } label: {
-                        Label("Open thread", systemImage: "bubble.left.and.sparkles")
+                        Label("Open thread", systemImage: "bubble.left")
                     }
                     .buttonStyle(.today(.small))
                 }
@@ -63,6 +63,8 @@ private struct AgentRunCard: View {
         HStack(spacing: 6) {
             if run.isRunning {
                 ProgressView().controlSize(.mini)
+            } else if run.stoppedByOwner == true {
+                Image(systemName: "stop.circle").foregroundStyle(.inkSecond)
             } else {
                 Image(systemName: run.state == .failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(sizes.font(.caption, weight: .semibold))
