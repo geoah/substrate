@@ -624,6 +624,7 @@ struct TaskCardView: View {
             if let why = card.why {
                 Text(why).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
             }
+            if let closure = card.closure { TaskClosureView(proposal: closure) }
             ChipsView(chips: card.chips.isEmpty ? chips : card.chips)
             // Where it stands now: that the owner went to its place, and who has it.
             if let opened = card.opened { OpenedMarkView(mark: opened) }

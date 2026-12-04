@@ -97,7 +97,7 @@ let package = Package(
             name: "SubstrateUI",
             dependencies: [
                 "SubstrateCore", "SubstrateDevice", "SubstrateAPI", "SubstrateAuth", "SubstrateRuntime", "SubstrateLocal", "SubstrateScreens",
-                "SubstrateDeviceApple",
+                "SubstrateDeviceApple", "SubstrateChatCore",
             ]),
         // Speech to text, live and after the fact, through one source the
         // owner picks: the device's model, a vendor through the substrate, or

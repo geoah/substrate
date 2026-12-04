@@ -230,6 +230,11 @@ public extension TodayApp {
         case let .suggest(id, answer):
             // The answer picked again takes the pick back: nothing is chosen for the owner.
             drafts.suggested[id] = drafts.suggested[id] == answer ? nil : answer
+        case let .decideTaskClosure(id, request, version, accept):
+            if let task = day.task(id), let pending = engine.closureRequest(for: task), pending.id == request, pending.version == version {
+                settle(pending, accept: accept)
+            }
+
         case let .suggestAdvised(ids):
             // Moss's answer becomes the pick of each that has none. A draft: nothing is written until Save.
             for task in engine.proposed where ids.contains(task.id) && engine.pick(task) == nil {

@@ -187,6 +187,7 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// for each of these that has no pick yet. A draft like any pick:
     /// nothing is written.
     case suggestAdvised([String])
+    case decideTaskClosure(task: String, request: String, version: Int, accept: Bool)
     /// Save: the bar at the bottom of the suggested tasks' page, which
     /// names exactly the ones an answer was chosen for, or the button
     /// under one drawn alone. Nothing it does not name is answered.

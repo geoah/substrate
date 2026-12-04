@@ -81,6 +81,7 @@ extension DayEngine {
         return OpenTasksPage.Row(
             id: task.id, title: task.name, line: task.isProposed ? askedLine(task).line : openLine(task, with: facts, standing: standing),
             context: stepContext(task), pill: task.urgent ? .urgent : nil, stripe: stripe(task), tick: tick, suggested: task.isProposed,
+            closure: closureProposal(for: task),
             menu: rowMenu(task), originKind: enriched.originKind, details: task.details, links: day.links(for: task.origin),
             related: enriched.related, actions: enriched.actions)
     }

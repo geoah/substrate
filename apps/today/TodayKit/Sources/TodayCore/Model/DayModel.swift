@@ -710,6 +710,7 @@ public struct Suggestion: Equatable, Sendable {
     public var id: String
     /// The target's path.
     public var target: String
+    public var closingStatus: String?
     public var flag: Flag?
     /// A list's id.
     public var list: String?
@@ -722,7 +723,13 @@ public struct Suggestion: Equatable, Sendable {
         let diff = record["diff"]?["properties"]
         flag = diff?["priority"]?.text.flatMap(Flag.init(rawValue:))
         list = diff?["list"]?.referenceID
-        guard flag != nil || list != nil else { return nil }
+        // The close button displays a single state change. A request that also
+        // changes other fields must be reviewed in the full conversation.
+        let status = diff?["status"]?.text
+        if record["diff"]?.object?.count == 1, diff?.object?.count == 1, status == "done" || status == "abandoned" {
+            closingStatus = status
+        }
+        guard flag != nil || list != nil || closingStatus != nil else { return nil }
         id = record.id
         self.target = target
         reason = record["rationale"]?.text

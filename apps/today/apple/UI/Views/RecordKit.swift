@@ -2,6 +2,24 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
+struct TaskClosureView: View {
+    @Environment(\.sizes) private var sizes
+    var proposal: TaskClosureProposal
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Moss suggests closing this task", systemImage: "checkmark.circle").font(sizes.text.bodyStrong)
+            if let reason = proposal.reason { RecordMarkdownText(reason).font(sizes.text.body) }
+            WrapLayout(spacing: 8) {
+                PaneButton(proposal.accept, small: true)
+                PaneButton(proposal.reject, small: true)
+            }
+        }
+        .padding(12)
+        .islandCard()
+    }
+}
+
 /// Actions can wrap independently of source links on narrow windows.
 struct RecordActionBar: View {
     @Environment(\.sizes) private var sizes

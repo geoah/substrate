@@ -181,6 +181,13 @@ public enum RecordActionKind: Codable, Hashable, Sendable {
 
 }
 
+/// A pending, evidence-based change on one task. Deciding it settles the server request.
+public struct TaskClosureProposal: Codable, Equatable, Hashable, Sendable {
+    public var reason: String?
+    public var accept: ButtonPresentation
+    public var reject: ButtonPresentation
+}
+
 /// One uniform capsule button on a record card's action bar.
 public struct RecordAction: Codable, Hashable, Sendable, Identifiable {
     public var id: String
