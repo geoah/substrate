@@ -43,9 +43,10 @@ extension DayEngine {
     // MARK: - Background agent runs
 
     /// All active and recent background agent exchanges, newest first,
-    /// formatted for both inline record cards and the Island Activity Tray.
+    /// formatted for their source rows and the Updates feed.
     var agentRuns: [AgentRunPresentation] {
-        day.exchanges.filter { !$0.actionTitle.isEmpty }.sorted { $0.at > $1.at }.map { ex in
+        lazy var currentUpdates = updatesPage
+        return day.exchanges.filter { !$0.actionTitle.isEmpty }.sorted { $0.at > $1.at }.map { ex in
             let isRunning = ex.state == .waiting || ex.state == .writing
             let resolvedTitle = ex.title.isEmpty ? subjectTitle(ex.subject) : ex.title
             let resolvedAction = ex.actionTitle.isEmpty ? ex.question : ex.actionTitle
@@ -58,9 +59,80 @@ extension DayEngine {
                 subject: ex.subject, state: ex.state, text: ex.text, thread: ex.thread ?? day.threads[ex.scope]?.thread, at: ex.at,
                 stop: isRunning && ex.thread != nil ? ButtonPresentation("Stop", role: .quiet, command: .stopRun(ex.id)) : nil,
                 close: isRunning ? nil : ButtonPresentation("Dismiss", role: .quiet, command: .closeAnswer(ex.id)), chat: chat)
+            // Digests are time-bounded. Use the captured item for updates, and
+            // prefer the current task or meeting while it is still available.
+            if case .update = ex.subject {
+                run.origin = ex.origin ?? runOrigin(ex.subject, title: resolvedTitle, updates: currentUpdates)
+            } else if let current = runOrigin(ex.subject, title: resolvedTitle) {
+                run.origin = current
+            } else {
+                run.origin = ex.origin
+                run.origin?.opens = nil
+            }
+            if let id = run.origin?.projectID, let project = day.list(id) {
+                run.origin?.projectName = project.name
+                run.origin?.important = project.flag != nil
+            }
+            if case let .task(id) = ex.subject, let task = day.task(id) { run.closure = closureProposal(for: task) }
             run.stoppedByOwner = ex.stoppedByOwner
             return run
         }
+    }
+
+    func runOrigin(_ subject: MossSubject, title: String, updates: UpdatesPage? = nil) -> AgentRunOrigin? {
+        var origin = AgentRunOrigin(title: title, kind: .record)
+        var project: String?
+        switch subject {
+        case let .task(id):
+            guard let task = day.task(id) else { return nil }
+            origin.title = task.name
+            origin.kind = task.isProposed ? .suggestedTask : .task
+            origin.path = task.path
+            origin.source = day.source(of: task.origin)
+            origin.detail = task.details
+            origin.opens = .task(id)
+            origin.links = day.links(for: task.origin ?? task.path)
+            project = task.list
+        case let .meeting(id):
+            guard let meeting = day.meeting(id) else { return nil }
+            origin.title = meeting.title
+            origin.kind = .calendarEvent
+            origin.path = meeting.path
+            origin.detail = [Words.shortDate(meeting.start, calendar), clock(meeting.start) + "–" + clock(meeting.end), meeting.place]
+                .compactMap { $0 }.joined(separator: " · ")
+            origin.links = day.links(for: meeting.path)
+            origin.opens = .meeting(meeting.id)
+        case let .update(id):
+            for row in (updates ?? updatesPage).groups.flatMap(\.rows) {
+                if let item = (row.items + row.earlier).first(where: { $0.id == id }) {
+                    origin.title = item.text
+                    origin.kind = item.recordKind
+                    origin.path = item.recordPath
+                    origin.source = item.source
+                    origin.links = item.links
+                    project = row.id
+                    break
+                }
+            }
+        case let .project(id):
+            guard let list = day.list(id) else { return nil }
+            origin.title = list.name
+            origin.path = list.path
+            origin.opens = .project(id)
+            project = id
+        case let .person(path):
+            guard let person = day.person(path) else { return nil }
+            origin.title = person.name
+            origin.path = path
+            origin.opens = .person(path)
+        case .day: break
+        }
+        if let project, let list = day.list(project) {
+            origin.projectID = list.id
+            origin.projectName = list.name
+            origin.important = list.flag != nil
+        }
+        return origin
     }
 
     private func subjectTitle(_ subject: MossSubject) -> String {

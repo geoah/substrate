@@ -431,6 +431,35 @@ extension GalleryTests {
         try await everySize("start-close-sent", height: 3000, wide: 1900) { DayScreen(app: evening, opened: ["row:wrap"]) }
     }
 
+    @Test func updatesShowTheSourceAndItsAgentResultTogether() async throws {
+        var state = TodayFixtures.state(at: "11:30")
+        state.exchanges = [
+            Exchange(
+                id: "review-check", subject: .task("t-keys"), scope: "task:t-keys:run:review-check",
+                question: "Check the order", text: "The supplier confirmed the order. **No further review is needed.**",
+                state: .done, at: TodayFixtures.at("11:28"), title: "Check the order", actionTitle: "Summarize thread")
+        ]
+        let app = TodayFixtures.present(state, at: "11:30")
+        guard case let .updates(page) = app.page(.updates), case let .openTasks(tasks) = app.page(.openTasks) else {
+            Issue.record("Missing pages")
+            return
+        }
+        let feed = IslandUpdateFeed(page: page, runs: app.runs)
+        let group = try #require(feed.groups.first { $0.entries.contains { !$0.runs.isEmpty } })
+        let nav = IslandNav.shared
+        let old = nav.opened
+        nav.opened.insert("island:update:agent:task:t-keys")
+        defer { nav.opened = old }
+        let projects = IslandProject.options(tasks: tasks, updates: page, tab: .updates, feed: feed)
+        try await gallery.write(
+            "updates-agent-result",
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    IslandUpdatesTab(page: page, feed: feed, projects: projects, scope: .constant(.all), picked: .constant([group.id]))
+                }.padding()
+            }.environment(PaneViewState(showsDone: false)), size: CGSize(width: 560, height: 1200))
+    }
+
     @Test func taskPageDrawsMarkdownAndAnActionableClosure() async throws {
         let state = TodayFixtures.state(at: "08:40") { state in
             state.requests.append(

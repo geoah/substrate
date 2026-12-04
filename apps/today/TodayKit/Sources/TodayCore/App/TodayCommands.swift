@@ -528,9 +528,10 @@ public extension TodayApp {
             guard !question.isEmpty else { break }
             let runID = context.mint().uuidString.lowercased()
             let scope = subject.scope(on: day.today) + ":run:" + runID
-            let exchange = Exchange(
+            var exchange = Exchange(
                 id: runID, subject: subject, scope: scope, question: question, at: now, agent: agent,
                 agentName: agentName, title: title, actionTitle: actionTitle)
+            exchange.origin = engine.runOrigin(subject, title: title)
             let records = Array(Set(Assistant.context(subject, day: day) + extraContext)).sorted()
             out.append(.asked(exchange, message: Assistant.message(subject, question, day: day), context: records))
         case let .chatThread(scope, thread):

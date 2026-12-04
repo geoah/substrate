@@ -21,11 +21,12 @@ struct IslandTabsView: View {
                 case .timeline: IslandTimelineTab(pane: app.pane, runs: app.runs)
                 case .tasks, .updates:
                     if case let .openTasks(tasks) = app.page(.openTasks), case let .updates(updates) = app.page(.updates) {
-                        let projects = IslandProject.options(tasks: tasks, updates: updates, tab: tab)
+                        let feed = IslandUpdateFeed(page: updates, runs: app.runs)
+                        let projects = IslandProject.options(tasks: tasks, updates: updates, tab: tab, feed: feed)
                         if tab == .tasks {
                             IslandTasksTab(page: tasks, runs: app.runs, projects: projects, scope: $scope, picked: $picked)
                         } else {
-                            IslandUpdatesTab(page: updates, runs: app.runs, projects: projects, scope: $scope, picked: $picked)
+                            IslandUpdatesTab(page: updates, feed: feed, projects: projects, scope: $scope, picked: $picked)
                         }
                     }
                 }
@@ -60,12 +61,6 @@ struct IslandTimelineTab: View {
     var body: some View {
         let items = (pane_.above + pane_.today.items)
         IslandHeader(title: "Today", line: pane_.bar.date)
-        if !runs.isEmpty {
-            let active = runs.filter(\.isRunning)
-            IslandSection(id: "timeline:activity", title: "Agent activity", count: "\(active.count) running") {
-                InlineAgentRunsView(runs: active + runs.filter { !$0.isRunning })
-            }
-        }
         if let earlier = items.compactMap(\.earlier).first {
             let done = earlier.entries.filter(Self.keeps)
             if !done.isEmpty {
@@ -281,59 +276,155 @@ struct IslandTasksTab: View {
 
 // MARK: - Updates
 
+/// A source appears once per project. Its running or most recent investigation
+/// brings it to the top, including when there is no digest for that project.
+struct IslandUpdateFeed {
+    struct Entry: Identifiable {
+        var id: String
+        var item: UpdateItem
+        var runs: [AgentRunPresentation] = []
+        var origin: AgentRunOrigin? { runs.first?.origin }
+    }
+
+    struct Group: Identifiable {
+        var id: String
+        var name: String
+        var tile: Tile?
+        var important: Bool
+        var gotIt: ButtonPresentation?
+        var entries: [Entry] = []
+    }
+
+    var groups: [Group]
+
+    init(page: UpdatesPage, runs: [AgentRunPresentation]) {
+        let rows = page.groups.flatMap(\.rows)
+        var order = rows.map(\.id)
+        var groups = Dictionary(
+            uniqueKeysWithValues: rows.map { row in
+                (
+                    row.id,
+                    Group(
+                        id: row.id, name: row.name, tile: row.tile, important: row.stripe.flag != nil, gotIt: row.gotIt,
+                        entries: (row.items + row.earlier).map { Entry(id: $0.id, item: $0) })
+                )
+            })
+        let locations = rows.reduce(into: [String: String]()) { map, row in
+            for item in row.items + row.earlier { map[item.id] = row.id }
+        }
+        let sorted = runs.sorted {
+            if $0.isRunning != $1.isRunning { return $0.isRunning }
+            return $0.at == $1.at ? $0.id < $1.id : $0.at > $1.at
+        }
+        var ranks: [String: Int] = [:]
+        for (rank, run) in sorted.enumerated() {
+            let origin = run.origin
+            if case let .update(id) = run.subject, let project = locations[id],
+                let index = groups[project]?.entries.firstIndex(where: { $0.id == id }),
+                let item = groups[project]?.entries[index].item,
+                origin == nil || (origin?.path == item.recordPath && (item.recordPath != nil || origin?.title == item.text))
+            {
+                groups[project]?.entries[index].runs.append(run)
+                if ranks[id] == nil { ranks[id] = rank }
+                continue
+            }
+            let project = origin?.projectID ?? TodayKinds.unfiled
+            if groups[project] == nil {
+                order.append(project)
+                groups[project] = Group(id: project, name: origin?.projectName ?? "On no project", important: origin?.important ?? false)
+            }
+            // The conversation scope includes the record type; a task and an
+            // occurrence can have the same record ID.
+            let suffix = ":run:" + run.id
+            let subject = run.scope.hasSuffix(suffix) ? String(run.scope.dropLast(suffix.count)) : run.scope
+            var key = "agent:" + (subject.isEmpty ? run.id : subject)
+            if case .update = run.subject, let origin { key += ":" + (origin.path ?? origin.title) }
+            if let index = groups[project]?.entries.firstIndex(where: { $0.id == key }) {
+                groups[project]?.entries[index].runs.append(run)
+            } else {
+                let item = UpdateItem(
+                    id: key, time: run.at.formatted(date: .abbreviated, time: .shortened), text: origin?.title ?? run.title, source: origin?.source, read: true,
+                    links: origin?.links ?? [], recordPath: origin?.path, recordKind: origin?.kind ?? .record)
+                groups[project]?.entries.append(Entry(id: key, item: item, runs: [run]))
+                ranks[key] = rank
+            }
+        }
+        self.groups = order.compactMap { key in
+            guard var group = groups[key] else { return nil }
+            group.entries = group.entries.sorted { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
+            return group
+        }
+    }
+}
+
 /// What came in: typed records (Episodes, Summaries, Slack, Email, GitHub PRs,
 /// Linear, Notion) grouped by project, expanding with contextual actions.
 struct IslandUpdatesTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     var page: UpdatesPage
-    var runs: [AgentRunPresentation] = []
+    var feed: IslandUpdateFeed
     var projects: [IslandProject]
     @Binding var scope: IslandScope
     @Binding var picked: Set<String>
 
     var body: some View {
-        let rows = page.groups.flatMap(\.rows)
-        let shown = rows.filter { row in
+        let shown = feed.groups.filter { row in
             if !picked.isEmpty { return picked.contains(IslandProject.key(row.id)) }
-            return scope == .all || row.stripe.flag != nil
+            return scope == .all || row.important
         }
-        IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
+        let running = shown.reduce(0) { total, group in
+            total + group.entries.reduce(0) { $0 + $1.runs.filter(\.isRunning).count }
+        }
+        IslandHeader(
+            title: "Updates",
+            line: running == 0 ? (page.coverage ?? page.read) : (running == 1 ? "1 agent run in progress" : "\(running) agent runs in progress")
+        ) {
             if picked.isEmpty, scope == .all, let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
         #if DEBUG
         .task(id: shown.count) {
             // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown.
             guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update", let row = shown.first,
-                let item = (row.items + row.earlier).first
+                let item = row.entries.first
             else { return }
             IslandNav.peeked = true
             IslandNav.shared.flip("island:update:" + item.id)
         }
         #endif
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
+        let visible = Set(shown.map(\.id))
+        if feed.groups.contains(where: { !visible.contains($0.id) && $0.entries.contains(where: { !$0.runs.isEmpty }) }) {
+            Button("Show activity in all projects") {
+                scope = .all
+                picked.removeAll()
+            }
+            .buttonStyle(.today(.small))
+        }
         ForEach(shown) { row in
-            let items = row.items + row.earlier
+            let items = row.entries
             IslandSection(id: "updates:" + row.id, tile: row.tile, title: IslandProject.short(row.name), count: "\(items.count)") {
                 if let gotIt = row.gotIt { IslandAction(button: gotIt) }
             } content: {
-                IslandList(items: items) { item in
-                    updateRow(item, in: row)
+                IslandList(items: items) { entry in
+                    updateRow(entry)
                 }
             }
         }
         if shown.isEmpty {
             Text(page.empty ?? "Nothing here.").font(sizes.text.body).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
-        if let quiet = page.quiet { Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12) }
+        if picked.isEmpty, scope == .all, let quiet = page.quiet { Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12) }
     }
 
-    private func updateRow(_ item: UpdateItem, in row: UpdateRow) -> some View {
-        let id = "island:update:" + item.id
-        let matchingRuns = runs.filter { $0.subject == .update(item.id) }
-        let meta = [item.recordKind.label, item.day, item.time, item.source].compactMap(\.self).joined(separator: " · ")
+    private func updateRow(_ entry: IslandUpdateFeed.Entry) -> some View {
+        let item = entry.item
+        let id = "island:update:" + entry.id
+        let run = entry.runs.first
+        let meta = [item.recordKind.label, item.day, item.time, item.source].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
         return IslandRow(
-            title: item.text, line: meta, lines: 3, tap: .expand, open: IslandNav.shared.isOpen(id),
+            title: item.text, line: meta, activity: run.map { "\($0.agentName) · \($0.actionTitle) · \($0.statusLabel)" },
+            preview: run?.text, lines: 3, tap: .expand, open: IslandNav.shared.isOpen(id),
             action: { IslandNav.shared.flip(id) }
         ) {
             ZStack(alignment: .topTrailing) {
@@ -351,8 +442,12 @@ struct IslandUpdatesTab: View {
                     if let pill = item.pill { PillView(pill) }
                 }
                 if let marked = item.marked { MarkedBlockView(block: marked) }
-                InlineAgentRunsView(runs: matchingRuns)
-                RecordActionBar(actions: item.actions, links: item.links)
+                if let detail = entry.origin?.detail, !detail.isEmpty, detail != item.source {
+                    RecordMarkdownText(detail).font(sizes.text.body)
+                }
+                if let closure = entry.runs.first?.closure { TaskClosureView(proposal: closure) }
+                InlineAgentRunsView(runs: entry.runs)
+                RecordActionBar(actions: item.actions, links: item.links, openPage: entry.origin?.opens)
             }
             .padding(.leading, sizes.leadBox + sizes.gap)
         }

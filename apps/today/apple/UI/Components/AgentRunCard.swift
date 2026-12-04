@@ -2,7 +2,7 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Both the timeline and the originating record use the same activity card.
+/// Run details sit beneath the source in Updates and on its original row.
 struct InlineAgentRunsView: View {
     var runs: [AgentRunPresentation]
 
@@ -23,7 +23,7 @@ private struct AgentRunCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(run.title).font(sizes.text.footnote.weight(.semibold))
+
             header
             if !run.text.isEmpty {
                 RecordMarkdownText(run.text)
@@ -78,6 +78,7 @@ private struct AgentRunCard: View {
                 .foregroundStyle(.inkSecond)
                 .lineLimit(1)
             Spacer(minLength: 4)
+            Text(run.at, style: .time).font(sizes.font(.caption2)).foregroundStyle(.inkSecond)
             Text(run.statusLabel)
                 .font(sizes.font(.caption2, weight: .semibold))
                 .foregroundStyle(run.state == .failed ? Color.urgentWords : Color.inkSecond)

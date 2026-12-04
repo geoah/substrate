@@ -30,6 +30,8 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @Environment(\.sizes) private var sizes
     var title: String
     var line: String?
+    var activity: String?
+    var preview: String?
     var lines = 2
     var tap: RowTap
     var open = false
@@ -51,6 +53,17 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                             if let line, !line.isEmpty {
                                 Text(line).font(sizes.text.footnote).foregroundStyle(.inkSecond).lineLimit(2)
                                     .multilineTextAlignment(.leading)
+                            }
+                            if let activity, !open {
+                                Label(activity, systemImage: "sparkles")
+                                    .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
+                                    .multilineTextAlignment(.leading)
+                                if let text = preview?.split(whereSeparator: \.isNewline).first {
+                                    let snippet = String(text.prefix(240))
+                                    let parsed = try? AttributedString(markdown: snippet, options: .init(interpretedSyntax: .inlineOnly))
+                                    Text(parsed.map { String($0.characters) } ?? snippet)
+                                        .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
+                                }
                             }
                         }
                         Spacer(minLength: 4)
@@ -96,11 +109,13 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
 
 extension IslandRow where Accessory == EmptyView {
     init(
-        title: String, line: String?, lines: Int = 2, tap: RowTap, open: Bool = false, dim: Bool = false, action: @escaping () -> Void = {},
+        title: String, line: String?, activity: String? = nil, preview: String? = nil, lines: Int = 2, tap: RowTap, open: Bool = false, dim: Bool = false,
+        action: @escaping () -> Void = {},
         @ViewBuilder lead: @escaping () -> Lead, @ViewBuilder opened: @escaping () -> Opened
     ) {
         self.init(
-            title: title, line: line, lines: lines, tap: tap, open: open, dim: dim, action: action, lead: lead, accessory: { EmptyView() }, opened: opened)
+            title: title, line: line, activity: activity, preview: preview, lines: lines, tap: tap, open: open, dim: dim, action: action, lead: lead,
+            accessory: { EmptyView() }, opened: opened)
     }
 }
 
@@ -210,7 +225,7 @@ struct IslandProject: Identifiable, Equatable {
 
     static func key(_ id: String) -> String { id == OpenTasksPage.noProject ? TodayKinds.unfiled : id }
 
-    static func options(tasks: OpenTasksPage, updates: UpdatesPage, tab: IslandTab) -> [Self] {
+    static func options(tasks: OpenTasksPage, updates: UpdatesPage, tab: IslandTab, feed: IslandUpdateFeed? = nil) -> [Self] {
         var options: [Self] = []
         var seen: Set<String> = []
         let groups = tasks.everything
@@ -235,6 +250,17 @@ struct IslandProject: Identifiable, Equatable {
                     Self(
                         id: id, name: short(row.name), tile: row.tile, important: row.stripe.flag != nil,
                         counted: tab == .tasks ? "0 open" : line))
+            }
+        }
+        for group in feed?.groups ?? [] {
+            let count = group.entries.reduce(0) { $0 + $1.runs.count }
+            guard count > 0 else { continue }
+            let activity = count == 1 ? "1 agent update" : "\(count) agent updates"
+            if let index = options.firstIndex(where: { $0.id == group.id }) {
+                if tab == .updates { options[index].counted = options[index].counted == "Nothing new" ? activity : options[index].counted + " · " + activity }
+            } else {
+                options.append(
+                    Self(id: group.id, name: short(group.name), tile: group.tile, important: group.important, counted: tab == .updates ? activity : "0 open"))
             }
         }
         return options
