@@ -197,7 +197,9 @@ data:
   #    `postmessage` also answers the posted message's `permalink`, composed
   #    as the sync composes one, where the workspace's row is mirrored; for
   #    that it gains a read of `slack/team`.
-  version: 28
+  # 29: offer `readmessages` and `postmessage` to agents, with approval
+  #    required to post.
+  version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -6342,6 +6344,11 @@ data:
     token needs Slack's chat:write user scope.
   runtime: python
   timeout: PT30S
+  effect: external
+  approval: required
+  offer:
+    agents: true
+    name: slack_post_message
   arguments:
     - name: channel
       type: string
@@ -6702,6 +6709,9 @@ data:
   runtime: python
   timeout: PT30S
   effect: read
+  offer:
+    agents: true
+    name: slack_read_messages
   arguments:
     - name: channel
       type: string
