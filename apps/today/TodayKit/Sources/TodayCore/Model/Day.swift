@@ -122,7 +122,8 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
     public var agent: String = TodayKinds.assistant
     /// Human-readable agent name ("Moss", "Architect", "Librarian", "Secretary").
     public var agentName: String = "Moss"
-    /// Target record title shown in the Background Activity Tray.
+    public var origin: AgentRunOrigin?
+    /// Target record title for a run in Updates.
     public var title: String = ""
     public var stoppedByOwner: Bool?
     /// Action label that started this run ("Prep 1:1", "Review PR", etc.).
@@ -160,6 +161,7 @@ public struct Exchange: Codable, Equatable, Sendable, Identifiable {
         agent = try container.decodeIfPresent(String.self, forKey: .agent) ?? TodayKinds.assistant
         agentName = try container.decodeIfPresent(String.self, forKey: .agentName) ?? "Moss"
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        origin = try container.decodeIfPresent(AgentRunOrigin.self, forKey: .origin)
         stoppedByOwner = try container.decodeIfPresent(Bool.self, forKey: .stoppedByOwner)
         actionTitle = try container.decodeIfPresent(String.self, forKey: .actionTitle) ?? ""
     }

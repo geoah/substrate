@@ -37,7 +37,7 @@ public struct TodayPresentation: Codable, Equatable, Sendable {
     /// word: while this is true it draws each change at once.
     public var writing = false
     /// Active and recent background agent runs, shown both inline on their
-    /// originating record cards and in the Island Activity Tray.
+    /// originating record cards and in the Updates feed.
     public var runs: [AgentRunPresentation] = []
 
     public init(

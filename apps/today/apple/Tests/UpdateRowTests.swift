@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import Testing
 import TodayCore
+import SubstrateCore
 
 @testable import SubstrateTodayUI
 
@@ -15,6 +16,30 @@ import TodayCore
 @Suite struct UpdateRowTests {
     /// Nine new things on one project: three are listed and six are earlier.
     private static let busy = HandScenes.busyUpdates()
+
+    @Test func aDigestItemKeepsItsAgentRunsTogetherAndASourceWithoutADigestStillAppears() throws {
+        let state = TodayFixtures.state(at: "11:30")
+        let app = TodayFixtures.present(state, at: "11:30")
+        guard case var .updates(updates) = app.page(.updates) else {
+            Issue.record("Missing updates")
+            return
+        }
+        let row = Self.busy
+        updates.groups = [.init(id: "new", label: "New", rows: [row])]
+        let item = try #require(row.earlier.first)
+        func run(_ id: String, _ subject: MossSubject, _ state: AnswerCard.State) -> AgentRunPresentation {
+            AgentRunPresentation(
+                id: id, agent: TodayKinds.assistant, agentName: "Moss", title: "Original title", actionTitle: "Summarize",
+                scope: subject.scope(on: CivilDay(TodayFixtures.at("11:30"), in: TodayFixtures.calendar)) + ":run:" + id, subject: subject, state: state,
+                text: "Result", at: TodayFixtures.at("11:30"))
+        }
+        let runs = [run("done", .update(item.id), .done), run("active", .update(item.id), .writing), run("meeting", .meeting("past"), .failed)]
+        let feed = IslandUpdateFeed(page: updates, runs: runs)
+        let entries = try #require(feed.groups.first { $0.id == row.id }?.entries)
+        #expect(entries.count == row.items.count + row.earlier.count)
+        #expect(entries.first?.item == item && entries.first?.runs.map(\.id) == ["active", "done"])
+        #expect(feed.groups.last?.id == TodayKinds.unfiled && feed.groups.last?.entries.first?.runs.first?.statusLabel == "Failed")
+    }
 
     @Test func tasksAndUpdatesOfferTheSameProjectsWithCountsForTheirTab() throws {
         let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")

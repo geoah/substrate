@@ -879,7 +879,7 @@ public extension DayEngine {
             id: task.id, first: first, brief: brief, opening: opening, over: named ? over.filter { $0 != DayEngine.briefWritten } : over,
             quote: named ? nil : Words.unmarked(words), links: links, recipe: recipe.isEmpty ? nil : SessionBrief.Recipe(text: recipe),
             prompt: prompt,
-            start: investigate, note: "Follow the investigation in Agent activity.")
+            start: investigate, note: "Follow the investigation in Updates.")
     }
 
     /// The line over a brief's quotation where the words quoted are the

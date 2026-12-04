@@ -2,7 +2,7 @@ import Foundation
 
 // Unified record taxonomy, contextual actions, related records, and
 // background agent run presentations shared across Timeline, Tasks, Updates,
-// and the Island Activity Tray.
+// and the Updates feed.
 
 /// The semantic kind of any record surfaced in Today, so every tab can
 /// render consistent glyphs, badges, expanded layouts, and contextual actions.
@@ -228,8 +228,22 @@ public struct RelatedRecord: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// One background agent run shown both inline on its originating record and
-/// in the Island Background Activity Tray.
+/// The record the owner acted on, kept with the exchange so that a finished
+/// run still has context after its digest or calendar occurrence rolls away.
+public struct AgentRunOrigin: Codable, Equatable, Sendable {
+    public var title: String
+    public var kind: RecordKind
+    public var path: String?
+    public var detail: String?
+    public var source: String?
+    public var links: [SourceLink] = []
+    public var opens: TodayRoute?
+    public var projectID: String = TodayKinds.unfiled
+    public var projectName = "On no project"
+    public var important = false
+}
+
+/// One background run on an originating record in Updates.
 public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var agent: String
@@ -238,6 +252,8 @@ public struct AgentRunPresentation: Codable, Equatable, Sendable, Identifiable {
     public var actionTitle: String
     public var scope: String
     public var subject: MossSubject
+    public var origin: AgentRunOrigin?
+    public var closure: TaskClosureProposal?
     public var stoppedByOwner: Bool?
     public var state: AnswerCard.State
     public var text: String

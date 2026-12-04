@@ -1968,12 +1968,34 @@ struct ConversationTests {
         let runs = await harness.presentation.runs
         #expect(runs.count == 2 && Set(runs.map(\.scope)).count == 2)
         let run = try #require(runs.first)
+        let source = try #require(run.origin)
+        #expect(source.path == TodayKinds.task + "/p-vendor" && source.opens == .task("p-vendor"))
+        #expect(!source.title.isEmpty && source.title != "Vendor")
+        let saved = try #require(await harness.state.exchanges.first { $0.id == run.id })
+        #expect(try JSONDecoder().decode(Exchange.self, from: JSONEncoder().encode(saved)).origin == source)
         await harness.deliver(.answer(run.id, .thread("thread-a")))
         await harness.send(.stopRun(run.id))
         #expect(harness.effects.contains(.stopRun(run.id, thread: "thread-a")))
         await harness.deliver(.runStopped(run.id))
         let active = await harness.presentation.runs.filter(\.isRunning)
         #expect(active.count == 1 && active.first?.id != run.id)
+    }
+
+    @Test func aRunKeepsItsOriginalUpdateAfterTheDigestLeaves() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("11:30"), performsEffects: false)
+        await load(harness, "11:30")
+        guard case let .updates(page) = await harness.presentation.page(.updates) else { return #expect(Bool(false)) }
+        let row = try #require(page.groups.flatMap(\.rows).first { $0.items.contains { !$0.actions.isEmpty } })
+        let item = try #require(row.items.first { !$0.actions.isEmpty })
+        await harness.send(
+            .runAgent(
+                agent: TodayKinds.assistant, agentName: "Moss", title: "Short label", actionTitle: "Summarize",
+                subject: .update(item.id), prompt: "Summarize", context: []))
+        var state = await harness.state
+        let source = try #require(state.exchanges.last?.origin)
+        #expect(source.title == item.text && source.projectID == row.id && source.path == item.recordPath && source.links == item.links)
+        state.linked.records = state.linked.records.filter { $0.value.kind != TodayKinds.digest }
+        #expect(TodayFixtures.present(state, at: "11:30").runs.first?.origin == source)
     }
 
     @Test func aQuestionAskedBeforeTheFirstIsAnsweredJoinsItAndFindsItsThreadByItsMessage() async throws {
