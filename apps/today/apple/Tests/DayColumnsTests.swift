@@ -78,7 +78,9 @@ import Testing
 
     /// The sizes go up and down one step at a time, and stop at either end.
     @Test func theTextSizesStepInOrder() {
-        #expect(TextSize.standard.bigger == nil && TextSize.standard.smaller == .smaller)
+        #expect(TextSize.largest.bigger == nil && TextSize.largest.smaller == .larger)
+        #expect(TextSize.larger.bigger == .largest && TextSize.larger.smaller == .standard)
+        #expect(TextSize.standard.bigger == .larger && TextSize.standard.smaller == .smaller)
         #expect(TextSize.smaller.bigger == .standard && TextSize.smaller.smaller == .smallest)
         #expect(TextSize.smallest.bigger == .smaller && TextSize.smallest.smaller == nil)
     }

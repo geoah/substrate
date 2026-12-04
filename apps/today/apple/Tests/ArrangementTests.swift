@@ -8,6 +8,21 @@ import TodayCore
 
 @testable import SubstrateTodayUI
 
+// These fixtures exercise the column layout even when the app opens in island mode.
+@MainActor
+extension View {
+    func testingColumnLayout() -> some View { defaultAppStorage(ColumnTestDefaults.store) }
+}
+
+@MainActor
+private enum ColumnTestDefaults {
+    static let store: UserDefaults = {
+        let defaults = UserDefaults(suiteName: "SubstrateTodayTests.ColumnLayout")!
+        defaults.set(false, forKey: Island.key)
+        return defaults
+    }()
+}
+
 /// The two arrangements of a wide window (`Arrangement`): which one a
 /// device draws, the columns of the one that leads with Next and how they
 /// share the window (`NextColumns`), what its page column holds
@@ -415,7 +430,7 @@ import TodayCore
                     if close != nil { seen.closable += 1 }
                 })
         }
-        let day = DayScreen(app: app, send: { seen.sent.append($0) }) { Probe(seen: seen) }
+        let day = DayScreen(app: app, send: { seen.sent.append($0) }) { Probe(seen: seen) }.testingColumnLayout()
             .environment(\.chatScreen, screen)
             .environment(\.chatColumn, true)
             .followingArrangement(in: defaults)
@@ -526,7 +541,7 @@ import TodayCore
         for scene in scenes {
             var pictures: [Data] = []
             for arrangement in Arrangement.allCases {
-                let day = DayScreen(app: app, path: scene.path, opened: scene.opened, showsDone: false, selected: scene.selected)
+                let day = DayScreen(app: app, path: scene.path, opened: scene.opened, showsDone: false, selected: scene.selected).testingColumnLayout()
                     .environment(\.drawsGlass, false)
                     .environment(\.arrangement, arrangement)
                 pictures.append(try await OffscreenDrawing.png(day, size: phone))
@@ -535,9 +550,10 @@ import TodayCore
         }
         // And nothing selected is the same picture as something selected: the fourth scene is the first.
         let plain = try await OffscreenDrawing.png(
-            DayScreen(app: app, showsDone: false).environment(\.drawsGlass, false).environment(\.arrangement, .next), size: phone)
+            DayScreen(app: app, showsDone: false).testingColumnLayout().environment(\.drawsGlass, false).environment(\.arrangement, .next), size: phone)
         let selected = try await OffscreenDrawing.png(
-            DayScreen(app: app, showsDone: false, selected: row.id).environment(\.drawsGlass, false).environment(\.arrangement, .next), size: phone)
+            DayScreen(app: app, showsDone: false, selected: row.id).testingColumnLayout().environment(\.drawsGlass, false).environment(\.arrangement, .next),
+            size: phone)
         #expect(plain == selected)
     }
 
@@ -577,7 +593,7 @@ import TodayCore
                 for scene in scenes {
                     // Where each column stands, and whether the first of them is the day or a page over it.
                     let columns = Self.columns(arrangement, in: window, paged: !scene.path.isEmpty, sizes: sizes)
-                    let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking)
+                    let day = DayScreen(app: scene.app, path: scene.path, showsDone: false, asking: scene.asking).testingColumnLayout()
                         .environment(\.drawsGlass, false)
                         .environment(\.chatScreen, stand)
                         .environment(\.chatColumn, true)
@@ -664,7 +680,7 @@ import TodayCore
         func outlined(
             _ arrangement: Arrangement, _ app: TodayPresentation = app, path: [TodayRoute] = [], selected: String? = nil, scheme: ColorScheme
         ) async throws -> ClosedRange<CGFloat>? {
-            let day = DayScreen(app: app, path: path, showsDone: false, selected: selected)
+            let day = DayScreen(app: app, path: path, showsDone: false, selected: selected).testingColumnLayout()
                 .environment(\.drawsGlass, false)
                 .environment(\.chatScreen, ChatScreen { _, _, _, _, _ in AnyView(Color.white) })
                 .environment(\.chatColumn, true)
@@ -1079,7 +1095,7 @@ import TodayCore
     /// The day's screen in a window, in the arrangement that leads with
     /// Next. Nothing it is asked to open leaves the test.
     private func startWindow(_ app: TodayPresentation, seen: Seen, size: CGSize) -> (NSWindow, NSView) {
-        let day = DayScreen(app: app, send: { seen.sent.append($0) }) { Probe(seen: seen) }
+        let day = DayScreen(app: app, send: { seen.sent.append($0) }) { Probe(seen: seen) }.testingColumnLayout()
             .environment(\.chatColumn, true)
             .environment(\.arrangement, .next)
             .environment(\.openURL, OpenURLAction { _ in .handled })
