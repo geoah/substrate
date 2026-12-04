@@ -211,14 +211,16 @@ struct IslandTasksTab: View {
         }
         let total = groups.reduce(0) { $0 + $1.rows.count }
         IslandHeader(title: "Tasks", line: "\(total) open" + (scope == .important && picked == nil ? " on important projects" : ""))
-            .task(id: groups.count) {
-                // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
-                guard !IslandNav.peeked, TodayDebug.value("SUBSTRATE_TODAY_PEEK") == "task", let row = groups.dropFirst().first?.rows.first
-                else { return }
-                IslandNav.peeked = true
-                try? await Task.sleep(for: .seconds(4))
-                pane.open(row.opens)
-            }
+            #if DEBUG
+        .task(id: groups.count) {
+            // Debug: SUBSTRATE_TODAY_PEEK=task opens the first task's page.
+            guard !IslandNav.peeked, TodayDebug.value("SUBSTRATE_TODAY_PEEK") == "task", let row = groups.dropFirst().first?.rows.first
+            else { return }
+            IslandNav.peeked = true
+            try? await Task.sleep(for: .seconds(4))
+            pane.open(row.opens)
+        }
+            #endif
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
         ForEach(groups) { group in
             IslandSection(id: "tasks:" + group.id, tile: group.tile, title: IslandProject.short(group.name), count: "\(group.rows.count)") {
@@ -300,6 +302,7 @@ struct IslandUpdatesTab: View {
         IslandHeader(title: "Updates", line: page.coverage ?? page.read) {
             if let gotIt = page.gotIt { IslandAction(button: gotIt) }
         }
+        #if DEBUG
         .task(id: shown.count) {
             // Debug: SUBSTRATE_TODAY_PEEK=update opens the first update shown.
             guard !IslandNav.peeked, let peek = TodayDebug.value("SUBSTRATE_TODAY_PEEK"), peek == "update", let row = shown.first,
@@ -308,6 +311,7 @@ struct IslandUpdatesTab: View {
             IslandNav.peeked = true
             IslandNav.shared.flip("island:update:" + item.id)
         }
+        #endif
         IslandProjectsPanel(projects: projects, scope: $scope, picked: $picked)
         ForEach(shown) { row in
             let items = row.items + row.earlier

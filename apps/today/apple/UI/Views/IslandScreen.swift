@@ -90,12 +90,21 @@ enum IslandPage: Equatable { case chat, settings }
 
 /// Which of the island's own pages stands over the tabs; nil for the tab.
 @MainActor @Observable final class IslandNav {
-    /// Debug: the one peek SUBSTRATE_TODAY_PEEK asks for has been made.
-    @ObservationIgnored nonisolated(unsafe) static var peeked = false
+    #if DEBUG
+    /// The one peek SUBSTRATE_TODAY_PEEK asks for has been made.
+    static var peeked = false
+    #endif
     static let shared = IslandNav()
     var page: IslandPage?
     /// The Timeline at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
-    var tab: IslandTab = TodayDebug.value("SUBSTRATE_TODAY_TAB").flatMap(IslandTab.init(rawValue:)) ?? .timeline
+    var tab: IslandTab = .timeline
+
+    init() {
+        #if DEBUG
+        tab = TodayDebug.value("SUBSTRATE_TODAY_TAB").flatMap(IslandTab.init(rawValue:)) ?? .timeline
+        #endif
+    }
+
     func show(_ page: IslandPage) { self.page = page }
     func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
 
