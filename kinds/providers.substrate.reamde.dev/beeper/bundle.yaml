@@ -189,7 +189,8 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 28
+  # 29: offer `sendmessage` to agents with approval required.
+  version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3824,6 +3825,11 @@ data:
     network confirms the send.
   runtime: python
   timeout: PT30S
+  effect: external
+  approval: required
+  offer:
+    agents: true
+    name: beeper_send_message
   arguments:
     - name: chat
       type: string

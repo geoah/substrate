@@ -119,7 +119,8 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 39
+  # 40: offer `submitreview` to agents with approval required.
+  version: 40
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -6359,6 +6360,11 @@ data:
     GitHub refuses an approval of your own pull request.
   runtime: python
   timeout: PT30S
+  effect: external
+  approval: required
+  offer:
+    agents: true
+    name: github_submit_review
   arguments:
     - name: repository
       type: string
