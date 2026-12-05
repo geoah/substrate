@@ -77,9 +77,25 @@ extension DayEngine {
 
     // MARK: Recent source records
 
+    /// Whether a string looks like an opaque Unix / Slack timestamp (`"1796470456.680919"`),
+    /// which must never be shown to the user as an update title.
+    static func isOpaqueTimestamp(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 9 else { return false }
+        let parts = trimmed.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let whole = parts.first, whole.count >= 9, whole.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+            return false
+        }
+        if parts.count == 2 {
+            let frac = parts[1]
+            return !frac.isEmpty && frac.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+        return true
+    }
+
     /// What the connected sources delivered lately, as lightweight update
-    /// entries on no project: a title, where it came from and when. Records
-    /// a digest names are dropped by the feed.
+    /// entries on no project: a title, where it came from and when. Drops
+    /// bot/webhook/subtype noise and opaque Slack `ts` fallbacks.
     var recentEntries: [IslandUpdateEntry] {
         let stoppedAt = day.notes.nightFrom ?? day.startOfYesterday
         return day.recentSources.compactMap { record -> IslandUpdateEntry? in
@@ -89,9 +105,21 @@ extension DayEngine {
                 }
                 return nil
             }
+            if record.kind.hasSuffix("/slack/message") || record.kind.hasSuffix("/beeper/message") {
+                if record["hidden"]?.bool == true || record["displayAsBot"]?.bool == true { return nil }
+                if first(["subtype", "appId", "botId", "workflowId", "triggerId", "username"]) != nil { return nil }
+                if record["bot"]?.referencePath != nil { return nil }
+            }
+            let fallbackTitle = record.title.flatMap { raw -> String? in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty || Self.isOpaqueTimestamp(trimmed) ? nil : trimmed
+            }
             let path = "\(record.kind)/\(record.id)"
-            guard let words = first(["subject", "title", "name", "text", "body"]) ?? record.title else { return nil }
-            let title = Assistant.cut(words.split(whereSeparator: \.isNewline).first.map(String.init) ?? words, to: 140)
+            guard let words = first(["subject", "title", "name", "text", "body"]) ?? fallbackTitle else { return nil }
+            let rawLine = (words.split(whereSeparator: \.isNewline).first.map(String.init) ?? words)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawLine.isEmpty, !Self.isOpaqueTimestamp(rawLine) else { return nil }
+            let title = Assistant.cut(rawLine, to: 140)
             guard !title.isEmpty else { return nil }
             var kind = RecordKind.classify(path: path, source: nil)
             if kind == .summary { kind = .record }
@@ -112,7 +140,7 @@ extension DayEngine {
         let facts = nextFacts
         let tasks = openTasksPage
         let updates = updatesPage
-        let feed = IslandUpdateFeed(page: updates, runs: runs, recent: recentEntries)
+        let feed = IslandUpdateFeed(page: updates, runs: runs)
         out.updates = feed
         out.openTaskIDs = listedTasks.map(\.id)
         out.canSetSessionProject = day.discovery.sessionList ?? false

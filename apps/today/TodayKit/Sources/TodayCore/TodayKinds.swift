@@ -55,10 +55,11 @@ public enum TodayKinds {
     public static let appleEvent = "providers.\(authority)/apple/event"
 
     /// The raw source kinds a read of what just arrived may find: a
-    /// repository holds any part of this list.
+    /// repository holds any part of this list. Raw chat firehoses
+    /// (Slack, Beeper) belong in digests, never uncurated into Updates.
     public static let sourceKinds = [
-        "providers.\(authority)/github/pullrequest", "providers.\(authority)/google/gmailmessage", "providers.\(authority)/slack/message",
-        "providers.\(authority)/beeper/message", "providers.\(authority)/linear/issue", "providers.\(authority)/notion/page",
+        "providers.\(authority)/github/pullrequest", "providers.\(authority)/google/gmailmessage",
+        "providers.\(authority)/linear/issue", "providers.\(authority)/notion/page",
     ]
 
     /// The assistants and specialized subagents.

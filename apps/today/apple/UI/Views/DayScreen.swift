@@ -33,7 +33,9 @@ struct DayScreen<Notices: View>: View {
     /// How many pages from the horizontal strip (`Now`, `Tasks`, `Updates`) fit beside any docked panel.
     @State private var currentVisibleTabColumns = 1
     /// Scroll position binding for the horizontal `[Now, Tasks, Updates]` pager strip.
-    @State private var scrolledTab: IslandTab? = .now
+    @State private var scrollPosition = ScrollPosition(id: IslandTab.now)
+    /// Target page during a programmatic tab scroll so intermediate pages don't fight the lens.
+    @State private var programmaticScrollTarget: IslandTab?
     @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .all
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
@@ -228,10 +230,8 @@ struct DayScreen<Notices: View>: View {
             .onChange(of: islandMetrics.visibleTabColumns, initial: true) { _, newVisible in
                 currentVisibleTabColumns = newVisible
                 let target = Island.targetLeadingTab(for: nav.tab, current: nav.leadingTab, visible: newVisible)
-                if nav.leadingTab != target { nav.leadingTab = target }
-                if scrolledTab != target {
-                    withAnimation(.snappy(duration: 0.30)) { scrolledTab = target }
-                }
+                let hadPosition = scrollPosition.viewID(type: IslandTab.self) != nil
+                scrollToTab(target, animated: hadPosition)
             }
             // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
             // whatever the system's mode, the conversation's card with the rest.
@@ -300,9 +300,15 @@ struct DayScreen<Notices: View>: View {
             state.followed(open: stillOpen(app.pane))
         }
         // A tab chosen from anywhere (the palette) stands in place of whatever page was open.
-        .onChange(of: nav.tab) { _, _ in
+        .onChange(of: nav.tab) { _, newTab in
             if !state.path.isEmpty { state.path = [] }
-            nav.page = nil
+            if nav.page != nil { nav.page = nil }
+            let target = Island.targetLeadingTab(for: newTab, current: nav.leadingTab, visible: currentVisibleTabColumns)
+            if programmaticScrollTarget != target,
+                nav.leadingTab != target || scrollPosition.viewID(type: IslandTab.self) != target
+            {
+                scrollToTab(target, animated: true)
+            }
         }
         // Selecting a record while chat is docked in multi-column mode replaces docked chat with the inspector,
         // and scrolls the horizontal strip if needed so the source tab stays visible beside the right column.
@@ -313,19 +319,20 @@ struct DayScreen<Notices: View>: View {
             let rightOpen = currentColumns >= 2 && (nav.detail != nil || asking != nil)
             let nextVisible = Island.visibleTabColumns(for: currentColumns, rightPanelOpen: rightOpen)
             let target = Island.targetLeadingTab(for: nav.tab, current: nav.leadingTab, visible: nextVisible)
-            if nav.leadingTab != target || scrolledTab != target {
-                withAnimation(.snappy(duration: 0.30)) {
-                    nav.leadingTab = target
-                    scrolledTab = target
-                }
+            if nav.leadingTab != target || scrollPosition.viewID(type: IslandTab.self) != target {
+                scrollToTab(target, animated: true)
             }
         }
         // Horizontal swipe/scroll across the strip updates `nav.leadingTab` and keeps the sliding lens in sync.
-        .onChange(of: scrolledTab) { _, newScrolled in
+        .onChange(of: scrollPosition.viewID(type: IslandTab.self)) { _, newScrolled in
             guard let scrolled = newScrolled else { return }
+            if let pending = programmaticScrollTarget {
+                if scrolled == pending { programmaticScrollTarget = nil }
+                return
+            }
             let clamped = Island.clampLeading(scrolled, visible: currentVisibleTabColumns)
             if clamped != scrolled {
-                withAnimation(.snappy(duration: 0.24)) { scrolledTab = clamped }
+                scrollToTab(clamped, animated: true)
             }
             if nav.leadingTab != clamped {
                 nav.leadingTab = clamped
@@ -510,47 +517,66 @@ struct DayScreen<Notices: View>: View {
     }
 
     /// Adaptive 1/2/3/4-column horizontal-strip Island layout across iPhone, iPad, and Mac.
-    private func islandContent(_ page: PagePresentation?, metrics: IslandLayoutMetrics) -> AnyView {
-        AnyView(
-            erasing: VStack(spacing: 0) {
+    @ViewBuilder private func islandContent(_ page: PagePresentation?, metrics: IslandLayoutMetrics) -> some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                WindowControlsRoom(showsBackground: false)
                 // Empty while nothing is said: horizontal room only, so it takes no height.
                 notices().padding(.horizontal, sizes.side)
-                HStack(alignment: .top, spacing: 0) {
-                    islandTabPager(metrics: metrics, page: page)
-                    if metrics.hasRightPanel {
-                        IslandHairline()
-                        islandRightColumn(hasDockedChat: metrics.hasDockedChat)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+            }
+            .frame(maxWidth: .infinity)
+            .background { IslandTopBackdrop() }
+            .zIndex(1)
+            HStack(alignment: .top, spacing: 0) {
+                islandTabPager(metrics: metrics, page: page)
+                if metrics.hasRightPanel {
+                    IslandHairline()
+                    islandRightColumn(hasDockedChat: metrics.hasDockedChat)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if metrics.columns > 1 { WindowControlsRoom() }
-                }
-            })
+            }
+            .zIndex(0)
+        }
     }
 
     @ViewBuilder private func islandTabPager(metrics: IslandLayoutMetrics, page: PagePresentation?) -> some View {
-        let multiColumn = metrics.columns > 1
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(Array(IslandTab.allCases.enumerated()), id: \.element) { index, tab in
-                    islandColumn(.tab(tab), last: tab == nav.tab, page: page, multiColumn: multiColumn)
-                        .frame(width: metrics.pageWidth)
-                        .frame(maxHeight: .infinity)
+        GeometryReader { pagerProxy in
+            let pageHeight = max(1, pagerProxy.size.height)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(IslandTab.allCases.enumerated()), id: \.element) { index, tab in
+                        let isCovered = !state.path.isEmpty && tab == nav.tab
+                        IslandPagerPage(
+                            app: app,
+                            tab: tab,
+                            scope: $projectScope,
+                            coveredRoute: isCovered ? state.path.last : nil,
+                            coveredPage: isCovered ? page : nil,
+                            reduced: reduced,
+                            back: back
+                        )
+                        .frame(width: metrics.pageWidth, height: pageHeight)
                         .overlay(alignment: .leading) {
-                            if index > 0 {
+                            if metrics.visibleTabColumns > 1, index > 0 {
                                 IslandHairline()
                                     .opacity(tab == nav.leadingTab ? 0 : 1)
                             }
                         }
                         .id(tab)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition($scrollPosition, anchor: .leading)
+            .scrollDisabled(metrics.visibleTabColumns >= IslandTab.allCases.count)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .idle {
+                    programmaticScrollTarget = nil
                 }
             }
-            .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: $scrolledTab, anchor: .leading)
-        .scrollDisabled(metrics.visibleTabColumns >= IslandTab.allCases.count)
         .frame(width: metrics.hasRightPanel ? metrics.tabAreaWidth : nil)
         .frame(maxWidth: metrics.hasRightPanel ? nil : .infinity, maxHeight: .infinity)
     }
@@ -564,42 +590,6 @@ struct DayScreen<Notices: View>: View {
                 back: { nav.popDetail() }, close: { nav.closeDetail() }
             )
         }
-    }
-
-    /// What a column of the island holds.
-    private enum Column {
-        case tab(IslandTab)
-        case inspector(TodayRoute?)
-    }
-
-    private func islandColumn(_ column: Column, last: Bool = true, page: PagePresentation?, multiColumn: Bool = false) -> AnyView {
-        let covered = last && page != nil
-        return AnyView(
-            erasing: ZStack {
-                Group {
-                    switch column {
-                    case let .tab(tab):
-                        IslandTabsView(app: app, tab: tab, scope: $projectScope, addsWindowControlsRoom: !multiColumn)
-                    case let .inspector(route):
-                        IslandInspector(app: app, route: route, close: { nav.closeDetail() })
-                            .safeAreaInset(edge: .top, spacing: 0) {
-                                if !multiColumn { WindowControlsRoom() }
-                            }
-                    }
-                }
-                .opacity(covered ? 0 : 1)
-                .allowsHitTesting(!covered)
-                if last, let route = state.path.last, let page {
-                    PageView(page: page, back: back) { EmptyView() }
-                        .frame(maxWidth: 760)
-                        .frame(maxWidth: .infinity)
-                        .id(route)
-                        .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-                        .zIndex(1)
-                        .environment(\.cardPlace, .page(route))
-                }
-            }
-            .frame(maxWidth: .infinity))
     }
 
     /// ⌘K, ⌘F and Esc, from a hardware keyboard: buttons with no size, since a shortcut needs a control to stand on.
@@ -788,16 +778,29 @@ struct DayScreen<Notices: View>: View {
     /// A tab of the island: scrolls the horizontal strip when needed and preserves multi-column docked panels.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
+        if nav.page != nil { nav.page = nil }
+        if currentColumns == 1 && !nav.detailStack.isEmpty {
+            nav.detailStack.removeAll()
+        }
+        if !state.path.isEmpty { state.path = [] }
         let target = Island.targetLeadingTab(for: tab, current: nav.leadingTab, visible: currentVisibleTabColumns)
-        withAnimation(.snappy(duration: 0.30)) {
-            nav.page = nil
-            nav.tab = tab
+        if nav.tab != tab { nav.tab = tab }
+        scrollToTab(target, animated: true)
+    }
+
+    private func scrollToTab(_ target: IslandTab, animated: Bool) {
+        if nav.leadingTab != target {
             nav.leadingTab = target
-            scrolledTab = target
-            if currentColumns == 1 {
-                nav.detailStack.removeAll()
+        }
+        guard scrollPosition.viewID(type: IslandTab.self) != target else { return }
+        if animated && !reduced {
+            programmaticScrollTarget = target
+            withAnimation(.snappy(duration: 0.30)) {
+                scrollPosition.scrollTo(id: target, anchor: .leading)
             }
-            state.path = []
+        } else {
+            programmaticScrollTarget = nil
+            scrollPosition.scrollTo(id: target, anchor: .leading)
         }
     }
 
@@ -1480,6 +1483,56 @@ private struct Drawn: Equatable {
     /// The page in the page column, where the arrangement leads with Next.
     var beside: PagePresentation?
     var notices: [NoticeLine]
+}
+
+/// Top chrome backdrop covering the status bar / window controls and notices solidly in `ground.top`,
+/// then softening below with `EdgeFade.reach` so scrolled rows never bleed behind top banners.
+private struct IslandTopBackdrop: View {
+    @Environment(\.ground) private var ground
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let colour = ground.top(scheme)
+        VStack(spacing: 0) {
+            colour
+            LinearGradient(colors: [colour, colour.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: EdgeFade.reach)
+        }
+        .padding(.bottom, -EdgeFade.reach)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One tab page inside the horizontal Island strip, without `AnyView` type erasure or per-page top chrome.
+private struct IslandPagerPage: View {
+    var app: TodayPresentation
+    var tab: IslandTab
+    @Binding var scope: IslandScope
+    var coveredRoute: TodayRoute?
+    var coveredPage: PagePresentation?
+    var reduced: Bool
+    var back: () -> Void
+
+    var body: some View {
+        let covered = coveredRoute != nil && coveredPage != nil
+        ZStack {
+            IslandTabsView(app: app, tab: tab, scope: $scope, addsWindowControlsRoom: false, addsTopEdgeFade: false)
+                .opacity(covered ? 0 : 1)
+                .allowsHitTesting(!covered)
+            if let route = coveredRoute, let page = coveredPage {
+                PageView(page: page, back: back) { EmptyView() }
+                    .frame(maxWidth: 760)
+                    .frame(maxWidth: .infinity)
+                    .id(route)
+                    .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(1)
+                    .environment(\.cardPlace, .page(route))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 /// A line between two of the island's columns: the ground's own, not a card's edge.

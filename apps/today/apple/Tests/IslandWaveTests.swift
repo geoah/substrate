@@ -951,5 +951,34 @@ import TodayCore
             #expect(measured.width <= size.width && measured.height <= size.height)
         }
     }
+
+    @Test func deduplicatedUpdateSubtitlesAndDayScreenWithNoticesRenderCleanly() {
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "Slack", source: "Slack") == nil)
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "Slack", source: "Slack, #api-alerts.") == "#api-alerts")
+
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+        let updatesPageView = IslandTabsView(
+            app: app,
+            tab: .updates,
+            scope: .constant(.all),
+            addsWindowControlsRoom: false,
+            addsTopEdgeFade: false
+        )
+        .environment(paneState)
+        .environment(nav)
+        let measuredUpdates = Self.size(updatesPageView, width: 393)
+        #expect(measuredUpdates.width <= 393 && measuredUpdates.height > 0)
+
+        for size in [CGSize(width: 393, height: 852), CGSize(width: 834, height: 1194), CGSize(width: 1440, height: 900)] {
+            let screenWithNotices = DayScreen(app: app, alwaysIsland: true) {
+                Text("2 changes need you")
+            }
+            .frame(width: size.width, height: size.height)
+            let measured = Self.size(screenWithNotices)
+            #expect(measured.width <= size.width && measured.height <= size.height)
+        }
+    }
 }
 #endif

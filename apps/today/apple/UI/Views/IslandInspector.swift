@@ -352,9 +352,7 @@ struct IslandDetailPanel: View {
             let item = entry.item
             let projectShort = entry.projectID == TodayKinds.unfiled ? nil : entry.projectName.map(IslandProjectOption.short)
             let eyebrow = [projectShort, item.recordKind.label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            let cleanSource = item.source?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let cleanSource = IslandUpdateEntry.sourceDetail(kindLabel: item.recordKind.label, source: item.source)
             let timestamp = [item.day, item.time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
             let subtitle = [cleanSource, timestamp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             return HeaderInfo(

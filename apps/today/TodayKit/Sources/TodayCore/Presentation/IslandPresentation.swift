@@ -168,6 +168,30 @@ public struct IslandUpdateEntry: Codable, Equatable, Sendable, Identifiable {
 
     public var origin: AgentRunOrigin? { runs.first?.origin }
 
+    /// Strips whitespace/trailing dots and removes redundant prefixes when `source`
+    /// repeats `kindLabel` (e.g. `"Slack"` beside `"Slack"`, or `"Slack, #api"` -> `"#api"`).
+    public static func sourceDetail(kindLabel: String, source: String?) -> String? {
+        guard let raw = source else { return nil }
+        let clean =
+            raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        let lowerClean = clean.lowercased()
+        let lowerKind = kindLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowerKind.isEmpty else { return clean }
+        if lowerClean == lowerKind || lowerKind.hasPrefix(lowerClean) {
+            return nil
+        }
+        let commaPrefix = lowerKind + ","
+        if lowerClean.hasPrefix(commaPrefix) {
+            let trimmed = String(clean.dropFirst(commaPrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return clean
+    }
+
     public init(
         id: String, item: UpdateItem, runs: [AgentRunPresentation] = [], projectID: String = TodayKinds.unfiled, projectName: String? = nil,
         projectTile: Tile? = nil
@@ -181,7 +205,8 @@ public struct IslandUpdateEntry: Codable, Equatable, Sendable, Identifiable {
         isUnread = !item.read || runs.contains(where: \.isRunning)
         originKind = item.recordKind
         title = item.text
-        subtitle = [item.recordKind.label, item.source].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+        let detail = Self.sourceDetail(kindLabel: item.recordKind.label, source: item.source)
+        subtitle = [item.recordKind.label, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         at = ([item.at].compactMap { $0 } + runs.map(\.at)).max() ?? .distantPast
     }
 

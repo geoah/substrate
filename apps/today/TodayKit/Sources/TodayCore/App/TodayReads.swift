@@ -202,8 +202,13 @@ enum TodayReads {
                     return ((try? await client.list(query).records) ?? []).filter { $0.deletedAt == nil && $0.updatedDate >= since }
                 }
             }
+            var seen: Set<String> = []
             var all: [Record] = []
-            for await records in group { all += records }
+            for await records in group {
+                for record in records where seen.insert("\(record.kind)/\(record.id)").inserted {
+                    all.append(record)
+                }
+            }
             return all
         }
         let sorted = found.sorted { ($0.updatedDate, $1.id) > ($1.updatedDate, $0.id) }

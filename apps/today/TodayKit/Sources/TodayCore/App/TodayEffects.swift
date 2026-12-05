@@ -242,8 +242,7 @@ public extension TodayApp {
                     async let requests = TodayReads.requests(client)
                     async let stale = TodayReads.stale(client)
                     async let approvals = TodayReads.approvals(client)
-                    async let recent = TodayReads.recentSourceRecords(client, now: clock.now)
-                    return .windowsRead(windows, requests: await requests, stale: await stale, approvals: await approvals, recent: await recent)
+                    return .windowsRead(windows, requests: await requests, stale: await stale, approvals: await approvals, recent: [])
                 } catch {
                     return .windowsFailed(explain(error, app: Self.appName, server: client.server))
                 }

@@ -1,6 +1,10 @@
 import SwiftUI
 import TodayCore
 
+#if os(iOS)
+import UIKit
+#endif
+
 extension Ground {
     /// The ground as a soft gradient, from its colour at the top down to
     /// near white (near black in dark mode). The closing ground is dark in
@@ -131,6 +135,7 @@ extension View {
 /// to start under them. Nothing on an iPhone, or with the window filling
 /// the screen.
 struct WindowControlsRoom: View {
+    var showsBackground = true
     @State private var whole: CGFloat = 0
     @State private var clear: CGFloat = 0
     /// The controls' height, with the gap the system leaves above them.
@@ -138,28 +143,33 @@ struct WindowControlsRoom: View {
 
     var body: some View {
         #if os(iOS)
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: clear < whole - 1 ? Self.room : 0)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                whole = $0
-            }
-            .overlay(alignment: .top) {
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 1)
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.width
-                    } action: {
-                        clear = $0
-                    }
-                    .containerCornerOffset(.leading, sizeToFit: true)
-            }
-            .groundBar(clear < whole - 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            EmptyView()
+        } else {
+            let needsRoom = clear > 0 && clear < whole - 1
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: needsRoom ? Self.room : 0)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.width
+                } action: {
+                    whole = $0
+                }
+                .overlay(alignment: .top) {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 1)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.width
+                        } action: {
+                            clear = $0
+                        }
+                        .containerCornerOffset(.leading, sizeToFit: true)
+                }
+                .groundBar(showsBackground && needsRoom)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         #else
         Color.clear.frame(height: 0)
         #endif
