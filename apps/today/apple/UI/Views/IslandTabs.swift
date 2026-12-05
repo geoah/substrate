@@ -13,6 +13,7 @@ struct IslandTabsView: View {
     var tab: IslandTab
     @Binding var scope: IslandScope
     var addsWindowControlsRoom = true
+    var addsTopEdgeFade = true
 
     var body: some View {
         ScrollView {
@@ -46,7 +47,19 @@ struct IslandTabsView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if addsWindowControlsRoom { WindowControlsRoom() }
         }
-        .edgeFade(.top)
+        .modifier(OptionalTopEdgeFade(enabled: addsTopEdgeFade))
+    }
+}
+
+private struct OptionalTopEdgeFade: ViewModifier {
+    var enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.edgeFade(.top)
+        } else {
+            content
+        }
     }
 }
 
@@ -1522,9 +1535,7 @@ struct IslandUpdatesTab: View {
         let run = entry.runs.first
         let key = IslandProjectOption.key(entry.projectID)
         let projectShort = key == TodayKinds.unfiled ? nil : entry.projectName.map(IslandProjectOption.short)
-        let cleanSource = item.source?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let cleanSource = IslandUpdateEntry.sourceDetail(kindLabel: item.recordKind.label, source: item.source)
         let timestamp = [item.day, item.time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         let subtitleParts = [
             showProjectInSubtitle ? projectShort : nil,

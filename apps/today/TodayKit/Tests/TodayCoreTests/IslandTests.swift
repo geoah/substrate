@@ -504,7 +504,7 @@ struct IslandSourceTests {
                 && TodayKinds.linkable.contains(TodayKinds.instruction))
     }
 
-    @Test func aRecordASourceDeliveredShowsInUpdatesUnlessADigestNamesIt() throws {
+    @Test func aRecordASourceDeliveredDoesNotPolluteUpdatesAndRecentEntriesFilterNoise() throws {
         let at = TodayFixtures.at("10:00")
         let stamp = TodayFixtures.stamp(at)
         let fresh = Record(
@@ -513,20 +513,47 @@ struct IslandSourceTests {
         let mail = Record(
             id: "mail-1", kind: "providers.substrate.reamde.dev/google/gmailmessage", properties: ["subject": "Invoice 42"], version: 1, createdAt: stamp,
             updatedAt: stamp)
-        let app = present { $0.recentRecords = [fresh, mail] }
-        let titles = app.island.updates.recent.map(\.title)
-        #expect(titles.sorted() == ["Fix the flaky upload test", "Invoice 42"])
-        let pr = try #require(app.island.updates.recent.first { $0.title.hasPrefix("Fix") })
+        let slackTsOnly = Record(
+            id: "slack-ts", kind: "providers.substrate.reamde.dev/slack/message",
+            properties: ["ts": "1796470456.680919", "title": "1796470456.680919"], version: 1, createdAt: stamp, updatedAt: stamp)
+        let slackTextTs = Record(
+            id: "slack-text-ts", kind: "providers.substrate.reamde.dev/slack/message",
+            properties: ["ts": "1796470455.730669", "text": "1796470455.730669"], version: 1, createdAt: stamp, updatedAt: stamp)
+        let slackBot = Record(
+            id: "slack-bot", kind: "providers.substrate.reamde.dev/slack/message",
+            properties: ["text": "1 image attached to alert", "subtype": "bot_message", "username": "Datadog"], version: 1, createdAt: stamp,
+            updatedAt: stamp)
+
+        #expect(!TodayKinds.sourceKinds.contains("providers.\(TodayKinds.authority)/slack/message"))
+        #expect(!TodayKinds.sourceKinds.contains("providers.\(TodayKinds.authority)/beeper/message"))
+
+        // Raw sourceRecords never flood curated Updates or ⌘K commands by default.
+        let app = present { $0.recentRecords = [fresh, mail, slackTsOnly, slackTextTs, slackBot] }
+        #expect(app.island.updates.recent.isEmpty)
+        #expect(!app.island.updates.entries.contains { $0.id.hasPrefix("recent:") })
+        #expect(!app.island.commands.contains { $0.id.hasPrefix("update:recent:") })
+
+        // Defensive `recentEntries` builder rejects Slack timestamps and bot/subtype noise while keeping valid titled records.
+        let state = TodayFixtures.state(at: "10:00") { $0.recentRecords = [fresh, mail, slackTsOnly, slackTextTs, slackBot] }
+        let engine = DayEngine(TodayPresenter.day(state, now: at, calendar: TodayFixtures.calendar))
+        let directRecent: [IslandUpdateEntry] = engine.recentEntries
+        #expect(directRecent.map(\.title).sorted() == ["Fix the flaky upload test", "Invoice 42"])
+        let pr = try #require(directRecent.first { $0.title.hasPrefix("Fix") })
         #expect(pr.originKind == .githubPR && pr.projectID == TodayKinds.unfiled && pr.at == at && pr.item.recordPath == "\(fresh.kind)/pr-1")
-        #expect(app.island.updates.entries.contains { $0.id == pr.id })
-        #expect(app.island.commands.contains { $0.kind == .update && $0.title == "Invoice 42" })
-        // A record the feed already names is not listed twice.
+
+        // A record the feed already names is still deduplicated when `recent` is passed directly.
         var page = UpdatesPage()
         var named = UpdateItem(id: "named", time: "09:00", text: "Named", read: false, recordPath: "\(fresh.kind)/pr-1", at: at)
         named.recordKind = .githubPR
         page.groups = [.init(id: "new", label: "New", rows: [UpdateRow(id: "p", tile: nil, name: "Alpha", when: "09:00", items: [named])])]
-        let feed = IslandUpdateFeed(page: page, runs: [], recent: app.island.updates.recent)
+        let feed = IslandUpdateFeed(page: page, runs: [], recent: directRecent)
         #expect(feed.recent.map(\.title) == ["Invoice 42"])
+
+        // Source subtitle deduplication prevents `"Slack · Slack"` while preserving distinct channel details.
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "Slack", source: "Slack.") == nil)
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "Slack", source: "Slack, #api-reliability.") == "#api-reliability")
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "GitHub PR", source: "GitHub") == nil)
+        #expect(IslandUpdateEntry.sourceDetail(kindLabel: "Email", source: "Gmail.") == "Gmail")
     }
 }
 
@@ -561,7 +588,7 @@ struct IslandFeedTests {
         #expect(feed.earlierEntries.map(\.id) == ["b0", "a2"])
         let first = try #require(feed.newEntries.last)
         #expect(first.projectID == "alpha" && first.projectName == "Alpha" && first.projectTile?.initials == "AL" && first.isUnread)
-        #expect(first.title == "Alpha new" && first.subtitle == "Slack, Slack" && first.originKind == .slack && first.at == TodayFixtures.at("10:05"))
+        #expect(first.title == "Alpha new" && first.subtitle == "Slack" && first.originKind == .slack && first.at == TodayFixtures.at("10:05"))
         // An agent running on a read entry makes it new, and its run time orders it.
         let run = AgentRunPresentation(
             id: "r1", agent: TodayKinds.assistant, agentName: "Moss", title: "Alpha read", actionTitle: "Summarize",
