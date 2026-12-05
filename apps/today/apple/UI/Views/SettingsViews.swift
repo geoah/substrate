@@ -57,8 +57,6 @@ struct TodaySettingsScreen: View {
     @Environment(TodayShell.self) private var shell
     @Environment(\.checkForUpdates) private var checkForUpdates
     @Environment(\.openURL) private var openURL
-    /// Whether the window Settings stands over can have two columns.
-    @Environment(\.columnsApply) private var columnsApply
     @State private var editing: MossSettings.Row?
 
     var body: some View {
@@ -68,7 +66,7 @@ struct TodaySettingsScreen: View {
                 screen: screen, moss: shell.presentation.app?.moss, briefs: shell.presentation.app?.briefs,
                 words: shell.presentation.app?.words ?? ControlWords(),
                 perform: { shell.perform($0, checkForUpdates: checkForUpdates, openURL: { openURL($0) }) }, send: { shell.send($0) },
-                edit: { editing = $0 }, columns: columnsApply,
+                edit: { editing = $0 }, columns: false,
                 rules: shell.presentation.app?.island.moss.rules ?? [],
                 memories: shell.presentation.app?.island.moss.memories ?? []
             ) {
