@@ -255,20 +255,6 @@ struct DayScreen<Notices: View>: View {
                     islandBottomOverlay(metrics: islandMetrics)
                 }
             }
-            .overlay(alignment: islandMetrics.columns >= 2 ? .bottomTrailing : .bottom) {
-                if usesIsland, !usesNativeChatSheet, let asking {
-                    islandChat(asking, presentation: .popup)
-                        .padding(.trailing, islandMetrics.columns >= 2 ? 20 : 12)
-                        .padding(.leading, 12)
-                        .padding(.bottom, 84)
-                        .transition(
-                            .scale(scale: 0.94, anchor: islandMetrics.columns >= 2 ? .bottomTrailing : .bottom)
-                                .combined(with: .opacity)
-                        )
-                        .zIndex(4)
-                }
-            }
-            .animation(.snappy(duration: 0.24), value: asking?.id)
             .overlay {
                 if usesIsland, nav.commandPaletteOpen {
                     IslandCommandPalette(
@@ -675,20 +661,36 @@ struct DayScreen<Notices: View>: View {
         let showsModalDetail = metrics.columns == 1 && nav.detail != nil
         ZStack(alignment: .bottom) {
             HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
-                    SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
-                    IslandBar(
-                        tab: nav.page == nil ? nav.tab : nil,
-                        activeRange: nav.page == nil ? Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns) : nil,
-                        tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
-                        chatOpen: asking != nil,
-                        paletteOpen: nav.commandPaletteOpen,
-                        compactPalette: metrics.tabAreaWidth < 430,
-                        pick: pickTab,
-                        openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
-                        openChat: chatScreen != nil ? { toggleDayChat() } : nil
-                    )
+                VStack(spacing: 10) {
+                    if !usesNativeChatSheet, let asking {
+                        islandChat(asking, presentation: .popup)
+                            .padding(.horizontal, 12)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .scale(scale: 0.78, anchor: .bottom)
+                                        .combined(with: .offset(y: 24))
+                                        .combined(with: .opacity),
+                                    removal: .scale(scale: 0.86, anchor: .bottom)
+                                        .combined(with: .offset(y: 16))
+                                        .combined(with: .opacity)
+                                )
+                            )
+                    }
+                    VStack(spacing: 0) {
+                        // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
+                        SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                        IslandBar(
+                            tab: nav.page == nil ? nav.tab : nil,
+                            activeRange: nav.page == nil ? Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns) : nil,
+                            tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
+                            chatOpen: asking != nil,
+                            paletteOpen: nav.commandPaletteOpen,
+                            compactPalette: metrics.tabAreaWidth < 430,
+                            pick: pickTab,
+                            openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
+                            openChat: chatScreen != nil ? { toggleDayChat() } : nil
+                        )
+                    }
                 }
                 .frame(width: metrics.hasRightPanel ? metrics.tabAreaWidth : nil)
                 .frame(maxWidth: metrics.hasRightPanel ? nil : .infinity)
@@ -696,6 +698,7 @@ struct DayScreen<Notices: View>: View {
                     Spacer(minLength: 0)
                 }
             }
+            .zIndex(showsModalDetail && asking != nil && !usesNativeChatSheet ? 3 : 0)
             if showsModalDetail {
                 Color.black.opacity(0.32)
                     .ignoresSafeArea()
@@ -718,6 +721,7 @@ struct DayScreen<Notices: View>: View {
         }
         .animation(.easeOut(duration: 0.22), value: showsModalDetail)
         .animation(.snappy(duration: 0.28), value: nav.detail?.id)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: asking?.id)
     }
 
     private func toggleDayChat() {

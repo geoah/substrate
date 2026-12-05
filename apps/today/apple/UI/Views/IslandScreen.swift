@@ -540,8 +540,6 @@ struct IslandChatPanel<Conversation: View>: View {
     var close: () -> Void
     @ViewBuilder var conversation: () -> Conversation
     @State private var drag: CGFloat = 0
-    @State private var popupOffset: CGSize = .zero
-    @GestureState private var popupDrag: CGSize = .zero
     #if os(iOS)
     @State private var keyboardVisible = false
     #endif
@@ -587,7 +585,7 @@ struct IslandChatPanel<Conversation: View>: View {
 
     private var popupHeight: CGFloat {
         let available = windowHeight ?? 760
-        return max(380, min(620, available * 0.72, available - 120))
+        return max(260, min(580, available * 0.68, available - 120))
     }
 
     @ViewBuilder private func chatHeader(showsGrabber: Bool, topPadding: CGFloat = 18) -> some View {
@@ -693,27 +691,16 @@ struct IslandChatPanel<Conversation: View>: View {
             let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             VStack(spacing: 0) {
                 chatHeader(showsGrabber: false, topPadding: 14)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 6)
-                            .updating($popupDrag) { value, state, _ in
-                                state = value.translation
-                            }
-                            .onEnded { value in
-                                popupOffset.width += value.translation.width
-                                popupOffset.height += value.translation.height
-                            })
                 Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
                 conversation()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: 440)
+            .frame(maxWidth: 520)
             .frame(height: popupHeight)
             .background(TodayLook.card.color, in: shape)
             .clipShape(shape)
             .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 24, y: 10)
-            .offset(x: popupOffset.width + popupDrag.width, y: popupOffset.height + popupDrag.height)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 22, y: 8)
 
         case .column:
             VStack(spacing: 0) {

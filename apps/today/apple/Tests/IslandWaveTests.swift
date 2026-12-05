@@ -927,9 +927,9 @@ import TodayCore
                 #expect(measured.width <= width && measured.height <= 760)
             }
         }
-        for width: CGFloat in [390, 440] {
+        for width: CGFloat in [390, 520] {
             let popupChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentation: .popup, onOpenSettings: {}, close: {}) {
-                Text("Floating popup chat")
+                Text("Island expanding chat panel")
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
