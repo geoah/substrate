@@ -112,7 +112,7 @@ func islandProjectShown(_ id: String, byID: [String: IslandProjectOption], picke
 func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Set<String>, scope: IslandScope) -> Bool {
     islandProjectShown(
         id,
-        byID: Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0) }),
+        byID: Dictionary(options.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
         picked: picked,
         scope: scope)
 }
@@ -132,7 +132,7 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     var treeByID: [String: IslandProjectOption] {
-        Dictionary(uniqueKeysWithValues: tree.map { ($0.id, $0) })
+        Dictionary(tree.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var children: [String: [String]] {
@@ -330,7 +330,7 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     var treeByID: [String: IslandProjectOption] {
-        Dictionary(uniqueKeysWithValues: effectiveTree.map { ($0.id, $0) })
+        Dictionary(effectiveTree.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var children: [String: [String]] {
@@ -1081,7 +1081,7 @@ struct IslandTasksTab: View {
         )
         switch nav.tasksGroupBy {
         case .project:
-            let treeIndex = Dictionary(uniqueKeysWithValues: tree.enumerated().map { ($0.element.id, $0.offset) })
+            let treeIndex = Dictionary(tree.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             let sortedGroups = groups.enumerated().sorted { lhs, rhs in
                 let li = treeIndex[IslandProjectOption.key(lhs.element.id)] ?? Int.max
                 let ri = treeIndex[IslandProjectOption.key(rhs.element.id)] ?? Int.max
@@ -1568,7 +1568,7 @@ struct IslandUpdatesTab: View {
             }
             buckets[key, default: []].append(entry)
         }
-        let treeIndex = Dictionary(uniqueKeysWithValues: tree.enumerated().map { ($0.element.id, $0.offset) })
+        let treeIndex = Dictionary(tree.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let sortedKeys = fallbackOrder.sorted { lhs, rhs in
             let lUnlinked = lhs == TodayKinds.unfiled
             let rUnlinked = rhs == TodayKinds.unfiled

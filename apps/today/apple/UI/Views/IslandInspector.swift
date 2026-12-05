@@ -56,11 +56,7 @@ struct IslandDetailPanel: View {
             headerTrailing: { info.trailing },
             headerAction: { EmptyView() },
             bodyContent: { content },
-            bottomContent: {
-                if showsFooter {
-                    footer
-                }
-            }
+            bottomContent: { showsFooter ? footer : AnyView(EmptyView()) }
         )
         .environment(state)
         .onChange(of: detail.id) { _, _ in
@@ -292,7 +288,7 @@ struct IslandDetailPanel: View {
 
     // MARK: - Body Content
 
-    @ViewBuilder private var content: some View {
+    private var content: AnyView {
         switch detail {
         case let .route(route):
             routeView(route)
@@ -309,9 +305,9 @@ struct IslandDetailPanel: View {
         }
     }
 
-    @ViewBuilder private func routeView(_ route: TodayRoute) -> some View {
+    private func routeView(_ route: TodayRoute) -> AnyView {
         let page = app.page(route)
-        Group {
+        let body: AnyView =
             switch (route, page) {
             case let (.task(id), .task(task)):
                 fittedSection {
@@ -334,22 +330,25 @@ struct IslandDetailPanel: View {
                     PersonPageView(page: person, head: false, showMoss: false)
                 }
             default:
-                PageView(page: page, back: nil) { EmptyView() }
-                    .frame(minHeight: 320)
-                    .id(detail.id)
+                AnyView(
+                    PageView(page: page, back: nil) { EmptyView() }
+                        .frame(minHeight: 320)
+                        .id(detail.id)
+                )
             }
-        }
-        .environment(\.cardPlace, .page(route))
+        return AnyView(body.environment(\.cardPlace, .page(route)))
     }
 
-    @ViewBuilder private func fittedSection<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            content()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .id(detail.id)
+    private func fittedSection<Content: View>(@ViewBuilder _ content: () -> Content) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 16) {
+                content()
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .id(detail.id)
+        )
     }
 
     @ViewBuilder private func prioritiesDetail(_ priorities: PrioritiesPage) -> some View {
@@ -567,30 +566,32 @@ struct IslandDetailPanel: View {
         return []
     }
 
-    private func overlapSection(_ overlap: OverlapCard, overlapsWith: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(
-                overlapsWith.isEmpty ? overlap.text : "Overlaps with " + overlapsWith.joined(separator: ", "),
-                systemImage: "rectangle.on.rectangle"
-            )
-            .font(sizes.text.footnote.weight(.medium))
-            .foregroundStyle(.cautionWords)
-            .fixedSize(horizontal: false, vertical: true)
-            if !overlap.options.rows.isEmpty {
-                DisclosureGroup("Attendance options", isExpanded: $showsOverlapOptions) {
-                    OverlapCardView(card: overlap, titled: false)
-                        .padding(.top, 6)
+    private func overlapSection(_ overlap: OverlapCard, overlapsWith: [String]) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    overlapsWith.isEmpty ? overlap.text : "Overlaps with " + overlapsWith.joined(separator: ", "),
+                    systemImage: "rectangle.on.rectangle"
+                )
+                .font(sizes.text.footnote.weight(.medium))
+                .foregroundStyle(.cautionWords)
+                .fixedSize(horizontal: false, vertical: true)
+                if !overlap.options.rows.isEmpty {
+                    DisclosureGroup("Attendance options", isExpanded: $showsOverlapOptions) {
+                        OverlapCardView(card: overlap, titled: false)
+                            .padding(.top, 6)
+                    }
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.inkSecond)
                 }
-                .font(sizes.text.footnote)
-                .foregroundStyle(.inkSecond)
             }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cautionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-                .strokeBorder(TodayLook.cautionWords.color.opacity(0.22), lineWidth: 0.5))
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cautionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+                    .strokeBorder(TodayLook.cautionWords.color.opacity(0.22), lineWidth: 0.5))
+        )
     }
 
     // MARK: - Task Detail (1. Info, 2. Related records, 3. Actions)
@@ -625,69 +626,7 @@ struct IslandDetailPanel: View {
                 if let suggestion = page.suggestion {
                     suggestionBody(suggestion)
                 } else {
-                    ChipsView(chips: card.chips)
-                    if let opened = card.opened { OpenedMarkView(mark: opened) }
-                    if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
-                    if let deferred = card.deferred {
-                        Text(deferred)
-                            .font(sizes.text.second.weight(.medium))
-                            .foregroundStyle(.cautionWords)
-                    }
-                    if let details = card.details {
-                        DetailsText(details)
-                    }
-                    if let left = card.left {
-                        VStack(alignment: .leading, spacing: 3) {
-                            SectionLabel(left.heading)
-                            Text(left.text)
-                                .font(sizes.text.body)
-                                .foregroundStyle(.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if let why = card.why {
-                        agentCallout(title: "✨ Why this matters") {
-                            Text(why)
-                                .font(sizes.text.body)
-                                .foregroundStyle(.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if let marked = card.marked {
-                        MarkedBlockView(block: marked, title: card.markedTitle)
-                    }
-                    if let reply = card.reply {
-                        ReplyCardView(card: reply)
-                    }
-                    if let brief = card.brief, brief.first {
-                        agentCallout(title: "✨ \(brief.label)") {
-                            SessionBriefView(brief: brief, labelled: false)
-                        }
-                    }
-                    if hasInlineControls {
-                        VStack(spacing: 0) {
-                            ForEach(inlineDoors) { door in
-                                DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
-                            }
-                            if let door = card.holding?.door {
-                                FilterDoor(door: door, id: "door:\(scope):\(door.id)")
-                            }
-                            if let brief = card.brief, !brief.first {
-                                SessionBriefDoor(brief: brief, id: "door:\(scope):brief")
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .background(
-                            TodayLook.fillQuiet.color.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-                                .strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-                    }
-                    if let said = card.said {
-                        SavedLine(said)
-                    }
+                    taskCardDetails(card, scope: scope, inlineDoors: inlineDoors, hasInlineControls: hasInlineControls)
                 }
             }
 
@@ -744,7 +683,83 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func closureCallout(_ closure: TaskClosureProposal) -> some View {
+    private func taskCardDetails(_ card: TaskCard, scope: String, inlineDoors: [Door], hasInlineControls: Bool) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 12) {
+                ChipsView(chips: card.chips)
+                if let opened = card.opened { OpenedMarkView(mark: opened) }
+                if let line = card.holding?.line { HoldingLineView(line: line, give: card.holding?.give) }
+                if let deferred = card.deferred {
+                    Text(deferred)
+                        .font(sizes.text.second.weight(.medium))
+                        .foregroundStyle(.cautionWords)
+                }
+                if let details = card.details {
+                    DetailsText(details)
+                }
+                if let left = card.left {
+                    VStack(alignment: .leading, spacing: 3) {
+                        SectionLabel(left.heading)
+                        Text(left.text)
+                            .font(sizes.text.body)
+                            .foregroundStyle(.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let why = card.why {
+                    agentCallout(title: "✨ Why this matters") {
+                        Text(why)
+                            .font(sizes.text.body)
+                            .foregroundStyle(.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let marked = card.marked {
+                    MarkedBlockView(block: marked, title: card.markedTitle)
+                }
+                if let reply = card.reply {
+                    ReplyCardView(card: reply)
+                }
+                if let brief = card.brief, brief.first {
+                    agentCallout(title: "✨ \(brief.label)") {
+                        SessionBriefView(brief: brief, labelled: false)
+                    }
+                }
+                if hasInlineControls {
+                    taskInlineControls(card, scope: scope, inlineDoors: inlineDoors)
+                }
+                if let said = card.said {
+                    SavedLine(said)
+                }
+            }
+        )
+    }
+
+    private func taskInlineControls(_ card: TaskCard, scope: String, inlineDoors: [Door]) -> AnyView {
+        AnyView(
+            VStack(spacing: 0) {
+                ForEach(inlineDoors) { door in
+                    DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
+                }
+                if let door = card.holding?.door {
+                    FilterDoor(door: door, id: "door:\(scope):\(door.id)")
+                }
+                if let brief = card.brief, !brief.first {
+                    SessionBriefDoor(brief: brief, id: "door:\(scope):brief")
+                }
+            }
+            .padding(.horizontal, 12)
+            .background(
+                TodayLook.fillQuiet.color.opacity(0.65),
+                in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+                    .strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+        )
+    }
+
+    private func closureCallout(_ closure: TaskClosureProposal) -> AnyView {
         agentCallout(title: "✨ Moss suggests closing this task") {
             VStack(alignment: .leading, spacing: 8) {
                 if let reason = closure.reason, !reason.isEmpty {
@@ -760,30 +775,32 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func suggestionBody(_ suggestion: SuggestedItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !suggestion.origin.isEmpty {
-                Text(suggestion.links.isEmpty ? "✨ \(suggestion.origin)" : suggestion.origin)
-                    .font(sizes.text.footnote)
-                    .foregroundStyle(.inkSecond)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let quote = suggestion.quote {
-                QuoteText(quote, whole: true)
-            }
-            SuggestedProofView(item: suggestion)
-            if let told = suggestion.told {
-                ChipsView(chips: suggestion.chips)
-                SuggestedToldView(told: told)
-            } else {
-                agentCallout(title: "✨ Moss suggestion") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SuggestedStartView(item: suggestion)
-                        SuggestedAnswersView(item: suggestion)
+    private func suggestionBody(_ suggestion: SuggestedItem) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 12) {
+                if !suggestion.origin.isEmpty {
+                    Text(suggestion.links.isEmpty ? "✨ \(suggestion.origin)" : suggestion.origin)
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let quote = suggestion.quote {
+                    QuoteText(quote, whole: true)
+                }
+                SuggestedProofView(item: suggestion)
+                if let told = suggestion.told {
+                    ChipsView(chips: suggestion.chips)
+                    SuggestedToldView(told: told)
+                } else {
+                    agentCallout(title: "✨ Moss suggestion") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            SuggestedStartView(item: suggestion)
+                            SuggestedAnswersView(item: suggestion)
+                        }
                     }
                 }
             }
-        }
+        )
     }
 
     // MARK: - Approval Detail (1. Info, 2. Related records, 3. Actions)
@@ -986,77 +1003,79 @@ struct IslandDetailPanel: View {
         enabled: Bool = true,
         disabledNote: String? = nil,
         onSelect: @escaping (String?) -> Void
-    ) -> some View {
+    ) -> AnyView {
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         let projectTree = app.island.assignableProjectTree
         let disabled = !enabled || projectTree.isEmpty
         let actionTitle = selectedID == nil ? "Assign project" : "Change project"
         let currentTitle = linkedProject.map { ($0.suggested ? "✨ " : "") + IslandProjectOption.short($0.name) } ?? "No project"
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Button {
-                envNav?.presentProjectPicker(
-                    IslandProjectPickerRequest(
-                        title: actionTitle,
-                        itemTitle: itemTitle,
-                        projectTree: projectTree,
-                        selectedID: selectedID,
-                        select: onSelect
-                    ),
-                    push: true
-                )
-            } label: {
-                HStack(spacing: 10) {
-                    if let linkedProject {
-                        TileView(tile: linkedProject.tile, size: .chip)
-                    } else {
-                        Image(systemName: "folder")
-                            .font(sizes.text.footnote.weight(.medium))
-                            .foregroundStyle(.inkSecond)
-                            .frame(width: 20, height: 20)
-                    }
+        return AnyView(
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    envNav?.presentProjectPicker(
+                        IslandProjectPickerRequest(
+                            title: actionTitle,
+                            itemTitle: itemTitle,
+                            projectTree: projectTree,
+                            selectedID: selectedID,
+                            select: onSelect
+                        ),
+                        push: true
+                    )
+                } label: {
+                    HStack(spacing: 10) {
+                        if let linkedProject {
+                            TileView(tile: linkedProject.tile, size: .chip)
+                        } else {
+                            Image(systemName: "folder")
+                                .font(sizes.text.footnote.weight(.medium))
+                                .foregroundStyle(.inkSecond)
+                                .frame(width: 20, height: 20)
+                        }
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Project")
-                            .font(sizes.font(.caption))
-                            .foregroundStyle(.inkSecond)
-                        Text(currentTitle)
-                            .font(sizes.text.footnote.weight(.semibold))
-                            .foregroundStyle(linkedProject == nil ? .inkSecond : .ink)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Project")
+                                .font(sizes.font(.caption))
+                                .foregroundStyle(.inkSecond)
+                            Text(currentTitle)
+                                .font(sizes.text.footnote.weight(.semibold))
+                                .foregroundStyle(linkedProject == nil ? .inkSecond : .ink)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(actionTitle)
+                            .font(sizes.font(.caption, weight: .semibold))
+                            .foregroundStyle(.ink)
+                            .fixedSize()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                TodayLook.card.color.opacity(scheme == .dark ? 0.60 : 0.90),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Text(actionTitle)
-                        .font(sizes.font(.caption, weight: .semibold))
-                        .foregroundStyle(.ink)
-                        .fixedSize()
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            TodayLook.card.color.opacity(scheme == .dark ? 0.60 : 0.90),
-                            in: Capsule()
-                        )
-                        .overlay(Capsule().strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+                    .background(TodayLook.fillQuiet.color.opacity(0.65), in: shape)
+                    .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+                    .contentShape(shape)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(TodayLook.fillQuiet.color.opacity(0.65), in: shape)
-                .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-                .contentShape(shape)
-            }
-            .buttonStyle(.plain)
-            .disabled(disabled)
-            .opacity(disabled ? 0.55 : 1)
+                .buttonStyle(.plain)
+                .disabled(disabled)
+                .opacity(disabled ? 0.55 : 1)
 
-            if let disabledNote, !disabledNote.isEmpty {
-                Text(disabledNote)
-                    .font(sizes.font(.caption))
-                    .foregroundStyle(.inkSecond)
-                    .padding(.horizontal, 4)
+                if let disabledNote, !disabledNote.isEmpty {
+                    Text(disabledNote)
+                        .font(sizes.font(.caption))
+                        .foregroundStyle(.inkSecond)
+                        .padding(.horizontal, 4)
+                }
             }
-        }
+        )
     }
 
     private func sessionPill(_ session: AgentSession) -> Pill {
@@ -1070,44 +1089,46 @@ struct IslandDetailPanel: View {
 
     // MARK: - Pinned "✨ Chat with Moss" Footer
 
-    private var footer: some View {
+    private var footer: AnyView {
         let door = resolvedChatDoor
         let canChat = (door != nil && pane.chat != nil) || islandAskMoss != nil
-        return HStack {
-            Button {
-                if let door, let chat = pane.chat {
-                    chat(door, nil)
-                } else if let islandAskMoss {
-                    islandAskMoss()
+        return AnyView(
+            HStack {
+                Button {
+                    if let door, let chat = pane.chat {
+                        chat(door, nil)
+                    } else if let islandAskMoss {
+                        islandAskMoss()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("✨")
+                            .font(sizes.text.body)
+                        Text("Chat with Moss")
+                            .font(sizes.text.button)
+                            .foregroundStyle(.mossWords)
+                        Spacer(minLength: 4)
+                        Image(systemName: "bubble.left.fill")
+                            .font(sizes.font(.footnote, weight: .semibold))
+                            .foregroundStyle(.mossWords)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(
+                        TodayLook.mossFill.color.opacity(scheme == .dark ? 0.85 : 0.72),
+                        in: Capsule()
+                    )
+                    .overlay(Capsule().strokeBorder(TodayLook.moss.color.opacity(0.32), lineWidth: 0.5))
+                    .contentShape(Capsule())
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Text("✨")
-                        .font(sizes.text.body)
-                    Text("Chat with Moss")
-                        .font(sizes.text.button)
-                        .foregroundStyle(.mossWords)
-                    Spacer(minLength: 4)
-                    Image(systemName: "bubble.left.fill")
-                        .font(sizes.font(.footnote, weight: .semibold))
-                        .foregroundStyle(.mossWords)
-                }
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .background(
-                    TodayLook.mossFill.color.opacity(scheme == .dark ? 0.85 : 0.72),
-                    in: Capsule()
-                )
-                .overlay(Capsule().strokeBorder(TodayLook.moss.color.opacity(0.32), lineWidth: 0.5))
-                .contentShape(Capsule())
+                .buttonStyle(.plain)
+                .disabled(!canChat)
+                .opacity(canChat ? 1 : 0.45)
             }
-            .buttonStyle(.plain)
-            .disabled(!canChat)
-            .opacity(canChat ? 1 : 0.45)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, presentation == .nativeSheet ? 16 : 12)
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, presentation == .nativeSheet ? 16 : 12)
+        )
     }
 
     private var resolvedChatDoor: ChatDoor? {
@@ -1210,19 +1231,21 @@ struct IslandDetailPanel: View {
             .padding(.horizontal, 2)
     }
 
-    private func agentCallout<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func agentCallout<Content: View>(title: String, @ViewBuilder content: () -> Content) -> AnyView {
         let labeledTitle = title.hasPrefix("✨") ? title : "✨ " + title
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(labeledTitle)
-                .font(sizes.font(.caption, weight: .semibold))
-                .foregroundStyle(.mossWords)
-            content()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TodayLook.mossFill.color.opacity(scheme == .dark ? 0.60 : 0.55), in: shape)
-        .overlay(shape.strokeBorder(TodayLook.moss.color.opacity(0.28), lineWidth: 0.5))
+        return AnyView(
+            VStack(alignment: .leading, spacing: 8) {
+                Text(labeledTitle)
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .foregroundStyle(.mossWords)
+                content()
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TodayLook.mossFill.color.opacity(scheme == .dark ? 0.60 : 0.55), in: shape)
+            .overlay(shape.strokeBorder(TodayLook.moss.color.opacity(0.28), lineWidth: 0.5))
+        )
     }
 
     // MARK: - Unified Related Record List
@@ -1245,110 +1268,114 @@ struct IslandDetailPanel: View {
         var remove: ButtonPresentation?
     }
 
-    private func detailRecordList(_ rows: [DetailRecordRow]) -> some View {
+    private func detailRecordList(_ rows: [DetailRecordRow]) -> AnyView {
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
-                    Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5).padding(.leading, 48)
+        return AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 {
+                        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5).padding(.leading, 48)
+                    }
+                    detailRecordRow(item)
                 }
-                detailRecordRow(item)
             }
-        }
-        .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.72 : 0.75), in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+            .background(TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.72 : 0.75), in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+        )
     }
 
-    private func detailRecordRow(_ item: DetailRecordRow) -> some View {
+    private func detailRecordRow(_ item: DetailRecordRow) -> AnyView {
         let canTap = item.detail != nil || item.route != nil || item.url != nil
         let unlinkedSparkle = !canTap && !item.isInferred
         let removeEntries = [item.remove].compactMap { $0 }
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Button {
-                    if let detail = item.detail {
-                        envNav?.pushDetail(detail)
-                    } else if let route = item.route {
-                        pane.open(route)
-                    } else if let url = item.url {
-                        pane.openURL(url)
-                    }
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        IslandTypeBadge(symbol: item.symbol, tone: item.tone, size: 28)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(unlinkedSparkle ? "✨ \(item.typeLabel)" : item.typeLabel)
-                                    .font(sizes.font(.caption2, weight: .semibold))
-                                    .foregroundStyle(unlinkedSparkle ? .mossWords : .inkSecond)
-                                if item.isInferred {
-                                    Text("✨ Inferred")
+        return AnyView(
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    Button {
+                        if let detail = item.detail {
+                            envNav?.pushDetail(detail)
+                        } else if let route = item.route {
+                            pane.open(route)
+                        } else if let url = item.url {
+                            pane.openURL(url)
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            IslandTypeBadge(symbol: item.symbol, tone: item.tone, size: 28)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(unlinkedSparkle ? "✨ \(item.typeLabel)" : item.typeLabel)
                                         .font(sizes.font(.caption2, weight: .semibold))
-                                        .foregroundStyle(.mossWords)
+                                        .foregroundStyle(unlinkedSparkle ? .mossWords : .inkSecond)
+                                    if item.isInferred {
+                                        Text("✨ Inferred")
+                                            .font(sizes.font(.caption2, weight: .semibold))
+                                            .foregroundStyle(.mossWords)
+                                    }
+                                    if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                        Text("· \(subtitle)")
+                                            .font(sizes.font(.caption2))
+                                            .foregroundStyle(.inkSecond)
+                                            .lineLimit(1)
+                                    }
                                 }
-                                if let subtitle = item.subtitle, !subtitle.isEmpty {
-                                    Text("· \(subtitle)")
-                                        .font(sizes.font(.caption2))
-                                        .foregroundStyle(.inkSecond)
-                                        .lineLimit(1)
-                                }
-                            }
 
-                            Text(item.title)
-                                .font(sizes.text.footnote.weight(.semibold))
-                                .foregroundStyle(.ink)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let quote = item.quote, !quote.isEmpty {
-                                QuotationView(quote)
-                                    .padding(.top, 2)
-                            }
-
-                            if let agentNote = item.agentNote, !agentNote.isEmpty {
-                                Text(agentNote.hasPrefix("✨") ? agentNote : "✨ \(agentNote)")
-                                    .font(sizes.font(.caption))
-                                    .foregroundStyle(.mossWords)
+                                Text(item.title)
+                                    .font(sizes.text.footnote.weight(.semibold))
+                                    .foregroundStyle(.ink)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
+
+                                if let quote = item.quote, !quote.isEmpty {
+                                    QuotationView(quote)
+                                        .padding(.top, 2)
+                                }
+
+                                if let agentNote = item.agentNote, !agentNote.isEmpty {
+                                    Text(agentNote.hasPrefix("✨") ? agentNote : "✨ \(agentNote)")
+                                        .font(sizes.font(.caption))
+                                        .foregroundStyle(.mossWords)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if item.detail != nil || item.route != nil {
+                                Image(systemName: "chevron.right")
+                                    .font(sizes.font(.caption, weight: .semibold))
+                                    .foregroundStyle(.inkQuiet)
+                                    .padding(.top, 6)
+                            } else if item.url != nil {
+                                Image(systemName: Symbol.leaves.systemName)
+                                    .font(sizes.font(.caption, weight: .semibold))
+                                    .foregroundStyle(.inkQuiet)
+                                    .padding(.top, 6)
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        if item.detail != nil || item.route != nil {
-                            Image(systemName: "chevron.right")
-                                .font(sizes.font(.caption, weight: .semibold))
-                                .foregroundStyle(.inkQuiet)
-                                .padding(.top, 6)
-                        } else if item.url != nil {
-                            Image(systemName: Symbol.leaves.systemName)
-                                .font(sizes.font(.caption, weight: .semibold))
-                                .foregroundStyle(.inkQuiet)
-                                .padding(.top, 6)
-                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!canTap)
+                    .buttonStyle(.plain)
+                    .disabled(!canTap)
 
-                if let tick = item.tick {
-                    PaneButton(tick, small: true)
+                    if let tick = item.tick {
+                        PaneButton(tick, small: true)
+                    }
+                }
+
+                if !item.extraLinks.isEmpty {
+                    WrapLayout(spacing: 6) {
+                        ForEach(item.extraLinks) { SourceLinkButton(link: $0) }
+                    }
+                    .padding(.leading, 38)
                 }
             }
-
-            if !item.extraLinks.isEmpty {
-                WrapLayout(spacing: 6) {
-                    ForEach(item.extraLinks) { SourceLinkButton(link: $0) }
-                }
-                .padding(.leading, 38)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .rowMenu(removeEntries)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .rowMenu(removeEntries)
+        )
     }
 
     // MARK: - Record Row Converters
