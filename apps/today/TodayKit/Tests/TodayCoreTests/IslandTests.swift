@@ -833,7 +833,7 @@ struct IslandFeedTests {
                     properties: [
                         "target": .string("\(TodayKinds.list)/lantern"),
                         "decision": "proposed",
-                        "diff": ["properties": ["priority": "high"]],
+                        "diff": ["properties": ["priority": "medium"]],
                         "rationale": "Active milestone this week.",
                     ],
                     version: 1
@@ -890,5 +890,179 @@ struct IslandFeedTests {
 
         // Running background runs surface on Now; finished runs do not.
         #expect(app.island.now.runningRuns.map(\.id) == ["ex-running"])
+    }
+
+    @Test func acceptingASuggestionWithStaleTargetVersionCarriesLiveIfVersionInAdjustedDiff() async throws {
+        let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:40"), performsEffects: false)
+        await load(harness, "08:40") { state in
+            let keysKey = RecordFold.key(TodayKinds.task, "t-keys")
+            if var keysTask = state.linked.records[keysKey] {
+                keysTask.version = 11
+                state.linked.records[keysKey] = keysTask
+            }
+            let closeTask = TodayFixtures.task("t-close", "Close stale target", list: "lantern", created: TodayFixtures.at("09:00"))
+            var versionedClose = closeTask
+            versionedClose.version = 5
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-close")] = versionedClose
+
+            let secKey = RecordFold.key(TodayKinds.list, "security")
+            if var secList = state.linked.records[secKey] {
+                secList.version = 3
+                state.linked.records[secKey] = secList
+            }
+
+            var rejectTask = TodayFixtures.task("t-reject", "Reject stale target", list: "lantern", created: TodayFixtures.at("09:00"))
+            rejectTask.version = 7
+            state.linked.records[RecordFold.key(TodayKinds.task, "t-reject")] = rejectTask
+
+            state.requests = [
+                Record(
+                    id: "req-flag",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"),
+                        "targetVersion": 6,
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "medium"]],
+                        "rationale": "Feedback overdue.",
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "req-close",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-close"),
+                        "targetVersion": 2,
+                        "decision": "proposed",
+                        "diff": ["properties": ["status": "done"]],
+                        "rationale": "Done in Slack.",
+                    ],
+                    version: 4
+                ),
+                Record(
+                    id: "req-list",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.list)/security"),
+                        "targetVersion": 2,
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "medium"]],
+                        "rationale": "Active today.",
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "req-reject",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-reject"),
+                        "targetVersion": 3,
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "low"]],
+                        "rationale": "Low urgency.",
+                    ],
+                    version: 2
+                ),
+            ]
+        }
+
+        await harness.send(.decideRequest(id: "req-flag", version: 1, accept: true))
+        await harness.send(.decideRequest(id: "req-close", version: 4, accept: true))
+        await harness.send(.decideRequest(id: "req-list", version: 1, accept: true))
+        await harness.send(.decideRequest(id: "req-reject", version: 2, accept: false))
+
+        let entries = writes(harness).flatMap(\.entries)
+        let flagEntry = try #require(entries.last { $0.recordID == "req-flag" })
+        #expect(flagEntry.properties?["decision"]?.text == "accepted")
+        #expect(flagEntry.properties?["adjustedDiff"]?["ifVersion"]?.int == 11)
+        #expect(flagEntry.properties?["adjustedDiff"]?["properties"]?["priority"]?.text == "medium")
+        #expect(flagEntry.properties?["adjustedDiff"]?["properties"]?["prioritySetBy"]?.text == "owner")
+
+        let closeEntry = try #require(entries.last { $0.recordID == "req-close" })
+        #expect(closeEntry.properties?["decision"]?.text == "accepted")
+        #expect(closeEntry.properties?["adjustedDiff"]?["ifVersion"]?.int == 5)
+        #expect(closeEntry.properties?["adjustedDiff"]?["properties"]?["status"]?.text == "done")
+
+        let listEntry = try #require(entries.last { $0.recordID == "req-list" })
+        #expect(listEntry.properties?["decision"]?.text == "accepted")
+        #expect(listEntry.properties?["adjustedDiff"]?["ifVersion"]?.int == 3)
+        #expect(listEntry.properties?["adjustedDiff"]?["properties"]?["priority"]?.text == "medium")
+
+        let rejectEntry = try #require(entries.last { $0.recordID == "req-reject" })
+        #expect(rejectEntry.properties?["decision"]?.text == "rejected")
+        #expect(rejectEntry.properties?["adjustedDiff"] == nil)
+    }
+
+    @Test func obsoleteSuggestionsOnClosedOrAlreadySatisfiedTargetsAreHidden() throws {
+        let app = present { state in
+            let abandonedList = Record(
+                id: "list-abandoned",
+                kind: TodayKinds.list,
+                properties: ["name": "Old Launch", "status": "abandoned"],
+                version: 3
+            )
+            let doneTask = TodayFixtures.task(
+                "t-done",
+                "Already completed",
+                list: "lantern",
+                created: TodayFixtures.at("09:00"),
+                extra: ["status": "done"]
+            )
+            for record in [abandonedList, doneTask] {
+                state.linked.records[RecordFold.key(record.kind, record.id)] = record
+            }
+            state.requests = [
+                Record(
+                    id: "req-abandoned",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.list)/list-abandoned"),
+                        "targetVersion": 2,
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "medium"]],
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "req-done",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-done"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "high"]],
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "req-noop-list",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.list)/lantern"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "high"]],
+                    ],
+                    version: 1
+                ),
+                Record(
+                    id: "req-noop-task",
+                    kind: TodayKinds.patchRequest,
+                    properties: [
+                        "target": .string("\(TodayKinds.task)/t-keys"),
+                        "decision": "proposed",
+                        "diff": ["properties": ["priority": "low"]],
+                    ],
+                    version: 1
+                ),
+            ]
+        }
+
+        let hiddenIDs: Set<String> = ["patch:req-abandoned", "patch:req-done", "patch:req-noop-list", "patch:req-noop-task"]
+        #expect(app.island.now.approvals.allSatisfy { !hiddenIDs.contains($0.id) })
+        #expect(app.island.moss.approvals.allSatisfy { !hiddenIDs.contains($0.id) })
+        #expect(app.island.taskSuggestions.values.flatMap { $0 }.allSatisfy { !hiddenIDs.contains($0.id) })
+        #expect(app.island.now.needsYou.flatMap(\.suggestedChanges).allSatisfy { !hiddenIDs.contains($0.id) })
+        #expect(!app.island.now.needsYou.contains { $0.recordPath == "\(TodayKinds.list)/list-abandoned" })
+        #expect(!app.island.now.needsYou.contains { $0.recordPath == "\(TodayKinds.task)/t-done" })
     }
 }

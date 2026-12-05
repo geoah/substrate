@@ -604,7 +604,7 @@ import TodayCore
                 properties: [
                     "target": .string("\(TodayKinds.list)/lantern"),
                     "decision": "proposed",
-                    "diff": ["properties": ["priority": "high"]],
+                    "diff": ["properties": ["priority": "medium"]],
                     "rationale": "Key launch project.",
                 ],
                 version: 1
