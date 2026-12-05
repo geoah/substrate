@@ -176,7 +176,7 @@ struct DayScreen<Notices: View>: View {
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let islandMetrics = IslandLayoutMetrics(width: proxy.size.width, asking: asking != nil, detail: nav.detail != nil)
+            let islandMetrics = IslandLayoutMetrics(width: proxy.size.width, detail: nav.detail != nil)
             let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil && !usesIsland, sizes: sizes)
             let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
             let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
@@ -255,6 +255,20 @@ struct DayScreen<Notices: View>: View {
                     islandBottomOverlay(metrics: islandMetrics)
                 }
             }
+            .overlay(alignment: islandMetrics.columns >= 2 ? .bottomTrailing : .bottom) {
+                if usesIsland, !usesNativeChatSheet, let asking {
+                    islandChat(asking, presentation: .popup)
+                        .padding(.trailing, islandMetrics.columns >= 2 ? 20 : 12)
+                        .padding(.leading, 12)
+                        .padding(.bottom, 84)
+                        .transition(
+                            .scale(scale: 0.94, anchor: islandMetrics.columns >= 2 ? .bottomTrailing : .bottom)
+                                .combined(with: .opacity)
+                        )
+                        .zIndex(4)
+                }
+            }
+            .animation(.snappy(duration: 0.24), value: asking?.id)
             .overlay {
                 if usesIsland, nav.commandPaletteOpen {
                     IslandCommandPalette(
@@ -310,13 +324,9 @@ struct DayScreen<Notices: View>: View {
                 scrollToTab(target, animated: true)
             }
         }
-        // Selecting a record while chat is docked in multi-column mode replaces docked chat with the inspector,
-        // and scrolls the horizontal strip if needed so the source tab stays visible beside the right column.
+        // Selecting a record scrolls the horizontal strip if needed so the source tab stays visible beside the detail column.
         .onChange(of: nav.detailFocusCount) { _, _ in
-            if currentColumns >= 2, nav.detail != nil, asking != nil {
-                withAnimation(Island.motion) { asking = nil }
-            }
-            let rightOpen = currentColumns >= 2 && (nav.detail != nil || asking != nil)
+            let rightOpen = currentColumns >= 2 && nav.detail != nil
             let nextVisible = Island.visibleTabColumns(for: currentColumns, rightPanelOpen: rightOpen)
             let target = Island.targetLeadingTab(for: nav.tab, current: nav.leadingTab, visible: nextVisible)
             if nav.leadingTab != target || scrollPosition.viewID(type: IslandTab.self) != target {
@@ -492,18 +502,16 @@ struct DayScreen<Notices: View>: View {
 
     private struct IslandLayoutMetrics {
         var columns: Int
-        var hasDockedChat: Bool
         var hasDockedDetail: Bool
         var hasRightPanel: Bool
         var visibleTabColumns: Int
         var tabAreaWidth: CGFloat
         var pageWidth: CGFloat
 
-        init(width: CGFloat, asking: Bool, detail: Bool) {
+        init(width: CGFloat, detail: Bool) {
             columns = Island.columns(width)
-            hasDockedChat = columns >= 2 && asking
-            hasDockedDetail = columns >= 2 && !hasDockedChat && detail
-            hasRightPanel = hasDockedChat || hasDockedDetail
+            hasDockedDetail = columns >= 2 && detail
+            hasRightPanel = hasDockedDetail
             visibleTabColumns = Island.visibleTabColumns(for: columns, rightPanelOpen: hasRightPanel)
             if hasRightPanel {
                 let slotWidth = max(1, (width - 1) / CGFloat(visibleTabColumns + 1))
@@ -531,7 +539,7 @@ struct DayScreen<Notices: View>: View {
                 islandTabPager(metrics: metrics, page: page)
                 if metrics.hasRightPanel {
                     IslandHairline()
-                    islandRightColumn(hasDockedChat: metrics.hasDockedChat)
+                    islandRightColumn()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -581,10 +589,8 @@ struct DayScreen<Notices: View>: View {
         .frame(maxWidth: metrics.hasRightPanel ? nil : .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private func islandRightColumn(hasDockedChat: Bool) -> some View {
-        if hasDockedChat, let asking {
-            islandChat(asking, presentation: .column)
-        } else if let detail = nav.detail {
+    @ViewBuilder private func islandRightColumn() -> some View {
+        if let detail = nav.detail {
             IslandDetailPanel(
                 app: app, detail: detail, canGoBack: nav.detailStack.count > 1, presentation: .column,
                 back: { nav.popDetail() }, close: { nav.closeDetail() }
@@ -667,7 +673,6 @@ struct DayScreen<Notices: View>: View {
 
     @ViewBuilder private func islandBottomOverlay(metrics: IslandLayoutMetrics) -> some View {
         let showsModalDetail = metrics.columns == 1 && nav.detail != nil
-        let showsOverlayChat = metrics.columns == 1 && asking != nil && !usesNativeChatSheet
         ZStack(alignment: .bottom) {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -691,16 +696,12 @@ struct DayScreen<Notices: View>: View {
                     Spacer(minLength: 0)
                 }
             }
-            if showsModalDetail || showsOverlayChat {
+            if showsModalDetail {
                 Color.black.opacity(0.32)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if showsOverlayChat {
-                            withAnimation(Island.motion) { self.asking = nil }
-                        } else {
-                            nav.closeDetail()
-                        }
+                        nav.closeDetail()
                     }
                     .transition(.opacity)
                     .zIndex(1)
@@ -714,15 +715,9 @@ struct DayScreen<Notices: View>: View {
                 .transition(.move(edge: .bottom))
                 .zIndex(2)
             }
-            if showsOverlayChat, let asking {
-                islandChat(asking, presentation: .overlay)
-                    .transition(.move(edge: .bottom))
-                    .zIndex(3)
-            }
         }
-        .animation(.easeOut(duration: 0.22), value: showsModalDetail || showsOverlayChat)
+        .animation(.easeOut(duration: 0.22), value: showsModalDetail)
         .animation(.snappy(duration: 0.28), value: nav.detail?.id)
-        .animation(.snappy(duration: 0.28), value: asking?.id)
     }
 
     private func toggleDayChat() {
@@ -973,7 +968,7 @@ struct DayScreen<Notices: View>: View {
         Binding(
             get: { usesNativeChatSheet ? asking : nil },
             set: { shown in
-                guard shown == nil, !chatBeside else { return }
+                guard shown == nil, usesNativeChatSheet else { return }
                 asking = nil
             })
     }
