@@ -732,6 +732,8 @@ public struct Suggestion: Equatable, Sendable {
     public var list: String?
     public var reason: String?
     public var version: Int
+    public var targetVersion: Int?
+    public var properties: JSONObject
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.patchRequest, (record["decision"]?.text ?? "proposed") == "proposed" else { return nil }
@@ -750,6 +752,8 @@ public struct Suggestion: Equatable, Sendable {
         self.target = target
         reason = record["rationale"]?.text
         version = record.version
+        targetVersion = record["targetVersion"]?.int
+        properties = diff?.objectValue ?? JSONObject()
     }
 }
 

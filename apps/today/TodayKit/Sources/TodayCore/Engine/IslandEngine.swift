@@ -147,9 +147,9 @@ extension DayEngine {
         out.updateProjectTree = buildProjectTree(from: out.updateProjects, includeIDs: updateIDs, includeEmpty: false)
         out.activeProjectTree = buildProjectTree(from: out.taskProjects, includeEmpty: true)
 
-        // Needs You: tool calls, all proposed record changes, blocking sessions, urgent tasks, and top actionable tasks.
+        // Needs You: tool calls, all actionable proposed record changes, blocking sessions, urgent tasks, and top actionable tasks.
         let calls = toolApprovals
-        let suggested = day.suggestions.sorted { $0.id < $1.id }.map(patchPresentation)
+        let suggested = day.suggestions.filter(isActionableSuggestion).sorted { $0.id < $1.id }.map(patchPresentation)
         var taskSuggestions: [String: [ApprovalPresentation]] = [:]
         for approval in suggested {
             if case let .patch(_, _, targetPath, _, _, _, _, _, _) = approval,
@@ -252,6 +252,24 @@ extension DayEngine {
         }
         out.commands = commands
         return out
+    }
+
+    private func isActionableSuggestion(_ suggestion: Suggestion) -> Bool {
+        guard let reference = RecordReference(path: suggestion.target) else { return true }
+        switch reference.kind {
+        case TodayKinds.task:
+            guard let task = day.task(reference.recordID), task.isOpen || task.isProposed else { return false }
+            if let flag = suggestion.flag, task.flag != flag { return true }
+            if let list = suggestion.list, task.list != list { return true }
+            if suggestion.closingStatus != nil { return true }
+            return false
+        case TodayKinds.list:
+            guard let list = day.list(reference.recordID), list.active else { return false }
+            if let flag = suggestion.flag, list.flag != flag { return true }
+            return false
+        default:
+            return true
+        }
     }
 
     private func taskRecordSymbol(for task: TaskItem?) -> String {

@@ -168,12 +168,40 @@ struct TodayWrites {
 
     // MARK: What the assistant suggests on a record that exists
 
+    private func currentTargetVersion(of suggestion: Suggestion) -> Int? {
+        if let reference = RecordReference(path: suggestion.target) {
+            switch reference.kind {
+            case TodayKinds.task:
+                if let version = day.task(reference.recordID)?.version { return version }
+            case TodayKinds.list:
+                if let version = day.list(reference.recordID)?.version { return version }
+            default:
+                break
+            }
+        }
+        return day.versions[suggestion.target]
+    }
+
     /// Accepting or rejecting a request, on the version the owner saw. An
-    /// accepted flag is taken as the owner's: the adjusted diff says so.
+    /// accepted flag is taken as the owner's: the adjusted diff says so, and a
+    /// target that moved since propose gets its current `ifVersion`.
     func decide(_ suggestion: Suggestion, accept: Bool) -> LocalWrite {
         var out: JSONObject = ["decision": .string(accept ? "accepted" : "rejected")]
-        if accept, let flag = suggestion.flag, suggestion.target.hasPrefix(TodayKinds.task + "/") {
-            out["adjustedDiff"] = .object(["properties": .object(flagProperties(flag))])
+        if accept {
+            let targetVersion = currentTargetVersion(of: suggestion)
+            let isTaskFlag = suggestion.flag != nil && suggestion.target.hasPrefix(TodayKinds.task + "/")
+            let staleTarget = targetVersion != nil && suggestion.targetVersion != nil && targetVersion != suggestion.targetVersion
+            if isTaskFlag || staleTarget {
+                var properties = suggestion.properties
+                if isTaskFlag, let flag = suggestion.flag {
+                    for (key, value) in flagProperties(flag) { properties[key] = value }
+                }
+                var adjusted: JSONObject = ["properties": .object(properties)]
+                if let targetVersion, staleTarget {
+                    adjusted["ifVersion"] = .number(JSONNumber(targetVersion))
+                }
+                out["adjustedDiff"] = .object(adjusted)
+            }
         }
         return writes.edit(TodayKinds.patchRequest, suggestion.id, properties: out, seen: suggestion.version)
     }
