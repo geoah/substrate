@@ -193,18 +193,21 @@ import TodayCore
         let paletteSize = Self.size(palette, width: 640)
         #expect(paletteSize.width > 0 && paletteSize.height > 0)
 
-        // Adaptive 1/2/3-column layout breakpoints and floating bar tab offers.
+        // Adaptive 1/2/3/4-column breakpoints, visible strip columns, and bar offers.
         #expect(Island.columns(402) == 1 && Island.columns(819) == 1)
         #expect(Island.columns(820) == 2 && Island.columns(834) == 2 && Island.columns(1159) == 2)
-        #expect(Island.columns(1160) == 3 && Island.columns(1180) == 3 && Island.columns(1194) == 3 && Island.columns(1440) == 3)
-        #expect(Island.shown(3, tab: .now) == [.now, .tasks, .updates])
-        #expect(Island.offered(3, rightPanelOpen: false).isEmpty)
-        #expect(Island.picked(3, tab: .now, rightPanelOpen: false) == nil)
-        #expect(Island.shown(3, tab: .now, workspace: .updates, rightPanelOpen: true) == [.now, .updates])
-        #expect(Island.offered(3, rightPanelOpen: true) == [.tasks, .updates])
-        #expect(Island.picked(3, tab: .now, workspace: .updates, rightPanelOpen: true) == .updates)
-        #expect(Island.shown(2, tab: .now, rightPanelOpen: false) == [.now, .tasks])
-        #expect(Island.shown(2, tab: .now, rightPanelOpen: true) == [.now])
+        #expect(Island.columns(1160) == 3 && Island.columns(1180) == 3 && Island.columns(1519) == 3)
+        #expect(Island.columns(1520) == 4 && Island.columns(1728) == 4)
+        #expect(Island.visibleTabColumns(for: 1, rightPanelOpen: false) == 1)
+        #expect(Island.visibleTabColumns(for: 2, rightPanelOpen: false) == 2)
+        #expect(Island.visibleTabColumns(for: 2, rightPanelOpen: true) == 1)
+        #expect(Island.visibleTabColumns(for: 3, rightPanelOpen: false) == 3)
+        #expect(Island.visibleTabColumns(for: 3, rightPanelOpen: true) == 2)
+        #expect(Island.visibleTabColumns(for: 4, rightPanelOpen: false) == 3)
+        #expect(Island.visibleTabColumns(for: 4, rightPanelOpen: true) == 3)
+        #expect(Island.offered(visibleTabColumns: 3).isEmpty)
+        #expect(Island.offered(visibleTabColumns: 2) == IslandTab.allCases)
+        #expect(Island.offered(visibleTabColumns: 1) == IslandTab.allCases)
 
         nav.openDetail(.route(.task("t-keys")))
         #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
@@ -855,29 +858,51 @@ import TodayCore
         let paneState = PaneViewState(showsDone: false)
         let nav = IslandNav()
 
-        // Companion pairs and source-tab routing.
-        #expect(Island.companion(for: .now) == .tasks)
-        #expect(Island.companion(for: .tasks) == .updates)
-        #expect(Island.companion(for: .updates) == .now)
-        nav.openDetail(.route(.priorities), from: .updates)
-        #expect(nav.tab == .updates && nav.workspaceTab == .updates)
-        #expect(Island.shown(3, tab: nav.tab, workspace: nav.workspaceTab, rightPanelOpen: true) == [.now, .updates])
-        #expect(Island.offered(3, rightPanelOpen: true) == [.tasks, .updates])
-        #expect(Island.picked(3, tab: nav.tab, workspace: nav.workspaceTab, rightPanelOpen: true) == .updates)
+        // Horizontal strip sliding math (`Now + Tasks` <-> `Tasks + Updates`), clamping, and range spans.
+        #expect(Island.visibleTabs(leading: .now, visible: 2) == [.now, .tasks])
+        #expect(Island.visibleRange(leading: .now, visible: 2) == 0 ... 1)
+        #expect(Island.targetLeadingTab(for: .tasks, current: .now, visible: 2) == .now)
+        #expect(Island.targetLeadingTab(for: .updates, current: .now, visible: 2) == .tasks)
+        #expect(Island.visibleTabs(leading: .tasks, visible: 2) == [.tasks, .updates])
+        #expect(Island.visibleRange(leading: .tasks, visible: 2) == 1 ... 2)
+        #expect(Island.targetLeadingTab(for: .now, current: .tasks, visible: 2) == .now)
+        #expect(Island.clampLeading(.updates, visible: 2) == .tasks)
+        #expect(Island.clampLeading(.tasks, visible: 3) == .now)
 
-        // Compact palette mode fits inside a 409pt 2-column tab pane.
-        let compactBar = IslandBar(
-            tab: .now,
-            tabs: IslandTab.allCases,
-            chatOpen: false,
-            paletteOpen: false,
-            compactPalette: true,
-            pick: { _ in },
-            openPalette: {},
-            openChat: {}
-        )
-        let barSize = Self.size(compactBar)
-        #expect(barSize.width <= 409 && barSize.height > 40)
+        nav.openDetail(.route(.priorities), from: .updates)
+        #expect(nav.tab == .updates)
+        #expect(Island.targetLeadingTab(for: nav.tab, current: .now, visible: 2) == .tasks)
+
+        // Multi-tab sliding lens inside IslandBar at narrow & 2-column widths.
+        for activeRange in [0 ... 1, 1 ... 2] {
+            let phoneBar = IslandBar(
+                tab: .now,
+                activeRange: activeRange,
+                tabs: IslandTab.allCases,
+                chatOpen: false,
+                paletteOpen: false,
+                pick: { _ in },
+                openPalette: {},
+                openChat: {}
+            )
+            .environment(\.horizontalSizeClass, .compact)
+            let phoneBarSize = Self.size(phoneBar)
+            #expect(phoneBarSize.width <= 375 && phoneBarSize.height > 40)
+
+            let compactBar = IslandBar(
+                tab: .now,
+                activeRange: activeRange,
+                tabs: IslandTab.allCases,
+                chatOpen: false,
+                paletteOpen: false,
+                compactPalette: true,
+                pick: { _ in },
+                openPalette: {},
+                openChat: {}
+            )
+            let barSize = Self.size(compactBar)
+            #expect(barSize.width <= 409 && barSize.height > 40)
+        }
 
         // Docked column inspector & chat at narrow 2/3-column widths.
         var columnDetails: [IslandDetail] = [.route(.task("t-keys")), .mossSettings]
@@ -911,12 +936,13 @@ import TodayCore
             #expect(chatMeasured.width <= width && chatMeasured.height <= 760)
         }
 
-        // Full DayScreen renders cleanly in 1-col iPhone, 2-col iPad portrait, 3-col Mac & iPad landscape.
+        // Full DayScreen renders cleanly across 1/2/3/4-column widths.
         let canvasSizes: [CGSize] = [
             CGSize(width: 402, height: 874),
             CGSize(width: 834, height: 1194),
             CGSize(width: 1180, height: 820),
             CGSize(width: 1194, height: 834),
+            CGSize(width: 1600, height: 960),
         ]
         for size in canvasSizes {
             let screen = DayScreen(app: app, alwaysIsland: true)
