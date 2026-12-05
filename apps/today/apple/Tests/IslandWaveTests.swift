@@ -904,7 +904,7 @@ import TodayCore
             #expect(barSize.width <= 409 && barSize.height > 40)
         }
 
-        // Docked column inspector & chat at narrow 2/3-column widths.
+        // Docked column inspector & floating popup chat across narrow and wide widths.
         var columnDetails: [IslandDetail] = [.route(.task("t-keys")), .mossSettings]
         if let meeting = app.island.now.timeline.compactMap({ item -> MeetingRow? in
             if case let .meeting(row) = item { row } else { nil }
@@ -926,17 +926,19 @@ import TodayCore
                 let measured = Self.size(panel)
                 #expect(measured.width <= width && measured.height <= 760)
             }
-            let columnChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentation: .column, onOpenSettings: {}, close: {}) {
-                Text("Docked chat")
+        }
+        for width: CGFloat in [390, 440] {
+            let popupChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentation: .popup, onOpenSettings: {}, close: {}) {
+                Text("Floating popup chat")
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(width: width, height: 760)
-            let chatMeasured = Self.size(columnChat)
+            let chatMeasured = Self.size(popupChat)
             #expect(chatMeasured.width <= width && chatMeasured.height <= 760)
         }
 
-        // Full DayScreen renders cleanly across 1/2/3/4-column widths.
+        // Full DayScreen renders cleanly across 1/2/3/4-column widths (with and without open chat popup).
         let canvasSizes: [CGSize] = [
             CGSize(width: 402, height: 874),
             CGSize(width: 834, height: 1194),
@@ -945,7 +947,7 @@ import TodayCore
             CGSize(width: 1600, height: 960),
         ]
         for size in canvasSizes {
-            let screen = DayScreen(app: app, alwaysIsland: true)
+            let screen = DayScreen(app: app, asking: app.pane.composer.chat, alwaysIsland: true)
                 .frame(width: size.width, height: size.height)
             let measured = Self.size(screen)
             #expect(measured.width <= size.width && measured.height <= size.height)

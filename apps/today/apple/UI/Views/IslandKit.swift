@@ -886,7 +886,7 @@ extension View {
 struct IslandCard: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.card, in: shape)

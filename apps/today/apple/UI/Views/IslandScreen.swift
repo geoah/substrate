@@ -523,12 +523,12 @@ struct IslandBar: View {
 }
 
 /// Presentation container for `IslandChatPanel`: 1-column bottom overlay, native iOS `.sheet`,
-/// or a docked right-hand column in 2- and 3-column layouts on macOS and iPadOS.
-enum IslandChatPresentation: Equatable { case overlay, sheet, column }
+/// floating on-top `.popup` on macOS/iPadOS, or an explicit `.column`.
+enum IslandChatPresentation: Equatable { case overlay, sheet, popup, column }
 
 /// Persistent day-chat or record-scoped conversation panel sliding up from the
-/// bottom when opened, matching `IslandDetailPanel` styling with a single
-/// header and no inner navigation bar chrome.
+/// bottom or floating on top when opened, matching `IslandDetailPanel` styling
+/// with a single header and no inner navigation bar chrome.
 struct IslandChatPanel<Conversation: View>: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
@@ -540,6 +540,8 @@ struct IslandChatPanel<Conversation: View>: View {
     var close: () -> Void
     @ViewBuilder var conversation: () -> Conversation
     @State private var drag: CGFloat = 0
+    @State private var popupOffset: CGSize = .zero
+    @GestureState private var popupDrag: CGSize = .zero
     #if os(iOS)
     @State private var keyboardVisible = false
     #endif
@@ -581,6 +583,11 @@ struct IslandChatPanel<Conversation: View>: View {
     private var panelHeight: CGFloat {
         let available = windowHeight ?? 760
         return max(320, min(available * 0.80, max(460, available - 72)))
+    }
+
+    private var popupHeight: CGFloat {
+        let available = windowHeight ?? 760
+        return max(380, min(620, available * 0.72, available - 120))
     }
 
     @ViewBuilder private func chatHeader(showsGrabber: Bool, topPadding: CGFloat = 18) -> some View {
@@ -682,6 +689,32 @@ struct IslandChatPanel<Conversation: View>: View {
             }
             #endif
 
+        case .popup:
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            VStack(spacing: 0) {
+                chatHeader(showsGrabber: false, topPadding: 14)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 6)
+                            .updating($popupDrag) { value, state, _ in
+                                state = value.translation
+                            }
+                            .onEnded { value in
+                                popupOffset.width += value.translation.width
+                                popupOffset.height += value.translation.height
+                            })
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                conversation()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: 440)
+            .frame(height: popupHeight)
+            .background(TodayLook.card.color, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 24, y: 10)
+            .offset(x: popupOffset.width + popupDrag.width, y: popupOffset.height + popupDrag.height)
+
         case .column:
             VStack(spacing: 0) {
                 chatHeader(showsGrabber: false, topPadding: sizes.columnTop)
@@ -694,7 +727,7 @@ struct IslandChatPanel<Conversation: View>: View {
 
         case .overlay:
             #if os(macOS)
-            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             #else
             let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
             #endif
