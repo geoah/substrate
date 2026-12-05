@@ -12,6 +12,7 @@ struct IslandTabsView: View {
     var app: TodayPresentation
     var tab: IslandTab
     @Binding var scope: IslandScope
+    var addsWindowControlsRoom = true
 
     var body: some View {
         ScrollView {
@@ -42,7 +43,9 @@ struct IslandTabsView: View {
             .frame(maxWidth: .infinity)
         }
         .contentMargins(.bottom, Island.room, for: .scrollContent)
-        .safeAreaInset(edge: .top, spacing: 0) { WindowControlsRoom() }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if addsWindowControlsRoom { WindowControlsRoom() }
+        }
         .edgeFade(.top)
     }
 }
@@ -197,7 +200,7 @@ struct IslandTasksTab: View {
                     label: "Project priorities",
                     on: hasPrioritySuggestions
                 ) {
-                    nav.openDetail(.route(.priorities))
+                    nav.openDetail(.route(.priorities), from: .tasks)
                 }
                 .help("Project priorities")
             }
@@ -208,11 +211,11 @@ struct IslandTasksTab: View {
         .onChange(of: nav.selectedProjects) { _, _ in
             if adding { newTaskProjectID = filterProjectID }
         }
-        .onChange(of: nav.searchRequested, initial: true) { _, requested in
-            guard requested else { return }
+        .onChange(of: nav.searchRequestedTab, initial: true) { _, requested in
+            guard requested == .tasks else { return }
             withAnimation(.snappy) { nav.tasksFiltersOpen = true }
             focusProjectSearch += 1
-            nav.searchRequested = false
+            nav.searchRequestedTab = nil
         }
 
         if adding { addBar }
@@ -625,7 +628,7 @@ struct IslandTasksTab: View {
                         panelSectionTitle("Projects")
                         Spacer()
                         Button {
-                            nav.openDetail(.route(.priorities))
+                            nav.openDetail(.route(.priorities), from: .tasks)
                         } label: {
                             HStack(spacing: 4) {
                                 if hasPrioritySuggestions {
@@ -870,8 +873,8 @@ struct IslandTasksTab: View {
             assignProject: project == nil ? picker : nil,
             tap: .page,
             suggestions: suggestions,
-            onInspectSuggestion: { nav.openDetail(.approval($0)) },
-            action: { nav.openDetail(.route(row.opens)) },
+            onInspectSuggestion: { nav.openDetail(.approval($0), from: .tasks) },
+            action: { nav.openDetail(.route(row.opens), from: .tasks) },
             lead: {
                 IslandTypeBadge(symbol: badge.symbol, tone: badge.tone, sparkle: row.suggested || !suggestions.isEmpty)
             },
@@ -960,7 +963,7 @@ struct IslandTasksTab: View {
             line: detail,
             assignProject: chip == nil ? picker : nil,
             tap: .page,
-            action: { nav.openDetail(.session(session)) }
+            action: { nav.openDetail(.session(session), from: .tasks) }
         ) {
             IslandTypeBadge(
                 symbol: session.state == .failed ? "exclamationmark.triangle.fill" : "terminal.fill",
@@ -1088,16 +1091,16 @@ struct IslandUpdatesTab: View {
                     label: "Project priorities",
                     on: hasPrioritySuggestions
                 ) {
-                    nav.openDetail(.route(.priorities))
+                    nav.openDetail(.route(.priorities), from: .updates)
                 }
                 .help("Project priorities")
             }
         }
-        .onChange(of: nav.searchRequested, initial: true) { _, requested in
-            guard requested else { return }
+        .onChange(of: nav.searchRequestedTab, initial: true) { _, requested in
+            guard requested == .updates else { return }
             withAnimation(.snappy) { nav.updatesFiltersOpen = true }
             focusProjectSearch += 1
-            nav.searchRequested = false
+            nav.searchRequestedTab = nil
         }
 
         if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
@@ -1355,7 +1358,7 @@ struct IslandUpdatesTab: View {
                         panelSectionTitle("Projects")
                         Spacer()
                         Button {
-                            nav.openDetail(.route(.priorities))
+                            nav.openDetail(.route(.priorities), from: .updates)
                         } label: {
                             HStack(spacing: 4) {
                                 if hasPrioritySuggestions {
@@ -1554,7 +1557,7 @@ struct IslandUpdatesTab: View {
             preview: run?.text,
             lines: 2,
             tap: .page,
-            action: { nav.openDetail(.update(entry)) }
+            action: { nav.openDetail(.update(entry), from: .updates) }
         ) {
             IslandTypeBadge(symbol: item.recordKind.symbol, tone: tone)
                 .overlay(alignment: .topTrailing) {
@@ -1583,7 +1586,7 @@ struct IslandUpdatesTab: View {
                 openRoute: entry.origin?.opens,
                 openLabel: entry.origin.map { "Open \($0.kind.label.lowercased())" },
                 onOpenRoute: { route in
-                    nav.openDetail(.route(route))
+                    nav.openDetail(.route(route), from: .updates)
                 },
                 links: item.links,
                 onOpenURL: { url in

@@ -193,10 +193,18 @@ import TodayCore
         let paletteSize = Self.size(palette, width: 640)
         #expect(paletteSize.width > 0 && paletteSize.height > 0)
 
-        // Single-column layout across all widths + stacked bottom detail panel for routes, approvals & sessions.
-        #expect(Island.columns(402) == 1 && Island.columns(1194) == 1 && Island.columns(1440) == 1)
-        #expect(Island.offered(3) == IslandTab.allCases)
-        #expect(Island.picked(3, tab: .now) == .now)
+        // Adaptive 1/2/3-column layout breakpoints and floating bar tab offers.
+        #expect(Island.columns(402) == 1 && Island.columns(819) == 1)
+        #expect(Island.columns(820) == 2 && Island.columns(834) == 2 && Island.columns(1159) == 2)
+        #expect(Island.columns(1160) == 3 && Island.columns(1180) == 3 && Island.columns(1194) == 3 && Island.columns(1440) == 3)
+        #expect(Island.shown(3, tab: .now) == [.now, .tasks, .updates])
+        #expect(Island.offered(3, rightPanelOpen: false).isEmpty)
+        #expect(Island.picked(3, tab: .now, rightPanelOpen: false) == nil)
+        #expect(Island.shown(3, tab: .now, workspace: .updates, rightPanelOpen: true) == [.now, .updates])
+        #expect(Island.offered(3, rightPanelOpen: true) == [.tasks, .updates])
+        #expect(Island.picked(3, tab: .now, workspace: .updates, rightPanelOpen: true) == .updates)
+        #expect(Island.shown(2, tab: .now, rightPanelOpen: false) == [.now, .tasks])
+        #expect(Island.shown(2, tab: .now, rightPanelOpen: true) == [.now])
 
         nav.openDetail(.route(.task("t-keys")))
         #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
@@ -839,6 +847,82 @@ import TodayCore
             } else {
                 Issue.record("Missing waiting session fixture for detail layout test")
             }
+        }
+    }
+
+    @Test func multiColumnAdaptiveLayoutAndDockedPanels() throws {
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+
+        // Companion pairs and source-tab routing.
+        #expect(Island.companion(for: .now) == .tasks)
+        #expect(Island.companion(for: .tasks) == .updates)
+        #expect(Island.companion(for: .updates) == .now)
+        nav.openDetail(.route(.priorities), from: .updates)
+        #expect(nav.tab == .updates && nav.workspaceTab == .updates)
+        #expect(Island.shown(3, tab: nav.tab, workspace: nav.workspaceTab, rightPanelOpen: true) == [.now, .updates])
+        #expect(Island.offered(3, rightPanelOpen: true) == [.tasks, .updates])
+        #expect(Island.picked(3, tab: nav.tab, workspace: nav.workspaceTab, rightPanelOpen: true) == .updates)
+
+        // Compact palette mode fits inside a 409pt 2-column tab pane.
+        let compactBar = IslandBar(
+            tab: .now,
+            tabs: IslandTab.allCases,
+            chatOpen: false,
+            paletteOpen: false,
+            compactPalette: true,
+            pick: { _ in },
+            openPalette: {},
+            openChat: {}
+        )
+        let barSize = Self.size(compactBar)
+        #expect(barSize.width <= 409 && barSize.height > 40)
+
+        // Docked column inspector & chat at narrow 2/3-column widths.
+        var columnDetails: [IslandDetail] = [.route(.task("t-keys")), .mossSettings]
+        if let meeting = app.island.now.timeline.compactMap({ item -> MeetingRow? in
+            if case let .meeting(row) = item { row } else { nil }
+        }).first {
+            columnDetails.append(.route(.meeting(meeting.id)))
+        }
+        if let update = app.island.updates.entries.first {
+            columnDetails.append(.update(update))
+        }
+        if let session = app.island.sessions.first {
+            columnDetails.append(.session(session))
+        }
+        for width: CGFloat in [390, 480] {
+            for detail in columnDetails {
+                let panel = IslandDetailPanel(app: app, detail: detail, presentation: .column, close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                    .frame(width: width, height: 760)
+                let measured = Self.size(panel)
+                #expect(measured.width <= width && measured.height <= 760)
+            }
+            let columnChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentation: .column, onOpenSettings: {}, close: {}) {
+                Text("Docked chat")
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(width: width, height: 760)
+            let chatMeasured = Self.size(columnChat)
+            #expect(chatMeasured.width <= width && chatMeasured.height <= 760)
+        }
+
+        // Full DayScreen renders cleanly in 1-col iPhone, 2-col iPad portrait, 3-col Mac & iPad landscape.
+        let canvasSizes: [CGSize] = [
+            CGSize(width: 402, height: 874),
+            CGSize(width: 834, height: 1194),
+            CGSize(width: 1180, height: 820),
+            CGSize(width: 1194, height: 834),
+        ]
+        for size in canvasSizes {
+            let screen = DayScreen(app: app, alwaysIsland: true)
+                .frame(width: size.width, height: size.height)
+            let measured = Self.size(screen)
+            #expect(measured.width <= size.width && measured.height <= size.height)
         }
     }
 }

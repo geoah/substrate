@@ -3,11 +3,15 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Bottom-sliding Liquid Glass panel used across every tab whenever the user taps
+/// Presentation style for `IslandDetailPanel`: 1-column bottom sliding overlay
+/// vs docked right-hand column in 2- and 3-column layouts on macOS and iPadOS.
+enum IslandPanelPresentation: Equatable { case overlay, column }
+
+/// Bottom-sliding or column-docked Liquid Glass panel used across every tab whenever the user taps
 /// a task, meeting, approval, agent session, or linked record (`project`, `person`, etc.).
 ///
 /// Layout invariants:
-/// 1. Content-hugging dynamic height (no dead space below short records; tall records scroll).
+/// 1. Content-hugging dynamic height in overlay mode; full-height scrolling in column mode.
 /// 2. One unified header (compact eyebrow + back/close controls, record badge, real title, trailing primary action).
 /// 3. Strict provenance: every shown item is either linked to a real record (`›` / `↗`) or clearly marked with `✨`.
 /// 4. Three clear sections — Top-level info, Related records, Actions — plus a pinned `✨ Chat with Moss` footer.
@@ -23,6 +27,7 @@ struct IslandDetailPanel: View {
     var app: TodayPresentation
     var detail: IslandDetail
     var canGoBack = false
+    var presentation: IslandPanelPresentation = .overlay
     var back: () -> Void = {}
     var close: () -> Void
 
@@ -53,56 +58,77 @@ struct IslandDetailPanel: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        #else
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-        #endif
-
-        VStack(spacing: 0) {
-            header
-                .contentShape(Rectangle())
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: {
-                    headerHeight = $0
-                }
-                .gesture(
-                    DragGesture()
-                        .onChanged { drag = max(0, $0.translation.height) }
-                        .onEnded { value in
-                            if value.translation.height > 100 { close() }
-                            withAnimation(Island.motion) { drag = 0 }
-                        })
-            hairline
-            content
-            if showsFooter {
+        switch presentation {
+        case .column:
+            VStack(spacing: 0) {
+                header
                 hairline
-                footer
+                content
+                if showsFooter {
+                    hairline
+                    footer
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(TodayLook.card.color.ignoresSafeArea())
+            .environment(state)
+            .onChange(of: detail.id) { _, _ in
+                bodyHeight = nil
+                showsOverlapOptions = false
+            }
+
+        case .overlay:
+            #if os(macOS)
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            #else
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
+            #endif
+
+            VStack(spacing: 0) {
+                header
+                    .contentShape(Rectangle())
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
                     } action: {
-                        footerHeight = $0
+                        headerHeight = $0
                     }
+                    .gesture(
+                        DragGesture()
+                            .onChanged { drag = max(0, $0.translation.height) }
+                            .onEnded { value in
+                                if value.translation.height > 100 { close() }
+                                withAnimation(Island.motion) { drag = 0 }
+                            })
+                hairline
+                content
+                if showsFooter {
+                    hairline
+                    footer
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            footerHeight = $0
+                        }
+                }
             }
-        }
-        .frame(maxWidth: 680)
-        .background(.card.opacity(0.96), in: shape)
-        .glassEffect(.regular, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
-        .offset(y: drag)
-        #if os(macOS)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        #else
-        .ignoresSafeArea(.container, edges: .bottom)
-        #endif
-        .environment(state)
-        .onChange(of: detail.id) { _, _ in
-            bodyHeight = nil
-            showsOverlapOptions = false
+            .frame(maxWidth: 680)
+            .background(.card.opacity(0.96), in: shape)
+            .glassEffect(.regular, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
+            .offset(y: drag)
+            #if os(macOS)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            #else
+            .ignoresSafeArea(.container, edges: .bottom)
+            #endif
+            .environment(state)
+            .onChange(of: detail.id) { _, _ in
+                bodyHeight = nil
+                showsOverlapOptions = false
+            }
         }
     }
 
@@ -115,12 +141,14 @@ struct IslandDetailPanel: View {
     private var header: some View {
         let info = resolvedHeader
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Spacer()
-                Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
-                Spacer()
+            if presentation == .overlay {
+                HStack {
+                    Spacer()
+                    Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
+                    Spacer()
+                }
+                .padding(.top, 8)
             }
-            .padding(.top, 8)
 
             HStack(spacing: 8) {
                 if canGoBack {
@@ -176,6 +204,7 @@ struct IslandDetailPanel: View {
             }
             .padding(.bottom, 12)
         }
+        .padding(.top, presentation == .column ? sizes.columnTop : 0)
         .padding(.horizontal, 18)
     }
 
@@ -447,31 +476,49 @@ struct IslandDetailPanel: View {
                     PersonPageView(page: person, head: false, showMoss: false)
                 }
             default:
-                PageView(page: page, back: nil) { EmptyView() }
-                    .frame(height: min(maxBodyHeight, 520))
+                if presentation == .column {
+                    PageView(page: page, back: nil) { EmptyView() }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    PageView(page: page, back: nil) { EmptyView() }
+                        .frame(height: min(maxBodyHeight, 520))
+                }
             }
         }
         .environment(\.cardPlace, .page(route))
     }
 
-    private func measuredScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                content()
+    @ViewBuilder private func measuredScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if presentation == .column {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    content()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: { newHeight in
-                if abs((bodyHeight ?? -1) - newHeight) > 1 {
-                    bodyHeight = newHeight
+            .id(detail.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    content()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { newHeight in
+                    if abs((bodyHeight ?? -1) - newHeight) > 1 {
+                        bodyHeight = newHeight
+                    }
                 }
             }
+            .id(detail.id)
+            .frame(height: resolvedBodyHeight)
         }
-        .id(detail.id)
-        .frame(height: resolvedBodyHeight)
     }
 
     @ViewBuilder private func prioritiesDetail(_ priorities: PrioritiesPage) -> some View {
@@ -1232,7 +1279,7 @@ struct IslandDetailPanel: View {
         #if os(macOS)
         .padding(.bottom, 12)
         #else
-        .padding(.bottom, 18)
+        .padding(.bottom, presentation == .column ? 12 : 18)
         #endif
     }
 

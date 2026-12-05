@@ -63,7 +63,7 @@ struct IslandNowTab: View {
             assignProject: item.project == nil ? picker : nil,
             tap: .page,
             suggestions: item.suggestedChanges,
-            onInspectSuggestion: { nav.openDetail(.approval($0)) },
+            onInspectSuggestion: { nav.openDetail(.approval($0), from: .now) },
             action: { openDetail(for: item.target) },
             lead: {
                 IslandTypeBadge(symbol: item.recordSymbol ?? item.kind.symbol, tone: badgeTone(item.kind), sparkle: hasSparkle)
@@ -142,9 +142,9 @@ struct IslandNowTab: View {
 
     private func openDetail(for target: IslandNeedsYouTarget) {
         switch target {
-        case let .route(route): nav.openDetail(.route(route))
-        case let .approval(approval): nav.openDetail(.approval(approval))
-        case let .session(session): nav.openDetail(.session(session))
+        case let .route(route): nav.openDetail(.route(route), from: .now)
+        case let .approval(approval): nav.openDetail(.approval(approval), from: .now)
+        case let .session(session): nav.openDetail(.session(session), from: .now)
         }
     }
 
@@ -175,7 +175,7 @@ struct IslandNowTab: View {
             title: run.title.isEmpty ? run.actionTitle : run.title,
             line: detail.isEmpty ? run.statusLabel : detail,
             tap: .page,
-            action: { nav.openDetail(.run(run)) },
+            action: { nav.openDetail(.run(run), from: .now) },
             lead: {
                 IslandTypeBadge(symbol: "sparkles", tone: .moss)
             },
@@ -211,7 +211,7 @@ struct IslandNowTab: View {
             line: detail.isEmpty ? "Running" : detail,
             assignProject: chip == nil ? picker : nil,
             tap: .page,
-            action: { nav.openDetail(.session(session)) },
+            action: { nav.openDetail(.session(session), from: .now) },
             lead: {
                 IslandTypeBadge(symbol: "terminal.fill", tone: .accent)
             },
@@ -321,7 +321,7 @@ struct IslandNowTab: View {
             dim: done || settled,
             action: {
                 if let resolvedRoute {
-                    nav.openDetail(.route(resolvedRoute))
+                    nav.openDetail(.route(resolvedRoute), from: .now)
                 } else {
                     nav.flip(id)
                 }
@@ -375,7 +375,7 @@ struct IslandNowTab: View {
             cautionLine: caution,
             tap: .page,
             dim: done,
-            action: { nav.openDetail(.route(.meeting(meeting.id))) },
+            action: { nav.openDetail(.route(.meeting(meeting.id)), from: .now) },
             lead: {
                 IslandTypeBadge(
                     symbol: overlaps ? "calendar.badge.exclamationmark" : "calendar",

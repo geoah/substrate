@@ -221,9 +221,13 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     var page: IslandPage?
     /// Now at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
     var tab: IslandTab = .now
+    /// Secondary workspace tab shown beside Now in 3-column mode when a right panel is open.
+    var workspaceTab: IslandTab = .tasks
     /// Detail sheet navigation stack (`IslandDetailPanel`).
     var detailStack: [IslandDetail] = []
-    /// The active detail item presented in the bottom sliding panel.
+    /// Incremented whenever the user focuses/opens a detail record so docked chat steps aside on re-taps too.
+    var detailFocusCount = 0
+    /// The active detail item presented in the bottom sliding panel or right column.
     var detail: IslandDetail? { detailStack.last }
     /// The route at the top of the detail stack, when inspecting a `TodayRoute`.
     var selectedRoute: TodayRoute? {
@@ -231,8 +235,8 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     }
     var projectPicker: IslandProjectPickerRequest?
     var commandPaletteOpen = false
-    /// ⌘F asked for the search: the tab that has one takes the keyboard and puts this down.
-    var searchRequested = false
+    /// ⌘F asked for search in a specific tab: only that tab opens its filter search and clears this.
+    var searchRequestedTab: IslandTab?
     /// Multi-select project filter shared by Tasks and Updates; empty means follow `scope`.
     var selectedProjects: Set<String> = []
     /// Single-project convenience accessor preserved for row shortcuts and tests.
@@ -265,13 +269,23 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     func clearProject() { selectedProjects.removeAll() }
     func presentProjectPicker(_ request: IslandProjectPickerRequest) { projectPicker = request }
 
-    func openDetail(_ item: IslandDetail) {
-        withAnimation(Island.motion) { detailStack = [item] }
+    func openDetail(_ item: IslandDetail, from sourceTab: IslandTab? = nil) {
+        withAnimation(Island.motion) {
+            if let sourceTab {
+                tab = sourceTab
+                if sourceTab == .tasks || sourceTab == .updates {
+                    workspaceTab = sourceTab
+                }
+            }
+            detailStack = [item]
+            detailFocusCount += 1
+        }
     }
 
     func pushDetail(_ item: IslandDetail) {
         withAnimation(Island.motion) {
             if detailStack.last != item { detailStack.append(item) }
+            detailFocusCount += 1
         }
     }
 
@@ -308,17 +322,58 @@ extension Island {
     /// while the rows around it move.
     @MainActor static var reveal: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.1)), removal: .identity) }
 
-    /// Single-column centered canvas across iPhone, iPad and Mac; records slide up from the bottom.
-    static func columns(_ width: CGFloat) -> Int { 1 }
+    /// Adaptive 1/2/3 columns across iPhone, iPad, and Mac (`820pt` -> 2, `1160pt` -> 3).
+    static func columns(_ width: CGFloat) -> Int { width >= 1160 ? 3 : width >= 820 ? 2 : 1 }
 
-    /// Only the active tab is drawn in the single centered column.
-    static func shown(_ columns: Int, tab: IslandTab) -> [IslandTab] { [tab] }
+    /// Secondary companion tab shown in 2-column mode when no inspector or chat occupies the right column.
+    static func companion(for tab: IslandTab) -> IslandTab {
+        switch tab {
+        case .now: .tasks
+        case .tasks: .updates
+        case .updates: .now
+        }
+    }
 
-    /// All three tabs remain in the floating glass island bar across every width.
-    static func offered(_ columns: Int) -> [IslandTab] { [.now, .tasks, .updates] }
+    /// Tabs drawn side by side across the active columns.
+    static func shown(
+        _ columns: Int, tab: IslandTab, workspace: IslandTab = .tasks, rightPanelOpen: Bool = false
+    ) -> [IslandTab] {
+        switch columns {
+        case 3...:
+            if rightPanelOpen {
+                return [.now, workspace == .updates ? .updates : .tasks]
+            }
+            return [.now, .tasks, .updates]
+        case 2:
+            return rightPanelOpen ? [tab] : [tab, companion(for: tab)]
+        default:
+            return [tab]
+        }
+    }
 
-    /// The tab marked active in the floating island bar.
-    static func picked(_ columns: Int, tab: IslandTab) -> IslandTab? { tab }
+    /// Tabs offered inside the floating `IslandBar`: hidden in 3 columns when all 3 tabs are visible,
+    /// narrowed to `[Tasks, Updates]` in 3 columns when a right panel is open beside Now, and all 3 otherwise.
+    static func offered(_ columns: Int, rightPanelOpen: Bool = false) -> [IslandTab] {
+        switch columns {
+        case 3...:
+            return rightPanelOpen ? [.tasks, .updates] : []
+        default:
+            return [.now, .tasks, .updates]
+        }
+    }
+
+    /// The tab marked active in the floating `IslandBar`.
+    static func picked(
+        _ columns: Int, tab: IslandTab, workspace: IslandTab = .tasks, rightPanelOpen: Bool = false
+    ) -> IslandTab? {
+        switch columns {
+        case 3...:
+            guard rightPanelOpen else { return nil }
+            return workspace == .updates ? .updates : .tasks
+        default:
+            return tab
+        }
+    }
 }
 
 /// The island: the tabs in one capsule of glass with the ⌘K search pill and the
@@ -334,6 +389,7 @@ struct IslandBar: View {
     var tabs: [IslandTab] = IslandTab.allCases
     var chatOpen = false
     var paletteOpen = false
+    var compactPalette = false
     let pick: (IslandTab) -> Void
     let openPalette: () -> Void
     var openChat: (() -> Void)? = nil
@@ -404,13 +460,14 @@ struct IslandBar: View {
 
     /// Search and capture: "⌘K" where there is a keyboard and room, a magnifier otherwise.
     private var paletteButton: some View {
-        Button(action: openPalette) {
+        let showsShortcut = roomy && !compactPalette
+        return Button(action: openPalette) {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16 * scale, weight: .medium))
-                if roomy { Text("⌘K").font(.system(size: 13 * scale, weight: .semibold)) }
+                if showsShortcut { Text("⌘K").font(.system(size: 13 * scale, weight: .semibold)) }
             }
             .foregroundStyle(.ink)
-            .padding(.horizontal, roomy ? 14 : 0)
+            .padding(.horizontal, showsShortcut ? 14 : 0)
             .frame(minWidth: 48, minHeight: 48 * scale)
             .contentShape(Capsule())
         }
@@ -441,6 +498,10 @@ struct IslandBar: View {
     }
 }
 
+/// Presentation container for `IslandChatPanel`: 1-column bottom overlay, native iOS `.sheet`,
+/// or a docked right-hand column in 2- and 3-column layouts on macOS and iPadOS.
+enum IslandChatPresentation: Equatable { case overlay, sheet, column }
+
 /// Persistent day-chat or record-scoped conversation panel sliding up from the
 /// bottom when opened, matching `IslandDetailPanel` styling with a single
 /// header and no inner navigation bar chrome.
@@ -450,7 +511,7 @@ struct IslandChatPanel<Conversation: View>: View {
     @Environment(\.windowHeight) private var windowHeight
     var about: String?
     var subtitle: String? = nil
-    var presentedInSheet: Bool = false
+    var presentation: IslandChatPresentation = .overlay
     var onOpenSettings: (() -> Void)? = nil
     var close: () -> Void
     @ViewBuilder var conversation: () -> Conversation
@@ -459,12 +520,46 @@ struct IslandChatPanel<Conversation: View>: View {
     @State private var keyboardVisible = false
     #endif
 
+    init(
+        about: String?,
+        subtitle: String? = nil,
+        presentation: IslandChatPresentation = .overlay,
+        onOpenSettings: (() -> Void)? = nil,
+        close: @escaping () -> Void,
+        @ViewBuilder conversation: @escaping () -> Conversation
+    ) {
+        self.about = about
+        self.subtitle = subtitle
+        self.presentation = presentation
+        self.onOpenSettings = onOpenSettings
+        self.close = close
+        self.conversation = conversation
+    }
+
+    init(
+        about: String?,
+        subtitle: String? = nil,
+        presentedInSheet: Bool,
+        onOpenSettings: (() -> Void)? = nil,
+        close: @escaping () -> Void,
+        @ViewBuilder conversation: @escaping () -> Conversation
+    ) {
+        self.init(
+            about: about,
+            subtitle: subtitle,
+            presentation: presentedInSheet ? .sheet : .overlay,
+            onOpenSettings: onOpenSettings,
+            close: close,
+            conversation: conversation
+        )
+    }
+
     private var panelHeight: CGFloat {
         let available = windowHeight ?? 760
         return max(320, min(available * 0.80, max(460, available - 72)))
     }
 
-    @ViewBuilder private func chatHeader(showsGrabber: Bool) -> some View {
+    @ViewBuilder private func chatHeader(showsGrabber: Bool, topPadding: CGFloat = 18) -> some View {
         let header = VStack(spacing: 10) {
             if showsGrabber {
                 HStack {
@@ -520,7 +615,7 @@ struct IslandChatPanel<Conversation: View>: View {
                 .glassEffect(.regular.interactive(), in: Circle())
                 .accessibilityLabel("Close the conversation")
             }
-            .padding(.top, showsGrabber ? 0 : 18)
+            .padding(.top, showsGrabber ? 0 : topPadding)
             .padding(.horizontal, 18)
             .padding(.bottom, 10)
         }
@@ -541,9 +636,10 @@ struct IslandChatPanel<Conversation: View>: View {
     }
 
     var body: some View {
-        if presentedInSheet {
+        switch presentation {
+        case .sheet:
             VStack(spacing: 0) {
-                chatHeader(showsGrabber: false)
+                chatHeader(showsGrabber: false, topPadding: 18)
                 Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
                 conversation()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -561,7 +657,18 @@ struct IslandChatPanel<Conversation: View>: View {
                 withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = false }
             }
             #endif
-        } else {
+
+        case .column:
+            VStack(spacing: 0) {
+                chatHeader(showsGrabber: false, topPadding: sizes.columnTop)
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                conversation()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(TodayLook.card.color.ignoresSafeArea())
+
+        case .overlay:
             #if os(macOS)
             let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
             #else
