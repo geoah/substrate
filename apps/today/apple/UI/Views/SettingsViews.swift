@@ -183,7 +183,24 @@ struct TodaySettingsForm<Speech: View>: View {
     }
 
     private func kit(_ sections: [SettingsSection]) -> some View {
-        ForEach(sections) { SettingsSectionView($0, send: perform) }
+        ForEach(sections) { section in
+            if section.id == .refused {
+                let discardIDs: [UUID] = section.rows.compactMap { row in
+                    if case let .status(.action(.discard(id))) = row.id { id } else { nil }
+                }
+                SettingsSectionView(section, send: perform) {
+                    if discardIDs.count > 1 {
+                        Button("Discard All (\(discardIDs.count))", role: .destructive) {
+                            for id in discardIDs {
+                                perform(.perform(row: .status(.action(.discard(id)))))
+                            }
+                        }
+                    }
+                }
+            } else {
+                SettingsSectionView(section, send: perform)
+            }
+        }
     }
 }
 

@@ -54,6 +54,8 @@ struct DayScreen<Notices: View>: View {
     /// What a wide window draws beside the day.
     @Environment(\.arrangement) private var arrangement
     @Environment(\.sizes) private var sizes
+    /// Whether the app is still fetching data in the background.
+    private let isSyncing: Bool
     /// Whether the app always uses the Island UI (`RootView`); legacy tests default to reading `Island.key`.
     private let alwaysIsland: Bool
     /// Legacy defaults storage toggle preserved only for older multi-column layout tests.
@@ -141,11 +143,13 @@ struct DayScreen<Notices: View>: View {
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil, alwaysIsland: Bool = false,
+        isSyncing: Bool = false,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
         @ViewBuilder notices: @escaping () -> Notices
     ) {
         self.app = app
         self.alwaysIsland = alwaysIsland
+        self.isSyncing = isSyncing
         self.send = send
         self.openSettings = openSettings
         self.notices = notices
@@ -167,14 +171,14 @@ struct DayScreen<Notices: View>: View {
     }
 
     var body: some View {
-        let page = state.path.last.map { app.page($0) }
+        let page = usesIsland ? nil : state.path.last.map { app.page($0) }
         // The rows of the things to work on that have a page: what the page column holds where the arrangement
         // leads with Next, whatever the window's columns, and in the other one the row whose page stands beside
         // the day.
-        let rows = PageColumn.entries(of: app.pane)
-        let entries = arrangement == .next ? rows : []
-        let column = arrangement == .next ? PageColumn.of(path: state.path, selected: state.selected, entries: entries) : PageColumn()
-        let beside = column.route.map { app.page($0) }
+        let rows = usesIsland ? [] : PageColumn.entries(of: app.pane)
+        let entries = (!usesIsland && arrangement == .next) ? rows : []
+        let column = (!usesIsland && arrangement == .next) ? PageColumn.of(path: state.path, selected: state.selected, entries: entries) : PageColumn()
+        let beside = usesIsland ? nil : column.route.map { app.page($0) }
         // The room the day's bar takes above what stands under it: every column beside the day begins under as
         // much, in both arrangements. Until the bar is laid out, the room a bar of one line takes.
         let lead = (barRoom ?? sizes.target) + sizes.gap
@@ -182,12 +186,12 @@ struct DayScreen<Notices: View>: View {
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             let islandMetrics = IslandLayoutMetrics(width: proxy.size.width)
-            let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil && !usesIsland, sizes: sizes)
-            let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
-            let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
+            let columns = usesIsland ? DayColumns.one : DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil, sizes: sizes)
+            let wide = usesIsland ? NextColumns.one : NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
+            let stands = usesIsland ? Standing() : standing(columns: columns, wide: wide, column: column, entries: entries)
             // A conversation that was asked for has a card where the arrangement leads with Next and the window
             // has more than one column.
-            let wantsCard = arrangement == .next && wide != .one && chatHasCard && asking != nil
+            let wantsCard = !usesIsland && arrangement == .next && wide != .one && chatHasCard && asking != nil
             ZStack {
                 // One ground under every column: the conversation stands on it as a card, as a page does, and
                 // the window is one place from edge to edge.
@@ -265,13 +269,17 @@ struct DayScreen<Notices: View>: View {
             .onChange(of: settled) { _, _ in linesMove = true }
             // A page is on the screen: the core is told, since a project's page has what its timeline was written from read.
             .onChange(of: stands.onScreen, initial: true) { _, route in
-                if let route { send(.opened(route)) }
+                if !usesIsland, let route { send(.opened(route)) }
+            }
+            .onChange(of: nav.selectedRoute) { _, route in
+                if usesIsland, let route { send(.opened(route)) }
             }
         }
-        // What the day changes by itself moves as what a tap changes does (`Motion`): the current item is
-        // finished and the next takes its place, an answer arrives over the field, a row of updates is
-        // read. While an answer is being written the day changes with every word, and is drawn at once.
-        .animation(app.writing ? nil : Motion.panel(still: reduced), value: Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices))
+        // In legacy mode, what the day changes by itself moves as what a tap changes does (`Motion`).
+        // In Island mode, never animate the root across all three ScrollViews on incoming updates.
+        .animation(
+            app.writing ? nil : Motion.panel(still: reduced), value: usesIsland ? nil : Drawn(pane: app.pane, page: page, beside: beside, notices: app.notices)
+        )
         .onChange(of: reduced, initial: true) { _, reduced in state.reduced = reduced }
         // What was just sent is in the day now: it is drawn from its records again. And what the replies on
         // their way did since is followed: a screen reader hears it.
@@ -553,12 +561,13 @@ struct DayScreen<Notices: View>: View {
         GeometryReader { pagerProxy in
             let pageHeight = max(1, pagerProxy.size.height)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
+                LazyHStack(spacing: 0) {
                     ForEach(Array(IslandTab.allCases.enumerated()), id: \.element) { index, tab in
                         IslandPagerPage(
                             app: app,
                             tab: tab,
-                            scope: $projectScope
+                            scope: $projectScope,
+                            isSyncing: isSyncing || app.island.isSyncing
                         )
                         .frame(width: metrics.pageWidth, height: pageHeight)
                         .overlay(alignment: .leading) {
@@ -582,6 +591,7 @@ struct DayScreen<Notices: View>: View {
                 }
             }
         }
+        .clipped()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -1575,9 +1585,10 @@ private struct IslandPagerPage: View {
     var app: TodayPresentation
     var tab: IslandTab
     @Binding var scope: IslandScope
+    var isSyncing = false
 
     var body: some View {
-        IslandTabsView(app: app, tab: tab, scope: $scope, addsWindowControlsRoom: false, addsTopEdgeFade: false)
+        IslandTabsView(app: app, tab: tab, scope: $scope, isSyncing: isSyncing, addsWindowControlsRoom: false, addsTopEdgeFade: false)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -1596,11 +1607,12 @@ extension DayScreen where Notices == EmptyView {
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil, alwaysIsland: Bool = false,
+        isSyncing: Bool = false,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
     ) {
         self.init(
             app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, selected: selected, asking: asking,
-            seeking: seeking, writing: writing, screen: screen, alwaysIsland: alwaysIsland, send: send, openSettings: openSettings
+            seeking: seeking, writing: writing, screen: screen, alwaysIsland: alwaysIsland, isSyncing: isSyncing, send: send, openSettings: openSettings
         ) {
             EmptyView()
         }

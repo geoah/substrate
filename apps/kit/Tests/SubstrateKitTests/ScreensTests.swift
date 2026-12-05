@@ -390,6 +390,20 @@ struct RepositoryStatusTests {
         #expect(unlisted.problem?.message == "no")
     }
 
+    @Test func aConflictIsListedWithKeepMyEditAndUseTheirs() {
+        let write = ParkedWrite(
+            id: UUID(), method: .patch, kind: "substrate.reamde.dev/tasks/task", recordID: "t1",
+            words: "version conflict", conflict: true)
+        let status = StatusPresenter.present(
+            .refused(waiting: 1, reason: "version conflict"), words: words,
+            host: "ada.example.com", packages: [package(.current(held: 2))], sending: false, waiting: 1,
+            parked: [write], kindLabels: ["substrate.reamde.dev/tasks/task": "Task"], locale: enUS,
+            timeZone: utc)
+        #expect(status.refused?.rows.map(\.status) == ["Changed elsewhere"])
+        #expect(status.refused?.rows.first?.retry == ActionButton("Keep My Edit", .retry(write.id)))
+        #expect(status.refused?.rows.first?.discard == ActionButton("Use Theirs", .discard(write.id)))
+    }
+
     @Test func anAppsWordsReplaceTheFooters() {
         var mine = words
         mine.footer = "Sessions are written to {server} when they finish."
@@ -842,6 +856,48 @@ struct LinkControllerTests {
         }
         #expect(await harness.presentation.snapshot.waiting == 0)
         #expect(scripted.methodsAndPaths.filter { $0.hasPrefix("PUT") } == ["PUT /api/v1/substrate.reamde.dev/tasks/task/t1"])
+    }
+
+    @Test func retryingAConflictResolvesItAndDiscardingClearsTheNotice() async throws {
+        let scripted = ScriptedServer()
+        scripted.on { sent in
+            guard sent.method == "PATCH", sent.path == "/api/v1/substrate.reamde.dev/tasks/task/t1",
+                case let .object(body)? = sent.body
+            else { return nil }
+            if body["ifVersion"] != nil {
+                return (409, #"{"error":{"code":"conflict","message":"version conflict"}}"#)
+            }
+            return (200, #"{"id":"t1","kind":"substrate.reamde.dev/tasks/task","properties":{},"version":5}"#)
+        }
+        let folder = try RepositoryFolder(root: temporaryFolder())
+        let outbox = Outbox(folder: folder)
+        let clock = TestClock()
+        let harness = ControllerHarness(
+            link(try signedIn(), packages: [:], outbox: outbox), clock: clock,
+            environment: environment(folder: folder, transport: scripted, clock: clock))
+        try await harness.until { await $0.presentation.status.sentence == "Up to date." }
+
+        let conflictEntry = OutboxEntry(
+            method: .patch, kind: "substrate.reamde.dev/tasks/task", recordID: "t1",
+            properties: ["priority": "high"], guarded: true, baseVersion: 2)
+        try await outbox.edit(conflictEntry)
+        try await harness.until { harness in
+            await harness.advance(by: 0.1)
+            let p = await harness.presentation
+            return p.snapshot.refused == 1 && p.status.notice != nil
+        }
+        let parked = try #require(await outbox.parked.first)
+        #expect(parked.conflict)
+        #expect(await harness.presentation.status.refused?.rows.first?.retry == ActionButton("Keep My Edit", .retry(parked.id)))
+
+        await harness.send(.retry(parked.id))
+        try await harness.until { harness in
+            await harness.advance(by: 0.1)
+            let p = await harness.presentation
+            return p.snapshot.waiting == 0 && p.status.notice == nil
+        }
+        #expect(await outbox.entries.isEmpty)
+        #expect(scripted.sent.filter { $0.method == "PATCH" }.count == 2)
     }
 }
 

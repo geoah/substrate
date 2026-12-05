@@ -1093,3 +1093,52 @@ struct IslandFeedTests {
         #expect(!app.island.now.needsYou.contains { $0.recordPath == "\(TodayKinds.task)/t-done" })
     }
 }
+
+@Suite("Coalescing and precomputed island presentation")
+struct IslandOptimizationTests {
+    @Test func inheritsLinkedRecordCoalescingWithoutDelayingChainedReads() {
+        let app = TodayFixtures.app
+        #expect(app.coalescing(of: .records(.changed("k/1", nil))) == .within(.milliseconds(100)))
+        #expect(app.coalescing(of: .records(.queueReported([], landed: []))) == .within(.milliseconds(100)))
+        #expect(app.coalescing(of: .sourcesRead([:], none: [], failed: [])) == .now)
+        #expect(app.coalescing(of: .start(.placesRead([:], none: [], failed: []))) == .now)
+        #expect(app.coalescing(of: .permission(.on)) == .now)
+        #expect(app.coalescing(of: .pageOpened(.openTasks)) == .now)
+    }
+
+    @Test func presentationPrecomputesPagesAndTracksLoadingAndSyncing() {
+        var cold = TodayApp.State()
+        cold.linked.link = LinkSnapshot(phase: .signedIn, server: nil, repository: "test", scopes: [], online: true)
+        cold.linked.loaded = false
+        cold.linked.phase = .reading
+        let coldPresentation = TodayFixtures.present(cold, at: "11:30")
+        #expect(coldPresentation.island.isLoading)
+        #expect(coldPresentation.island.isSyncing)
+        #expect(coldPresentation.island.tasksPage != nil)
+        #expect(coldPresentation.island.updatesPage != nil)
+
+        var warm = TodayFixtures.state(at: "11:30")
+        warm.linked.link = LinkSnapshot(phase: .signedIn, server: nil, repository: "test", scopes: [], online: true)
+        warm.linked.loaded = true
+        warm.linked.phase = .following
+        warm.discovery = TodayFixtures.discovery
+        warm.windows.readAt = TodayFixtures.at("11:25")
+        let warmPresentation = TodayFixtures.present(warm, at: "11:30")
+        let engine = DayEngine(TodayPresenter.day(warm, now: TodayFixtures.at("11:30"), calendar: TodayFixtures.calendar))
+        #expect(!warmPresentation.island.isLoading)
+        #expect(!warmPresentation.island.isSyncing)
+        #expect(warmPresentation.island.tasksPage == engine.openTasksPage)
+        #expect(warmPresentation.island.updatesPage == engine.updatesPage)
+        let expectedWaiting = Set(engine.notWithYou.waiting.map(\.id) + engine.notWithYou.sessions.flatMap { $0.tasks.map(\.id) })
+        #expect(warmPresentation.island.waitingTaskIDs == expectedWaiting)
+
+        var failed = warm
+        failed.discovery = nil
+        failed.discoveryProblem = "offline"
+        failed.windows = Windows()
+        failed.windowsProblem = "offline"
+        let failedPresentation = TodayFixtures.present(failed, at: "11:30")
+        #expect(!failedPresentation.island.isLoading)
+        #expect(!failedPresentation.island.isSyncing)
+    }
+}

@@ -59,10 +59,12 @@ public enum StatusPresenter {
                 title: "Refused by Your Substrate",
                 rows: parked.map { write in
                     RefusedWrite(
-                        id: write.id, label: kindLabels[write.kind] ?? kindDisplayName(write.kind), status: refusal(of: write),
+                        id: write.id, label: kindLabels[write.kind] ?? kindDisplayName(write.kind),
+                        status: write.conflict ? "Changed elsewhere" : refusal(of: write),
                         kind: LabeledValue("Kind", write.kind, verbatim: true),
                         record: LabeledValue("Record ID", write.recordID, verbatim: true), words: write.words,
-                        retry: ActionButton("Retry", .retry(write.id)), discard: ActionButton("Discard", .discard(write.id)))
+                        retry: ActionButton(write.conflict ? "Keep My Edit" : "Retry", .retry(write.id)),
+                        discard: ActionButton(write.conflict ? "Use Theirs" : "Discard", .discard(write.id)))
                 },
                 footer: words.refusedFooter ?? "Retry sends the change again. Discard gives up the change and the changes waiting behind it; "
                     + "what \(words.device) holds stays.")

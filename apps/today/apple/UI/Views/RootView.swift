@@ -65,7 +65,10 @@ struct DayRoot: View {
 
     @ViewBuilder private var dayContent: some View {
         let shell = shell
-        DayScreen(app: app, screen: screen, alwaysIsland: true, send: { shell.send($0) }, openSettings: { settings = true }) {
+        DayScreen(
+            app: app, screen: screen, alwaysIsland: true, isSyncing: link.status.busy || app.island.isSyncing,
+            send: { shell.send($0) }, openSettings: { settings = true }
+        ) {
             // The link's banner already says a server that is not answering: the records' own line would say it twice.
             let lines = link.banner == nil ? app.notices : []
             // With nothing to say there is nothing above the bar: an empty stack there still took the gap
@@ -73,6 +76,10 @@ struct DayRoot: View {
             // the column's own now (`PaneSizes.columnTop`), the same for a card beside the day.
             if link.banner != nil || !lines.isEmpty || link.status.notice != nil {
                 LinkNotices<TodayApp>(link: link, lines: lines, openStatus: { settings = true })
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .islandCard()
+                    .padding(.vertical, 6)
             }
         }
         #if os(macOS)
