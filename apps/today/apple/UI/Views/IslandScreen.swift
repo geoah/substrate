@@ -695,7 +695,7 @@ struct IslandChatPanel<Conversation: View>: View {
                 conversation()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: 520)
+            .frame(maxWidth: 540)
             .frame(height: popupHeight)
             .background(TodayLook.card.color, in: shape)
             .clipShape(shape)
