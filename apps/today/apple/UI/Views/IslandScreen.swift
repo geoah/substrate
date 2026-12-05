@@ -221,8 +221,8 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     var page: IslandPage?
     /// Now at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
     var tab: IslandTab = .now
-    /// Secondary workspace tab shown beside Now in 3-column mode when a right panel is open.
-    var workspaceTab: IslandTab = .tasks
+    /// Leading visible page in the horizontal multi-page strip (`Now`, `Tasks`, `Updates`).
+    var leadingTab: IslandTab = .now
     /// Detail sheet navigation stack (`IslandDetailPanel`).
     var detailStack: [IslandDetail] = []
     /// Incremented whenever the user focuses/opens a detail record so docked chat steps aside on re-taps too.
@@ -257,7 +257,9 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     init() {
         #if DEBUG
         if let name = TodayDebug.value("SUBSTRATE_TODAY_TAB") {
-            tab = name == "timeline" ? .now : IslandTab(rawValue: name) ?? .now
+            let initial = name == "timeline" ? .now : IslandTab(rawValue: name) ?? .now
+            tab = initial
+            leadingTab = initial
         }
         #endif
     }
@@ -273,9 +275,6 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
         withAnimation(Island.motion) {
             if let sourceTab {
                 tab = sourceTab
-                if sourceTab == .tasks || sourceTab == .updates {
-                    workspaceTab = sourceTab
-                }
             }
             detailStack = [item]
             detailFocusCount += 1
@@ -322,70 +321,73 @@ extension Island {
     /// while the rows around it move.
     @MainActor static var reveal: AnyTransition { .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.1)), removal: .identity) }
 
-    /// Adaptive 1/2/3 columns across iPhone, iPad, and Mac (`820pt` -> 2, `1160pt` -> 3).
-    static func columns(_ width: CGFloat) -> Int { width >= 1160 ? 3 : width >= 820 ? 2 : 1 }
-
-    /// Secondary companion tab shown in 2-column mode when no inspector or chat occupies the right column.
-    static func companion(for tab: IslandTab) -> IslandTab {
-        switch tab {
-        case .now: .tasks
-        case .tasks: .updates
-        case .updates: .now
-        }
+    /// Adaptive 1/2/3/4 columns across iPhone, iPad, and Mac (`820pt` -> 2, `1160pt` -> 3, `1520pt` -> 4).
+    static func columns(_ width: CGFloat) -> Int {
+        width >= 1520 ? 4 : width >= 1160 ? 3 : width >= 820 ? 2 : 1
     }
 
-    /// Tabs drawn side by side across the active columns.
-    static func shown(
-        _ columns: Int, tab: IslandTab, workspace: IslandTab = .tasks, rightPanelOpen: Bool = false
-    ) -> [IslandTab] {
-        switch columns {
-        case 3...:
-            if rightPanelOpen {
-                return [.now, workspace == .updates ? .updates : .tasks]
-            }
-            return [.now, .tasks, .updates]
-        case 2:
-            return rightPanelOpen ? [tab] : [tab, companion(for: tab)]
-        default:
-            return [tab]
-        }
+    /// Number of pages from `[Now, Tasks, Updates]` simultaneously visible in the horizontal strip.
+    static func visibleTabColumns(for columns: Int, rightPanelOpen: Bool) -> Int {
+        let available = columns >= 2 && rightPanelOpen ? columns - 1 : columns
+        return min(IslandTab.allCases.count, max(1, available))
     }
 
-    /// Tabs offered inside the floating `IslandBar`: hidden in 3 columns when all 3 tabs are visible,
-    /// narrowed to `[Tasks, Updates]` in 3 columns when a right panel is open beside Now, and all 3 otherwise.
-    static func offered(_ columns: Int, rightPanelOpen: Bool = false) -> [IslandTab] {
-        switch columns {
-        case 3...:
-            return rightPanelOpen ? [.tasks, .updates] : []
-        default:
-            return [.now, .tasks, .updates]
-        }
+    /// Clamps a leading page so the horizontal strip never overscrolls past `Updates`.
+    static func clampLeading(_ tab: IslandTab, visible: Int) -> IslandTab {
+        let all = IslandTab.allCases
+        let index = all.firstIndex(of: tab) ?? 0
+        let maxLeading = max(0, all.count - max(1, visible))
+        return all[min(index, maxLeading)]
     }
 
-    /// The tab marked active in the floating `IslandBar`.
-    static func picked(
-        _ columns: Int, tab: IslandTab, workspace: IslandTab = .tasks, rightPanelOpen: Bool = false
-    ) -> IslandTab? {
-        switch columns {
-        case 3...:
-            guard rightPanelOpen else { return nil }
-            return workspace == .updates ? .updates : .tasks
-        default:
-            return tab
+    /// Target leading page to bring `tab` into view with minimal movement (stays put if already visible).
+    static func targetLeadingTab(for tab: IslandTab, current: IslandTab, visible: Int) -> IslandTab {
+        let all = IslandTab.allCases
+        let visibleCount = min(all.count, max(1, visible))
+        let maxLeading = max(0, all.count - visibleCount)
+        let currentIdx = min(all.firstIndex(of: current) ?? 0, maxLeading)
+        let targetIdx = all.firstIndex(of: tab) ?? 0
+        if targetIdx < currentIdx {
+            return all[targetIdx]
         }
+        if targetIdx >= currentIdx + visibleCount {
+            return all[min(maxLeading, targetIdx - visibleCount + 1)]
+        }
+        return all[currentIdx]
+    }
+
+    /// Inclusive index range in `IslandTab.allCases` currently visible in the horizontal strip.
+    static func visibleRange(leading: IslandTab, visible: Int) -> ClosedRange<Int> {
+        let all = IslandTab.allCases
+        let visibleCount = min(all.count, max(1, visible))
+        let start = all.firstIndex(of: clampLeading(leading, visible: visibleCount)) ?? 0
+        let end = min(all.count - 1, start + visibleCount - 1)
+        return start ... end
+    }
+
+    /// Concrete tabs visible in the horizontal strip for a given leading page and visible column count.
+    static func visibleTabs(leading: IslandTab, visible: Int) -> [IslandTab] {
+        let all = IslandTab.allCases
+        return visibleRange(leading: leading, visible: visible).map { all[$0] }
+    }
+
+    /// Tabs offered in `IslandBar`: all 3 whenever fewer than 3 pages are visible; empty when all 3 fit at once.
+    static func offered(visibleTabColumns: Int) -> [IslandTab] {
+        visibleTabColumns >= IslandTab.allCases.count ? [] : IslandTab.allCases
     }
 }
 
 /// The island: the tabs in one capsule of glass with the ⌘K search pill and the
-/// floating Moss chat button beside it. Three tabs, ⌘K, and Chat fit an iPhone's
-/// width at the largest text size; swiping up on the bar also opens Today's chat.
+/// floating Moss chat button beside it. When multiple pages are visible in the
+/// horizontal strip, a single sliding capsule spans the active page range.
 struct IslandBar: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Namespace private var lens
     /// The tab chosen; nil while one of the island's own pages stands.
     let tab: IslandTab?
-    /// The tabs to offer: the ones the window's columns do not already show.
+    /// Range of visible tab indices covered by the sliding glass lens (overrides `tab` when set).
+    var activeRange: ClosedRange<Int>? = nil
+    /// The tabs to offer: empty when all 3 columns fit simultaneously.
     var tabs: [IslandTab] = IslandTab.allCases
     var chatOpen = false
     var paletteOpen = false
@@ -404,16 +406,38 @@ struct IslandBar: View {
         #endif
     }
 
+    private var tabButtonWidth: CGFloat {
+        (roomy && !compactPalette ? 62 : 54) * scale
+    }
+
+    private var resolvedRange: ClosedRange<Int>? {
+        if let activeRange { return activeRange }
+        guard let tab, let idx = tabs.firstIndex(of: tab) else { return nil }
+        return idx ... idx
+    }
+
     var body: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 if tabs.count > 1 {
+                    let buttonWidth = tabButtonWidth
                     HStack(spacing: 0) {
-                        ForEach(tabs) { t in tabButton(t) }
+                        ForEach(tabs) { t in tabButton(t, width: buttonWidth) }
+                    }
+                    .background(alignment: .leading) {
+                        if let range = resolvedRange, !tabs.isEmpty {
+                            let lower = max(0, min(range.lowerBound, tabs.count - 1))
+                            let upper = max(lower, min(range.upperBound, tabs.count - 1))
+                            let span = CGFloat(upper - lower + 1)
+                            Capsule()
+                                .fill(TodayLook.ink.color.opacity(0.13))
+                                .frame(width: buttonWidth * span, height: 48 * scale)
+                                .offset(x: buttonWidth * CGFloat(lower))
+                        }
                     }
                     .padding(4)
                     .glassEffect(.regular.interactive(), in: Capsule())
-                    .animation(.spring(response: 0.35, dampingFraction: 0.8), value: tab)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: resolvedRange)
                     .layoutPriority(1)
                 }
                 paletteButton
@@ -434,8 +458,13 @@ struct IslandBar: View {
         .padding(.bottom, 14)
     }
 
-    private func tabButton(_ t: IslandTab) -> some View {
-        let chosen = tab == t
+    private func isTabHighlighted(_ t: IslandTab) -> Bool {
+        guard let idx = tabs.firstIndex(of: t), let range = resolvedRange else { return false }
+        return range.contains(idx)
+    }
+
+    private func tabButton(_ t: IslandTab, width: CGFloat) -> some View {
+        let chosen = isTabHighlighted(t)
         return Button {
             pick(t)
         } label: {
@@ -445,12 +474,7 @@ struct IslandBar: View {
             }
             .foregroundStyle(chosen ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
             .padding(.horizontal, 4)
-            .frame(minWidth: 48, maxWidth: 64 * scale, minHeight: 48 * scale)
-            .background {
-                if chosen {
-                    Capsule().fill(TodayLook.ink.color.opacity(0.13)).matchedGeometryEffect(id: "lens", in: lens)
-                }
-            }
+            .frame(width: width, height: 48 * scale)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
