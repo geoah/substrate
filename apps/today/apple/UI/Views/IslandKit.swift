@@ -1427,7 +1427,7 @@ struct IslandProjectTreeList: View {
     }
 
     var body: some View {
-        let byID = Dictionary(uniqueKeysWithValues: projectTree.map { ($0.id, $0) })
+        let byID = Dictionary(projectTree.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let children = IslandProjectTreeHelper.childrenByParent(in: projectTree)
         let shown = visibleOptions(byID: byID)
         let hasTreeChildren = trimmedQuery.isEmpty && shown.contains { !(children[$0.id] ?? []).isEmpty }
