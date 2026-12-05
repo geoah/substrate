@@ -3,23 +3,18 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Presentation style for `IslandDetailPanel`: 1-column iPhone bottom sliding overlay,
-/// Island-expanding `.popup` on macOS/iPadOS, or an explicit `.column`.
-enum IslandPanelPresentation: Equatable { case overlay, popup, column }
-
-/// Bottom-sliding or column-docked Liquid Glass panel used across every tab whenever the user taps
-/// a task, meeting, approval, agent session, or linked record (`project`, `person`, etc.).
+/// Content-hugging or scrollable `IslandSheetFrame` inspector used across every tab whenever the user taps
+/// a task, meeting, approval, agent session, priority rule, Moss settings, or linked record (`project`, `person`, etc.).
 ///
 /// Layout invariants:
-/// 1. Content-hugging dynamic height in overlay mode; full-height scrolling in column mode.
-/// 2. One unified header (compact eyebrow + back/close controls, record badge, real title, trailing primary action).
+/// 1. Declarative `ViewThatFits` sizing in `.popup` mode and full-height scrolling in `.nativeSheet` mode.
+/// 2. One unified header (eyebrow + back/close glass controls, 32pt record badge, real title, trailing primary action).
 /// 3. Strict provenance: every shown item is either linked to a real record (`›` / `↗`) or clearly marked with `✨`.
-/// 4. Three clear sections — Top-level info, Related records, Actions — plus a pinned `✨ Chat with Moss` footer.
+/// 4. Three clear sections — Top-level info, Related records, Actions — plus an explicit per-route `✨ Chat with Moss` footer.
 struct IslandDetailPanel: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.pane) private var pane
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.windowHeight) private var windowHeight
     @Environment(\.islandAskMoss) private var islandAskMoss
     @Environment(IslandNav.self) private var envNav: IslandNav?
     @Environment(PaneViewState.self) private var envState: PaneViewState?
@@ -27,220 +22,50 @@ struct IslandDetailPanel: View {
     var app: TodayPresentation
     var detail: IslandDetail
     var canGoBack = false
-    var presentation: IslandPanelPresentation = .overlay
+    var presentation: IslandSheetPresentation = .popup
+    var availableHeight: CGFloat? = nil
     var back: () -> Void = {}
     var close: () -> Void
 
-    @State private var drag: CGFloat = 0
-    @State private var headerHeight: CGFloat = 92
-    @State private var bodyHeight: CGFloat?
-    @State private var footerHeight: CGFloat = 56
     @State private var showsOverlapOptions = false
     @State private var fallbackState = PaneViewState()
 
     private var state: PaneViewState { envState ?? fallbackState }
 
     private var showsFooter: Bool {
-        if case .mossSettings = detail { false } else { true }
-    }
-
-    private var maxPanelHeight: CGFloat {
-        let available = windowHeight ?? 760
-        if presentation == .popup {
-            return max(260, min(600, available * 0.70, available - 120))
+        switch detail {
+        case .mossSettings, .route(.priorities): false
+        default: true
         }
-        return max(260, min(available * 0.82, available - 64))
-    }
-
-    private var maxBodyHeight: CGFloat {
-        max(120, maxPanelHeight - headerHeight - (showsFooter ? footerHeight + 1 : 0) - 1)
-    }
-
-    private var resolvedBodyHeight: CGFloat {
-        min(max(bodyHeight ?? 200, 44), maxBodyHeight)
     }
 
     var body: some View {
-        switch presentation {
-        case .column:
-            VStack(spacing: 0) {
-                header
-                hairline
-                content
-                if showsFooter {
-                    hairline
-                    footer
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(TodayLook.card.color.ignoresSafeArea())
-            .environment(state)
-            .onChange(of: detail.id) { _, _ in
-                bodyHeight = nil
-                showsOverlapOptions = false
-            }
-
-        case .popup:
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            VStack(spacing: 0) {
-                header
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.height
-                    } action: {
-                        headerHeight = $0
-                    }
-                hairline
-                content
-                if showsFooter {
-                    hairline
-                    footer
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            footerHeight = $0
-                        }
-                }
-            }
-            .frame(maxWidth: 540)
-            .background(TodayLook.card.color, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 22, y: 8)
-            .environment(state)
-            .onChange(of: detail.id) { _, _ in
-                bodyHeight = nil
-                showsOverlapOptions = false
-            }
-
-        case .overlay:
-            #if os(macOS)
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            #else
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-            #endif
-
-            VStack(spacing: 0) {
-                header
-                    .contentShape(Rectangle())
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.height
-                    } action: {
-                        headerHeight = $0
-                    }
-                    .gesture(
-                        DragGesture()
-                            .onChanged { drag = max(0, $0.translation.height) }
-                            .onEnded { value in
-                                if value.translation.height > 100 { close() }
-                                withAnimation(Island.motion) { drag = 0 }
-                            })
-                hairline
-                content
-                if showsFooter {
-                    hairline
-                    footer
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            footerHeight = $0
-                        }
-                }
-            }
-            .frame(maxWidth: 680)
-            .background(.card.opacity(0.96), in: shape)
-            .glassEffect(.regular, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
-            .offset(y: drag)
-            #if os(macOS)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-            #else
-            .ignoresSafeArea(.container, edges: .bottom)
-            #endif
-            .environment(state)
-            .onChange(of: detail.id) { _, _ in
-                bodyHeight = nil
-                showsOverlapOptions = false
-            }
-        }
-    }
-
-    private var hairline: some View {
-        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-    }
-
-    // MARK: - Unified Single Header
-
-    private var header: some View {
         let info = resolvedHeader
-        return VStack(alignment: .leading, spacing: 10) {
-            if presentation == .overlay {
-                HStack {
-                    Spacer()
-                    Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
-                    Spacer()
+        IslandSheetFrame(
+            eyebrow: info.eyebrow,
+            title: info.title,
+            subtitle: info.subtitle,
+            canGoBack: canGoBack,
+            presentation: presentation,
+            bodyMode: .fitted(),
+            availableHeight: availableHeight,
+            hasBottom: showsFooter,
+            back: back,
+            close: close,
+            lead: { info.lead },
+            headerTrailing: { info.trailing },
+            headerAction: { EmptyView() },
+            bodyContent: { content },
+            bottomContent: {
+                if showsFooter {
+                    footer
                 }
-                .padding(.top, 8)
             }
-
-            HStack(spacing: 8) {
-                if canGoBack {
-                    Button(action: back) {
-                        IslandGlassPill(title: "Back") {
-                            Image(systemName: "chevron.left")
-                                .font(sizes.font(.caption2, weight: .bold))
-                                .foregroundStyle(.ink)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back")
-                }
-
-                Text(info.eyebrow.uppercased())
-                    .font(sizes.font(.caption, weight: .semibold))
-                    .foregroundStyle(.inkSecond)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(sizes.font(.caption, weight: .bold))
-                        .foregroundStyle(.ink)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("Close")
-            }
-
-            HStack(alignment: .center, spacing: 12) {
-                info.lead
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(info.title)
-                        .font(sizes.font(.title3, weight: .bold))
-                        .foregroundStyle(.ink)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let subtitle = info.subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(sizes.text.footnote)
-                            .foregroundStyle(.inkSecond)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                info.trailing
-            }
-            .padding(.bottom, 12)
+        )
+        .environment(state)
+        .onChange(of: detail.id) { _, _ in
+            showsOverlapOptions = false
         }
-        .padding(.top, presentation == .column ? sizes.columnTop : (presentation == .popup ? 14 : 0))
-        .padding(.horizontal, 18)
     }
 
     private struct HeaderInfo {
@@ -265,7 +90,7 @@ struct IslandDetailPanel: View {
                     eyebrow: eyebrow,
                     title: task.title,
                     subtitle: task.line,
-                    lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36, sparkle: task.suggestion != nil)),
+                    lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 32, sparkle: task.suggestion != nil)),
                     trailing: AnyView(
                         Group {
                             if let tick = task.tick { PaneButton(tick, small: true) }
@@ -282,7 +107,7 @@ struct IslandDetailPanel: View {
                     eyebrow: eyebrow,
                     title: meeting.title,
                     subtitle: meeting.card.meta,
-                    lead: AnyView(IslandTypeBadge(symbol: subtype?.symbol ?? "calendar", tone: tone, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: subtype?.symbol ?? "calendar", tone: tone, size: 32)),
                     trailing: AnyView(
                         Group {
                             if let join = compactJoin {
@@ -303,7 +128,7 @@ struct IslandDetailPanel: View {
                     eyebrow: "Projects",
                     title: "Project priorities",
                     subtitle: priorities.entries.isEmpty ? "No flagged projects yet" : "\(priorities.entries.count) flagged",
-                    lead: AnyView(IslandTypeBadge(symbol: "flag.fill", tone: .caution, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: "flag.fill", tone: .caution, size: 32)),
                     trailing: AnyView(EmptyView()))
 
             case let (.person, .person(person)):
@@ -320,7 +145,7 @@ struct IslandDetailPanel: View {
                     eyebrow: "Record",
                     title: meta.title,
                     subtitle: nil,
-                    lead: AnyView(IslandTypeBadge(symbol: meta.symbol, tone: meta.tone, size: 36)),
+                    lead: AnyView(IslandTypeBadge(symbol: meta.symbol, tone: meta.tone, size: 32)),
                     trailing: AnyView(EmptyView()))
             }
 
@@ -333,14 +158,14 @@ struct IslandDetailPanel: View {
                     eyebrow: "Approval · \(agentName)",
                     title: approval.title,
                     subtitle: detailLine,
-                    lead: AnyView(IslandTypeBadge(symbol: "hand.raised.fill", tone: .caution, size: 36, sparkle: true)),
+                    lead: AnyView(IslandTypeBadge(symbol: "hand.raised.fill", tone: .caution, size: 32, sparkle: true)),
                     trailing: AnyView(EmptyView()))
             case let .patch(_, _, targetPath, targetTitle, summary, _, _, _, _):
                 return HeaderInfo(
                     eyebrow: "✨ Suggested change",
                     title: targetTitle,
                     subtitle: summary,
-                    lead: AnyView(IslandTypeBadge(symbol: approvalTargetSymbol(targetPath), tone: .moss, size: 36, sparkle: true)),
+                    lead: AnyView(IslandTypeBadge(symbol: approvalTargetSymbol(targetPath), tone: .moss, size: 32, sparkle: true)),
                     trailing: AnyView(EmptyView()))
             }
 
@@ -360,7 +185,7 @@ struct IslandDetailPanel: View {
                 eyebrow: eyebrow,
                 title: session.name,
                 subtitle: subtitle.isEmpty ? nil : subtitle,
-                lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36)),
+                lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 32)),
                 trailing: AnyView(
                     Group {
                         if !session.putAway {
@@ -394,7 +219,7 @@ struct IslandDetailPanel: View {
                 eyebrow: eyebrow.isEmpty ? "Update" : eyebrow,
                 title: item.text,
                 subtitle: subtitle.isEmpty ? nil : subtitle,
-                lead: AnyView(IslandTypeBadge(symbol: item.recordKind.symbol, tone: updateBadgeTone(entry), size: 36)),
+                lead: AnyView(IslandTypeBadge(symbol: item.recordKind.symbol, tone: updateBadgeTone(entry), size: 32)),
                 trailing: AnyView(EmptyView()))
 
         case let .run(rawRun):
@@ -418,7 +243,7 @@ struct IslandDetailPanel: View {
                 eyebrow: "Agent run",
                 title: run.title.isEmpty ? run.actionTitle : run.title,
                 subtitle: subtitle.isEmpty ? nil : subtitle,
-                lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 36)),
+                lead: AnyView(IslandTypeBadge(symbol: symbol, tone: tone, size: 32)),
                 trailing: AnyView(EmptyView()))
 
         case .mossSettings:
@@ -426,7 +251,7 @@ struct IslandDetailPanel: View {
                 eyebrow: "Moss",
                 title: "Configure Moss",
                 subtitle: "Instructions, attention rules, and memory",
-                lead: AnyView(IslandTypeBadge(symbol: "slider.horizontal.3", tone: .moss, size: 36, sparkle: true)),
+                lead: AnyView(IslandTypeBadge(symbol: "slider.horizontal.3", tone: .moss, size: 32, sparkle: true)),
                 trailing: AnyView(EmptyView()))
         }
     }
@@ -472,15 +297,15 @@ struct IslandDetailPanel: View {
         case let .route(route):
             routeView(route)
         case let .approval(approval):
-            measuredScroll { approvalDetail(approval) }
+            fittedSection { approvalDetail(approval) }
         case let .session(rawSession):
-            measuredScroll { sessionDetail(liveSession(rawSession)) }
+            fittedSection { sessionDetail(liveSession(rawSession)) }
         case let .update(raw):
-            measuredScroll { updateDetail(liveUpdate(raw)) }
+            fittedSection { updateDetail(liveUpdate(raw)) }
         case let .run(rawRun):
-            measuredScroll { runDetail(liveRun(rawRun)) }
+            fittedSection { runDetail(liveRun(rawRun)) }
         case .mossSettings:
-            measuredScroll { IslandMossSettingsView(app: app) }
+            fittedSection { IslandMossSettingsView(app: app) }
         }
     }
 
@@ -489,73 +314,46 @@ struct IslandDetailPanel: View {
         Group {
             switch (route, page) {
             case let (.task(id), .task(task)):
-                measuredScroll {
+                fittedSection {
                     taskDetail(task, runs: app.runs.filter { $0.subject == .task(id) })
                 }
             case let (.meeting(id), .meeting(meeting)):
-                measuredScroll {
+                fittedSection {
                     meetingDetail(meeting, runs: app.runs.filter { $0.subject == .meeting(id) })
                 }
             case let (.project(id), .project(project)):
-                measuredScroll {
+                fittedSection {
                     projectDetail(project, id: id)
                 }
             case let (.priorities, .priorities(priorities)):
-                measuredScroll {
+                fittedSection {
                     prioritiesDetail(priorities)
                 }
             case let (.person, .person(person)):
-                measuredScroll {
+                fittedSection {
                     PersonPageView(page: person, head: false, showMoss: false)
                 }
             default:
-                if presentation == .column {
-                    PageView(page: page, back: nil) { EmptyView() }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    PageView(page: page, back: nil) { EmptyView() }
-                        .frame(height: min(maxBodyHeight, 520))
-                }
+                PageView(page: page, back: nil) { EmptyView() }
+                    .frame(minHeight: 320)
+                    .id(detail.id)
             }
         }
         .environment(\.cardPlace, .page(route))
     }
 
-    @ViewBuilder private func measuredScroll<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if presentation == .column {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    content()
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .id(detail.id)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    content()
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) {
-                    $0.size.height
-                } action: { newHeight in
-                    if abs((bodyHeight ?? -1) - newHeight) > 1 {
-                        bodyHeight = newHeight
-                    }
-                }
-            }
-            .id(detail.id)
-            .frame(height: resolvedBodyHeight)
+    @ViewBuilder private func fittedSection<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            content()
         }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .id(detail.id)
     }
 
     @ViewBuilder private func prioritiesDetail(_ priorities: PrioritiesPage) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         let activeTree =
             app.island.activeProjectTree.isEmpty
             ? app.island.projectTree.filter { $0.active && $0.id != TodayKinds.unfiled }
@@ -631,7 +429,6 @@ struct IslandDetailPanel: View {
                                     pane.send(.togglePriority(project: option.id))
                                 }
                             },
-                            maxScrollHeight: nil,
                             emptyText: priorities.addEmpty ?? "No projects yet."
                         )
                     }
@@ -790,9 +587,9 @@ struct IslandDetailPanel: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.cautionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color.cautionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                 .strokeBorder(TodayLook.cautionWords.color.opacity(0.22), lineWidth: 0.5))
     }
 
@@ -882,10 +679,10 @@ struct IslandDetailPanel: View {
                         .padding(.horizontal, 12)
                         .background(
                             TodayLook.fillQuiet.color.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                                 .strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
                     }
                     if let said = card.said {
@@ -912,10 +709,10 @@ struct IslandDetailPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             TodayLook.fillQuiet.color.opacity(0.65),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                                 .strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
                     }
                     if !linkRows.isEmpty {
@@ -1008,7 +805,7 @@ struct IslandDetailPanel: View {
                         .foregroundStyle(.ink)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: 8))
+                        .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
                     if let callable, !callable.isEmpty, callable != tool {
                         Text(callable).font(sizes.text.footnote).foregroundStyle(.inkSecond).textSelection(.enabled)
                     }
@@ -1020,7 +817,7 @@ struct IslandDetailPanel: View {
                             .textSelection(.enabled)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: 10))
+                            .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
                     }
                     if !writes.isEmpty {
                         WrapLayout(spacing: sizes.betweenChips) {
@@ -1190,7 +987,7 @@ struct IslandDetailPanel: View {
         disabledNote: String? = nil,
         onSelect: @escaping (String?) -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         let projectTree = app.island.assignableProjectTree
         let disabled = !enabled || projectTree.isEmpty
         let actionTitle = selectedID == nil ? "Assign project" : "Change project"
@@ -1198,14 +995,15 @@ struct IslandDetailPanel: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             Button {
-                (envNav ?? IslandNav.shared).presentProjectPicker(
+                envNav?.presentProjectPicker(
                     IslandProjectPickerRequest(
                         title: actionTitle,
                         itemTitle: itemTitle,
                         projectTree: projectTree,
                         selectedID: selectedID,
                         select: onSelect
-                    )
+                    ),
+                    push: true
                 )
             } label: {
                 HStack(spacing: 10) {
@@ -1309,11 +1107,7 @@ struct IslandDetailPanel: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 10)
-        #if os(macOS)
-        .padding(.bottom, 12)
-        #else
-        .padding(.bottom, presentation == .column ? 12 : 18)
-        #endif
+        .padding(.bottom, presentation == .nativeSheet ? 16 : 12)
     }
 
     private var resolvedChatDoor: ChatDoor? {
@@ -1418,7 +1212,7 @@ struct IslandDetailPanel: View {
 
     private func agentCallout<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         let labeledTitle = title.hasPrefix("✨") ? title : "✨ " + title
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         return VStack(alignment: .leading, spacing: 8) {
             Text(labeledTitle)
                 .font(sizes.font(.caption, weight: .semibold))
@@ -1452,7 +1246,7 @@ struct IslandDetailPanel: View {
     }
 
     private func detailRecordList(_ rows: [DetailRecordRow]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                 if index > 0 {
@@ -1475,7 +1269,7 @@ struct IslandDetailPanel: View {
             HStack(alignment: .top, spacing: 10) {
                 Button {
                     if let detail = item.detail {
-                        (envNav ?? IslandNav.shared).pushDetail(detail)
+                        envNav?.pushDetail(detail)
                     } else if let route = item.route {
                         pane.open(route)
                     } else if let url = item.url {
@@ -1830,7 +1624,7 @@ struct IslandDetailPanel: View {
     }
 
     private func runStepsCard(_ steps: [AgentRunStep]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         return VStack(alignment: .leading, spacing: 10) {
             Text(steps.count == 1 ? "1 tool step" : "\(steps.count) tool steps")
                 .font(sizes.font(.caption, weight: .semibold))
@@ -2024,7 +1818,7 @@ struct IslandDetailPanel: View {
                     let projectOption = app.island.updateProjects.first { $0.id == key }
                     let projectLabel = entry.projectName.map(IslandProjectOption.short) ?? projectOption?.name ?? key
                     let tile = entry.projectTile ?? projectOption?.tile
-                    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                     Button {
                         pane.open(.project(key))
                     } label: {
@@ -2068,7 +1862,7 @@ struct IslandDetailPanel: View {
                     closureCallout(closure)
                 }
                 if !entry.runs.isEmpty {
-                    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
                     InlineAgentRunsView(runs: entry.runs)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2236,18 +2030,5 @@ private struct IslandPriorityRow: View {
                 .padding(.vertical, 10)
         }
         .rowMenu([entry.remove].compactMap { $0 })
-    }
-}
-
-/// Backwards-compatible wrapper for tests and call sites expecting `IslandInspector`.
-struct IslandInspector: View {
-    var app: TodayPresentation
-    var route: TodayRoute?
-    var close: () -> Void
-
-    var body: some View {
-        if let route {
-            IslandDetailPanel(app: app, detail: .route(route), close: close)
-        }
     }
 }

@@ -70,6 +70,14 @@ enum TodayLook {
     static let stripeWidth: CGFloat = 4
     static let tickRing: CGFloat = 2
 
+    /// Canonical corner radii shared across all `Island` cards, controls, badges, and sheets.
+    enum Radius {
+        static let micro: CGFloat = 4
+        static let control: CGFloat = 8
+        static let card: CGFloat = 12
+        static let sheet: CGFloat = 16
+    }
+
     /// A style's size at the default text size on an iPhone.
     static func points(_ style: Font.TextStyle) -> CGFloat {
         switch style {

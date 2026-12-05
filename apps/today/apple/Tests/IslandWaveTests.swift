@@ -8,10 +8,52 @@ import TodayCore
 
 @testable import SubstrateTodayUI
 
-/// Integration coverage for Wave U0 + Wave U1 + B0 views:
-/// - overlapping meetings stay directly clickable (no Choose-overlap trap)
+private struct TestCommandHarness: View {
+    var app: TodayPresentation
+    var mode: IslandCommandMode = .search
+    @State var query: String = ""
+    @State var projectID: String? = nil
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        IslandCommandPalette(
+            app: app,
+            mode: mode,
+            query: $query,
+            projectID: $projectID,
+            inputFocused: $focused,
+            canGoBack: false,
+            presentation: .popup,
+            availableHeight: 760,
+            askMoss: { _ in },
+            openSettings: {},
+            close: {}
+        )
+    }
+}
+
+private struct TestProjectPickerHarness: View {
+    var request: IslandProjectPickerRequest
+    @State var query: String = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        IslandProjectPickerView(
+            request: request,
+            query: $query,
+            inputFocused: $focused,
+            canGoBack: false,
+            presentation: .popup,
+            availableHeight: 760,
+            close: {}
+        )
+    }
+}
+
+/// Integration coverage for Today Island UI:
+/// - overlapping meetings stay directly clickable
 /// - the three-tab IslandBar + ⌘K + floating Moss chat fit a 375pt iPhone width
-/// - Now, Tasks, Updates, floating Chat, Moss settings, Command Palette and Inspector lay out cleanly
+/// - all 5 canonical `IslandSheetRoute`s lay out cleanly across width tiers on `IslandSheetFrame`
 @MainActor
 @Suite struct IslandWaveTests {
     private static func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {
@@ -182,40 +224,39 @@ import TodayCore
         #expect(groups.filter { $0.id == TodayKinds.unfiled }.allSatisfy { $0.name == "Unlinked" })
         #expect(Set(groups.map(\.id)).count == groups.count)
 
-        let palette = IslandCommandPalette(
-            app: app,
-            askMoss: { _ in },
-            openSettings: {},
-            close: {}
-        )
-        .environment(paneState)
-        .environment(nav)
-        let paletteSize = Self.size(palette, width: 640)
-        #expect(paletteSize.width > 0 && paletteSize.height > 0)
+        for paletteQuery in ["", "review"] {
+            let palette = TestCommandHarness(app: app, mode: .search, query: paletteQuery)
+                .environment(paneState)
+                .environment(nav)
+            let paletteSize = Self.size(palette, width: 540)
+            #expect(paletteSize.width <= 540 && paletteSize.height > 0 && paletteSize.height <= 600)
+        }
+        let addCommand = TestCommandHarness(app: app, mode: .add, query: "Write tests")
+            .environment(paneState)
+            .environment(nav)
+        let addSize = Self.size(addCommand, width: 540)
+        #expect(addSize.width <= 540 && addSize.height > 0 && addSize.height < 420)
 
         // Adaptive 1/2/3/4-column breakpoints, visible strip columns, and bar offers.
         #expect(Island.columns(402) == 1 && Island.columns(819) == 1)
         #expect(Island.columns(820) == 2 && Island.columns(834) == 2 && Island.columns(1159) == 2)
         #expect(Island.columns(1160) == 3 && Island.columns(1180) == 3 && Island.columns(1519) == 3)
         #expect(Island.columns(1520) == 4 && Island.columns(1728) == 4)
-        #expect(Island.visibleTabColumns(for: 1, rightPanelOpen: false) == 1)
-        #expect(Island.visibleTabColumns(for: 2, rightPanelOpen: false) == 2)
-        #expect(Island.visibleTabColumns(for: 2, rightPanelOpen: true) == 1)
-        #expect(Island.visibleTabColumns(for: 3, rightPanelOpen: false) == 3)
-        #expect(Island.visibleTabColumns(for: 3, rightPanelOpen: true) == 2)
-        #expect(Island.visibleTabColumns(for: 4, rightPanelOpen: false) == 3)
-        #expect(Island.visibleTabColumns(for: 4, rightPanelOpen: true) == 3)
+        #expect(Island.visibleTabColumns(for: 1) == 1)
+        #expect(Island.visibleTabColumns(for: 2) == 2)
+        #expect(Island.visibleTabColumns(for: 3) == 3)
+        #expect(Island.visibleTabColumns(for: 4) == 3)
         #expect(Island.offered(visibleTabColumns: 3).isEmpty)
         #expect(Island.offered(visibleTabColumns: 2) == IslandTab.allCases)
         #expect(Island.offered(visibleTabColumns: 1) == IslandTab.allCases)
 
         nav.openDetail(.route(.task("t-keys")))
-        #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
+        #expect(nav.selectedRoute == .task("t-keys") && nav.sheetStack.count == 1)
         nav.pushDetail(.route(.meeting("m1")))
-        #expect(nav.selectedRoute == .meeting("m1") && nav.detailStack.count == 2)
-        nav.popDetail()
-        #expect(nav.selectedRoute == .task("t-keys") && nav.detailStack.count == 1)
-        nav.closeDetail()
+        #expect(nav.selectedRoute == .meeting("m1") && nav.sheetStack.count == 2)
+        nav.popSheet()
+        #expect(nav.selectedRoute == .task("t-keys") && nav.sheetStack.count == 1)
+        nav.closeSheet()
         #expect(nav.detail == nil && nav.selectedRoute == nil)
 
         let taskPanel = IslandDetailPanel(app: app, detail: .route(.task("t-keys")), canGoBack: true, back: {}, close: {})
@@ -399,39 +440,30 @@ import TodayCore
             }
         }
 
-        // Multi-select projects + flag filter (both collapsed and expanded inline panel) at narrow 402pt width.
+        // Multi-select projects + flag filter + separate `IslandFiltersSheet(.tasks)` layout.
         nav.tasksGroupBy = .project
         nav.tasksMode = .open
         nav.selectedProjects = Set(app.island.projectTree.prefix(2).map(\.id))
         nav.tasksFlagFilters = [.urgent, .high]
-        for open in [false, true] {
-            nav.tasksFiltersOpen = open
-            let multiView = VStack(alignment: .leading, spacing: 14) {
-                IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
-            }
-            .padding(.horizontal, 14)
+        let multiView = VStack(alignment: .leading, spacing: 14) {
+            IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+        }
+        .padding(.horizontal, 14)
+        .environment(paneState)
+        .environment(nav)
+        let multiSize = Self.size(multiView, width: 402)
+        #expect(multiSize.width <= 402 && multiSize.height > 0)
+
+        let tasksFiltersSheet = IslandFiltersSheet(app: app, tab: .tasks, scope: .constant(.all), close: {})
             .environment(paneState)
             .environment(nav)
-            let multiSize = Self.size(multiView, width: 402)
-            #expect(multiSize.width <= 402 && multiSize.height > 0)
-        }
-
-        // Reusable searchable nested project tree list and picker at narrow 360pt width.
-        var scopeState = IslandScope.all
-        var selectedSet = nav.selectedProjects
-        let treePicker = IslandProjectTreePicker(
-            projectTree: app.island.projectTree,
-            scope: Binding(get: { scopeState }, set: { scopeState = $0 }),
-            selectedProjects: Binding(get: { selectedSet }, set: { selectedSet = $0 })
-        )
-        let pickerSize = Self.size(treePicker, width: 360)
-        #expect(pickerSize.width <= 360 && pickerSize.height > 0)
+        let filtersSheetSize = Self.size(tasksFiltersSheet, width: 540)
+        #expect(filtersSheetSize.width <= 540 && filtersSheetSize.height > 0 && filtersSheetSize.height <= 600)
 
         let treeList = IslandProjectTreeList(
             projectTree: app.island.activeProjectTree,
             checkState: { option, _ in option.flag != nil ? .on : .off },
-            onToggle: { _, _ in },
-            maxScrollHeight: nil
+            onToggle: { _, _ in }
         )
         let listSize = Self.size(treeList, width: 360)
         #expect(listSize.width <= 360 && listSize.height > 0)
@@ -476,10 +508,8 @@ import TodayCore
         let canonical = IslandPillMetrics.height(PaneSizes())
         let pills: [AnyView] = [
             AnyView(
-                IslandGlassPill(title: "Filters · 1", highlighted: true) {
+                IslandControlPill(title: "Filters", count: 1, highlighted: true) {
                     Image(systemName: "line.3.horizontal.decrease")
-                } trail: {
-                    Image(systemName: "chevron.down")
                 }
             ),
             AnyView(
@@ -527,24 +557,21 @@ import TodayCore
             Issue.record("Missing updates page fixture")
             return
         }
-        let prioritiesPage: PrioritiesPage? = if case let .priorities(p) = app.page(.priorities) { p } else { nil }
         let paneState = PaneViewState(showsDone: false)
         let nav = IslandNav()
         for grouping in IslandUpdatesGrouping.allCases {
-            for open in [false, true] {
+            for filtered in [false, true] {
                 nav.updatesGroupBy = grouping
-                nav.updatesFiltersOpen = open
-                nav.updatesUnreadOnly = open
-                nav.selectedProjects = open ? Set(app.island.updateProjectTree.prefix(2).map(\.id)) : []
-                nav.updatesSourceFilter = open ? app.island.updates.entries.compactMap(\.originKind).first : nil
+                nav.updatesUnreadOnly = filtered
+                nav.selectedProjects = filtered ? Set(app.island.updateProjectTree.prefix(2).map(\.id)) : []
+                nav.updatesSourceFilter = filtered ? app.island.updates.entries.compactMap(\.originKind).first : nil
                 let view = VStack(alignment: .leading, spacing: 14) {
                     IslandUpdatesTab(
                         page: page,
                         feed: app.island.updates,
                         projects: app.island.updateProjects,
                         scope: .constant(.all),
-                        projectTree: app.island.updateProjectTree,
-                        prioritiesPage: prioritiesPage
+                        projectTree: app.island.updateProjectTree
                     )
                 }
                 .padding(.horizontal, 14)
@@ -553,10 +580,16 @@ import TodayCore
                 let measured = Self.size(view, width: 402)
                 #expect(
                     measured.width <= 402 && measured.height > 0,
-                    "Updates tab (\(grouping.rawValue)/open:\(open)) size \(measured) exceeded 402pt width"
+                    "Updates tab (\(grouping.rawValue)/filtered:\(filtered)) size \(measured) exceeded 402pt width"
                 )
             }
         }
+
+        let updatesFiltersSheet = IslandFiltersSheet(app: app, tab: .updates, scope: .constant(.all), close: {})
+            .environment(paneState)
+            .environment(nav)
+        let updatesFilterSize = Self.size(updatesFiltersSheet, width: 540)
+        #expect(updatesFilterSize.width <= 540 && updatesFilterSize.height > 0 && updatesFilterSize.height <= 600)
 
         let sampleEntry = try #require(app.island.updates.entries.first)
         for width: CGFloat in [480, 402] {
@@ -790,8 +823,8 @@ import TodayCore
         let tree = app.island.assignableProjectTree
         #expect(!tree.isEmpty)
 
-        for width: CGFloat in [375, 402, 680] {
-            let sheetChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentedInSheet: true, onOpenSettings: {}, close: {}) {
+        for width: CGFloat in [375, 402, 540] {
+            let sheetChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentation: .nativeSheet, onOpenSettings: {}, close: {}) {
                 Text("Sheet conversation body")
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -816,20 +849,30 @@ import TodayCore
             projectTree: tree,
             selectedID: sampleID
         ) { picked = $0 }
+        let multiRequest = IslandProjectPickerRequest(
+            title: "Choose projects",
+            itemTitle: "Tasks",
+            projectTree: tree,
+            mode: .multi(
+                selected: { nav.selectedProjects },
+                countForOption: nil,
+                onToggle: { nav.selectedProjects = $0 }
+            )
+        )
 
         nav.presentProjectPicker(assignRequest)
-        #expect(nav.projectPicker?.id == assignRequest.id)
-        nav.projectPicker?.select(sampleID)
+        #expect(nav.sheet?.id == "picker:\(assignRequest.id.uuidString)")
+        assignRequest.select(sampleID)
         #expect(picked == sampleID)
-        nav.projectPicker?.select(nil)
+        assignRequest.select(nil)
         #expect(picked == nil)
 
-        for width: CGFloat in [375, 420] {
-            for request in [assignRequest, changeRequest] {
-                let sheet = IslandProjectPickerSheet(request: request, close: {})
-                    .frame(width: width, height: 520)
+        for width: CGFloat in [375, 540] {
+            for request in [assignRequest, changeRequest, multiRequest] {
+                let sheet = TestProjectPickerHarness(request: request)
+                    .frame(width: width, height: 640)
                 let measured = Self.size(sheet)
-                #expect(measured.width <= width && measured.height <= 520)
+                #expect(measured.width <= width && measured.height <= 640)
             }
         }
 
@@ -981,6 +1024,130 @@ import TodayCore
             let measured = Self.size(screenWithNotices)
             #expect(measured.width <= size.width && measured.height <= size.height)
         }
+
+        // Closing dark ground renders cleanly with open sheet across compact/medium/wide.
+        let closingApp = TodayFixtures.present(TodayFixtures.state(at: "22:15"), at: "22:15")
+        for size in [CGSize(width: 393, height: 852), CGSize(width: 1200, height: 820)] {
+            let closingScreen = DayScreen(app: closingApp, asking: closingApp.pane.composer.chat, alwaysIsland: true)
+                .frame(width: size.width, height: size.height)
+            let measured = Self.size(closingScreen)
+            #expect(measured.width <= size.width && measured.height <= size.height)
+        }
+    }
+
+    @Test func islandSheetFrameFittedVsFilledSizingAndRouteStackSemantics() throws {
+        // 1. Fitted mode hugs short body cleanly without geometry-reader round-trips.
+        let shortFrame = IslandSheetFrame(
+            eyebrow: "Test",
+            title: "Short sheet",
+            presentation: .popup,
+            bodyMode: .fitted(),
+            availableHeight: 760,
+            hasBottom: true,
+            close: {},
+            lead: { IslandTypeBadge(symbol: "checkmark.circle", tone: .neutral) },
+            headerTrailing: { EmptyView() },
+            headerAction: { EmptyView() },
+            bodyContent: {
+                Text("One compact line")
+                    .padding(18)
+            },
+            bottomContent: {
+                Text("Footer")
+                    .padding(12)
+            }
+        )
+        let shortMeasured = Self.size(shortFrame, width: 540)
+        #expect(shortMeasured.width <= 540 && shortMeasured.height > 100 && shortMeasured.height < 260)
+
+        // 2. Fitted mode caps tall content cleanly via ViewThatFits -> ScrollView fallback.
+        let tallFrame = IslandSheetFrame(
+            eyebrow: "Test",
+            title: "Tall sheet",
+            presentation: .popup,
+            bodyMode: .fitted(),
+            availableHeight: 760,
+            hasBottom: false,
+            close: {},
+            lead: { IslandTypeBadge(symbol: "checkmark.circle", tone: .neutral) },
+            headerTrailing: { EmptyView() },
+            headerAction: { EmptyView() },
+            bodyContent: {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0 ..< 45, id: \.self) { index in
+                        Text("Row item \(index) with enough copy to exceed window height")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(18)
+            },
+            bottomContent: { EmptyView() }
+        )
+        let tallMeasured = Self.size(tallFrame, width: 540)
+        #expect(tallMeasured.width <= 540 && tallMeasured.height <= 600 && tallMeasured.height > 300)
+
+        // 3. Filled mode spans popup height cap for transcripts.
+        let filledFrame = IslandSheetFrame(
+            eyebrow: "Moss",
+            title: "Chat",
+            presentation: .popup,
+            bodyMode: .filled,
+            availableHeight: 760,
+            close: {},
+            lead: { IslandTypeBadge(symbol: "sparkles", tone: .moss) },
+            headerTrailing: { EmptyView() },
+            headerAction: { EmptyView() },
+            bodyContent: { Text("Conversation") },
+            bottomContent: { EmptyView() }
+        )
+        let filledMeasured = Self.size(filledFrame, width: 540)
+        #expect(filledMeasured.width <= 540 && filledMeasured.height >= 450 && filledMeasured.height <= 600)
+
+        // 4. Unified stack semantics, id-based equality, dismissal classes, and Esc precedence.
+        let nav = IslandNav()
+        let pickerReq = IslandProjectPickerRequest(title: "Choose", projectTree: [], selectedID: nil) { _ in }
+        nav.openDetail(.route(.task("t-keys")))
+        #expect(nav.sheetStack.count == 1)
+        // Pushing the same route ID does not create a duplicate stack frame.
+        nav.pushDetail(.route(.task("t-keys")))
+        #expect(nav.sheetStack.count == 1)
+
+        nav.presentProjectPicker(pickerReq, push: true)
+        #expect(nav.sheetStack.count == 2)
+        nav.projectSearchQuery = "abc"
+        #expect(nav.sheet?.dismissal == .transient)
+        #expect(nav.sheet?.prefersLargeDetent == true)
+
+        // Esc step 1: clears non-empty search query before popping.
+        #expect(nav.handleEscape() == true)
+        #expect(nav.projectSearchQuery.isEmpty && nav.sheetStack.count == 2)
+
+        // Esc step 2: pops project picker back to task detail.
+        #expect(nav.handleEscape() == true)
+        #expect(nav.sheetStack.count == 1 && nav.selectedRoute == .task("t-keys"))
+
+        // Esc step 3: closes final route.
+        #expect(nav.handleEscape() == true)
+        #expect(nav.sheet == nil && nav.sheetStack.isEmpty)
+        #expect(nav.handleEscape() == false)
+
+        // 5. Shared FilterModels compute live subtitles and reset cleanly.
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let tasksPage = try #require(
+            {
+                if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
+            }()
+        )
+        nav.tasksMode = .suggested
+        nav.tasksFlagFilters = [.high]
+        let tasksModel = IslandTasksFilterModel(app: app, page: tasksPage, projects: app.island.taskProjects, nav: nav, scope: .important)
+        let taskCounts = tasksModel.computeCounts()
+        #expect(tasksModel.activeCount > 0)
+        #expect(!tasksModel.subtitle(counts: taskCounts).isEmpty)
+
+        var scopeState = IslandScope.important
+        IslandTasksFilterModel.reset(nav: nav, scope: Binding(get: { scopeState }, set: { scopeState = $0 }))
+        #expect(nav.tasksMode == .open && nav.tasksFlagFilters.isEmpty && scopeState == .all)
     }
 }
 #endif
