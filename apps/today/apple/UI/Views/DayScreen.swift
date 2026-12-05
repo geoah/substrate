@@ -36,6 +36,11 @@ struct DayScreen<Notices: View>: View {
     @State private var scrollPosition = ScrollPosition(id: IslandTab.now)
     /// Target page during a programmatic tab scroll so intermediate pages don't fight the lens.
     @State private var programmaticScrollTarget: IslandTab?
+    /// Single focus owner shared across bottom text fields inside `IslandSheetFrame`.
+    @FocusState private var sheetInputFocused: Bool
+    #if os(iOS)
+    @State private var compactSheetDetent: PresentationDetent = .medium
+    #endif
     @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .all
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
@@ -188,7 +193,7 @@ struct DayScreen<Notices: View>: View {
                 // the window is one place from edge to edge.
                 GroundView(ground: app.pane.ground)
                 if usesIsland {
-                    islandContent(page, metrics: islandMetrics)
+                    islandContent(metrics: islandMetrics)
                 } else {
                     switch arrangement {
                     case .day:
@@ -221,8 +226,10 @@ struct DayScreen<Notices: View>: View {
                         parts(wide, in: CGSize(width: proxy.size.width, height: height), lead: lead, page: page, column: column, beside: beside)
                     }
                 }
-                if usesIsland, let over = nav.page {
-                    islandPage(over).transition(.opacity).zIndex(2)
+            }
+            .overlay(alignment: .bottom) {
+                if usesIsland {
+                    islandBottomOverlay(metrics: islandMetrics, availableHeight: proxy.size.height)
                 }
             }
             .environment(\.islandColumns, islandMetrics.columns)
@@ -233,43 +240,15 @@ struct DayScreen<Notices: View>: View {
                 let hadPosition = scrollPosition.viewID(type: IslandTab.self) != nil
                 scrollToTab(target, animated: hadPosition)
             }
-            // Light or dark is the ground's to say, for every column: a card is dark on the closing ground
-            // whatever the system's mode, the conversation's card with the rest.
+            // Light or dark is the ground's to say, for every column and overlay sheet: cards and sheets stay dark
+            // on the closing ground whatever the system's mode.
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
             // The ground spans the window's whole height: what is fixed over the day draws it as it lies there.
             .environment(\.windowHeight, height)
-            .sheet(item: Binding(get: { nav.projectPicker }, set: { nav.projectPicker = $0 })) { request in
-                IslandProjectPickerSheet(request: request) {
-                    nav.projectPicker = nil
-                }
-                #if os(macOS)
-                .frame(minWidth: 360, idealWidth: 420, maxWidth: 480, minHeight: 380, idealHeight: 500)
-                #else
-                .preferredColorScheme(app.pane.ground.sheetScheme)
-                .presentationBackground(TodayLook.card.color)
-                .presentationDragIndicator(.visible)
-                #endif
-            }
-            .overlay(alignment: .bottom) {
-                if usesIsland {
-                    islandBottomOverlay(metrics: islandMetrics)
-                }
-            }
-            .overlay {
-                if usesIsland, nav.commandPaletteOpen {
-                    IslandCommandPalette(
-                        app: app, askMoss: askMossAbout, openSettings: openSettings,
-                        close: { withAnimation(Island.motion) { nav.commandPaletteOpen = false } }
-                    )
-                    // An overlay stands outside the ground's scheme, which is the one the palette is drawn in.
-                    .environment(\.colorScheme, app.pane.ground.scheme(in: system))
-                    .zIndex(3)
-                }
-            }
             .background { if usesIsland { islandShortcuts } }
-            // Under a conversation's sheet nothing of the window is seen: a reply's card there shows its send
-            // to nobody, and the sheet has the send's line.
-            .covered(sheetAsking.wrappedValue != nil)
+            // Under a conversation's or compact Island sheet nothing of the window is seen: a reply's card
+            // shows its send to nobody while the sheet hosts `SendLinesOver`.
+            .covered(sheetAsking.wrappedValue != nil || compactSheetPresented.wrappedValue)
             .onChange(of: stands, initial: true) { _, stands in
                 chatBeside = stands.chatBeside
                 chatOverPage = stands.chatOverPage
@@ -277,7 +256,12 @@ struct DayScreen<Notices: View>: View {
             }
             .onChange(of: wantsCard, initial: true) { _, wanted in card(wanted) }
             // Every card of the first drawing has appeared, and said which send it shows.
-            .onAppear { settled = true }
+            .onAppear {
+                settled = true
+                if usesIsland, let asking, nav.sheetStack.isEmpty {
+                    nav.openSheet(.chat(id: asking.id))
+                }
+            }
             .onChange(of: settled) { _, _ in linesMove = true }
             // A page is on the screen: the core is told, since a project's page has what its timeline was written from read.
             .onChange(of: stands.onScreen, initial: true) { _, route in
@@ -299,21 +283,20 @@ struct DayScreen<Notices: View>: View {
         .onChange(of: app.island.openTaskIDs) { _, _ in
             state.followed(open: stillOpen(app.pane))
         }
-        // A tab chosen from anywhere (the palette) stands in place of whatever page was open.
+        // Keep `asking` synchronized when the sheet stack replaces or closes `.chat`.
+        .onChange(of: nav.sheetStack) { _, stack in
+            if usesIsland, let current = asking, !stack.contains(.chat(id: current.id)) {
+                asking = nil
+            }
+        }
+        // A tab chosen from anywhere scrolls the horizontal strip cleanly without covering tabs.
         .onChange(of: nav.tab) { _, newTab in
             if !state.path.isEmpty { state.path = [] }
-            if nav.page != nil { nav.page = nil }
             let target = Island.targetLeadingTab(for: newTab, current: nav.leadingTab, visible: currentVisibleTabColumns)
             if programmaticScrollTarget != target,
                 nav.leadingTab != target || scrollPosition.viewID(type: IslandTab.self) != target
             {
                 scrollToTab(target, animated: true)
-            }
-        }
-        // Selecting a record while chat is open swaps the Island panel to that record without moving any columns.
-        .onChange(of: nav.detailFocusCount) { _, _ in
-            if nav.detail != nil, asking != nil {
-                asking = nil
             }
         }
         // Horizontal swipe/scroll across the strip updates `nav.leadingTab` and keeps the sliding lens in sync.
@@ -367,48 +350,68 @@ struct DayScreen<Notices: View>: View {
             if phase != .active { state.flush() }
         }
         .onDisappear { state.flush() }
-        // A link the app was opened with: its page takes the place of whatever was open, and the day's own closes it.
+        // A link the app was opened with: in island mode open in the unified sheet without covering tabs.
         .onChange(of: links?.waiting, initial: true) { _, waiting in
             guard waiting != nil, let link = links?.take() else { return }
+            if usesIsland {
+                if let route = link.route {
+                    actions.open(route)
+                } else {
+                    nav.closeSheet()
+                }
+                return
+            }
             if chatOverPage { asking = nil }
             withAnimation(state.motion) { state.path = link.route.map { [$0] } ?? [] }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: state.begun)
         .sensoryFeedback(.success, trigger: state.sent)
-        // The chat's screen is its own: it stands over the day in the app's
-        // tint, not the day's ink, so it is attached outside them. Where
-        // the conversation has a place beside the day there is no sheet:
-        // that place shows what was asked for.
-        .sheet(item: sheetAsking) { asking in
-            if usesIsland {
-                islandChat(asking, presentation: .sheet)
-                    // The sheet covers the window: a send that counts under it has its line here, with its Stop.
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
-                    }
-                    #if os(macOS)
-                .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
-                    #else
-                .preferredColorScheme(app.pane.ground.sheetScheme)
-                .presentationBackground(TodayLook.card.color)
-                .presentationDragIndicator(.visible)
-                    #endif
-            } else {
-                NavigationStack {
-                    conversation(asking.door, request: asking.id, closes: true, writes: true)
-                }
-                // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+        #if os(iOS)
+        // Compact iOS (< 820pt): every transient route runs inside one system modal sheet over static tabs.
+        .sheet(isPresented: compactSheetPresented) {
+            if let route = nav.sheet {
+                islandSheetView(route: route, presentation: .nativeSheet, availableHeight: nil)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
                 }
-                #if os(macOS)
-                .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
-                #else
-                // Light or dark as the ground under it says, as the conversation's card beside the day is: a bright
-                // sheet over the closing ground was the one white thing on the screen.
+                .presentationDetents([.medium, .large], selection: $compactSheetDetent)
+                .presentationBackground(TodayLook.card.color)
+                .presentationDragIndicator(.visible)
                 .preferredColorScheme(app.pane.ground.sheetScheme)
-                #endif
+                .environment(\.colorScheme, app.pane.ground.scheme(in: system))
+                .environment(state)
+                .environment(nav)
+                .environment(\.pane, actions)
+                .environment(\.sizes, sizes)
+                .environment(\.words, app.words)
+                .environment(\.ground, app.pane.ground)
+                .environment(\.islandAskMoss, chatScreen == nil ? nil : islandAsk)
+                .environment(\.islandOpenSettings, openSettings)
+                .environment(\.insideIslandSheet, true)
             }
+        }
+        .onChange(of: nav.sheet?.id, initial: true) { _, _ in
+            if let route = nav.sheet {
+                compactSheetDetent = route.prefersLargeDetent ? .large : .medium
+            }
+        }
+        #endif
+        // Legacy non-island modal chat sheet.
+        .sheet(item: sheetAsking) { asking in
+            NavigationStack {
+                conversation(asking.door, request: asking.id, closes: true, writes: true)
+            }
+            // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+            }
+            #if os(macOS)
+            .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
+            #else
+            // Light or dark as the ground under it says, as the conversation's card beside the day is: a bright
+            // sheet over the closing ground was the one white thing on the screen.
+            .preferredColorScheme(app.pane.ground.sheetScheme)
+            #endif
         }
         #if DEBUG
         // A debug build asked to open on the day's conversation, so its
@@ -424,8 +427,29 @@ struct DayScreen<Notices: View>: View {
     }
 
     private var actions: PaneActions {
+        paneActions(pushInsideSheet: false)
+    }
+
+    private var islandSheetActions: PaneActions {
+        paneActions(pushInsideSheet: true)
+    }
+
+    private func paneActions(pushInsideSheet: Bool) -> PaneActions {
         let openURL = openURL
         let state = state
+        let chatHandler: (@MainActor @Sendable (ChatDoor, String?) -> Void)? =
+            if chatScreen != nil {
+                { door, message in
+                    if usesIsland {
+                        openIslandChat(door: door, message: message, push: pushInsideSheet)
+                    } else {
+                        state.flush()
+                        asking = Asking(door: door, message: message)
+                    }
+                }
+            } else {
+                nil
+            }
         return PaneActions(
             // Every command goes through what the screen keeps: what finishes a thing waits there where it can be
             // taken back, and what keeps a thing takes back what waited to close it (`PaneViewState.send`).
@@ -435,16 +459,14 @@ struct DayScreen<Notices: View>: View {
                 if chatOverPage { asking = nil }
                 // Another page is asked for: what a step asked to see of the one before is asked for no more.
                 state.sought = nil
-                // In island mode every record opens in the detail panel (docked right column on iPad/Mac, sliding sheet on phone); tab routes switch tabs.
                 if usesIsland {
                     switch route {
                     case .openTasks:
-                        pickTab(.tasks)
+                        if !pushInsideSheet { pickTab(.tasks) } else { nav.pushDetail(.route(route)) }
                     case .updates:
-                        pickTab(.updates)
+                        if !pushInsideSheet { pickTab(.updates) } else { nav.pushDetail(.route(route)) }
                     default:
-                        nav.page = nil
-                        if nav.detail != nil {
+                        if pushInsideSheet {
                             nav.pushDetail(.route(route))
                         } else {
                             nav.openDetail(.route(route))
@@ -458,17 +480,31 @@ struct DayScreen<Notices: View>: View {
             openURL: { address in
                 if let url = URL(string: address) { openURL(url) }
             },
-            chat: chat)
+            chat: chatHandler)
     }
 
-    /// Opens a conversation over the day in `IslandChatPanel`, where the app
-    /// has the chat's screen.
+    /// Opens a conversation over the day, replacing or pushing onto the unified `IslandSheet` stack.
     private var chat: (@MainActor @Sendable (ChatDoor, String?) -> Void)? {
         guard chatScreen != nil else { return nil }
         let state = state
         return { door, message in
-            state.flush()
-            asking = Asking(door: door, message: message)
+            if usesIsland {
+                openIslandChat(door: door, message: message, push: false)
+            } else {
+                state.flush()
+                asking = Asking(door: door, message: message)
+            }
+        }
+    }
+
+    private func openIslandChat(door: ChatDoor, message: String?, push: Bool) {
+        state.flush()
+        let request = Asking(door: door, message: message)
+        asking = request
+        if push {
+            nav.pushSheet(.chat(id: request.id))
+        } else {
+            nav.openSheet(.chat(id: request.id))
         }
     }
 
@@ -491,14 +527,14 @@ struct DayScreen<Notices: View>: View {
 
         init(width: CGFloat) {
             columns = Island.columns(width)
-            visibleTabColumns = Island.visibleTabColumns(for: columns, rightPanelOpen: false)
+            visibleTabColumns = Island.visibleTabColumns(for: columns)
             tabAreaWidth = width
             pageWidth = max(1, width / CGFloat(visibleTabColumns))
         }
     }
 
     /// Adaptive 1/2/3/4-column horizontal-strip Island layout across iPhone, iPad, and Mac.
-    @ViewBuilder private func islandContent(_ page: PagePresentation?, metrics: IslandLayoutMetrics) -> some View {
+    @ViewBuilder private func islandContent(metrics: IslandLayoutMetrics) -> some View {
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 WindowControlsRoom(showsBackground: false)
@@ -508,26 +544,21 @@ struct DayScreen<Notices: View>: View {
             .frame(maxWidth: .infinity)
             .background { IslandTopBackdrop() }
             .zIndex(1)
-            islandTabPager(metrics: metrics, page: page)
+            islandTabPager(metrics: metrics)
                 .zIndex(0)
         }
     }
 
-    @ViewBuilder private func islandTabPager(metrics: IslandLayoutMetrics, page: PagePresentation?) -> some View {
+    @ViewBuilder private func islandTabPager(metrics: IslandLayoutMetrics) -> some View {
         GeometryReader { pagerProxy in
             let pageHeight = max(1, pagerProxy.size.height)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(Array(IslandTab.allCases.enumerated()), id: \.element) { index, tab in
-                        let isCovered = !state.path.isEmpty && tab == nav.tab
                         IslandPagerPage(
                             app: app,
                             tab: tab,
-                            scope: $projectScope,
-                            coveredRoute: isCovered ? state.path.last : nil,
-                            coveredPage: isCovered ? page : nil,
-                            reduced: reduced,
-                            back: back
+                            scope: $projectScope
                         )
                         .frame(width: metrics.pageWidth, height: pageHeight)
                         .overlay(alignment: .leading) {
@@ -554,44 +585,35 @@ struct DayScreen<Notices: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// ⌘K, ⌘F and Esc, from a hardware keyboard: buttons with no size, since a shortcut needs a control to stand on.
+    /// ⌘K, ⌘N, ⌘F and Esc from a hardware keyboard.
     @ViewBuilder private var islandShortcuts: some View {
-        let escapes = !nav.commandPaletteOpen && (asking != nil || nav.detail != nil || nav.page != nil)
         ZStack {
-            Button("Search and add") { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } }
+            Button("Search and add") { nav.openCommand(mode: .search) }
                 .keyboardShortcut("k", modifiers: .command)
+            Button("New task") {
+                let projectID = nav.selectedProject.flatMap { $0 == TodayKinds.unfiled || $0 == OpenTasksPage.noProject ? nil : $0 }
+                nav.openCommand(mode: .add, projectID: projectID)
+            }
+            .keyboardShortcut("n", modifiers: .command)
             Button("Find") {
                 let visibleTabs = Island.visibleTabs(leading: nav.leadingTab, visible: currentVisibleTabColumns)
                 if visibleTabs == [.now] {
-                    withAnimation(Island.motion) { nav.commandPaletteOpen = true }
+                    nav.openCommand(mode: .search)
                 } else if visibleTabs.contains(.tasks) && !visibleTabs.contains(.updates) {
-                    nav.searchRequestedTab = .tasks
+                    nav.openFilters(for: .tasks)
                 } else if visibleTabs.contains(.updates) && !visibleTabs.contains(.tasks) {
-                    nav.searchRequestedTab = .updates
+                    nav.openFilters(for: .updates)
                 } else {
-                    nav.searchRequestedTab = nav.tab == .updates ? .updates : .tasks
+                    nav.openFilters(for: nav.tab == .updates ? .updates : .tasks)
                 }
             }
             .keyboardShortcut("f", modifiers: .command)
-            // While the palette stands it has its own Esc: two would be one too many.
-            if escapes {
-                Button("Close") { escape() }.keyboardShortcut(.escape, modifiers: [])
+            if nav.sheet != nil {
+                Button("Close") { _ = nav.handleEscape() }
+                    .keyboardShortcut(.escape, modifiers: [])
             }
         }
         .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-    }
-
-    /// Esc closes one thing: the conversation, else the top detail panel, else a page of the island's.
-    private func escape() {
-        if asking != nil {
-            withAnimation(Island.motion) { asking = nil }
-        } else if nav.detailStack.count > 1 {
-            nav.popDetail()
-        } else if nav.detail != nil {
-            nav.closeDetail()
-        } else if nav.page != nil {
-            withAnimation(Island.motion) { nav.page = nil }
-        }
     }
 
     /// What can still be finished, as a finish names it (`TodayCommand.finishing`, "task:" and the id): the day's
@@ -600,173 +622,203 @@ struct DayScreen<Notices: View>: View {
         pane.unfinished.union(app.island.openTaskIDs.map { "task:" + $0 })
     }
 
-    /// Persistent day chat or record-scoped conversation sliding up from the bottom, presented in a sheet, or docked in a right column.
-    private func islandChat(_ asking: Asking, presentation: IslandChatPresentation = .overlay) -> AnyView {
+    /// Persistent day chat or record-scoped conversation rendered inside `IslandSheetFrame` with stack push/pop.
+    @ViewBuilder private func islandChat(
+        _ asking: Asking,
+        canGoBack: Bool,
+        presentation: IslandSheetPresentation,
+        availableHeight: CGFloat?
+    ) -> some View {
         let isDay = asking.door.scope.hasPrefix("day:")
         let about: String? = isDay ? nil : asking.door.name
         let subtitle: String? = isDay ? app.pane.bar.date : nil
         let openMossSettings: (() -> Void)? =
             isDay
-            ? {
-                withAnimation(Island.motion) {
-                    self.asking = nil
-                    nav.openDetail(.mossSettings)
-                }
-            }
+            ? { nav.pushSheet(.detail(.mossSettings)) }
             : nil
-        return AnyView(
-            erasing: IslandChatPanel(
-                about: about,
-                subtitle: subtitle,
-                presentation: presentation,
-                onOpenSettings: openMossSettings,
-                close: { withAnimation(Island.motion) { self.asking = nil } }
-            ) {
-                conversation(asking.door, request: asking.id, closes: false, writes: true)
-                    .id(asking.id)
-            })
+        IslandChatPanel(
+            about: about,
+            subtitle: subtitle,
+            canGoBack: canGoBack,
+            presentation: presentation,
+            availableHeight: availableHeight,
+            onOpenSettings: openMossSettings,
+            back: { nav.popSheet() },
+            close: { nav.closeSheet() }
+        ) {
+            conversation(asking.door, request: asking.id, closes: false, writes: true)
+                .id(asking.id)
+        }
     }
 
-    @ViewBuilder private func islandBottomOverlay(metrics: IslandLayoutMetrics) -> some View {
-        #if os(iOS)
-        let usesPhoneModalDetail = metrics.columns == 1
-        #else
-        let usesPhoneModalDetail = false
-        #endif
-        let showsPhoneModalDetail = usesPhoneModalDetail && nav.detail != nil
-        let showsIslandChat = !usesNativeChatSheet && asking != nil
-        let showsIslandDetail = !usesPhoneModalDetail && !showsIslandChat && nav.detail != nil
-        let activePopupID: String? =
-            if showsIslandChat, let asking {
-                "chat:\(asking.id)"
-            } else if showsIslandDetail, let detail = nav.detail {
-                "detail:\(detail.id)"
-            } else {
-                nil
-            }
+    @ViewBuilder private func islandSheetView(
+        route: IslandSheetRoute,
+        presentation: IslandSheetPresentation,
+        availableHeight: CGFloat?
+    ) -> some View {
+        let chatIsTop: Bool = {
+            if case let .chat(id) = route, asking?.id == id { return true }
+            return false
+        }()
+        let keepChatMounted = asking.map { nav.sheetStack.contains(.chat(id: $0.id)) } ?? false
 
         ZStack(alignment: .bottom) {
+            if keepChatMounted, let asking {
+                let chatCanGoBack = (nav.sheetStack.firstIndex(of: .chat(id: asking.id)) ?? 0) > 0
+                islandChat(
+                    asking,
+                    canGoBack: chatCanGoBack,
+                    presentation: presentation,
+                    availableHeight: availableHeight
+                )
+                .opacity(chatIsTop ? 1 : 0)
+                .allowsHitTesting(chatIsTop)
+                .accessibilityHidden(!chatIsTop)
+            }
+
+            switch route {
+            case let .detail(detail):
+                IslandDetailPanel(
+                    app: app,
+                    detail: detail,
+                    canGoBack: nav.sheetStack.count > 1,
+                    presentation: presentation,
+                    availableHeight: availableHeight,
+                    back: { nav.popSheet() },
+                    close: { nav.closeSheet() }
+                )
+
+            case .chat:
+                EmptyView()
+
+            case let .command(mode):
+                IslandCommandPalette(
+                    app: app,
+                    mode: mode,
+                    query: $nav.commandQuery,
+                    projectID: $nav.commandProjectID,
+                    inputFocused: $sheetInputFocused,
+                    canGoBack: nav.sheetStack.count > 1,
+                    presentation: presentation,
+                    availableHeight: availableHeight,
+                    askMoss: askMossAbout,
+                    openSettings: openSettings,
+                    back: { nav.popSheet() },
+                    close: { nav.closeSheet() }
+                )
+
+            case let .filters(tab):
+                IslandFiltersSheet(
+                    app: app,
+                    tab: tab,
+                    scope: $projectScope,
+                    canGoBack: nav.sheetStack.count > 1,
+                    presentation: presentation,
+                    availableHeight: availableHeight,
+                    back: { nav.popSheet() },
+                    close: { nav.closeSheet() }
+                )
+
+            case let .projectPicker(request):
+                IslandProjectPickerView(
+                    request: request,
+                    query: $nav.projectSearchQuery,
+                    inputFocused: $sheetInputFocused,
+                    canGoBack: nav.sheetStack.count > 1,
+                    presentation: presentation,
+                    availableHeight: availableHeight,
+                    back: { nav.popSheet() },
+                    close: { nav.closeSheet() }
+                )
+            }
+        }
+        .environment(\.pane, islandSheetActions)
+        .environment(\.insideIslandSheet, true)
+        .task(id: route.id) {
+            sheetInputFocused = route.autoFocusesInput
+        }
+    }
+
+    @ViewBuilder private func islandBottomOverlay(metrics: IslandLayoutMetrics, availableHeight: CGFloat) -> some View {
+        let popupRoute = usesCompactNativeSheet ? nil : nav.sheet
+        let needsCatcher = popupRoute?.dismissal == .transient
+        let sheetTransition: AnyTransition =
+            reduced
+            ? .opacity
+            : .asymmetric(
+                insertion: .scale(scale: 0.78, anchor: .bottom)
+                    .combined(with: .offset(y: 24))
+                    .combined(with: .opacity),
+                removal: .scale(scale: 0.86, anchor: .bottom)
+                    .combined(with: .offset(y: 16))
+                    .combined(with: .opacity)
+            )
+
+        ZStack(alignment: .bottom) {
+            if needsCatcher {
+                Color.clear
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if nav.sheetStack.count > 1 {
+                            nav.popSheet()
+                        } else {
+                            nav.closeSheet()
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+
             VStack(spacing: 10) {
-                if showsIslandChat, let asking {
-                    islandChat(asking, presentation: .popup)
+                if let popupRoute {
+                    islandSheetView(route: popupRoute, presentation: .popup, availableHeight: availableHeight)
                         .padding(.horizontal, 12)
-                        .transition(
-                            .asymmetric(
-                                insertion: .scale(scale: 0.78, anchor: .bottom)
-                                    .combined(with: .offset(y: 24))
-                                    .combined(with: .opacity),
-                                removal: .scale(scale: 0.86, anchor: .bottom)
-                                    .combined(with: .offset(y: 16))
-                                    .combined(with: .opacity)
-                            )
-                        )
-                } else if showsIslandDetail, let detail = nav.detail {
-                    IslandDetailPanel(
-                        app: app, detail: detail, canGoBack: nav.detailStack.count > 1, presentation: .popup,
-                        back: { nav.popDetail() }, close: { nav.closeDetail() }
-                    )
-                    .padding(.horizontal, 12)
-                    .transition(
-                        .asymmetric(
-                            insertion: .scale(scale: 0.78, anchor: .bottom)
-                                .combined(with: .offset(y: 24))
-                                .combined(with: .opacity),
-                            removal: .scale(scale: 0.86, anchor: .bottom)
-                                .combined(with: .offset(y: 16))
-                                .combined(with: .opacity)
-                        )
-                    )
+                        .transition(sheetTransition)
                 }
 
                 VStack(spacing: 0) {
                     // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
                     SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
                     IslandBar(
-                        tab: nav.page == nil ? nav.tab : nil,
-                        activeRange: nav.page == nil ? Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns) : nil,
+                        tab: nav.tab,
+                        activeRange: Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns),
                         tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
-                        chatOpen: asking != nil,
-                        paletteOpen: nav.commandPaletteOpen,
+                        chatOpen: nav.isChatActive,
+                        paletteOpen: nav.isCommandOpen,
                         compactPalette: metrics.tabAreaWidth < 430,
                         pick: pickTab,
-                        openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
+                        openPalette: { nav.openCommand(mode: .search) },
                         openChat: chatScreen != nil ? { toggleDayChat() } : nil
                     )
                 }
             }
             .frame(maxWidth: .infinity)
-            .zIndex(showsPhoneModalDetail && activePopupID != nil ? 3 : 0)
-
-            if showsPhoneModalDetail {
-                Color.black.opacity(0.32)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        nav.closeDetail()
-                    }
-                    .transition(.opacity)
-                    .zIndex(1)
-                    .accessibilityHidden(true)
-            }
-            if showsPhoneModalDetail, let detail = nav.detail {
-                IslandDetailPanel(
-                    app: app, detail: detail, canGoBack: nav.detailStack.count > 1,
-                    back: { nav.popDetail() }, close: { nav.closeDetail() }
-                )
-                .transition(.move(edge: .bottom))
-                .zIndex(2)
-            }
         }
-        .animation(.easeOut(duration: 0.22), value: showsPhoneModalDetail)
-        .animation(.snappy(duration: 0.28), value: showsPhoneModalDetail ? nav.detail?.id : nil)
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: activePopupID)
+        .animation(reduced ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.84), value: popupRoute?.id)
     }
 
     private func toggleDayChat() {
-        if asking != nil {
-            withAnimation(Island.motion) { asking = nil }
-        } else if let door = app.pane.composer.chat, let chat {
-            chat(door, nil)
-        }
-    }
-
-    /// Settings, as a page of the island's in place of the tabs' content: on the day's ground, its column
-    /// no wider than a page's, ending above the island.
-    @ViewBuilder private func islandPage(_ over: IslandPage) -> some View {
-        ZStack {
-            GroundView(ground: app.pane.ground)
-            Group {
-                switch over {
-                case .settings:
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Done and Esc: Settings is never a page with no way out.
-                        IslandHeader(title: "Settings", line: nil) {
-                            Button("Done") { withAnimation(Island.motion) { nav.page = nil } }
-                                .keyboardShortcut(.escape, modifiers: [])
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, sizes.side).padding(.top, sizes.columnTop)
-                        SettingsView().scrollContentBackground(.hidden)
-                    }
-                }
-            }
-            .frame(maxWidth: 760)
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: Island.room) }
+        if nav.isChatActive {
+            nav.closeSheet()
+        } else if let door = app.pane.composer.chat {
+            openIslandChat(door: door, message: nil, push: false)
         }
     }
 
     /// Opens Today's persistent Moss chat panel when "Ask Moss" is triggered without a specific record door.
     private var islandAsk: () -> Void {
         {
-            if let door = app.pane.composer.chat, let chat { chat(door, nil) }
+            if let door = app.pane.composer.chat {
+                openIslandChat(door: door, message: nil, push: false)
+            }
         }
     }
 
     /// The palette's "Ask Moss": the conversation opens with the words sent as it does; where the app has no chat the
     /// words go to the assistant from the core.
     private func askMossAbout(_ words: String) {
-        if let door = app.pane.composer.chat, let chat {
-            chat(door, words)
+        if let door = app.pane.composer.chat, chatScreen != nil {
+            openIslandChat(door: door, message: words, push: false)
         } else {
             actions.ask(.day, words)
         }
@@ -775,10 +827,9 @@ struct DayScreen<Notices: View>: View {
     /// A tab of the island: scrolls the horizontal strip when needed without moving static columns for details.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
-        if nav.page != nil { nav.page = nil }
         #if os(iOS)
-        if currentColumns == 1 && !nav.detailStack.isEmpty {
-            nav.detailStack.removeAll()
+        if currentColumns == 1 && !nav.sheetStack.isEmpty {
+            nav.closeSheet()
         }
         #endif
         if !state.path.isEmpty { state.path = [] }
@@ -877,9 +928,9 @@ struct DayScreen<Notices: View>: View {
         return PageColumn.of(path: state.path, selected: state.selected, entries: PageColumn.entries(of: app.pane)).route == .task(task)
     }
 
-    /// A sheet stands over the window: the conversation's, or the one
+    /// A sheet stands over the window: the conversation's, compact Island sheet, or the one
     /// whoever holds the screen put up.
-    private var sheeted: Bool { under || sheetAsking.wrappedValue != nil }
+    private var sheeted: Bool { under || sheetAsking.wrappedValue != nil || compactSheetPresented.wrappedValue }
 
     /// The reply's card of a task as the day has it now: on its page,
     /// whether or not any view draws it.
@@ -955,12 +1006,27 @@ struct DayScreen<Notices: View>: View {
     /// more than one.
     private var chatHasCard: Bool { chatColumn && chatScreen != nil }
 
-    private var usesNativeChatSheet: Bool {
+    private var usesCompactNativeSheet: Bool {
         #if os(iOS)
-        !chatBeside && (!usesIsland || currentColumns == 1)
+        usesIsland && currentColumns == 1
         #else
-        !chatBeside && !usesIsland
+        false
         #endif
+    }
+
+    private var compactSheetPresented: Binding<Bool> {
+        Binding(
+            get: { usesCompactNativeSheet && nav.sheet != nil },
+            set: { presented in
+                if !presented, usesCompactNativeSheet {
+                    nav.closeSheet()
+                }
+            }
+        )
+    }
+
+    private var usesNativeChatSheet: Bool {
+        !chatBeside && !usesIsland
     }
 
     /// What the sheet shows: what was asked for, while the conversation has
@@ -1504,33 +1570,15 @@ private struct IslandTopBackdrop: View {
     }
 }
 
-/// One tab page inside the horizontal Island strip, without `AnyView` type erasure or per-page top chrome.
+/// One static tab page inside the horizontal Island strip.
 private struct IslandPagerPage: View {
     var app: TodayPresentation
     var tab: IslandTab
     @Binding var scope: IslandScope
-    var coveredRoute: TodayRoute?
-    var coveredPage: PagePresentation?
-    var reduced: Bool
-    var back: () -> Void
 
     var body: some View {
-        let covered = coveredRoute != nil && coveredPage != nil
-        ZStack {
-            IslandTabsView(app: app, tab: tab, scope: $scope, addsWindowControlsRoom: false, addsTopEdgeFade: false)
-                .opacity(covered ? 0 : 1)
-                .allowsHitTesting(!covered)
-            if let route = coveredRoute, let page = coveredPage {
-                PageView(page: page, back: back) { EmptyView() }
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
-                    .id(route)
-                    .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
-                    .zIndex(1)
-                    .environment(\.cardPlace, .page(route))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        IslandTabsView(app: app, tab: tab, scope: $scope, addsWindowControlsRoom: false, addsTopEdgeFade: false)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

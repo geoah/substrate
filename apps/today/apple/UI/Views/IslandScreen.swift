@@ -108,6 +108,10 @@ private struct IslandColumnsKey: EnvironmentKey {
     static let defaultValue = 1
 }
 
+private struct InsideIslandSheetKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Opens Settings, where the screen has a way to; nil in a drawing.
     var islandOpenSettings: (() -> Void)? {
@@ -125,6 +129,12 @@ extension EnvironmentValues {
     var islandColumns: Int {
         get { self[IslandColumnsKey.self] }
         set { self[IslandColumnsKey.self] = newValue }
+    }
+
+    /// True while rendering inside an `IslandSheetFrame` so nested record/picker/chat triggers push rather than replace.
+    var insideIslandSheet: Bool {
+        get { self[InsideIslandSheetKey.self] }
+        set { self[InsideIslandSheetKey.self] = newValue }
     }
 }
 
@@ -159,8 +169,29 @@ extension PanePresentation {
     }
 }
 
-/// A page of the island's that is no tab: Settings.
-enum IslandPage: Equatable { case settings }
+/// Input mode of the bottom-anchored command sheet.
+enum IslandCommandMode: String, Equatable {
+    case search
+    case add
+}
+
+/// Container presentation style for `IslandSheetFrame`.
+enum IslandSheetPresentation: Equatable {
+    case popup
+    case nativeSheet
+}
+
+/// Body sizing behavior inside `IslandSheetFrame`.
+enum IslandSheetBodyMode: Equatable {
+    case fitted(anchor: UnitPoint = .top)
+    case filled
+}
+
+/// Outside-tap behavior on macOS and regular iPadOS popups.
+enum IslandSheetDismissal: Equatable {
+    case persistent
+    case transient
+}
 
 /// What opens in the bottom sliding detail panel over any tab.
 enum IslandDetail: Equatable, Identifiable {
@@ -179,6 +210,58 @@ enum IslandDetail: Equatable, Identifiable {
         case let .update(entry): "update:\(entry.id)"
         case let .run(run): "run:\(run.id)"
         case .mossSettings: "moss-settings"
+        }
+    }
+}
+
+/// Canonical 5-route transient sheet stack inside `IslandSheetFrame`.
+enum IslandSheetRoute: Identifiable, Equatable {
+    case detail(IslandDetail)
+    case chat(id: UUID)
+    case command(IslandCommandMode)
+    case filters(IslandTab)
+    case projectPicker(IslandProjectPickerRequest)
+
+    var id: String {
+        switch self {
+        case let .detail(detail): "detail:\(detail.id)"
+        case let .chat(id): "chat:\(id.uuidString)"
+        case let .command(mode): "command:\(mode.rawValue)"
+        case let .filters(tab): "filters:\(tab.rawValue)"
+        case let .projectPicker(request): "picker:\(request.id.uuidString)"
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    var dismissal: IslandSheetDismissal {
+        switch self {
+        case .command, .projectPicker: .transient
+        case .detail, .chat, .filters: .persistent
+        }
+    }
+
+    var prefersLargeDetent: Bool {
+        switch self {
+        case .chat, .command, .projectPicker: true
+        case .detail, .filters: false
+        }
+    }
+
+    var autoFocusesInput: Bool {
+        switch self {
+        case .command:
+            true
+        case .projectPicker:
+            #if os(macOS)
+            true
+            #else
+            false
+            #endif
+        case .detail, .chat, .filters:
+            false
         }
     }
 }
@@ -208,35 +291,47 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     }
 }
 
-/// What one window of the island has open: the tab, the page over it, the
-/// bottom detail sheet stack, the palette, and the Tasks and Updates tabs'
-/// filters. Each window holds its own (`DayScreen`).
+/// What one window of the island has open: the tab, the unified transient
+/// sheet stack, filter state, and drafts. Each window holds its own (`DayScreen`).
 @MainActor @Observable final class IslandNav {
     #if DEBUG
     /// The one peek SUBSTRATE_TODAY_PEEK asks for has been made.
     static var peeked = false
     #endif
-    /// Kept for the tests that read it; the screens use the one in their environment.
-    static let shared = IslandNav()
-    var page: IslandPage?
     /// Now at first; a debug build may be started on another (`SUBSTRATE_TODAY_TAB`).
     var tab: IslandTab = .now
     /// Leading visible page in the horizontal multi-page strip (`Now`, `Tasks`, `Updates`).
     var leadingTab: IslandTab = .now
-    /// Detail sheet navigation stack (`IslandDetailPanel`).
-    var detailStack: [IslandDetail] = []
-    /// Incremented whenever the user focuses/opens a detail record so docked chat steps aside on re-taps too.
-    var detailFocusCount = 0
-    /// The active detail item presented in the bottom sliding panel or right column.
-    var detail: IslandDetail? { detailStack.last }
-    /// The route at the top of the detail stack, when inspecting a `TodayRoute`.
+    /// Unified `IslandSheet` navigation stack (`IslandSheetFrame`).
+    var sheetStack: [IslandSheetRoute] = []
+    /// Top transient sheet route currently shown, if any.
+    var sheet: IslandSheetRoute? { sheetStack.last }
+    /// The active detail item when the top sheet route is `.detail`.
+    var detail: IslandDetail? {
+        if case let .detail(detail) = sheet { detail } else { nil }
+    }
+    /// The route at the top of the sheet stack when inspecting a `TodayRoute`.
     var selectedRoute: TodayRoute? {
         if case let .route(route) = detail { route } else { nil }
     }
-    var projectPicker: IslandProjectPickerRequest?
-    var commandPaletteOpen = false
-    /// ⌘F asked for search in a specific tab: only that tab opens its filter search and clears this.
-    var searchRequestedTab: IslandTab?
+    /// Hoisted draft query for `.command` (`⌘K` search or add task) preserved across push/pop.
+    var commandQuery = ""
+    /// Selected project for `.command(.add)` preserved across pushing `.projectPicker`.
+    var commandProjectID: String? = nil
+    /// Hoisted search query for `.projectPicker`.
+    var projectSearchQuery = ""
+    /// Whether any `.command` sheet is currently open at the top of the stack.
+    var isCommandOpen: Bool {
+        if case .command = sheet { true } else { false }
+    }
+    /// Whether a `.chat` route currently lives in the sheet stack (visible or under pushed settings).
+    var isChatActive: Bool {
+        sheetStack.contains {
+            if case .chat = $0 { true } else { false }
+        }
+    }
+    func isFiltersOpen(for tab: IslandTab) -> Bool { sheet == .filters(tab) }
+
     /// Multi-select project filter shared by Tasks and Updates; empty means follow `scope`.
     var selectedProjects: Set<String> = []
     /// Single-project convenience accessor preserved for row shortcuts and tests.
@@ -248,11 +343,9 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     var tasksGroupBy: IslandTasksGrouping = .project
     var tasksSourceFilter: RecordKind?
     var tasksFlagFilters: Set<IslandTaskFlagFilter> = []
-    var tasksFiltersOpen = false
     var updatesGroupBy: IslandUpdatesGrouping = .project
     var updatesSourceFilter: RecordKind?
     var updatesUnreadOnly = false
-    var updatesFiltersOpen = false
 
     init() {
         #if DEBUG
@@ -264,43 +357,102 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
         #endif
     }
 
-    func show(_ page: IslandPage) { self.page = page }
-    func toggle(_ page: IslandPage) { self.page = self.page == page ? nil : page }
-
     func selectProject(_ id: String?) { selectedProject = id }
     func clearProject() { selectedProjects.removeAll() }
-    func presentProjectPicker(_ request: IslandProjectPickerRequest) { projectPicker = request }
+
+    func openSheet(_ route: IslandSheetRoute, from sourceTab: IslandTab? = nil) {
+        withAnimation(Island.motion) {
+            if let sourceTab { tab = sourceTab }
+            if case .projectPicker = route { projectSearchQuery = "" }
+            sheetStack = [route]
+        }
+    }
+
+    func pushSheet(_ route: IslandSheetRoute) {
+        withAnimation(Island.motion) {
+            guard sheetStack.last != route else { return }
+            if case .projectPicker = route { projectSearchQuery = "" }
+            sheetStack.append(route)
+        }
+    }
+
+    func popSheet() {
+        withAnimation(Island.motion) {
+            guard !sheetStack.isEmpty else { return }
+            let popped = sheetStack.removeLast()
+            if case .projectPicker = popped { projectSearchQuery = "" }
+        }
+    }
+
+    func closeSheet() {
+        withAnimation(Island.motion) {
+            sheetStack.removeAll()
+            commandQuery = ""
+            projectSearchQuery = ""
+        }
+    }
 
     func openDetail(_ item: IslandDetail, from sourceTab: IslandTab? = nil) {
-        withAnimation(Island.motion) {
-            if let sourceTab {
-                tab = sourceTab
-            }
-            detailStack = [item]
-            detailFocusCount += 1
-        }
+        openSheet(.detail(item), from: sourceTab)
     }
 
     func pushDetail(_ item: IslandDetail) {
+        pushSheet(.detail(item))
+    }
+
+    func openCommand(mode: IslandCommandMode = .search, projectID: String? = nil) {
+        if mode == .search, sheet == .command(.search) {
+            closeSheet()
+            return
+        }
         withAnimation(Island.motion) {
-            if detailStack.last != item { detailStack.append(item) }
-            detailFocusCount += 1
+            commandQuery = ""
+            commandProjectID = projectID
+            sheetStack = [.command(mode)]
         }
     }
 
-    func popDetail() {
-        withAnimation(Island.motion) {
-            if !detailStack.isEmpty { detailStack.removeLast() }
+    func openFilters(for tab: IslandTab) {
+        if sheet == .filters(tab) {
+            closeSheet()
+        } else {
+            openSheet(.filters(tab))
         }
     }
 
-    func closeDetail() {
-        withAnimation(Island.motion) { detailStack.removeAll() }
+    func presentProjectPicker(_ request: IslandProjectPickerRequest, push: Bool = false) {
+        if push {
+            pushSheet(.projectPicker(request))
+        } else {
+            openSheet(.projectPicker(request))
+        }
+    }
+
+    /// Universal Esc handler: clear non-empty input query → else pop stack → else close sheet.
+    @discardableResult
+    func handleEscape() -> Bool {
+        if case .command = sheet, !commandQuery.isEmpty {
+            commandQuery = ""
+            return true
+        }
+        if case .projectPicker = sheet, !projectSearchQuery.isEmpty {
+            projectSearchQuery = ""
+            return true
+        }
+        if sheetStack.count > 1 {
+            popSheet()
+            return true
+        }
+        if !sheetStack.isEmpty {
+            closeSheet()
+            return true
+        }
+        return false
     }
 
     /// A record in the detail sheet; nil closes it.
     func inspect(_ route: TodayRoute?) {
-        if let route { openDetail(.route(route)) } else { closeDetail() }
+        if let route { openDetail(.route(route)) } else { closeSheet() }
     }
 
     /// What is open in place, by id: rows and folded sections. The island's own, not the day's
@@ -327,9 +479,8 @@ extension Island {
     }
 
     /// Number of pages from `[Now, Tasks, Updates]` simultaneously visible in the horizontal strip.
-    static func visibleTabColumns(for columns: Int, rightPanelOpen: Bool) -> Int {
-        let available = columns >= 2 && rightPanelOpen ? columns - 1 : columns
-        return min(IslandTab.allCases.count, max(1, available))
+    static func visibleTabColumns(for columns: Int) -> Int {
+        min(IslandTab.allCases.count, max(1, columns))
     }
 
     /// Clamps a leading page so the horizontal strip never overscrolls past `Updates`.
@@ -522,231 +673,250 @@ struct IslandBar: View {
     }
 }
 
-/// Presentation container for `IslandChatPanel`: 1-column bottom overlay, native iOS `.sheet`,
-/// floating on-top `.popup` on macOS/iPadOS, or an explicit `.column`.
-enum IslandChatPresentation: Equatable { case overlay, sheet, popup, column }
+/// Unified 30pt circular Liquid Glass chrome button used inside `IslandSheetFrame` headers (`←`, `⚙`, `✕`).
+struct IslandSheetIconButton: View {
+    @Environment(\.sizes) private var sizes
+    var symbol: String
+    var label: String
+    var tooltip: String? = nil
+    var action: () -> Void
 
-/// Persistent day-chat or record-scoped conversation panel sliding up from the
-/// bottom or floating on top when opened, matching `IslandDetailPanel` styling
-/// with a single header and no inner navigation bar chrome.
-struct IslandChatPanel<Conversation: View>: View {
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(sizes.font(.caption, weight: .bold))
+                .foregroundStyle(.ink)
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .help(tooltip ?? label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Shared shell for every transient surface in Today (`detail`, `chat`, `command`, `filters`, `projectPicker`).
+/// Renders as a content-hugging (`.fitted`) or fixed-height (`.filled`) 16pt floating popup above `IslandBar`
+/// on macOS/regular iPadOS, and inside one system modal sheet (`.nativeSheet`) on compact iOS.
+struct IslandSheetFrame<Lead: View, HeaderTrailing: View, HeaderAction: View, BodyContent: View, BottomContent: View>: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
     @Environment(\.windowHeight) private var windowHeight
-    var about: String?
+
+    var eyebrow: String
+    var title: String
     var subtitle: String? = nil
-    var presentation: IslandChatPresentation = .overlay
-    var onOpenSettings: (() -> Void)? = nil
+    var canGoBack = false
+    var presentation: IslandSheetPresentation = .popup
+    var bodyMode: IslandSheetBodyMode = .fitted()
+    var availableHeight: CGFloat? = nil
+    var hasBottom = false
+    var back: (() -> Void)? = nil
     var close: () -> Void
-    @ViewBuilder var conversation: () -> Conversation
-    @State private var drag: CGFloat = 0
-    #if os(iOS)
-    @State private var keyboardVisible = false
-    #endif
+    @ViewBuilder var lead: () -> Lead
+    @ViewBuilder var headerTrailing: () -> HeaderTrailing
+    @ViewBuilder var headerAction: () -> HeaderAction
+    @ViewBuilder var bodyContent: () -> BodyContent
+    @ViewBuilder var bottomContent: () -> BottomContent
 
-    init(
-        about: String?,
-        subtitle: String? = nil,
-        presentation: IslandChatPresentation = .overlay,
-        onOpenSettings: (() -> Void)? = nil,
-        close: @escaping () -> Void,
-        @ViewBuilder conversation: @escaping () -> Conversation
-    ) {
-        self.about = about
-        self.subtitle = subtitle
-        self.presentation = presentation
-        self.onOpenSettings = onOpenSettings
-        self.close = close
-        self.conversation = conversation
+    private var containerHeight: CGFloat {
+        availableHeight ?? windowHeight ?? 760
     }
 
-    init(
-        about: String?,
-        subtitle: String? = nil,
-        presentedInSheet: Bool,
-        onOpenSettings: (() -> Void)? = nil,
-        close: @escaping () -> Void,
-        @ViewBuilder conversation: @escaping () -> Conversation
-    ) {
-        self.init(
-            about: about,
-            subtitle: subtitle,
-            presentation: presentedInSheet ? .sheet : .overlay,
-            onOpenSettings: onOpenSettings,
-            close: close,
-            conversation: conversation
-        )
+    private var maxPopupHeight: CGFloat {
+        max(260, min(600, containerHeight * 0.72, containerHeight - 120))
     }
 
-    private var panelHeight: CGFloat {
-        let available = windowHeight ?? 760
-        return max(320, min(available * 0.80, max(460, available - 72)))
+    private var filledPopupHeight: CGFloat {
+        max(280, min(580, containerHeight * 0.68, containerHeight - 120))
     }
 
-    private var popupHeight: CGFloat {
-        let available = windowHeight ?? 760
-        return max(260, min(580, available * 0.68, available - 120))
+    private var maxBodyHeight: CGFloat {
+        max(120, maxPopupHeight - (hasBottom ? 160 : 104))
     }
 
-    @ViewBuilder private func chatHeader(showsGrabber: Bool, topPadding: CGFloat = 18) -> some View {
-        let header = VStack(spacing: 10) {
-            if showsGrabber {
-                HStack {
-                    Spacer()
-                    Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
-                    Spacer()
+    var body: some View {
+        let base = VStack(spacing: 0) {
+            header
+            hairline
+            bodyRegion
+            if hasBottom {
+                hairline
+                bottomContent()
+            }
+        }
+        .environment(\.insideIslandSheet, true)
+
+        switch presentation {
+        case .popup:
+            let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.sheet, style: .continuous)
+            base
+                .frame(maxWidth: 540)
+                .modifier(PopupHeightModifier(height: bodyMode == .filled ? filledPopupHeight : nil))
+                .background(TodayLook.card.color, in: shape)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 22, y: 8)
+
+        case .nativeSheet:
+            base
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(TodayLook.card.color.ignoresSafeArea())
+        }
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if canGoBack, let back {
+                    IslandSheetIconButton(symbol: "chevron.left", label: "Back", action: back)
                 }
-                .padding(.top, 8)
+
+                Text(eyebrow.uppercased())
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .foregroundStyle(.inkSecond)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                headerAction()
+
+                IslandSheetIconButton(symbol: "xmark", label: "Close", action: close)
             }
 
-            HStack(spacing: 10) {
-                IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
+            HStack(alignment: .center, spacing: 12) {
+                lead()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(about == nil ? "MOSS" : "CHAT WITH MOSS")
-                        .font(sizes.font(.caption2, weight: .semibold))
-                        .foregroundStyle(.inkSecond)
-                        .lineLimit(1)
-                    Text(about ?? "Today's chat")
-                        .font(sizes.font(.headline, weight: .bold))
+                    Text(title)
+                        .font(sizes.font(.title3, weight: .bold))
                         .foregroundStyle(.ink)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(sizes.font(.caption))
+                            .font(sizes.text.footnote)
                             .foregroundStyle(.inkSecond)
-                            .lineLimit(1)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let onOpenSettings {
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(sizes.font(.caption, weight: .bold))
-                            .foregroundStyle(.ink)
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .help("Configure Moss")
-                    .accessibilityLabel("Configure Moss")
-                }
-
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(sizes.font(.caption, weight: .bold))
-                        .foregroundStyle(.ink)
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle())
-                .accessibilityLabel("Close the conversation")
+                headerTrailing()
             }
-            .padding(.top, showsGrabber ? 0 : topPadding)
-            .padding(.horizontal, 18)
-            .padding(.bottom, 10)
         }
-
-        if showsGrabber {
-            header
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture()
-                        .onChanged { drag = max(0, $0.translation.height) }
-                        .onEnded { value in
-                            if value.translation.height > 120 { close() }
-                            withAnimation(Island.motion) { drag = 0 }
-                        })
-        } else {
-            header
-        }
+        .padding(.top, presentation == .nativeSheet ? 18 : 14)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 12)
     }
 
+    @ViewBuilder private var bodyRegion: some View {
+        switch (presentation, bodyMode) {
+        case let (.popup, .fitted(anchor)):
+            ViewThatFits(in: .vertical) {
+                bodyContent()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    bodyContent()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(anchor)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(maxHeight: maxBodyHeight)
+
+        case (.popup, .filled), (.nativeSheet, .filled):
+            bodyContent()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        case let (.nativeSheet, .fitted(anchor)):
+            ScrollView {
+                bodyContent()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(anchor)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct PopupHeightModifier: ViewModifier {
+    var height: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let height {
+            content.frame(height: height)
+        } else {
+            content
+        }
+    }
+}
+
+/// Persistent day-chat or record-scoped conversation panel presented via `IslandSheetFrame`
+/// (with `← Back` stack support when pushed from a record detail, and `⚙` Moss settings push).
+struct IslandChatPanel<Conversation: View>: View {
+    @Environment(\.sizes) private var sizes
+    var about: String?
+    var subtitle: String? = nil
+    var canGoBack = false
+    var presentation: IslandSheetPresentation = .popup
+    var availableHeight: CGFloat? = nil
+    var onOpenSettings: (() -> Void)? = nil
+    var back: (() -> Void)? = nil
+    var close: () -> Void
+    @ViewBuilder var conversation: () -> Conversation
+    #if os(iOS)
+    @State private var keyboardVisible = false
+    #endif
+
     var body: some View {
-        switch presentation {
-        case .sheet:
-            VStack(spacing: 0) {
-                chatHeader(showsGrabber: false, topPadding: 18)
-                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+        IslandSheetFrame(
+            eyebrow: about == nil ? "MOSS" : "CHAT WITH MOSS",
+            title: about ?? "Today's chat",
+            subtitle: subtitle,
+            canGoBack: canGoBack,
+            presentation: presentation,
+            bodyMode: .filled,
+            availableHeight: availableHeight,
+            hasBottom: false,
+            back: back,
+            close: close,
+            lead: {
+                IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
+            },
+            headerTrailing: { EmptyView() },
+            headerAction: {
+                if let onOpenSettings {
+                    IslandSheetIconButton(
+                        symbol: "slider.horizontal.3",
+                        label: "Configure Moss",
+                        tooltip: "Configure Moss",
+                        action: onOpenSettings
+                    )
+                }
+            },
+            bodyContent: {
                 conversation()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     #if os(iOS)
-                .padding(.bottom, keyboardVisible ? 0 : 8)
+                .padding(.bottom, presentation == .nativeSheet && !keyboardVisible ? 8 : 0)
                     #endif
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(TodayLook.card.color.ignoresSafeArea())
-            #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = true }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = false }
-            }
-            #endif
-
-        case .popup:
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            VStack(spacing: 0) {
-                chatHeader(showsGrabber: false, topPadding: 14)
-                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-                conversation()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: 540)
-            .frame(height: popupHeight)
-            .background(TodayLook.card.color, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 22, y: 8)
-
-        case .column:
-            VStack(spacing: 0) {
-                chatHeader(showsGrabber: false, topPadding: sizes.columnTop)
-                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-                conversation()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(TodayLook.card.color.ignoresSafeArea())
-
-        case .overlay:
-            #if os(macOS)
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            #else
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-            #endif
-
-            VStack(spacing: 0) {
-                chatHeader(showsGrabber: true)
-                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-                conversation()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: 680)
-            #if os(macOS)
-            .frame(height: panelHeight)
-            .background(.card.opacity(0.96), in: shape)
-            .glassEffect(.regular, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
-            .offset(y: drag)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-            #else
-            .frame(maxHeight: panelHeight)
-            .background {
-                shape.fill(TodayLook.card.color.opacity(0.96))
-                .ignoresSafeArea(edges: .bottom)
-            }
-            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
-            .offset(y: drag)
-            #endif
+            },
+            bottomContent: { EmptyView() }
+        )
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = true }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = false }
+        }
+        #endif
     }
 }
 

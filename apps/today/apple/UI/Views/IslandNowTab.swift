@@ -15,10 +15,11 @@ struct IslandNowTab: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.islandOpenSettings) private var openSettings
     @Environment(IslandNav.self) private var envNav: IslandNav?
+    @State private var fallbackNav = IslandNav()
 
     var app: TodayPresentation
 
-    private var nav: IslandNav { envNav ?? IslandNav.shared }
+    private var nav: IslandNav { envNav ?? fallbackNav }
     private var now: IslandNowPresentation { app.island.now }
 
     var body: some View {
