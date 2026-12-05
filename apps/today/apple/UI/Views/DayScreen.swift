@@ -176,7 +176,7 @@ struct DayScreen<Notices: View>: View {
         GeometryReader { proxy in
             // The window's whole height: under a keyboard the room left is lower, and the columns must stay as they are.
             let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let islandMetrics = IslandLayoutMetrics(width: proxy.size.width, detail: nav.detail != nil)
+            let islandMetrics = IslandLayoutMetrics(width: proxy.size.width)
             let columns = DayColumns.fit(width: proxy.size.width, height: height, chat: dayDoor != nil && !usesIsland, sizes: sizes)
             let wide = NextColumns.fit(width: proxy.size.width, height: height, sizes: sizes)
             let stands = standing(columns: columns, wide: wide, column: column, entries: entries)
@@ -310,13 +310,10 @@ struct DayScreen<Notices: View>: View {
                 scrollToTab(target, animated: true)
             }
         }
-        // Selecting a record scrolls the horizontal strip if needed so the source tab stays visible beside the detail column.
+        // Selecting a record while chat is open swaps the Island panel to that record without moving any columns.
         .onChange(of: nav.detailFocusCount) { _, _ in
-            let rightOpen = currentColumns >= 2 && nav.detail != nil
-            let nextVisible = Island.visibleTabColumns(for: currentColumns, rightPanelOpen: rightOpen)
-            let target = Island.targetLeadingTab(for: nav.tab, current: nav.leadingTab, visible: nextVisible)
-            if nav.leadingTab != target || scrollPosition.viewID(type: IslandTab.self) != target {
-                scrollToTab(target, animated: true)
+            if nav.detail != nil, asking != nil {
+                asking = nil
             }
         }
         // Horizontal swipe/scroll across the strip updates `nav.leadingTab` and keeps the sliding lens in sync.
@@ -488,25 +485,15 @@ struct DayScreen<Notices: View>: View {
 
     private struct IslandLayoutMetrics {
         var columns: Int
-        var hasDockedDetail: Bool
-        var hasRightPanel: Bool
         var visibleTabColumns: Int
         var tabAreaWidth: CGFloat
         var pageWidth: CGFloat
 
-        init(width: CGFloat, detail: Bool) {
+        init(width: CGFloat) {
             columns = Island.columns(width)
-            hasDockedDetail = columns >= 2 && detail
-            hasRightPanel = hasDockedDetail
-            visibleTabColumns = Island.visibleTabColumns(for: columns, rightPanelOpen: hasRightPanel)
-            if hasRightPanel {
-                let slotWidth = max(1, (width - 1) / CGFloat(visibleTabColumns + 1))
-                tabAreaWidth = slotWidth * CGFloat(visibleTabColumns)
-                pageWidth = slotWidth
-            } else {
-                tabAreaWidth = width
-                pageWidth = max(1, width / CGFloat(visibleTabColumns))
-            }
+            visibleTabColumns = Island.visibleTabColumns(for: columns, rightPanelOpen: false)
+            tabAreaWidth = width
+            pageWidth = max(1, width / CGFloat(visibleTabColumns))
         }
     }
 
@@ -521,15 +508,8 @@ struct DayScreen<Notices: View>: View {
             .frame(maxWidth: .infinity)
             .background { IslandTopBackdrop() }
             .zIndex(1)
-            HStack(alignment: .top, spacing: 0) {
-                islandTabPager(metrics: metrics, page: page)
-                if metrics.hasRightPanel {
-                    IslandHairline()
-                    islandRightColumn()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .zIndex(0)
+            islandTabPager(metrics: metrics, page: page)
+                .zIndex(0)
         }
     }
 
@@ -571,17 +551,7 @@ struct DayScreen<Notices: View>: View {
                 }
             }
         }
-        .frame(width: metrics.hasRightPanel ? metrics.tabAreaWidth : nil)
-        .frame(maxWidth: metrics.hasRightPanel ? nil : .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder private func islandRightColumn() -> some View {
-        if let detail = nav.detail {
-            IslandDetailPanel(
-                app: app, detail: detail, canGoBack: nav.detailStack.count > 1, presentation: .column,
-                back: { nav.popDetail() }, close: { nav.closeDetail() }
-            )
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// ⌘K, ⌘F and Esc, from a hardware keyboard: buttons with no size, since a shortcut needs a control to stand on.
@@ -658,48 +628,76 @@ struct DayScreen<Notices: View>: View {
     }
 
     @ViewBuilder private func islandBottomOverlay(metrics: IslandLayoutMetrics) -> some View {
-        let showsModalDetail = metrics.columns == 1 && nav.detail != nil
+        #if os(iOS)
+        let usesPhoneModalDetail = metrics.columns == 1
+        #else
+        let usesPhoneModalDetail = false
+        #endif
+        let showsPhoneModalDetail = usesPhoneModalDetail && nav.detail != nil
+        let showsIslandChat = !usesNativeChatSheet && asking != nil
+        let showsIslandDetail = !usesPhoneModalDetail && !showsIslandChat && nav.detail != nil
+        let activePopupID: String? =
+            if showsIslandChat, let asking {
+                "chat:\(asking.id)"
+            } else if showsIslandDetail, let detail = nav.detail {
+                "detail:\(detail.id)"
+            } else {
+                nil
+            }
+
         ZStack(alignment: .bottom) {
-            HStack(spacing: 0) {
-                VStack(spacing: 10) {
-                    if !usesNativeChatSheet, let asking {
-                        islandChat(asking, presentation: .popup)
-                            .padding(.horizontal, 12)
-                            .transition(
-                                .asymmetric(
-                                    insertion: .scale(scale: 0.78, anchor: .bottom)
-                                        .combined(with: .offset(y: 24))
-                                        .combined(with: .opacity),
-                                    removal: .scale(scale: 0.86, anchor: .bottom)
-                                        .combined(with: .offset(y: 16))
-                                        .combined(with: .opacity)
-                                )
+            VStack(spacing: 10) {
+                if showsIslandChat, let asking {
+                    islandChat(asking, presentation: .popup)
+                        .padding(.horizontal, 12)
+                        .transition(
+                            .asymmetric(
+                                insertion: .scale(scale: 0.78, anchor: .bottom)
+                                    .combined(with: .offset(y: 24))
+                                    .combined(with: .opacity),
+                                removal: .scale(scale: 0.86, anchor: .bottom)
+                                    .combined(with: .offset(y: 16))
+                                    .combined(with: .opacity)
                             )
-                    }
-                    VStack(spacing: 0) {
-                        // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
-                        SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
-                        IslandBar(
-                            tab: nav.page == nil ? nav.tab : nil,
-                            activeRange: nav.page == nil ? Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns) : nil,
-                            tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
-                            chatOpen: asking != nil,
-                            paletteOpen: nav.commandPaletteOpen,
-                            compactPalette: metrics.tabAreaWidth < 430,
-                            pick: pickTab,
-                            openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
-                            openChat: chatScreen != nil ? { toggleDayChat() } : nil
                         )
-                    }
+                } else if showsIslandDetail, let detail = nav.detail {
+                    IslandDetailPanel(
+                        app: app, detail: detail, canGoBack: nav.detailStack.count > 1, presentation: .popup,
+                        back: { nav.popDetail() }, close: { nav.closeDetail() }
+                    )
+                    .padding(.horizontal, 12)
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.78, anchor: .bottom)
+                                .combined(with: .offset(y: 24))
+                                .combined(with: .opacity),
+                            removal: .scale(scale: 0.86, anchor: .bottom)
+                                .combined(with: .offset(y: 16))
+                                .combined(with: .opacity)
+                        )
+                    )
                 }
-                .frame(width: metrics.hasRightPanel ? metrics.tabAreaWidth : nil)
-                .frame(maxWidth: metrics.hasRightPanel ? nil : .infinity)
-                if metrics.hasRightPanel {
-                    Spacer(minLength: 0)
+
+                VStack(spacing: 0) {
+                    // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
+                    SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                    IslandBar(
+                        tab: nav.page == nil ? nav.tab : nil,
+                        activeRange: nav.page == nil ? Island.visibleRange(leading: nav.leadingTab, visible: metrics.visibleTabColumns) : nil,
+                        tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
+                        chatOpen: asking != nil,
+                        paletteOpen: nav.commandPaletteOpen,
+                        compactPalette: metrics.tabAreaWidth < 430,
+                        pick: pickTab,
+                        openPalette: { withAnimation(Island.motion) { nav.commandPaletteOpen.toggle() } },
+                        openChat: chatScreen != nil ? { toggleDayChat() } : nil
+                    )
                 }
             }
-            .zIndex(showsModalDetail && asking != nil && !usesNativeChatSheet ? 3 : 0)
-            if showsModalDetail {
+            .frame(maxWidth: .infinity)
+            .zIndex(showsPhoneModalDetail && activePopupID != nil ? 3 : 0)
+
+            if showsPhoneModalDetail {
                 Color.black.opacity(0.32)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
@@ -710,7 +708,7 @@ struct DayScreen<Notices: View>: View {
                     .zIndex(1)
                     .accessibilityHidden(true)
             }
-            if showsModalDetail, let detail = nav.detail {
+            if showsPhoneModalDetail, let detail = nav.detail {
                 IslandDetailPanel(
                     app: app, detail: detail, canGoBack: nav.detailStack.count > 1,
                     back: { nav.popDetail() }, close: { nav.closeDetail() }
@@ -719,9 +717,9 @@ struct DayScreen<Notices: View>: View {
                 .zIndex(2)
             }
         }
-        .animation(.easeOut(duration: 0.22), value: showsModalDetail)
-        .animation(.snappy(duration: 0.28), value: nav.detail?.id)
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: asking?.id)
+        .animation(.easeOut(duration: 0.22), value: showsPhoneModalDetail)
+        .animation(.snappy(duration: 0.28), value: showsPhoneModalDetail ? nav.detail?.id : nil)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: activePopupID)
     }
 
     private func toggleDayChat() {
@@ -774,13 +772,15 @@ struct DayScreen<Notices: View>: View {
         }
     }
 
-    /// A tab of the island: scrolls the horizontal strip when needed and preserves multi-column docked panels.
+    /// A tab of the island: scrolls the horizontal strip when needed without moving static columns for details.
     private func pickTab(_ tab: IslandTab) {
         if chatOverPage { asking = nil }
         if nav.page != nil { nav.page = nil }
+        #if os(iOS)
         if currentColumns == 1 && !nav.detailStack.isEmpty {
             nav.detailStack.removeAll()
         }
+        #endif
         if !state.path.isEmpty { state.path = [] }
         let target = Island.targetLeadingTab(for: tab, current: nav.leadingTab, visible: currentVisibleTabColumns)
         if nav.tab != tab { nav.tab = tab }

@@ -3,9 +3,9 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-/// Presentation style for `IslandDetailPanel`: 1-column bottom sliding overlay
-/// vs docked right-hand column in 2- and 3-column layouts on macOS and iPadOS.
-enum IslandPanelPresentation: Equatable { case overlay, column }
+/// Presentation style for `IslandDetailPanel`: 1-column iPhone bottom sliding overlay,
+/// Island-expanding `.popup` on macOS/iPadOS, or an explicit `.column`.
+enum IslandPanelPresentation: Equatable { case overlay, popup, column }
 
 /// Bottom-sliding or column-docked Liquid Glass panel used across every tab whenever the user taps
 /// a task, meeting, approval, agent session, or linked record (`project`, `person`, etc.).
@@ -46,6 +46,9 @@ struct IslandDetailPanel: View {
 
     private var maxPanelHeight: CGFloat {
         let available = windowHeight ?? 760
+        if presentation == .popup {
+            return max(260, min(600, available * 0.70, available - 120))
+        }
         return max(260, min(available * 0.82, available - 64))
     }
 
@@ -77,9 +80,41 @@ struct IslandDetailPanel: View {
                 showsOverlapOptions = false
             }
 
+        case .popup:
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            VStack(spacing: 0) {
+                header
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        headerHeight = $0
+                    }
+                hairline
+                content
+                if showsFooter {
+                    hairline
+                    footer
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            footerHeight = $0
+                        }
+                }
+            }
+            .frame(maxWidth: 540)
+            .background(TodayLook.card.color, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.75))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.42 : 0.16), radius: 22, y: 8)
+            .environment(state)
+            .onChange(of: detail.id) { _, _ in
+                bodyHeight = nil
+                showsOverlapOptions = false
+            }
+
         case .overlay:
             #if os(macOS)
-            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             #else
             let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
             #endif
@@ -204,7 +239,7 @@ struct IslandDetailPanel: View {
             }
             .padding(.bottom, 12)
         }
-        .padding(.top, presentation == .column ? sizes.columnTop : 0)
+        .padding(.top, presentation == .column ? sizes.columnTop : (presentation == .popup ? 14 : 0))
         .padding(.horizontal, 18)
     }
 
