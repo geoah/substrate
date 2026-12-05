@@ -76,23 +76,26 @@ struct IslandNowTab: View {
     }
 
     private func projectPicker(for item: IslandNeedsYouItem) -> IslandRowProjectPicker? {
+        let projectTree = app.island.assignableProjectTree
         switch item.kind {
         case .urgentTask, .actionTask, .proposedChange:
             guard case let .route(.task(taskID)) = item.target else { return nil }
             let selected = item.project?.suggested == false ? item.project?.id : nil
             return IslandRowProjectPicker(
-                projects: app.island.activeProjects,
+                itemTitle: item.title,
+                projectTree: projectTree,
                 selectedID: selected,
-                enabled: !app.island.activeProjects.isEmpty
+                enabled: !projectTree.isEmpty
             ) { projectID in
                 pane.send(.setProject(task: taskID, project: projectID))
             }
         case .waitingSession, .failedSession:
             guard case let .session(session) = item.target else { return nil }
             return IslandRowProjectPicker(
-                projects: app.island.activeProjects,
+                itemTitle: session.name,
+                projectTree: projectTree,
                 selectedID: session.list,
-                enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+                enabled: app.island.canSetSessionProject && !projectTree.isEmpty,
                 disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
             ) { projectID in
                 pane.send(.setSessionProject(session: session.id, project: projectID))
@@ -193,10 +196,12 @@ struct IslandNowTab: View {
         let chip = app.island.sessionProjects[session.id]
         let detail = [chip == nil ? session.project : nil, session.tool, session.lastLine]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let projectTree = app.island.assignableProjectTree
         let picker = IslandRowProjectPicker(
-            projects: app.island.activeProjects,
+            itemTitle: session.name,
+            projectTree: projectTree,
             selectedID: session.list,
-            enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+            enabled: app.island.canSetSessionProject && !projectTree.isEmpty,
             disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
         ) { projectID in
             pane.send(.setSessionProject(session: session.id, project: projectID))

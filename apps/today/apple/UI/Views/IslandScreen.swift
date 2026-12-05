@@ -3,6 +3,8 @@ import TodayCore
 
 #if os(macOS)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
 #endif
 
 // A quick prototype (proposal 112, the island): the day's screen as three
@@ -227,6 +229,7 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     var selectedRoute: TodayRoute? {
         if case let .route(route) = detail { route } else { nil }
     }
+    var projectPicker: IslandProjectPickerRequest?
     var commandPaletteOpen = false
     /// ⌘F asked for the search: the tab that has one takes the keyboard and puts this down.
     var searchRequested = false
@@ -260,6 +263,7 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
 
     func selectProject(_ id: String?) { selectedProject = id }
     func clearProject() { selectedProjects.removeAll() }
+    func presentProjectPicker(_ request: IslandProjectPickerRequest) { projectPicker = request }
 
     func openDetail(_ item: IslandDetail) {
         withAnimation(Island.motion) { detailStack = [item] }
@@ -446,68 +450,54 @@ struct IslandChatPanel<Conversation: View>: View {
     @Environment(\.windowHeight) private var windowHeight
     var about: String?
     var subtitle: String? = nil
+    var presentedInSheet: Bool = false
     var onOpenSettings: (() -> Void)? = nil
     var close: () -> Void
     @ViewBuilder var conversation: () -> Conversation
     @State private var drag: CGFloat = 0
+    #if os(iOS)
+    @State private var keyboardVisible = false
+    #endif
 
     private var panelHeight: CGFloat {
         let available = windowHeight ?? 760
         return max(320, min(available * 0.80, max(460, available - 72)))
     }
 
-    var body: some View {
-        #if os(macOS)
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        #else
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-        #endif
-
-        VStack(spacing: 0) {
-            VStack(spacing: 10) {
+    @ViewBuilder private func chatHeader(showsGrabber: Bool) -> some View {
+        let header = VStack(spacing: 10) {
+            if showsGrabber {
                 HStack {
                     Spacer()
                     Capsule().fill(.inkQuiet.opacity(0.55)).frame(width: 36, height: 4)
                     Spacer()
                 }
                 .padding(.top, 8)
+            }
 
-                HStack(spacing: 10) {
-                    IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(about == nil ? "MOSS" : "CHAT WITH MOSS")
-                            .font(sizes.font(.caption2, weight: .semibold))
+            HStack(spacing: 10) {
+                IslandTypeBadge(symbol: "sparkles", tone: .moss, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(about == nil ? "MOSS" : "CHAT WITH MOSS")
+                        .font(sizes.font(.caption2, weight: .semibold))
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                    Text(about ?? "Today's chat")
+                        .font(sizes.font(.headline, weight: .bold))
+                        .foregroundStyle(.ink)
+                        .lineLimit(1)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(sizes.font(.caption))
                             .foregroundStyle(.inkSecond)
                             .lineLimit(1)
-                        Text(about ?? "Today's chat")
-                            .font(sizes.font(.headline, weight: .bold))
-                            .foregroundStyle(.ink)
-                            .lineLimit(1)
-                        if let subtitle, !subtitle.isEmpty {
-                            Text(subtitle)
-                                .font(sizes.font(.caption))
-                                .foregroundStyle(.inkSecond)
-                                .lineLimit(1)
-                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if let onOpenSettings {
-                        Button(action: onOpenSettings) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(sizes.font(.caption, weight: .bold))
-                                .foregroundStyle(.ink)
-                                .frame(width: 30, height: 30)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: Circle())
-                        .help("Configure Moss")
-                        .accessibilityLabel("Configure Moss")
-                    }
-
-                    Button(action: close) {
-                        Image(systemName: "xmark")
+                if let onOpenSettings {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "slider.horizontal.3")
                             .font(sizes.font(.caption, weight: .bold))
                             .foregroundStyle(.ink)
                             .frame(width: 30, height: 30)
@@ -515,39 +505,97 @@ struct IslandChatPanel<Conversation: View>: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Circle())
-                    .accessibilityLabel("Close the conversation")
+                    .help("Configure Moss")
+                    .accessibilityLabel("Configure Moss")
                 }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
+
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(sizes.font(.caption, weight: .bold))
+                        .foregroundStyle(.ink)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .accessibilityLabel("Close the conversation")
             }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture()
-                    .onChanged { drag = max(0, $0.translation.height) }
-                    .onEnded { value in
-                        if value.translation.height > 120 { close() }
-                        withAnimation(Island.motion) { drag = 0 }
-                    })
-
-            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
-
-            conversation()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, showsGrabber ? 0 : 18)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
         }
-        .frame(maxWidth: 680)
-        .frame(height: panelHeight)
-        .background(.card.opacity(0.96), in: shape)
-        .glassEffect(.regular, in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
-        .offset(y: drag)
-        #if os(macOS)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        #else
-        .ignoresSafeArea(.container, edges: .bottom)
-        #endif
+
+        if showsGrabber {
+            header
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture()
+                        .onChanged { drag = max(0, $0.translation.height) }
+                        .onEnded { value in
+                            if value.translation.height > 120 { close() }
+                            withAnimation(Island.motion) { drag = 0 }
+                        })
+        } else {
+            header
+        }
+    }
+
+    var body: some View {
+        if presentedInSheet {
+            VStack(spacing: 0) {
+                chatHeader(showsGrabber: false)
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                conversation()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    #if os(iOS)
+                .padding(.bottom, keyboardVisible ? 0 : 8)
+                    #endif
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(TodayLook.card.color.ignoresSafeArea())
+            #if os(iOS)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                withAnimation(.easeOut(duration: 0.25)) { keyboardVisible = false }
+            }
+            #endif
+        } else {
+            #if os(macOS)
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            #else
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
+            #endif
+
+            VStack(spacing: 0) {
+                chatHeader(showsGrabber: true)
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                conversation()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: 680)
+            #if os(macOS)
+            .frame(height: panelHeight)
+            .background(.card.opacity(0.96), in: shape)
+            .glassEffect(.regular, in: shape)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
+            .offset(y: drag)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+            #else
+            .frame(maxHeight: panelHeight)
+            .background {
+                shape.fill(TodayLook.card.color.opacity(0.96))
+                .ignoresSafeArea(edges: .bottom)
+            }
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.22), radius: 26, y: 6)
+            .offset(y: drag)
+            #endif
+        }
     }
 }
 

@@ -724,7 +724,10 @@ struct IslandDetailPanel: View {
         let flagDoor = "door:\(scope):flag"
         let linkRows = taskRelatedRows(taskID: page.id, card: card, suggestion: page.suggestion)
         let nonChatActions = nonChatActions(card.actions)
-        let hasInlineControls = !card.doors.isEmpty || card.holding?.door != nil || card.brief?.first == false
+        let inlineDoors = card.doors.filter { $0.id != "project" }
+        let hasInlineControls = !inlineDoors.isEmpty || card.holding?.door != nil || card.brief?.first == false
+        let projectChip = page.suggestion?.chips.project ?? card.chips.project
+        let assignedProjectID: String? = (projectChip?.suggested == false) ? projectChip?.id : nil
 
         return VStack(alignment: .leading, spacing: 16) {
             // 1. Top-level record info
@@ -734,6 +737,13 @@ struct IslandDetailPanel: View {
                 }
                 if let closure = card.closure {
                     closureCallout(closure)
+                }
+                detailProjectRow(
+                    itemTitle: page.title,
+                    linkedProject: projectChip,
+                    selectedID: assignedProjectID
+                ) { projectID in
+                    pane.send(.setProject(task: page.id, project: projectID))
                 }
                 if let suggestion = page.suggestion {
                     suggestionBody(suggestion)
@@ -779,7 +789,7 @@ struct IslandDetailPanel: View {
                     }
                     if hasInlineControls {
                         VStack(spacing: 0) {
-                            ForEach(card.doors) { door in
+                            ForEach(inlineDoors) { door in
                                 DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
                             }
                             if let door = card.holding?.door {
@@ -1022,7 +1032,17 @@ struct IslandDetailPanel: View {
                     if let host = session.host { PillView(Pill(.neutral, host), symbol: "desktopcomputer") }
                 }
 
-                sessionProjectPicker(session, linkedProject: linkedProject)
+                detailProjectRow(
+                    itemTitle: session.name,
+                    linkedProject: linkedProject,
+                    selectedID: session.list,
+                    enabled: app.island.canSetSessionProject,
+                    disabledNote: app.island.canSetSessionProject
+                        ? nil
+                        : "Waiting for server upgrade (today v10) before session projects can be saved."
+                ) { projectID in
+                    pane.send(.setSessionProject(session: session.id, project: projectID))
+                }
 
                 if let question = session.question, !question.isEmpty {
                     agentCallout(title: "✨ Waiting for your answer") {
@@ -1082,45 +1102,64 @@ struct IslandDetailPanel: View {
         }
     }
 
-    private func sessionProjectPicker(_ session: AgentSession, linkedProject: ProjectChip?) -> some View {
+    private func detailProjectRow(
+        itemTitle: String,
+        linkedProject: ProjectChip?,
+        selectedID: String?,
+        enabled: Bool = true,
+        disabledNote: String? = nil,
+        onSelect: @escaping (String?) -> Void
+    ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let currentTitle = linkedProject.map { ($0.suggested ? "✨ " : "") + IslandProjectOption.short($0.name) } ?? "None"
-        let disabled = !app.island.canSetSessionProject || app.island.activeProjects.isEmpty
+        let projectTree = app.island.assignableProjectTree
+        let disabled = !enabled || projectTree.isEmpty
+        let actionTitle = selectedID == nil ? "Assign project" : "Change project"
+        let currentTitle = linkedProject.map { ($0.suggested ? "✨ " : "") + IslandProjectOption.short($0.name) } ?? "No project"
+
         return VStack(alignment: .leading, spacing: 6) {
-            Menu {
-                ForEach(app.island.activeProjects) { project in
-                    Button {
-                        pane.send(.setSessionProject(session: session.id, project: project.id))
-                    } label: {
-                        if session.list == project.id {
-                            Label(project.name, systemImage: "checkmark")
-                        } else {
-                            Text(project.name)
-                        }
-                    }
-                }
-                if session.list != nil {
-                    Divider()
-                    Button("Clear project") {
-                        pane.send(.setSessionProject(session: session.id, project: nil))
-                    }
-                }
+            Button {
+                (envNav ?? IslandNav.shared).presentProjectPicker(
+                    IslandProjectPickerRequest(
+                        title: actionTitle,
+                        itemTitle: itemTitle,
+                        projectTree: projectTree,
+                        selectedID: selectedID,
+                        select: onSelect
+                    )
+                )
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "folder")
-                        .font(sizes.text.footnote.weight(.medium))
-                        .foregroundStyle(.inkSecond)
-                    Text("Project")
-                        .font(sizes.text.footnote)
-                        .foregroundStyle(.inkSecond)
-                    Spacer(minLength: 8)
-                    Text(currentTitle)
-                        .font(sizes.text.footnote.weight(.semibold))
+                    if let linkedProject {
+                        TileView(tile: linkedProject.tile, size: .chip)
+                    } else {
+                        Image(systemName: "folder")
+                            .font(sizes.text.footnote.weight(.medium))
+                            .foregroundStyle(.inkSecond)
+                            .frame(width: 20, height: 20)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Project")
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkSecond)
+                        Text(currentTitle)
+                            .font(sizes.text.footnote.weight(.semibold))
+                            .foregroundStyle(linkedProject == nil ? .inkSecond : .ink)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Text(actionTitle)
+                        .font(sizes.font(.caption, weight: .semibold))
                         .foregroundStyle(.ink)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(sizes.font(.caption))
-                        .foregroundStyle(.inkQuiet)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            TodayLook.card.color.opacity(scheme == .dark ? 0.60 : 0.90),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -1130,12 +1169,11 @@ struct IslandDetailPanel: View {
                 .contentShape(shape)
             }
             .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .disabled(disabled)
             .opacity(disabled ? 0.55 : 1)
 
-            if !app.island.canSetSessionProject {
-                Text("Waiting for server upgrade (today v10) before session projects can be saved.")
+            if let disabledNote, !disabledNote.isEmpty {
+                Text(disabledNote)
                     .font(sizes.font(.caption))
                     .foregroundStyle(.inkSecond)
                     .padding(.horizontal, 4)

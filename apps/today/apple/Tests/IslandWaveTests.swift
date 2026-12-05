@@ -757,5 +757,89 @@ import TodayCore
             Issue.record("Missing openTasks fixture")
         }
     }
+
+    @Test func chatSheetProjectPickerSheetAndDetailProjectButtonsLayout() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let codingSession = Record(
+            id: "sess-picker",
+            kind: TodayKinds.session,
+            properties: [
+                "name": "Ship project picker",
+                "project": "geoah/lantern",
+                "tool": "t3",
+                "state": "waiting",
+                "at": "2026-11-19T11:28:00Z",
+                "question": "Ready to verify?",
+                "url": "https://app.t3.codes/threads/picker",
+            ],
+            version: 1
+        )
+        state.linked.records["\(codingSession.kind)/\(codingSession.id)"] = codingSession
+        let app = TodayFixtures.present(state, at: "11:30")
+        let tree = app.island.assignableProjectTree
+        #expect(!tree.isEmpty)
+
+        for width: CGFloat in [375, 402, 680] {
+            let sheetChat = IslandChatPanel(about: nil, subtitle: "Thu 19 Nov", presentedInSheet: true, onOpenSettings: {}, close: {}) {
+                Text("Sheet conversation body")
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(width: width, height: 640)
+            let measured = Self.size(sheetChat)
+            #expect(measured.width <= width && measured.height <= 640)
+        }
+
+        let nav = IslandNav()
+        var picked: String? = "initial"
+        let sampleID = try #require(tree.first?.id)
+        let assignRequest = IslandProjectPickerRequest(
+            title: "Assign project",
+            itemTitle: "Long task title that should truncate cleanly on iPhone widths",
+            projectTree: tree,
+            selectedID: nil
+        ) { picked = $0 }
+        let changeRequest = IslandProjectPickerRequest(
+            title: "Change project",
+            itemTitle: "Assigned task",
+            projectTree: tree,
+            selectedID: sampleID
+        ) { picked = $0 }
+
+        nav.presentProjectPicker(assignRequest)
+        #expect(nav.projectPicker?.id == assignRequest.id)
+        nav.projectPicker?.select(sampleID)
+        #expect(picked == sampleID)
+        nav.projectPicker?.select(nil)
+        #expect(picked == nil)
+
+        for width: CGFloat in [375, 420] {
+            for request in [assignRequest, changeRequest] {
+                let sheet = IslandProjectPickerSheet(request: request, close: {})
+                    .frame(width: width, height: 520)
+                let measured = Self.size(sheet)
+                #expect(measured.width <= width && measured.height <= 520)
+            }
+        }
+
+        let paneState = PaneViewState(showsDone: false)
+        for width: CGFloat in [375, 480] {
+            let taskDetail = IslandDetailPanel(app: app, detail: .route(.task("t-keys")), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let taskSize = Self.size(taskDetail, width: width)
+            #expect(taskSize.width <= width && taskSize.height > 0)
+
+            if let session = app.island.now.sessions.first {
+                let sessionDetail = IslandDetailPanel(app: app, detail: .session(session), close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                let sessionSize = Self.size(sessionDetail, width: width)
+                #expect(sessionSize.width <= width && sessionSize.height > 0)
+            } else {
+                Issue.record("Missing waiting session fixture for detail layout test")
+            }
+        }
+    }
 }
 #endif
