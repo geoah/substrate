@@ -852,10 +852,12 @@ struct IslandTasksTab: View {
                     return "✨ \(reason.isEmpty ? "Looks finished" : reason)"
                 }
             }
+        let projectTree = app.island.assignableProjectTree
         let picker = IslandRowProjectPicker(
-            projects: app.island.activeProjects,
+            itemTitle: row.title,
+            projectTree: projectTree,
             selectedID: project?.id,
-            enabled: !app.island.activeProjects.isEmpty
+            enabled: !projectTree.isEmpty
         ) { projectID in
             pane.send(.setProject(task: row.id, project: projectID))
         }
@@ -929,10 +931,12 @@ struct IslandTasksTab: View {
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
+        let projectTree = app.island.assignableProjectTree
         let picker = IslandRowProjectPicker(
-            projects: app.island.activeProjects,
+            itemTitle: session.name,
+            projectTree: projectTree,
             selectedID: session.list,
-            enabled: app.island.canSetSessionProject && !app.island.activeProjects.isEmpty,
+            enabled: app.island.canSetSessionProject && !projectTree.isEmpty,
             disabledReason: app.island.canSetSessionProject ? nil : "Waiting for server upgrade (today v10)"
         ) { projectID in
             pane.send(.setSessionProject(session: session.id, project: projectID))

@@ -103,13 +103,82 @@ struct IslandIconButton: View {
     }
 }
 
-/// Inline project picker configuration for a row or context menu.
+extension IslandPresentation {
+    /// Active projects in nested DFS tree order for single-select project assignment screens.
+    var assignableProjectTree: [IslandProjectOption] {
+        if !activeProjectTree.isEmpty { return activeProjectTree }
+        let filtered = projectTree.filter { $0.active && $0.id != TodayKinds.unfiled }
+        if !filtered.isEmpty { return filtered }
+        return activeProjects.map {
+            IslandProjectOption(id: $0.id, name: $0.name, tile: $0.tile, active: true, opens: $0.route)
+        }
+    }
+}
+
+/// Request payload presenting the reusable nested project selection screen.
+struct IslandProjectPickerRequest: Identifiable {
+    let id = UUID()
+    var title: String
+    var itemTitle: String?
+    var projectTree: [IslandProjectOption]
+    var selectedID: String?
+    var select: (String?) -> Void
+}
+
+/// Project picker configuration for a row, context menu, or detail button.
 struct IslandRowProjectPicker {
-    var projects: [ProjectChip]
+    var itemTitle: String?
+    var projectTree: [IslandProjectOption]
     var selectedID: String?
     var enabled = true
     var disabledReason: String?
     var select: (String?) -> Void
+
+    init(
+        itemTitle: String? = nil,
+        projectTree: [IslandProjectOption],
+        selectedID: String?,
+        enabled: Bool = true,
+        disabledReason: String? = nil,
+        select: @escaping (String?) -> Void
+    ) {
+        self.itemTitle = itemTitle
+        self.projectTree = projectTree
+        self.selectedID = selectedID
+        self.enabled = enabled
+        self.disabledReason = disabledReason
+        self.select = select
+    }
+
+    init(
+        itemTitle: String? = nil,
+        projects: [ProjectChip],
+        selectedID: String?,
+        enabled: Bool = true,
+        disabledReason: String? = nil,
+        select: @escaping (String?) -> Void
+    ) {
+        self.init(
+            itemTitle: itemTitle,
+            projectTree: projects.map {
+                IslandProjectOption(id: $0.id, name: $0.name, tile: $0.tile, active: true, opens: $0.route)
+            },
+            selectedID: selectedID,
+            enabled: enabled,
+            disabledReason: disabledReason,
+            select: select
+        )
+    }
+
+    func makeRequest(isAssigned: Bool) -> IslandProjectPickerRequest {
+        IslandProjectPickerRequest(
+            title: isAssigned ? "Change project" : "Assign project",
+            itemTitle: itemTitle,
+            projectTree: projectTree,
+            selectedID: selectedID,
+            select: select
+        )
+    }
 }
 
 /// Shared geometry and spacing for trailing icon-only row actions (matching `TickMark`).
@@ -233,46 +302,37 @@ struct IslandRowTick: View {
     }
 }
 
-/// Dashed rounded-square `+` menu matching `TickButton` geometry on unlinked rows.
+/// Dashed rounded-square `+` button matching `TickButton` geometry on unlinked rows.
 struct IslandAssignProjectButton: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
+    @Environment(IslandNav.self) private var envNav: IslandNav?
     var picker: IslandRowProjectPicker
     @State private var hovering = false
 
+    private var canPick: Bool {
+        picker.enabled && !picker.projectTree.isEmpty
+    }
+
     var body: some View {
         let box = TickMark.box(sizes)
-        Menu {
-            if picker.enabled && !picker.projects.isEmpty {
-                Section("Assign project") {
-                    ForEach(picker.projects) { option in
-                        Button {
-                            picker.select(option.id)
-                        } label: {
-                            if picker.selectedID == option.id {
-                                Label(option.name, systemImage: "checkmark")
-                            } else {
-                                Text(option.name)
-                            }
-                        }
-                    }
-                }
-            } else if let reason = picker.disabledReason {
-                Button(reason) {}
-                    .disabled(true)
-            }
+        Button {
+            guard canPick else { return }
+            (envNav ?? IslandNav.shared).presentProjectPicker(
+                picker.makeRequest(isAssigned: picker.selectedID != nil)
+            )
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: sizes(12), weight: .bold))
-                .foregroundStyle(hovering ? .ink : .inkSecond)
+                .foregroundStyle(hovering && canPick ? .ink : .inkSecond)
                 .frame(width: sizes.tick, height: sizes.tick)
                 .background(
-                    hovering ? TodayLook.ink.color.opacity(scheme == .dark ? 0.14 : 0.08) : Color.clear,
+                    hovering && canPick ? TodayLook.ink.color.opacity(scheme == .dark ? 0.14 : 0.08) : Color.clear,
                     in: box
                 )
                 .overlay(
                     box.strokeBorder(
-                        TodayLook.inkQuiet.color.opacity(hovering ? 0.95 : 0.70),
+                        TodayLook.inkQuiet.color.opacity(hovering && canPick ? 0.95 : 0.70),
                         style: StrokeStyle(lineWidth: 1.5, dash: [3.5, 2.5])
                     )
                 )
@@ -280,15 +340,17 @@ struct IslandAssignProjectButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .disabled(!canPick)
+        .opacity(canPick ? 1 : 0.45)
         .onHover { hovering = $0 }
-        .help("Assign project")
+        .help(picker.disabledReason ?? "Assign project")
         .accessibilityLabel("Assign project")
     }
 }
 
 private struct IslandRowContextMenu: ViewModifier {
     @Environment(\.pane) private var pane
+    @Environment(IslandNav.self) private var envNav: IslandNav?
     var chip: ProjectChip?
     var picker: IslandRowProjectPicker?
     var actions: [ButtonPresentation]
@@ -301,19 +363,13 @@ private struct IslandRowContextMenu: ViewModifier {
         } else {
             content.contextMenu {
                 if let picker {
-                    if picker.enabled && !picker.projects.isEmpty {
-                        Menu(chip == nil ? "Assign project" : "Change project") {
-                            ForEach(picker.projects) { option in
-                                Button {
-                                    picker.select(option.id)
-                                } label: {
-                                    if picker.selectedID == option.id {
-                                        Label(option.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(option.name)
-                                    }
-                                }
-                            }
+                    if picker.enabled && !picker.projectTree.isEmpty {
+                        Button {
+                            (envNav ?? IslandNav.shared).presentProjectPicker(
+                                picker.makeRequest(isAssigned: chip != nil || picker.selectedID != nil)
+                            )
+                        } label: {
+                            Label(chip == nil ? "Assign project\u{2026}" : "Change project\u{2026}", systemImage: "folder")
                         }
                         if picker.selectedID != nil {
                             Button("Remove project") {
@@ -1150,13 +1206,16 @@ extension IslandFilterPill where Lead == EmptyView {
 
 enum IslandProjectCheckState { case off, mixed, on }
 
+enum IslandProjectSelectionStyle { case checkbox, checkmark }
+
 /// Reusable searchable nested project tree list with folding chevrons, leading priority
-/// stripes, optional task counts, and tri-state or binary checkboxes.
+/// stripes, optional task counts, and tri-state checkboxes or single-select checkmarks.
 struct IslandProjectTreeList: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
 
     var projectTree: [IslandProjectOption]
+    var selectionStyle: IslandProjectSelectionStyle = .checkbox
     var countForOption: (IslandProjectOption, [String: IslandProjectOption], [String: [String]]) -> Int = { option, _, _ in
         option.openCount + option.suggestedCount
     }
@@ -1164,6 +1223,7 @@ struct IslandProjectTreeList: View {
     var onToggle: (IslandProjectOption, [String: [String]]) -> Void
     var focusSearchTrigger: Int = 0
     var maxScrollHeight: CGFloat? = 236
+    var fillsAvailableHeight: Bool = false
     var emptyText: String = "No projects yet."
 
     @State private var query = ""
@@ -1207,6 +1267,16 @@ struct IslandProjectTreeList: View {
                     .padding(.vertical, 6)
                     .padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if fillsAvailableHeight {
+                    Spacer(minLength: 0)
+                }
+            } else if fillsAvailableHeight {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        treeRows(shown: shown, byID: byID, children: children, reserveChevronRoom: hasTreeChildren)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let maxScrollHeight, shown.count > 6 {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
@@ -1244,6 +1314,7 @@ struct IslandProjectTreeList: View {
                 isFolded: foldedBranches.contains(option.id),
                 taskCount: countForOption(option, byID, children),
                 checkState: checkState(option, children),
+                selectionStyle: selectionStyle,
                 onToggleFold: {
                     withAnimation(.snappy) {
                         if foldedBranches.contains(option.id) {
@@ -1384,6 +1455,100 @@ struct IslandProjectTreePicker: View {
     }
 }
 
+/// Reusable modal screen for single-select project assignment using the nested `IslandProjectTreeList`.
+struct IslandProjectPickerSheet: View {
+    @Environment(\.sizes) private var sizes
+    @Environment(\.colorScheme) private var scheme
+
+    var request: IslandProjectPickerRequest
+    var close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                IslandTypeBadge(symbol: "folder", tone: .accent, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(request.title)
+                        .font(sizes.font(.headline, weight: .bold))
+                        .foregroundStyle(.ink)
+                        .lineLimit(1)
+                    if let itemTitle = request.itemTitle, !itemTitle.isEmpty {
+                        Text(itemTitle)
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkSecond)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(sizes.font(.caption, weight: .bold))
+                        .foregroundStyle(.ink)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .keyboardShortcut(.escape, modifiers: [])
+                .accessibilityLabel("Close")
+            }
+            #if os(macOS)
+            .padding(.top, 14)
+            #else
+            .padding(.top, 20)
+            #endif
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+
+            Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+
+            IslandProjectTreeList(
+                projectTree: request.projectTree,
+                selectionStyle: .checkmark,
+                checkState: { option, _ in option.id == request.selectedID ? .on : .off },
+                onToggle: { option, _ in
+                    request.select(option.id)
+                    close()
+                },
+                fillsAvailableHeight: true,
+                emptyText: "No active projects yet."
+            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            if request.selectedID != nil {
+                Rectangle().fill(TodayLook.line(scheme)).frame(height: 0.5)
+                HStack {
+                    Button {
+                        request.select(nil)
+                        close()
+                    } label: {
+                        Label("Remove project", systemImage: "folder.badge.minus")
+                            .font(sizes.text.footnote.weight(.semibold))
+                            .foregroundStyle(.ink)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(TodayLook.fillQuiet.color.opacity(0.85), in: Capsule())
+                            .overlay(Capsule().strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                #if os(macOS)
+                .padding(.bottom, 12)
+                #else
+                .padding(.bottom, 16)
+                #endif
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(TodayLook.card.color.ignoresSafeArea())
+    }
+}
+
 private struct IslandProjectTreeRow: View {
     @Environment(\.sizes) private var sizes
     @Environment(\.colorScheme) private var scheme
@@ -1395,6 +1560,7 @@ private struct IslandProjectTreeRow: View {
     var isFolded: Bool
     var taskCount: Int
     var checkState: IslandProjectCheckState
+    var selectionStyle: IslandProjectSelectionStyle = .checkbox
     var onToggleFold: () -> Void
     var onToggleSelect: () -> Void
 
@@ -1461,7 +1627,7 @@ private struct IslandProjectTreeRow: View {
                             .font(sizes.font(.caption, weight: .medium).monospacedDigit())
                             .foregroundStyle(.inkQuiet)
                     }
-                    checkBox
+                    selectionIndicator
                 }
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
@@ -1486,6 +1652,25 @@ private struct IslandProjectTreeRow: View {
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
         .onHover { hovering = $0 }
+    }
+
+    @ViewBuilder private var selectionIndicator: some View {
+        switch selectionStyle {
+        case .checkbox:
+            checkBox
+        case .checkmark:
+            if checkState == .on {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.action)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var checkBox: some View {

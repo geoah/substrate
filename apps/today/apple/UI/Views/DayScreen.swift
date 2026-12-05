@@ -221,6 +221,18 @@ struct DayScreen<Notices: View>: View {
             .environment(\.colorScheme, app.pane.ground.scheme(in: system))
             // The ground spans the window's whole height: what is fixed over the day draws it as it lies there.
             .environment(\.windowHeight, height)
+            .sheet(item: Binding(get: { nav.projectPicker }, set: { nav.projectPicker = $0 })) { request in
+                IslandProjectPickerSheet(request: request) {
+                    nav.projectPicker = nil
+                }
+                #if os(macOS)
+                .frame(minWidth: 360, idealWidth: 420, maxWidth: 480, minHeight: 380, idealHeight: 500)
+                #else
+                .preferredColorScheme(app.pane.ground.sheetScheme)
+                .presentationBackground(TodayLook.card.color)
+                .presentationDragIndicator(.visible)
+                #endif
+            }
             .overlay(alignment: .bottom) {
                 if island {
                     islandBottomOverlay(width: proxy.size.width)
@@ -321,20 +333,35 @@ struct DayScreen<Notices: View>: View {
         // the conversation has a place beside the day there is no sheet:
         // that place shows what was asked for.
         .sheet(item: sheetAsking) { asking in
-            NavigationStack {
-                conversation(asking.door, request: asking.id, closes: true, writes: true)
+            if island {
+                islandChat(asking, inSheet: true)
+                    // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                    }
+                    #if os(macOS)
+                .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
+                    #else
+                .preferredColorScheme(app.pane.ground.sheetScheme)
+                .presentationBackground(TodayLook.card.color)
+                .presentationDragIndicator(.visible)
+                    #endif
+            } else {
+                NavigationStack {
+                    conversation(asking.door, request: asking.id, closes: true, writes: true)
+                }
+                // The sheet covers the window: a send that counts under it has its line here, with its Stop.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
+                }
+                #if os(macOS)
+                .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
+                #else
+                // Light or dark as the ground under it says, as the conversation's card beside the day is: a bright
+                // sheet over the closing ground was the one white thing on the screen.
+                .preferredColorScheme(app.pane.ground.sheetScheme)
+                #endif
             }
-            // The sheet covers the window: a send that counts under it has its line here, with its Stop.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                SendLinesOver(sends: app.pane.sends, state: state, actions: actions, words: app.words)
-            }
-            #if os(macOS)
-            .frame(minWidth: 520, idealWidth: 640, minHeight: 560, idealHeight: 760)
-            #else
-            // Light or dark as the ground under it says, as the conversation's card beside the day is: a bright
-            // sheet over the closing ground was the one white thing on the screen.
-            .preferredColorScheme(app.pane.ground.sheetScheme)
-            #endif
         }
         #if DEBUG
         // A debug build asked to open on the day's conversation, so its
@@ -496,7 +523,7 @@ struct DayScreen<Notices: View>: View {
     }
 
     /// Persistent day chat or record-scoped conversation sliding up from the bottom over the active tab or detail panel.
-    private func islandChat(_ asking: Asking) -> AnyView {
+    private func islandChat(_ asking: Asking, inSheet: Bool = false) -> AnyView {
         let isDay = asking.door.scope.hasPrefix("day:")
         let about: String? = isDay ? nil : asking.door.name
         let subtitle: String? = isDay ? app.pane.bar.date : nil
@@ -513,6 +540,7 @@ struct DayScreen<Notices: View>: View {
             erasing: IslandChatPanel(
                 about: about,
                 subtitle: subtitle,
+                presentedInSheet: inSheet,
                 onOpenSettings: openMossSettings,
                 close: { withAnimation(Island.motion) { self.asking = nil } }
             ) {
@@ -523,6 +551,7 @@ struct DayScreen<Notices: View>: View {
 
     @ViewBuilder private func islandBottomOverlay(width: CGFloat) -> some View {
         let count = Island.columns(width)
+        let showsOverlayChat = asking != nil && !usesNativeChatSheet
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 // A reply on its way has its line, with its Stop, above the island whatever tab is shown.
@@ -537,12 +566,12 @@ struct DayScreen<Notices: View>: View {
                     openChat: chatScreen != nil ? { toggleDayChat() } : nil
                 )
             }
-            if nav.detail != nil || asking != nil {
+            if nav.detail != nil || showsOverlayChat {
                 Color.black.opacity(0.32)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if asking != nil {
+                        if showsOverlayChat {
                             withAnimation(Island.motion) { self.asking = nil }
                         } else {
                             nav.closeDetail()
@@ -560,13 +589,13 @@ struct DayScreen<Notices: View>: View {
                 .transition(.move(edge: .bottom))
                 .zIndex(2)
             }
-            if let asking {
+            if showsOverlayChat, let asking {
                 islandChat(asking)
                     .transition(.move(edge: .bottom))
                     .zIndex(3)
             }
         }
-        .animation(.easeOut(duration: 0.22), value: nav.detail != nil || asking != nil)
+        .animation(.easeOut(duration: 0.22), value: nav.detail != nil || showsOverlayChat)
         .animation(.snappy(duration: 0.28), value: nav.detail?.id)
         .animation(.snappy(duration: 0.28), value: asking?.id)
     }
@@ -784,6 +813,14 @@ struct DayScreen<Notices: View>: View {
     /// more than one.
     private var chatHasCard: Bool { chatColumn && chatScreen != nil }
 
+    private var usesNativeChatSheet: Bool {
+        #if os(iOS)
+        !chatBeside
+        #else
+        !chatBeside && !island
+        #endif
+    }
+
     /// What the sheet shows: what was asked for, while the conversation has
     /// no place beside the day. A swipe down asks for it no more. Where the
     /// sheet closes because the conversation got such a place (the window
@@ -791,8 +828,7 @@ struct DayScreen<Notices: View>: View {
     /// place shows it.
     private var sheetAsking: Binding<Asking?> {
         Binding(
-            // The island has its own panel for a conversation (`islandChat`).
-            get: { chatBeside || island ? nil : asking },
+            get: { usesNativeChatSheet ? asking : nil },
             set: { shown in
                 guard shown == nil, !chatBeside else { return }
                 asking = nil
