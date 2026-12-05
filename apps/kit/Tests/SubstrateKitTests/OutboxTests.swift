@@ -205,6 +205,8 @@ struct OutboxTests {
         let parked = try #require(await outbox.parked.first)
         try await outbox.discard(parked.id)
         #expect(await outbox.entries.isEmpty)
+        #expect(await outbox.state == .sent)
+        #expect(await outbox.summary.state == .sent)
     }
 
     /// One write that reaches several records goes in one batch, as a task
@@ -523,6 +525,7 @@ struct OutboxEditTests {
         let parked = try #require(await outbox.parked.first)
         try await outbox.resolve(parked.id, keepMine: false)
         #expect(await outbox.entries.isEmpty)
+        #expect(await outbox.state == .sent)
     }
 
     @Test func offlineEditsWaitOnDiskAndGoAsOnePatchUnderTheFirstOnesVersion() async throws {

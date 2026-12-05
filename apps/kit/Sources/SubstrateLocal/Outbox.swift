@@ -740,8 +740,15 @@ public actor Outbox {
             announce()
             throw OutboxNotSaved(reason: error.localizedDescription)
         }
+        syncRefusalState()
         if queues { revision += 1 }
         announce()
+    }
+
+    private func syncRefusalState() {
+        if case .refused = state, file.entries.first(where: \.parked) == nil {
+            state = file.entries.isEmpty ? .sent : .idle
+        }
     }
 
     /// A change the flush makes after the server answered: kept in memory

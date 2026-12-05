@@ -9,29 +9,50 @@ import TodayCore
 /// The tab the island has chosen, drawn in one column.
 struct IslandTabsView: View {
     @Environment(\.sizes) private var sizes
+    @Environment(\.pane) private var pane
     var app: TodayPresentation
     var tab: IslandTab
     @Binding var scope: IslandScope
+    var isSyncing = false
     var addsWindowControlsRoom = true
     var addsTopEdgeFade = true
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: sizes.gap * 1.5) {
+            LazyVStack(alignment: .leading, spacing: sizes.gap * 1.5) {
                 switch tab {
-                case .now: IslandNowTab(app: app)
+                case .now:
+                    IslandNowTab(app: app, isSyncing: isSyncing)
                 case .tasks:
-                    if case let .openTasks(tasks) = app.page(.openTasks) {
-                        IslandTasksTab(app: app, page: tasks, projects: app.island.taskProjects, scope: $scope)
+                    let tasksPage: OpenTasksPage? =
+                        if let precomputed = app.island.tasksPage {
+                            precomputed
+                        } else if case let .openTasks(fallback) = app.page(.openTasks) {
+                            fallback
+                        } else {
+                            nil
+                        }
+                    if let tasksPage {
+                        IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: $scope, isSyncing: isSyncing)
                     }
                 case .updates:
-                    if case let .updates(updates) = app.page(.updates) {
+                    let updatesPage: UpdatesPage? =
+                        if let precomputed = app.island.updatesPage {
+                            precomputed
+                        } else if case let .updates(fallback) = app.page(.updates) {
+                            fallback
+                        } else {
+                            nil
+                        }
+                    if let updatesPage {
                         IslandUpdatesTab(
-                            page: updates,
+                            page: updatesPage,
                             feed: app.island.updates,
                             projects: app.island.updateProjects,
                             scope: $scope,
-                            projectTree: app.island.updateProjectTree
+                            projectTree: app.island.updateProjectTree,
+                            isLoading: app.island.isLoading,
+                            isSyncing: isSyncing
                         )
                     }
                 }
@@ -41,6 +62,12 @@ struct IslandTabsView: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        #if os(iOS)
+        .refreshable {
+            pane.send(.refresh)
+            try? await Task.sleep(for: .milliseconds(450))
+        }
+        #endif
         .contentMargins(.bottom, Island.room, for: .scrollContent)
         .safeAreaInset(edge: .top, spacing: 0) {
             if addsWindowControlsRoom { WindowControlsRoom() }
@@ -62,10 +89,9 @@ private struct OptionalTopEdgeFade: ViewModifier {
 }
 
 /// Whether a project belongs to what the filter shows: picked projects if non-empty, else scope.
-func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Set<String>, scope: IslandScope) -> Bool {
+func islandProjectShown(_ id: String, byID: [String: IslandProjectOption], picked: Set<String>, scope: IslandScope) -> Bool {
     let key = IslandProjectOption.key(id)
     if !picked.isEmpty { return picked.contains(key) }
-    let byID = Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0) })
     let option = byID[key]
     switch scope {
     case .all: return true
@@ -80,6 +106,15 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     case .noProject: return key == TodayKinds.unfiled
     case .closed: return option.map { !$0.active } ?? false
     }
+}
+
+/// Convenience overload when the caller has an array instead of a prebuilt dictionary.
+func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Set<String>, scope: IslandScope) -> Bool {
+    islandProjectShown(
+        id,
+        byID: Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0) }),
+        picked: picked,
+        scope: scope)
 }
 
 // MARK: - Filter Models & Shared Filters Sheet
@@ -143,6 +178,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     var waitingIDs: Set<String> {
+        if app.island.tasksPage != nil || !app.island.waitingTaskIDs.isEmpty {
+            return app.island.waitingTaskIDs
+        }
         guard case let .notWithYou(away) = app.page(.notWithYou) else { return [] }
         return Set(away.waiting.map(\.id) + away.sessions.flatMap { $0.tasks.map(\.id) })
     }
@@ -153,6 +191,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     var hasPrioritySuggestions: Bool {
+        if app.island.tasksPage != nil || app.island.hasPrioritySuggestions {
+            return app.island.hasPrioritySuggestions
+        }
         if case let .priorities(p) = app.page(.priorities) {
             return !p.suggested.isEmpty || p.entries.contains { $0.flag.open }
         }
@@ -169,9 +210,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     func computeCounts() -> Counts {
-        let currentTree = tree
+        let byID = treeByID
         let inProject = page.everything.filter {
-            islandProjectShown($0.id, options: currentTree, picked: nav.selectedProjects, scope: scope)
+            islandProjectShown($0.id, byID: byID, picked: nav.selectedProjects, scope: scope)
         }
         let waiting = waitingIDs
         let matchingNonMode = inProject.flatMap(\.rows).filter { matchesNonModeFilters($0) }
@@ -182,7 +223,7 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
                 app.island.sessions.filter { session in
                     guard !session.putAway && session.state != .finished else { return false }
                     let projectID = app.island.sessionProjects[session.id]?.id ?? TodayKinds.unfiled
-                    return islandProjectShown(projectID, options: currentTree, picked: nav.selectedProjects, scope: scope)
+                    return islandProjectShown(projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
                 }
             } else {
                 []
@@ -336,9 +377,13 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         }
     }
 
-    func matchesProjectAndSource(_ entry: IslandUpdateEntry) -> Bool {
-        islandProjectShown(entry.projectID, options: effectiveTree, picked: nav.selectedProjects, scope: scope)
+    func matchesProjectAndSource(_ entry: IslandUpdateEntry, byID: [String: IslandProjectOption]) -> Bool {
+        islandProjectShown(entry.projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
             && (nav.updatesSourceFilter == nil || entry.originKind == nav.updatesSourceFilter)
+    }
+
+    func matchesProjectAndSource(_ entry: IslandUpdateEntry) -> Bool {
+        matchesProjectAndSource(entry, byID: treeByID)
     }
 
     struct Counts {
@@ -349,8 +394,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     func computeCounts() -> Counts {
-        let matchingNew = feed.newEntries.filter(matchesProjectAndSource)
-        let matchingEarlier = feed.earlierEntries.filter(matchesProjectAndSource)
+        let byID = treeByID
+        let matchingNew = feed.newEntries.filter { matchesProjectAndSource($0, byID: byID) }
+        let matchingEarlier = feed.earlierEntries.filter { matchesProjectAndSource($0, byID: byID) }
         let newItems = matchingNew
         let earlierItems = nav.updatesUnreadOnly ? [] : matchingEarlier
         let running = (newItems + earlierItems).reduce(0) { $0 + $1.runs.filter(\.isRunning).count }
@@ -429,7 +475,15 @@ struct IslandFiltersSheet: View {
     var body: some View {
         switch tab {
         case .updates:
-            if case let .updates(page) = app.page(.updates) {
+            let updatesPage: UpdatesPage? =
+                if let precomputed = app.island.updatesPage {
+                    precomputed
+                } else if case let .updates(fallback) = app.page(.updates) {
+                    fallback
+                } else {
+                    nil
+                }
+            if let page = updatesPage {
                 let model = IslandUpdatesFilterModel(
                     page: page,
                     feed: app.island.updates,
@@ -438,11 +492,12 @@ struct IslandFiltersSheet: View {
                     nav: nav,
                     scope: scope
                 )
+                let byID = model.treeByID
                 let counts = model.computeCounts()
                 let matchingAllCount =
-                    model.feed.newEntries.filter(model.matchesProjectAndSource).count
-                    + model.feed.earlierEntries.filter(model.matchesProjectAndSource).count
-                let unreadCount = model.feed.newEntries.filter(model.matchesProjectAndSource).count
+                    model.feed.newEntries.filter { model.matchesProjectAndSource($0, byID: byID) }.count
+                    + model.feed.earlierEntries.filter { model.matchesProjectAndSource($0, byID: byID) }.count
+                let unreadCount = model.feed.newEntries.filter { model.matchesProjectAndSource($0, byID: byID) }.count
                 let subtitle = model.subtitle(
                     running: counts.running,
                     newCount: counts.newItems.count,
@@ -458,7 +513,15 @@ struct IslandFiltersSheet: View {
             }
 
         case .tasks, .now:
-            if case let .openTasks(page) = app.page(.openTasks) {
+            let tasksPage: OpenTasksPage? =
+                if let precomputed = app.island.tasksPage {
+                    precomputed
+                } else if case let .openTasks(fallback) = app.page(.openTasks) {
+                    fallback
+                } else {
+                    nil
+                }
+            if let page = tasksPage {
                 let model = IslandTasksFilterModel(
                     app: app,
                     page: page,
@@ -809,6 +872,7 @@ struct IslandTasksTab: View {
     var page: OpenTasksPage
     var projects: [IslandProjectOption]
     @Binding var scope: IslandScope
+    var isSyncing = false
 
     var body: some View {
         let model = IslandTasksFilterModel(app: app, page: page, projects: projects, nav: nav, scope: scope)
@@ -816,7 +880,8 @@ struct IslandTasksTab: View {
 
         IslandHeader(
             title: "Tasks",
-            line: model.subtitle(counts: counts)
+            line: model.subtitle(counts: counts),
+            isSyncing: isSyncing
         ) {
             HStack(spacing: 6) {
                 IslandIconButton(symbol: "plus", label: "Add a task", on: nav.sheet == .command(.add)) {
@@ -869,16 +934,25 @@ struct IslandTasksTab: View {
 
     @ViewBuilder private func emptyState(activeCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(emptyLine)
-                .font(sizes.text.body)
-                .foregroundStyle(.inkSecond)
-            if activeCount > 0 {
-                Button("Clear filters") {
-                    withAnimation(Island.motion) {
-                        resetFilters()
-                    }
+            if app.island.isLoading && activeCount == 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading tasks…")
+                        .font(sizes.text.body)
+                        .foregroundStyle(.inkSecond)
                 }
-                .buttonStyle(.today(.small))
+            } else {
+                Text(emptyLine)
+                    .font(sizes.text.body)
+                    .foregroundStyle(.inkSecond)
+                if activeCount > 0 {
+                    Button("Clear filters") {
+                        withAnimation(Island.motion) {
+                            resetFilters()
+                        }
+                    }
+                    .buttonStyle(.today(.small))
+                }
             }
         }
         .padding(16)
@@ -1282,6 +1356,8 @@ struct IslandUpdatesTab: View {
     var projects: [IslandProjectOption]
     @Binding var scope: IslandScope
     var projectTree: [IslandProjectOption] = []
+    var isLoading = false
+    var isSyncing = false
 
     var body: some View {
         let model = IslandUpdatesFilterModel(
@@ -1300,7 +1376,8 @@ struct IslandUpdatesTab: View {
                 running: counts.running,
                 newCount: counts.newItems.count,
                 earlierCount: counts.earlierItems.count
-            )
+            ),
+            isSyncing: isSyncing
         ) {
             if let gotIt = page.gotIt {
                 Button("Mark all read") { pane.perform(gotIt) }
@@ -1311,7 +1388,7 @@ struct IslandUpdatesTab: View {
 
         if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
         filterBar(compactProjects: model.compactProjects, activeCount: model.activeCount)
-        hiddenActivity(effectiveTree: model.effectiveTree)
+        hiddenActivity(byID: model.treeByID)
 
         switch nav.updatesGroupBy {
         case .project:
@@ -1357,16 +1434,25 @@ struct IslandUpdatesTab: View {
 
     @ViewBuilder private func emptyState(activeCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(nav.updatesUnreadOnly ? "Nothing new here." : (page.empty ?? "Nothing here."))
-                .font(sizes.text.body)
-                .foregroundStyle(.inkSecond)
-            if activeCount > 0 {
-                Button("Clear filters") {
-                    withAnimation(Island.motion) {
-                        resetFilters()
-                    }
+            if isLoading && activeCount == 0 {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading updates…")
+                        .font(sizes.text.body)
+                        .foregroundStyle(.inkSecond)
                 }
-                .buttonStyle(.today(.small))
+            } else {
+                Text(nav.updatesUnreadOnly ? "Nothing new here." : (page.empty ?? "Nothing here."))
+                    .font(sizes.text.body)
+                    .foregroundStyle(.inkSecond)
+                if activeCount > 0 {
+                    Button("Clear filters") {
+                        withAnimation(Island.motion) {
+                            resetFilters()
+                        }
+                    }
+                    .buttonStyle(.today(.small))
+                }
             }
         }
         .padding(16)
@@ -1452,9 +1538,9 @@ struct IslandUpdatesTab: View {
     }
 
     /// Agent activity in a project the filter hides.
-    @ViewBuilder private func hiddenActivity(effectiveTree: [IslandProjectOption]) -> some View {
+    @ViewBuilder private func hiddenActivity(byID: [String: IslandProjectOption]) -> some View {
         let hidden = feed.entries.contains {
-            !$0.runs.isEmpty && !islandProjectShown($0.projectID, options: effectiveTree, picked: nav.selectedProjects, scope: scope)
+            !$0.runs.isEmpty && !islandProjectShown($0.projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
         }
         if hidden {
             Button("Show activity in all projects") {

@@ -647,6 +647,18 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
     public var canSetSessionProject = false
     /// Pending proposed changes grouped by target task ID (`task.id` -> `[ApprovalPresentation]`).
     public var taskSuggestions: [String: [ApprovalPresentation]] = [:]
+    /// Precomputed Tasks tab page (avoids main-thread recomputation during SwiftUI body evaluation).
+    public var tasksPage: OpenTasksPage? = nil
+    /// Precomputed Updates tab page (avoids main-thread recomputation during SwiftUI body evaluation).
+    public var updatesPage: UpdatesPage? = nil
+    /// Precomputed open/running waiting task IDs (avoids building `NotWithYouPage` on the main thread).
+    public var waitingTaskIDs: Set<String> = []
+    /// Whether any active project has a pending priority suggestion (avoids building `PrioritiesPage` on the main thread).
+    public var hasPrioritySuggestions = false
+    /// True until the initial repository read completes.
+    public var isLoading = false
+    /// True while initial records, discovery, or windows are still being read from the server.
+    public var isSyncing = false
 
     public init() {}
 
@@ -668,6 +680,12 @@ public struct IslandPresentation: Codable, Equatable, Sendable {
         activeProjects = try values.decodeIfPresent([ProjectChip].self, forKey: .activeProjects) ?? []
         canSetSessionProject = try values.decodeIfPresent(Bool.self, forKey: .canSetSessionProject) ?? false
         taskSuggestions = try values.decodeIfPresent([String: [ApprovalPresentation]].self, forKey: .taskSuggestions) ?? [:]
+        tasksPage = try values.decodeIfPresent(OpenTasksPage.self, forKey: .tasksPage)
+        updatesPage = try values.decodeIfPresent(UpdatesPage.self, forKey: .updatesPage)
+        waitingTaskIDs = try values.decodeIfPresent(Set<String>.self, forKey: .waitingTaskIDs) ?? []
+        hasPrioritySuggestions = try values.decodeIfPresent(Bool.self, forKey: .hasPrioritySuggestions) ?? false
+        isLoading = try values.decodeIfPresent(Bool.self, forKey: .isLoading) ?? false
+        isSyncing = try values.decodeIfPresent(Bool.self, forKey: .isSyncing) ?? false
     }
 
     /// The projects for a tab.

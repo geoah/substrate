@@ -280,7 +280,11 @@ struct IslandRowActionButton: View {
     var button: ButtonPresentation?
     var action: (() -> Void)?
 
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     init(
         symbol: String,
@@ -334,7 +338,9 @@ struct IslandRowActionButton: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? (role == .primary && hovering ? 0.86 : 1) : 0.35)
+        #if os(macOS)
         .onHover { hovering = $0 }
+        #endif
         .help(title)
         .accessibilityLabel(spokenLabel)
     }
@@ -373,7 +379,11 @@ struct IslandAssignProjectButton: View {
     @Environment(\.insideIslandSheet) private var insideSheet
     @Environment(IslandNav.self) private var envNav: IslandNav?
     var picker: IslandRowProjectPicker
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     private var canPick: Bool {
         picker.enabled && !picker.projectTree.isEmpty
@@ -408,7 +418,9 @@ struct IslandAssignProjectButton: View {
         .buttonStyle(.plain)
         .disabled(!canPick)
         .opacity(canPick ? 1 : 0.45)
+        #if os(macOS)
         .onHover { hovering = $0 }
+        #endif
         .help(picker.disabledReason ?? "Assign project")
         .accessibilityLabel("Assign project")
     }
@@ -506,7 +518,11 @@ struct IslandNestedSuggestionRow: View {
     var approval: ApprovalPresentation
     var onInspect: (() -> Void)? = nil
 
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
 
@@ -578,7 +594,9 @@ struct IslandNestedSuggestionRow: View {
                     hovering && onInspect != nil ? (scheme == .dark ? 0.55 : 0.48) : (scheme == .dark ? 0.30 : 0.24)),
                 in: Rectangle()
             )
+            #if os(macOS)
             .onHover { hovering = $0 }
+            #endif
         }
     }
 }
@@ -603,14 +621,18 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var opened: () -> Opened
 
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     private var leadWidth: CGFloat { max(sizes.leadBox, 32) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 0) {
+                HStack(alignment: .center, spacing: 8) {
                     Button(action: action) {
                         HStack(alignment: .center, spacing: 12) {
                             lead().frame(width: leadWidth, height: leadWidth)
@@ -630,9 +652,8 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                                         .font(sizes.text.footnote.weight(.semibold)).foregroundStyle(.inkSecond)
                                         .multilineTextAlignment(.leading)
                                     if let text = preview?.split(whereSeparator: \.isNewline).first {
-                                        let snippet = String(text.prefix(240))
-                                        let parsed = try? AttributedString(markdown: snippet, options: .init(interpretedSyntax: .inlineOnly))
-                                        Text(parsed.map { String($0.characters) } ?? snippet)
+                                        let snippet = stripInlineMarkdown(String(text.prefix(240)))
+                                        Text(snippet)
                                             .font(sizes.text.footnote).foregroundStyle(.ink).lineLimit(2).multilineTextAlignment(.leading)
                                     }
                                 }
@@ -645,14 +666,9 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
                     .buttonStyle(.plain)
                     .disabled(tap == .none)
 
-                    Group(subviews: trailingActions) { subviews in
-                        if !subviews.isEmpty {
-                            HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
-                                ForEach(subviews.prefix(3)) { subview in
-                                    subview
-                                }
-                            }
-                            .padding(.leading, 8)
+                    if assignProject != nil || Accessory.self != EmptyView.self {
+                        HStack(spacing: IslandRowActionMetrics.spacing(sizes)) {
+                            trailingActions
                         }
                     }
                 }
@@ -664,7 +680,9 @@ struct IslandRow<Lead: View, Accessory: View, Opened: View>: View {
             }
             .padding(.horizontal, 16)
             .background(hovering && tap != .none ? TodayLook.ink.color.opacity(0.035) : Color.clear, in: Rectangle())
+            #if os(macOS)
             .onHover { hovering = $0 }
+            #endif
 
             if !suggestions.isEmpty {
                 ForEach(suggestions) { suggestion in
@@ -751,9 +769,10 @@ struct IslandList<Item: Identifiable, Row: View>: View {
     @ViewBuilder var row: (Item) -> Row
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
+        let firstID = items.first?.id
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(items) { item in
+                if item.id != firstID {
                     Rectangle()
                         .fill(TodayLook.line(scheme))
                         .frame(height: 0.5)
@@ -764,6 +783,31 @@ struct IslandList<Item: Identifiable, Row: View>: View {
         }
         .islandCard()
     }
+}
+
+private func stripInlineMarkdown(_ raw: String) -> String {
+    guard raw.contains("`") || raw.contains("*") || raw.contains("[") || raw.contains("~") else {
+        return raw
+    }
+    var out = raw
+    var cursor = out.startIndex
+    while cursor < out.endIndex, let open = out[cursor...].firstIndex(of: "[") {
+        guard let close = out[open...].firstIndex(of: "]") else { break }
+        let afterClose = out.index(after: close)
+        if afterClose < out.endIndex, out[afterClose] == "(",
+            let closeParen = out[afterClose...].firstIndex(of: ")")
+        {
+            let label = String(out[out.index(after: open) ..< close])
+            out.replaceSubrange(open ... closeParen, with: label)
+            cursor = out.index(open, offsetBy: label.count)
+        } else {
+            cursor = afterClose
+        }
+    }
+    out = out.replacingOccurrences(of: "**", with: "")
+    out = out.replacingOccurrences(of: "~~", with: "")
+    out = out.replacingOccurrences(of: "`", with: "")
+    return out
 }
 
 /// Reusable project bucket used across tabs to group items on one card.
@@ -844,29 +888,24 @@ struct IslandGroupedList<Item: Identifiable, GroupTrailing: View, Row: View>: Vi
     @ViewBuilder var row: (Item) -> Row
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(groups.enumerated()), id: \.element.id) { groupIndex, group in
-                if groupIndex > 0 {
-                    Rectangle()
-                        .fill(TodayLook.line(scheme))
-                        .frame(height: 0.5)
-                }
-                IslandGroupHeader(group: group, trailing: groupTrailing)
-                Rectangle()
-                    .fill(TodayLook.line(scheme))
-                    .frame(height: 0.5)
-                ForEach(Array(group.items.enumerated()), id: \.element.id) { itemIndex, item in
-                    if itemIndex > 0 {
-                        Rectangle()
-                            .fill(TodayLook.line(scheme))
-                            .frame(height: 0.5)
-                            .padding(.leading, 16 + max(sizes.leadBox, 32) + 12)
+        LazyVStack(alignment: .leading, spacing: sizes.gap) {
+            ForEach(groups) { group in
+                let firstID = group.items.first?.id
+                VStack(alignment: .leading, spacing: 0) {
+                    IslandGroupHeader(group: group, trailing: groupTrailing)
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(group.items) { item in
+                            Rectangle()
+                                .fill(TodayLook.line(scheme))
+                                .frame(height: 0.5)
+                                .padding(.leading, item.id == firstID ? 0 : 16 + max(sizes.leadBox, 32) + 12)
+                            row(item)
+                        }
                     }
-                    row(item)
                 }
+                .islandCard()
             }
         }
-        .islandCard()
     }
 }
 
@@ -876,7 +915,11 @@ private struct IslandGroupHeader<Item: Identifiable, Trailing: View>: View {
     @Environment(\.colorScheme) private var scheme
     var group: IslandProjectGroup<Item>
     @ViewBuilder var trailing: (IslandProjectGroup<Item>) -> Trailing
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     private var headerOpacity: Double {
         let base = scheme == .dark ? 0.55 : 0.72
@@ -914,7 +957,9 @@ private struct IslandGroupHeader<Item: Identifiable, Trailing: View>: View {
                 .padding(.vertical, 7)
         }
         .background(TodayLook.fillQuiet.color.opacity(headerOpacity), in: Rectangle())
+        #if os(macOS)
         .onHover { hovering = $0 }
+        #endif
     }
 
     private func headerTitle(shape: RoundedRectangle) -> some View {
@@ -957,10 +1002,12 @@ struct IslandCard: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.card, in: shape)
             .clipShape(shape)
+            .background {
+                shape.fill(.card)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.07), radius: 8, y: 3)
+            }
             .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
-            .cardShadow()
     }
 }
 
@@ -1662,7 +1709,11 @@ private struct IslandProjectTreeRow: View {
     var onToggleFold: () -> Void
     var onToggleSelect: () -> Void
 
+    #if os(macOS)
     @State private var hovering = false
+    #else
+    private let hovering = false
+    #endif
 
     private var indent: CGFloat {
         isSearching ? 0 : CGFloat(min(option.depth, 4)) * 16
@@ -1749,7 +1800,9 @@ private struct IslandProjectTreeRow: View {
                 : (hovering ? TodayLook.fillQuiet.color.opacity(0.85) : Color.clear),
             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
+        #if os(macOS)
         .onHover { hovering = $0 }
+        #endif
     }
 
     @ViewBuilder private var selectionIndicator: some View {
@@ -1799,13 +1852,26 @@ struct IslandHeader<Trailing: View>: View {
     @Environment(\.sizes) private var sizes
     var title: String
     var line: String?
+    var isSyncing = false
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(sizes.text.pageTitle).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
-                if let line { Text(line).font(sizes.text.body).foregroundStyle(.inkSecond).lineLimit(1) }
+                HStack(spacing: 6) {
+                    Text(title).font(sizes.text.pageTitle).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
+                    if isSyncing, line == nil {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+                if let line {
+                    HStack(spacing: 6) {
+                        Text(line).font(sizes.text.body).foregroundStyle(.inkSecond).lineLimit(1)
+                        if isSyncing {
+                            ProgressView().controlSize(.mini)
+                        }
+                    }
+                }
             }
             Spacer(minLength: 6)
             trailing()
@@ -1815,7 +1881,9 @@ struct IslandHeader<Trailing: View>: View {
 }
 
 extension IslandHeader where Trailing == EmptyView {
-    init(title: String, line: String?) { self.init(title: title, line: line) { EmptyView() } }
+    init(title: String, line: String?, isSyncing: Bool = false) {
+        self.init(title: title, line: line, isSyncing: isSyncing) { EmptyView() }
+    }
 }
 
 /// A compact command in a section header or an activity card.

@@ -72,6 +72,7 @@ public struct NoticeLineView: View {
         }
         .font(.footnote)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: opens ? 32 : nil)
         .contentShape(.rect)
     }
 }

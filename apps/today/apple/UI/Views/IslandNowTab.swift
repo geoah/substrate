@@ -18,12 +18,13 @@ struct IslandNowTab: View {
     @State private var fallbackNav = IslandNav()
 
     var app: TodayPresentation
+    var isSyncing = false
 
     private var nav: IslandNav { envNav ?? fallbackNav }
     private var now: IslandNowPresentation { app.island.now }
 
     var body: some View {
-        IslandHeader(title: "Now", line: app.pane.bar.date) {
+        IslandHeader(title: "Now", line: app.pane.bar.date, isSyncing: isSyncing) {
             #if !os(macOS)
             if let openSettings {
                 IslandIconButton(symbol: Symbol.settings.systemName, label: "Settings", action: openSettings)
@@ -250,11 +251,22 @@ struct IslandNowTab: View {
         let count = timeline.count(where: Self.isScheduledRow)
         IslandSection(id: "now:schedule", title: "Schedule", count: count == 0 ? nil : "\(count)") {
             if timeline.isEmpty {
-                Text("Nothing else today.")
-                    .font(sizes.text.body)
-                    .foregroundStyle(.inkSecond)
+                if app.island.isLoading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading your day…")
+                            .font(sizes.text.body)
+                            .foregroundStyle(.inkSecond)
+                    }
                     .padding(12)
                     .islandCard()
+                } else {
+                    Text("Nothing else today.")
+                        .font(sizes.text.body)
+                        .foregroundStyle(.inkSecond)
+                        .padding(12)
+                        .islandCard()
+                }
             } else {
                 IslandList(items: timeline) { item in
                     switch item {

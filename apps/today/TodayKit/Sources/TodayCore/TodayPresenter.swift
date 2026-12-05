@@ -56,6 +56,13 @@ public enum TodayPresenter {
         out.writing = state.exchanges.contains { $0.state == .writing }
         out.runs = engine.agentRuns
         out.island = engine.island(pane: out.pane, runs: out.runs)
+        out.island.isLoading = !day.read
+        out.island.isSyncing =
+            !day.read
+            || state.linked.phase == .reading
+            || (state.linked.link?.signedIn == true && state.linked.link?.online != false
+                && ((state.discovery == nil && state.discoveryProblem == nil)
+                    || (state.windows.readAt == nil && state.windowsProblem == nil)))
         return out
     }
 

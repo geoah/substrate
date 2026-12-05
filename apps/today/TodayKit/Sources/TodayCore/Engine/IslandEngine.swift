@@ -141,6 +141,8 @@ extension DayEngine {
         let tasks = openTasksPage
         let updates = updatesPage
         let feed = IslandUpdateFeed(page: updates, runs: runs)
+        out.tasksPage = tasks
+        out.updatesPage = updates
         out.updates = feed
         out.openTaskIDs = listedTasks.map(\.id)
         out.canSetSessionProject = day.discovery.sessionList ?? false
@@ -149,8 +151,16 @@ extension DayEngine {
         }
 
         // The projects, with what the pages alone do not say: who waits, and what the lists say of themselves.
+        let waitingHolds = waitingOnSomeone
         var waiting: [String: Int] = [:]
-        for hold in waitingOnSomeone { waiting[IslandProjectOption.key(hold.task.list ?? OpenTasksPage.noProject), default: 0] += 1 }
+        for hold in waitingHolds { waiting[IslandProjectOption.key(hold.task.list ?? OpenTasksPage.noProject), default: 0] += 1 }
+        out.waitingTaskIDs = Set(
+            waitingHolds.map(\.task.id)
+                + sessions.filter { $0.state == .running }.flatMap { self.tasks(of: $0).map(\.id) })
+        out.hasPrioritySuggestions = day.lists.contains { list in
+            guard list.active, let suggested = flagSuggestion(list.path)?.flag else { return false }
+            return suggested != list.flag
+        }
         func projects(_ tab: IslandProjectTab) -> [IslandProjectOption] {
             var options = IslandProjectOption.options(tasks: tasks, updates: updates, tab: tab, feed: feed)
             for index in options.indices {
