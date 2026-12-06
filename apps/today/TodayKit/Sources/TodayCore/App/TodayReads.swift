@@ -80,6 +80,13 @@ enum TodayReads {
         } catch let error as ServerError where error.status == 403 {
             found.appleEvents = false
         }
+        do {
+            found.memoryRelations = try await declaration(client, TodayKinds.memoryRelation) != nil
+        } catch is InsufficientScope {
+            found.memoryRelations = false
+        } catch let error as ServerError where error.status == 403 {
+            found.memoryRelations = false
+        }
         if !found.present.contains(TodayKinds.task) {
             found.taskMoves = false
             found.taskParent = false

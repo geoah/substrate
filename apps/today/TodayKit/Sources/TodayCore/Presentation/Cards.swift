@@ -1005,6 +1005,27 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// A lightweight knowledge-graph provenance chip explaining why a task or origin was linked.
+    public struct ProvenanceChip: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var label: String
+        public var rationale: String
+        public var sourceLabel: String
+        public var confidence: Int
+        public var sources: [String]
+
+        public init(
+            id: String, label: String, rationale: String, sourceLabel: String, confidence: Int, sources: [String] = []
+        ) {
+            self.id = id
+            self.label = label
+            self.rationale = rationale
+            self.sourceLabel = sourceLabel
+            self.confidence = confidence
+            self.sources = sources
+        }
+    }
+
     public var id: String
     public var chips: Chips
     /// Why it matters, where a record says so and the row's own line says
@@ -1032,6 +1053,8 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public var links: [SourceLink] = []
     /// Related records composed from the task's origin, artifacts, URL, and open steps.
     public var related: [RelatedRecord] = []
+    /// Grounded knowledge-graph provenance chips explaining links (`mneme.rxtx.dev/memory/relation`).
+    public var provenance: [ProvenanceChip] = []
     /// Classified origin record kind when the task came from a PR, Slack, Email, Linear, etc.
     public var closure: TaskClosureProposal?
     public var originKind: RecordKind? = nil

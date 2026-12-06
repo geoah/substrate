@@ -62,6 +62,9 @@ public enum TodayKinds {
         "providers.\(authority)/linear/issue", "providers.\(authority)/notion/page",
     ]
 
+    /// A grounded semantic relationship in the owner's personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
+    public static let memoryRelation = "mneme.rxtx.dev/memory/relation"
+
     /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"
     public static let architect = "\(authority)/assistant/architect"

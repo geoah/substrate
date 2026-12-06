@@ -628,6 +628,9 @@ struct StepWriteTests {
         // Nor whether sessions can store an explicit project (`list` ref, today 10).
         #expect(fresh.stale(at: Date()) && fresh.sessionList == nil)
         fresh.sessionList = false
+        // Nor whether the optional mneme knowledge-graph relation kind is declared.
+        #expect(fresh.stale(at: Date()) && fresh.memoryRelations == nil)
+        fresh.memoryRelations = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }

@@ -261,11 +261,55 @@ extension DayEngine {
         let enriched = taskEnrichment(task, moss: card.moss)
         card.originKind = enriched.originKind
         card.related = enriched.related
+        card.provenance = provenanceChips(for: task)
         card.actions = enriched.actions
         card.closure = closureProposal(for: task)
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
         if !task.isProposed { start(&card, task) }
         return card
+    }
+
+    /// Up to three provenance chips from active `memory/relation` records matching the task or its origin.
+    func provenanceChips(for task: TaskItem) -> [TaskCard.ProvenanceChip] {
+        guard !day.relations.isEmpty else { return [] }
+        let matchedPaths = [task.path] + (task.origin.map { [$0] } ?? [])
+        var seenIDs = Set<String>()
+        var picked: [MemoryRelation] = []
+        for path in matchedPaths {
+            for rel in day.activeRelations(for: path) where seenIDs.insert(rel.id).inserted {
+                picked.append(rel)
+                if picked.count >= 3 { break }
+            }
+            if picked.count >= 3 { break }
+        }
+        return picked.map { rel in
+            let outgoing = matchedPaths.contains(rel.subject)
+            let otherPath = outgoing ? rel.object : rel.subject
+            let otherLabel = entityLabel(for: otherPath)
+            let label: String
+            if otherLabel.isEmpty {
+                label = rel.predicateLabel
+            } else if outgoing {
+                label = "\(rel.predicateLabel) \(otherLabel)"
+            } else {
+                label = "\(otherLabel) \(rel.predicateLabel.lowercased())"
+            }
+            return TaskCard.ProvenanceChip(
+                id: rel.id,
+                label: label,
+                rationale: rel.rationale,
+                sourceLabel: "\(rel.sourceLabel) (\(rel.confidence)%)",
+                confidence: rel.confidence,
+                sources: rel.sources
+            )
+        }
+    }
+
+    private func entityLabel(for path: String) -> String {
+        if let list = day.lists.first(where: { $0.path == path }) { return list.name }
+        if let person = day.people[path] { return person.name }
+        if let linkedTask = day.tasks.first(where: { $0.path == path }) { return linkedTask.name }
+        return path.split(separator: "/").last.map(String.init) ?? ""
     }
 
     /// Whether two texts say the same words, whatever their marks and case.
