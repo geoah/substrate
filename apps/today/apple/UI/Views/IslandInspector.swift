@@ -29,6 +29,8 @@ struct IslandDetailPanel: View {
 
     @State private var showsOverlapOptions = false
     @State private var fallbackState = PaneViewState()
+    @State private var prepEdits: [String: String] = [:]
+    @State private var prepReviewEvents: [String: String] = [:]
 
     private var state: PaneViewState { envState ?? fallbackState }
 
@@ -61,6 +63,8 @@ struct IslandDetailPanel: View {
         .environment(state)
         .onChange(of: detail.id) { _, _ in
             showsOverlapOptions = false
+            prepEdits = [:]
+            prepReviewEvents = [:]
         }
     }
 
@@ -630,6 +634,10 @@ struct IslandDetailPanel: View {
                 }
             }
 
+            if let prep = card.prep {
+                prepCallout(prep)
+            }
+
             // 2. Related records (steps + origin/source links + evidence)
             if card.steps != nil || card.addStep != nil || !linkRows.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -897,6 +905,269 @@ struct IslandDetailPanel: View {
         }
         .buttonStyle(.today(primary ? .primary : .secondary))
         .disabled(!button.enabled)
+    }
+
+    @ViewBuilder
+    private func prepCallout(_ prep: TaskCard.PrepCard) -> some View {
+        agentCallout(title: "✨ Chief of Staff Prep") {
+            VStack(alignment: .leading, spacing: 10) {
+                switch prep.state {
+                case .none:
+                    Text("Prepare a concise brief with linked context and human-approved draft actions.")
+                        .font(sizes.text.footnote)
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Prepare brief") {
+                        pane.send(.requestPrep(task: prep.taskID))
+                    }
+                    .buttonStyle(.today(.secondary))
+
+                case .requested:
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Preparing brief\u{2026}")
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                    }
+
+                case .approved:
+                    HStack(alignment: .center, spacing: 8) {
+                        Label("Approved and executed.", systemImage: "checkmark.circle.fill")
+                            .font(sizes.text.footnote.weight(.medium))
+                            .foregroundStyle(.ink)
+                        Spacer(minLength: 4)
+                        Button("Refresh brief") {
+                            pane.send(.requestPrep(task: prep.taskID))
+                        }
+                        .buttonStyle(.today(.secondary))
+                    }
+
+                case .dismissed:
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("Dismissed.")
+                            .font(sizes.text.footnote)
+                            .foregroundStyle(.inkSecond)
+                        Spacer(minLength: 4)
+                        Button("Prepare brief") {
+                            pane.send(.requestPrep(task: prep.taskID))
+                        }
+                        .buttonStyle(.today(.secondary))
+                    }
+
+                case .ready, .countdown, .executing, .failed:
+                    prepBody(prep)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func prepBody(_ prep: TaskCard.PrepCard) -> some View {
+        if let risk = prep.riskLevel, !risk.isEmpty {
+            WrapLayout(spacing: sizes.betweenChips) {
+                let tone: Pill.Kind = risk == "high" ? .urgent : (risk == "medium" ? .caution : .neutral)
+                PillView(Pill(tone, "\(risk.capitalized) risk"))
+                if let confidence = prep.confidence {
+                    PillView(Pill(.neutral, "\(confidence)% confidence"))
+                }
+            }
+        }
+
+        if let summary = prep.summary, !summary.isEmpty {
+            RecordMarkdownText(summary)
+                .font(sizes.text.body)
+                .foregroundStyle(.ink)
+        }
+
+        if !prep.missingChecks.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Unverified checks")
+                    .font(sizes.font(.caption, weight: .semibold))
+                    .foregroundStyle(.cautionWords)
+                ForEach(Array(prep.missingChecks.enumerated()), id: \.offset) { _, gap in
+                    Text("- \(gap)")
+                        .font(sizes.font(.caption))
+                        .foregroundStyle(.inkSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(TodayLook.fillQuiet.color.opacity(0.6), in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+        }
+
+        if !prep.sources.isEmpty {
+            WrapLayout(spacing: 6) {
+                ForEach(prep.sources) { source in
+                    Button(source.title) {
+                        if let url = URL(string: source.url) {
+                            pane.openURL(url)
+                        }
+                    }
+                    .buttonStyle(.today(.secondary))
+                }
+            }
+        }
+
+        if let error = prep.error, !error.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(error)
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.cautionWords)
+                    .fixedSize(horizontal: false, vertical: true)
+                if prep.actions.isEmpty {
+                    Button("Retry brief") {
+                        pane.send(.requestPrep(task: prep.taskID))
+                    }
+                    .buttonStyle(.today(.secondary))
+                }
+            }
+        }
+
+        if prep.state == .countdown, let until = prep.countdownUntil {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = max(1, Int(ceil(until.timeIntervalSince(context.date))))
+                HStack(spacing: 10) {
+                    Text("Sending in \(remaining)s\u{2026}")
+                        .font(sizes.text.footnote.weight(.medium))
+                        .foregroundStyle(.ink)
+                    Spacer(minLength: 4)
+                    Button("Cancel") {
+                        pane.send(.cancelPrepAction(task: prep.taskID))
+                    }
+                    .buttonStyle(.today(.secondary))
+                }
+            }
+        } else if prep.state == .executing {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Executing approved actions\u{2026}")
+                    .font(sizes.text.footnote)
+                    .foregroundStyle(.inkSecond)
+            }
+        }
+
+        let busy = prep.state == .countdown || prep.state == .executing
+        if !prep.actions.isEmpty {
+            let currentEdits = Dictionary(uniqueKeysWithValues: prep.actions.map { ($0.id, prepEdits[$0.id] ?? $0.editableText) })
+            let ghReview = prep.actions.first { $0.callable == TodayKinds.githubSubmitReview }
+            let activeReviewEvent = ghReview.flatMap { prepReviewEvents[$0.id] ?? $0.reviewEvent }
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(prep.actions) { action in
+                    prepActionEditor(
+                        action,
+                        prep: prep,
+                        busy: busy,
+                        edits: currentEdits,
+                        reviewEvent: prepReviewEvents[action.id] ?? action.reviewEvent)
+                }
+
+                let supportedCount = prep.actions.filter(\.supported).count
+                HStack(spacing: 8) {
+                    if supportedCount >= 2, let prepID = prep.prepID {
+                        Button("Approve Both") {
+                            pane.send(.executeAllPrepActions(task: prep.taskID, prepID: prepID, edits: currentEdits, reviewEvent: activeReviewEvent))
+                        }
+                        .buttonStyle(.today(.primary))
+                        .disabled(busy)
+                    }
+                    if let prepID = prep.prepID {
+                        Button("Dismiss") {
+                            pane.send(.dismissPrep(task: prep.taskID, prepID: prepID))
+                        }
+                        .buttonStyle(.today(.secondary))
+                        .disabled(busy)
+                    }
+                }
+            }
+        } else if let prepID = prep.prepID {
+            Button("Dismiss") {
+                pane.send(.dismissPrep(task: prep.taskID, prepID: prepID))
+            }
+            .buttonStyle(.today(.secondary))
+            .disabled(busy)
+        }
+    }
+
+    @ViewBuilder
+    private func prepActionEditor(
+        _ action: TaskCard.PrepActionCard, prep: TaskCard.PrepCard, busy: Bool, edits: [String: String], reviewEvent: String?
+    ) -> some View {
+        let textBinding = Binding(
+            get: { edits[action.id] ?? action.editableText },
+            set: { prepEdits[action.id] = $0 }
+        )
+        let eventBinding = Binding(
+            get: { reviewEvent ?? "approve" },
+            set: { prepReviewEvents[action.id] = $0 }
+        )
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(action.label)
+                    .font(sizes.text.footnote.weight(.semibold))
+                    .foregroundStyle(.ink)
+                if let target = action.targetLabel, !target.isEmpty {
+                    Text(target)
+                        .font(sizes.font(.caption).monospaced())
+                        .foregroundStyle(.inkSecond)
+                }
+            }
+            if !action.summary.isEmpty {
+                Text(action.summary)
+                    .font(sizes.font(.caption))
+                    .foregroundStyle(.inkSecond)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if action.callable == TodayKinds.githubSubmitReview {
+                Picker("Verdict", selection: eventBinding) {
+                    Text("Approve").tag("approve")
+                    Text("Comment").tag("comment")
+                }
+                .pickerStyle(.segmented)
+                .disabled(busy)
+            }
+            TextField(
+                action.callable == TodayKinds.githubSubmitReview ? "Review comment" : "Draft reply",
+                text: textBinding,
+                axis: .vertical
+            )
+            .textFieldStyle(.plain)
+            .font(sizes.text.footnote)
+            .padding(8)
+            .background(TodayLook.fillQuiet.color, in: RoundedRectangle(cornerRadius: TodayLook.Radius.control, style: .continuous))
+            .disabled(busy)
+
+            if let reason = action.unsupportedReason, !action.supported {
+                Text(reason)
+                    .font(sizes.font(.caption))
+                    .foregroundStyle(.cautionWords)
+            } else if let prepID = prep.prepID {
+                let buttonTitle: String =
+                    if action.callable == TodayKinds.githubSubmitReview {
+                        (reviewEvent ?? "approve") == "comment" ? "Post Comment" : "Approve PR"
+                    } else if action.callable == TodayKinds.slackPostMessage {
+                        "Send Reply"
+                    } else {
+                        action.label
+                    }
+                Button(buttonTitle) {
+                    pane.send(
+                        .executePrepAction(
+                            task: prep.taskID, prepID: prepID, actionID: action.id,
+                            editedText: textBinding.wrappedValue,
+                            reviewEvent: action.callable == TodayKinds.githubSubmitReview ? eventBinding.wrappedValue : nil))
+                }
+                .buttonStyle(.today(.secondary))
+                .disabled(busy)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TodayLook.fillQuiet.color.opacity(0.45), in: RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous))
     }
 
     // MARK: - Session Detail (1. Info, 2. Related records, 3. Actions)

@@ -1103,6 +1103,12 @@ func (ds *dataset) callHostFunction(ctx context.Context, fn *vocabulary.Function
 			return nil, 0, err
 		}
 		out, ok, _ = ds.runQueryTool(ctx, scope, m)
+	case vocabulary.HostFunctionNeighborhood:
+		scope, err := ds.heldScope(ctx, queryScope{all: true, rows: vocabulary.DefaultReadRows})
+		if err != nil {
+			return nil, 0, err
+		}
+		out, ok, _ = ds.runNeighborhoodTool(ctx, scope, m)
 	case vocabulary.HostFunctionWait:
 		return nil, 0, fmt.Errorf("%w: %s waits on the background jobs of the CALLING AGENT's thread, and a direct call has none: declare an agent carrying %s as a tool and call the agent",
 			substrate.ErrForbidden, fn.Identity(), fn.Identity())

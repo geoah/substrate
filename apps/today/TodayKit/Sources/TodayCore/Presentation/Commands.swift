@@ -373,4 +373,17 @@ public enum TodayCommand: Codable, Equatable, Hashable, Sendable {
     /// A reply and its send, a place opened, a task taken back: each thing
     /// a person can do there is a `StartCommand` (Presentation/StartCards.swift).
     case start(StartCommand)
+
+    // MARK: Chief of Staff Prep (proposal 113 L3.3)
+
+    /// Request an on-demand Chief of Staff preparation brief for an open task.
+    case requestPrep(task: String)
+    /// Execute one human-approved action drafted on a preparation brief.
+    case executePrepAction(task: String, prepID: String, actionID: String, editedText: String?, reviewEvent: String?)
+    /// Execute all supported actions drafted on a preparation brief (`Approve Both`).
+    case executeAllPrepActions(task: String, prepID: String, edits: [String: String], reviewEvent: String?)
+    /// Cancel a pending 10-second countdown for a Chief of Staff action execution.
+    case cancelPrepAction(task: String)
+    /// Dismiss a preparation brief without executing any external writes.
+    case dismissPrep(task: String, prepID: String)
 }

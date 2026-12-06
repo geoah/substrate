@@ -264,9 +264,122 @@ extension DayEngine {
         card.provenance = provenanceChips(for: task)
         card.actions = enriched.actions
         card.closure = closureProposal(for: task)
+        card.prep = prepCard(for: task)
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.
         if !task.isProposed { start(&card, task) }
         return card
+    }
+
+    /// Chief of Staff preparation brief card and pull-first request CTA (`~/prep/prep`).
+    func prepCard(for task: TaskItem) -> TaskCard.PrepCard? {
+        let hasAddon = !(day.discovery.prepBriefKind ?? "").isEmpty
+        guard let brief = day.preps[task.path] else {
+            guard hasAddon, task.isOpen || task.isProposed else { return nil }
+            return TaskCard.PrepCard(taskID: task.id, state: .none)
+        }
+
+        let activeRun = day.prepRuns[task.id]
+        let state: TaskCard.PrepCard.State
+        var countdownUntil: Date?
+        var pendingActionID: String?
+        var error = brief.error
+
+        if let activeRun {
+            switch activeRun.phase {
+            case let .counting(until):
+                state = .countdown
+                countdownUntil = until
+                pendingActionID = activeRun.actionID
+            case .executing:
+                state = .executing
+                pendingActionID = activeRun.actionID
+            case let .failed(words):
+                state = .failed
+                error = words
+                pendingActionID = activeRun.actionID
+            }
+        } else {
+            switch brief.status {
+            case .requested: state = .requested
+            case .ready: state = .ready
+            case .approved: state = .approved
+            case .dismissed: state = .dismissed
+            case .failed: state = .failed
+            }
+        }
+
+        var sourceLinks: [SourceLink] = []
+        var seenURLs = Set<String>()
+        for path in brief.sources {
+            for link in day.links(for: path) where seenURLs.insert(link.url).inserted {
+                sourceLinks.append(link)
+            }
+        }
+
+        let actionCards: [TaskCard.PrepActionCard] = brief.actions.map { action in
+            let editableText: String
+            let reviewEvent: String?
+            let targetLabel: String?
+            let supported: Bool
+            let unsupportedReason: String?
+            let requiresCountdown: Bool
+
+            switch action.callable {
+            case TodayKinds.githubSubmitReview:
+                editableText = activeRun?.edits[action.id] ?? action.payload["body"]?.text ?? ""
+                reviewEvent = activeRun?.reviewEvent ?? action.payload["event"]?.text ?? "approve"
+                let repo = action.payload["repository"]?.text ?? ""
+                let number = action.payload["number"]?.int.map { "#\($0)" } ?? ""
+                targetLabel = [repo, number].filter { !$0.isEmpty }.joined(separator: " ")
+                supported = day.discovery.githubSubmitReview ?? false
+                unsupportedReason = supported ? nil : "GitHub review tool is not installed in this repository."
+                requiresCountdown = false
+            case TodayKinds.slackPostMessage:
+                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? ""
+                reviewEvent = nil
+                let channel = action.payload["channel"]?.text ?? ""
+                targetLabel = channel.isEmpty ? nil : "Channel \(channel)"
+                supported = day.discovery.functions?.contains(TodayKinds.slackPostMessage) ?? false
+                unsupportedReason = supported ? nil : "Slack messaging tool is not installed in this repository."
+                requiresCountdown = true
+            default:
+                editableText = activeRun?.edits[action.id] ?? action.payload["text"]?.text ?? action.payload["body"]?.text ?? ""
+                reviewEvent = nil
+                targetLabel = nil
+                supported = day.discovery.functions?.contains(action.callable) ?? false
+                unsupportedReason = supported ? nil : "Provider action is not installed in this repository."
+                requiresCountdown = false
+            }
+
+            return TaskCard.PrepActionCard(
+                id: action.id,
+                kind: action.kind,
+                callable: action.callable,
+                label: action.label,
+                summary: action.summary,
+                editableText: editableText,
+                reviewEvent: reviewEvent,
+                targetLabel: targetLabel,
+                supported: supported,
+                unsupportedReason: unsupportedReason,
+                requiresCountdown: requiresCountdown
+            )
+        }
+
+        return TaskCard.PrepCard(
+            taskID: task.id,
+            prepID: brief.id,
+            state: state,
+            summary: brief.summary.isEmpty ? nil : brief.summary,
+            riskLevel: brief.riskLevel,
+            confidence: brief.confidence,
+            missingChecks: brief.missingChecks,
+            sources: sourceLinks,
+            actions: actionCards,
+            countdownUntil: countdownUntil,
+            pendingActionID: pendingActionID,
+            error: error
+        )
     }
 
     /// Up to three provenance chips from active `memory/relation` records matching the task or its origin.

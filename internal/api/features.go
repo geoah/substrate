@@ -416,6 +416,11 @@ var featureTable = []feature{
 		"GET /published/{repository}/{authority}",
 		"GET /published/{repository}/{authority}/{package}/{version}",
 	}},
+	// 1- or 2-hop temporally filtered subgraph traversal over refs, beside
+	// the `core/neighborhood` host function.
+	{name: "neighborhood", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/neighborhood",
+	}},
 }
 
 // features is the feature list this server announces: the table's entries,

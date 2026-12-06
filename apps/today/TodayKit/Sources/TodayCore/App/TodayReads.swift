@@ -87,6 +87,27 @@ enum TodayReads {
         } catch let error as ServerError where error.status == 403 {
             found.memoryRelations = false
         }
+        var prepBriefKind = ""
+        for candidate in TodayKinds.prepBriefCandidates {
+            do {
+                if try await declaration(client, candidate) != nil {
+                    prepBriefKind = candidate
+                    break
+                }
+            } catch is InsufficientScope {
+                continue
+            } catch let error as ServerError where error.status == 403 {
+                continue
+            }
+        }
+        found.prepBriefKind = prepBriefKind
+        do {
+            found.githubSubmitReview = try await client.record(TodayKinds.function, TodayKinds.githubSubmitReview) != nil
+        } catch is InsufficientScope {
+            found.githubSubmitReview = false
+        } catch let error as ServerError where error.status == 403 {
+            found.githubSubmitReview = false
+        }
         if !found.present.contains(TodayKinds.task) {
             found.taskMoves = false
             found.taskParent = false

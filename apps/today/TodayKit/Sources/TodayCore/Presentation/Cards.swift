@@ -1026,6 +1026,85 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Editable, human-approved provider action rendered on a Chief of Staff preparation brief.
+    public struct PrepActionCard: Codable, Equatable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var kind: String
+        public var callable: String
+        public var label: String
+        public var summary: String
+        public var editableText: String
+        public var reviewEvent: String?
+        public var targetLabel: String?
+        public var supported: Bool
+        public var unsupportedReason: String?
+        public var requiresCountdown: Bool
+
+        public init(
+            id: String, kind: String, callable: String, label: String, summary: String = "", editableText: String = "",
+            reviewEvent: String? = nil, targetLabel: String? = nil, supported: Bool = true, unsupportedReason: String? = nil,
+            requiresCountdown: Bool = false
+        ) {
+            self.id = id
+            self.kind = kind
+            self.callable = callable
+            self.label = label
+            self.summary = summary
+            self.editableText = editableText
+            self.reviewEvent = reviewEvent
+            self.targetLabel = targetLabel
+            self.supported = supported
+            self.unsupportedReason = unsupportedReason
+            self.requiresCountdown = requiresCountdown
+        }
+    }
+
+    /// Chief of Staff preparation brief card (`✨ Chief of Staff Prep`).
+    public struct PrepCard: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Hashable, Sendable {
+            case none
+            case requested
+            case ready
+            case countdown
+            case executing
+            case approved
+            case dismissed
+            case failed
+        }
+
+        public var taskID: String
+        public var prepID: String?
+        public var state: State
+        public var summary: String?
+        public var riskLevel: String?
+        public var confidence: Int?
+        public var missingChecks: [String] = []
+        public var sources: [SourceLink] = []
+        public var actions: [PrepActionCard] = []
+        public var countdownUntil: Date?
+        public var pendingActionID: String?
+        public var error: String?
+
+        public init(
+            taskID: String, prepID: String? = nil, state: State, summary: String? = nil, riskLevel: String? = nil,
+            confidence: Int? = nil, missingChecks: [String] = [], sources: [SourceLink] = [], actions: [PrepActionCard] = [],
+            countdownUntil: Date? = nil, pendingActionID: String? = nil, error: String? = nil
+        ) {
+            self.taskID = taskID
+            self.prepID = prepID
+            self.state = state
+            self.summary = summary
+            self.riskLevel = riskLevel
+            self.confidence = confidence
+            self.missingChecks = missingChecks
+            self.sources = sources
+            self.actions = actions
+            self.countdownUntil = countdownUntil
+            self.pendingActionID = pendingActionID
+            self.error = error
+        }
+    }
+
     public var id: String
     public var chips: Chips
     /// Why it matters, where a record says so and the row's own line says
@@ -1060,6 +1139,8 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     public var originKind: RecordKind? = nil
     /// Contextual action buttons for this task.
     public var actions: [RecordAction] = []
+    /// Chief of Staff preparation brief and human-approved actions (`~/prep/prep`).
+    public var prep: PrepCard? = nil
     /// Its steps, under the label `stepsLabel`; nil where it has none.
     public var steps: Steps?
     /// "Steps".

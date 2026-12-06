@@ -113,6 +113,37 @@ public extension TodayApp {
             if signedIn, let discovery = state.discovery, at.timeIntervalSince(state.windows.readAt ?? .distantPast) > 15 * 60 {
                 out.append(.readWindows(discovery))
             }
+        case let .prepCounting(run):
+            if case let .counting(until) = run.phase {
+                out.append(.prepCount(task: run.taskID, runID: run.runID, until: until))
+            }
+        case let .prepStarting(run):
+            if case .executing = run.phase {
+                out.append(.prepExecute(run))
+            }
+        case let .prepDue(task, runID):
+            if let run = state.prepRuns[task], run.runID == runID, case .executing = run.phase {
+                out.append(.prepExecute(run))
+            }
+        case let .prepCancelled(task):
+            if let prev = previous.prepRuns[task], case .counting = prev.phase {
+                out.append(.stopPrepCount(task: task))
+            }
+        case .prepLeftFront:
+            for (task, prev) in previous.prepRuns {
+                if case .counting = prev.phase, state.prepRuns[task] == nil {
+                    out.append(.stopPrepCount(task: task))
+                }
+            }
+        case let .prepExecuted(task, runID, nil, at):
+            if let prev = previous.prepRuns[task], prev.runID == runID {
+                let tz = state.zone.flatMap(TimeZone.init(identifier:)) ?? .current
+                let writes = TodayWrites(day: Day(now: at ?? Date(), calendar: Self.calendar(tz)), mint: { UUID() })
+                let approve = writes.approvePrep(
+                    kind: prev.prepKind, id: prev.prepID, version: prev.prepVersion,
+                    edits: prev.edits, reviewEvent: prev.reviewEvent, at: at ?? Date())
+                out.append(.prepWrite(approve))
+            }
         default:
             break
         }
@@ -199,6 +230,9 @@ public extension TodayApp {
         // A newer day takes the place of one still being made.
         case .writeGlance: "glance"
         case let .start(effect): startKey(of: effect)
+        case let .prepCount(task, _, _), let .stopPrepCount(task): "prep.count:" + task
+        case let .prepExecute(run): "prep.exec:" + run.runID
+        case .prepWrite: nil
         }
     }
 
@@ -351,6 +385,33 @@ public extension TodayApp {
             }
         case let .start(effect):
             return perform(effect, in: environment)
+        case let .prepCount(task, runID, until):
+            return .once {
+                guard (try? await clock.sleep(until: until)) != nil, !Task.isCancelled else { return nil }
+                return .prepDue(task: task, runID: runID)
+            }
+        case .stopPrepCount:
+            return .cancel
+        case let .prepExecute(run):
+            return .once {
+                guard let client = await source.current() else {
+                    return .prepExecuted(task: run.taskID, runID: run.runID, error: "You are signed out.", at: clock.now)
+                }
+                for step in run.steps {
+                    let result = await Functions.call(
+                        client, step.callable, input: step.payload, key: step.idempotencyKey, timeout: Functions.postTimeout, app: Self.appName)
+                    if case let .failure(failure) = result {
+                        return .prepExecuted(task: run.taskID, runID: run.runID, error: "\(step.label): \(failure.words)", at: clock.now)
+                    }
+                }
+                return .prepExecuted(task: run.taskID, runID: run.runID, error: nil, at: clock.now)
+            }
+        case let .prepWrite(write):
+            let ids = environment.ids
+            return .once {
+                guard !write.entries.isEmpty else { return nil }
+                return .records(.wrote(StartWrites.minted(write) { ids.next() }))
+            }
         }
     }
 }

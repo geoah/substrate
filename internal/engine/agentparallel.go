@@ -106,13 +106,17 @@ func (l *agentLoop) concurrentSafe(calls []llm.ToolCall) []bool {
 // whose effective emit is empty, which no tool below it can widen. `write`,
 // `propose` and `ask` write, and run in order. A name the agent does not
 // carry answers an error and touches nothing.
+func isReadBuiltin(builtin string) bool {
+	return builtin == vocabulary.AgentToolQuery || builtin == vocabulary.AgentToolNeighborhood
+}
+
 func (l *agentLoop) toolConcurrentSafe(name string) bool {
 	tool, ok := l.byName[name]
 	if !ok {
 		return true
 	}
 	switch {
-	case tool.builtin == vocabulary.AgentToolQuery:
+	case isReadBuiltin(tool.builtin):
 		return true
 	case tool.builtin != "":
 		return false
@@ -204,7 +208,7 @@ func (l *agentLoop) dispatchRun(ctx context.Context, run []*toolRun) {
 		slots := make(chan struct{}, limit)
 		queries := 0
 		for _, c := range run {
-			if !c.refused && l.byName[c.call.Name].builtin == vocabulary.AgentToolQuery {
+			if !c.refused && isReadBuiltin(l.byName[c.call.Name].builtin) {
 				queries++
 			}
 		}
@@ -215,7 +219,7 @@ func (l *agentLoop) dispatchRun(ctx context.Context, run []*toolRun) {
 			}
 			slots <- struct{}{}
 			l.prepareCall(c, min(queries, limit))
-			if l.byName[c.call.Name].builtin == vocabulary.AgentToolQuery {
+			if isReadBuiltin(l.byName[c.call.Name].builtin) {
 				queries--
 			}
 			if c.settled {
@@ -268,7 +272,7 @@ func (l *agentLoop) prepareCall(c *toolRun, pending int) {
 			return
 		}
 	}
-	if tool.builtin != vocabulary.AgentToolQuery {
+	if !isReadBuiltin(tool.builtin) {
 		return
 	}
 	if prior := l.priorRefusal(c); prior != "" {

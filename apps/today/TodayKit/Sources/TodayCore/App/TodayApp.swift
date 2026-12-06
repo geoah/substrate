@@ -73,6 +73,13 @@ public struct TodayApp: LinkedRecordsApp {
         /// A reply and its send, where replies go, a place opened
         /// (proposal 111; App/StartEngine.swift).
         case start(StartEvent)
+        /// Chief of Staff preparation action execution lifecycle (proposal 113 L3.3).
+        case prepCounting(PrepRunDraft)
+        case prepStarting(PrepRunDraft)
+        case prepDue(task: String, runID: String)
+        case prepCancelled(task: String)
+        case prepLeftFront
+        case prepExecuted(task: String, runID: String, error: String?, at: Date?)
 
         public var recordsEvent: LinkedRecords.Event? {
             if case let .records(event) = self { event } else { nil }
@@ -109,6 +116,11 @@ public struct TodayApp: LinkedRecordsApp {
         /// A thread read live, a send and its receipt (proposal 111;
         /// App/StartEffects.swift).
         case start(StartEffect)
+        /// Chief of Staff preparation action execution & brief approval writes.
+        case prepCount(task: String, runID: String, until: Date)
+        case stopPrepCount(task: String)
+        case prepExecute(PrepRunDraft)
+        case prepWrite(LocalWrite)
 
         public var recordsEffect: LinkedRecords.Effect? {
             if case let .records(effect) = self { effect } else { nil }
@@ -176,6 +188,8 @@ public struct TodayApp: LinkedRecordsApp {
         /// Where replies go, the replies being written and sent, and the
         /// place opened last (proposal 111; Model/Starts.swift).
         public var starts = StartsState()
+        /// Pending Chief of Staff prep action countdown / execution runs by task id.
+        public var prepRuns: [String: PrepRunDraft] = [:]
 
         public init() {}
     }

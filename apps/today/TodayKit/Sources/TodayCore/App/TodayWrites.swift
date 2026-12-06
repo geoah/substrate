@@ -301,4 +301,39 @@ struct TodayWrites {
     func preference(_ change: JSONObject) -> LocalWrite {
         upsert(TodayKinds.preference, TodayKinds.preferenceID, created: [:], change: change)
     }
+
+    // MARK: Chief of Staff Prep (proposal 113 L3.3)
+
+    func requestPrep(kind: String, task: TaskItem) -> LocalWrite {
+        upsert(
+            kind,
+            "prep-\(task.id)",
+            created: [
+                "task": Self.reference(task.path),
+                "mode": "ondemand",
+                "status": "requested",
+            ],
+            change: [
+                "status": "requested",
+                "mode": "ondemand",
+                "error": .null,
+                "decidedAt": .null,
+            ])
+    }
+
+    func approvePrep(kind: String, id: String, version: Int, edits: [String: String], reviewEvent: String?, at: Date) -> LocalWrite {
+        var change: JSONObject = [
+            "status": "approved",
+            "decidedAt": Self.stamp(at),
+        ]
+        var ownerEdits: JSONObject = [:]
+        for (key, value) in edits { ownerEdits[key] = .string(value) }
+        if let reviewEvent, !reviewEvent.isEmpty { ownerEdits["reviewEvent"] = .string(reviewEvent) }
+        if !ownerEdits.isEmpty { change["ownerEdits"] = .object(ownerEdits) }
+        return writes.change(kind, id, properties: change, version: version)
+    }
+
+    func dismissPrep(_ brief: PrepBrief, at: Date) -> LocalWrite {
+        writes.change(brief.kind, brief.id, properties: ["status": "dismissed", "decidedAt": Self.stamp(at)], version: brief.version)
+    }
 }

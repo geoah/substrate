@@ -524,6 +524,8 @@ func (h *handler) mountResources(r chi.Router) {
 			// grammar (records.go); and the body-addressed create.
 			r.Get(recordsRoute, h.getRecords)
 			r.Post(recordsRoute, h.postRecords)
+			// One- or two-hop temporally filtered subgraph query (neighborhood.go).
+			r.Post(neighborhoodRoute, h.postNeighborhood)
 			// What an install asks before it takes pushes, the badge a push
 			// sets and what a push's event id names (push.go): each for the
 			// asking token alone.

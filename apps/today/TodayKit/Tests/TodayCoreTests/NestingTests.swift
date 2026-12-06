@@ -631,6 +631,11 @@ struct StepWriteTests {
         // Nor whether the optional mneme knowledge-graph relation kind is declared.
         #expect(fresh.stale(at: Date()) && fresh.memoryRelations == nil)
         fresh.memoryRelations = false
+        // Nor whether Chief of Staff prep brief or GitHub review function were probed.
+        #expect(fresh.stale(at: Date()) && fresh.prepBriefKind == nil)
+        fresh.prepBriefKind = ""
+        #expect(fresh.stale(at: Date()) && fresh.githubSubmitReview == nil)
+        fresh.githubSubmitReview = false
         #expect(!fresh.stale(at: Date()) && fresh.steps)
     }
 }
