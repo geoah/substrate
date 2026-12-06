@@ -28,8 +28,8 @@ struct DayScreen<Notices: View>: View {
 
     /// What the views keep to themselves, the pages opened among it.
     @State private var state: PaneViewState
-    /// What this window's island has open: its tab, the record beside it, the palette, the filters. One a window.
-    @State private var nav = IslandNav()
+    /// What this window's island has open: its tab, the record beside it, the palette, the focus. One a window.
+    @State private var nav: IslandNav
     /// How many columns the island has now (`Island.columns`), for what a tap opens (`actions`).
     @State private var currentColumns = 1
     /// How many pages from the horizontal strip (`Now`, `Tasks`, `Updates`) fit beside any docked panel.
@@ -146,7 +146,7 @@ struct DayScreen<Notices: View>: View {
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil, alwaysIsland: Bool = false,
-        isSyncing: Bool = false,
+        isSyncing: Bool = false, focusStore: UserDefaults? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil,
         @ViewBuilder notices: @escaping () -> Notices
     ) {
@@ -168,6 +168,7 @@ struct DayScreen<Notices: View>: View {
             }
         }
         _state = State(initialValue: state)
+        _nav = State(initialValue: IslandNav(storage: focusStore))
         _asking = State(initialValue: asking.map { Asking(door: $0, message: nil) })
         // A screen first drawn with a conversation open has its card from its first drawing.
         _carded = State(initialValue: asking != nil)
@@ -616,7 +617,7 @@ struct DayScreen<Notices: View>: View {
                 nav.openCommand(mode: .add, projectID: projectID)
             }
             .keyboardShortcut("n", modifiers: .command)
-            Button("Filters") {
+            Button("Focus") {
                 nav.openFilters()
             }
             .keyboardShortcut("f", modifiers: .command)
@@ -1662,12 +1663,13 @@ extension DayScreen where Notices == EmptyView {
         app: TodayPresentation, path: [TodayRoute] = [], opened: Set<String> = [], showsDone: Bool? = nil, folded: Set<String>? = nil,
         finishing: (commands: [TodayCommand], began: Date, at: Date)? = nil, selected: String? = nil, asking: ChatDoor? = nil,
         seeking: StartPart? = nil, writing: Bool = false, screen: PaneViewState? = nil, alwaysIsland: Bool = false,
-        isSyncing: Bool = false,
+        isSyncing: Bool = false, focusStore: UserDefaults? = nil,
         send: @escaping @MainActor @Sendable (TodayCommand) -> Void = { _ in }, openSettings: (() -> Void)? = nil
     ) {
         self.init(
             app: app, path: path, opened: opened, showsDone: showsDone, folded: folded, finishing: finishing, selected: selected, asking: asking,
-            seeking: seeking, writing: writing, screen: screen, alwaysIsland: alwaysIsland, isSyncing: isSyncing, send: send, openSettings: openSettings
+            seeking: seeking, writing: writing, screen: screen, alwaysIsland: alwaysIsland, isSyncing: isSyncing, focusStore: focusStore, send: send,
+            openSettings: openSettings
         ) {
             EmptyView()
         }

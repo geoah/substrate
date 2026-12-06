@@ -704,11 +704,6 @@ private func islandScopeAndPriorityParts(
         return false
     }
 
-    func matchesProjectScope(projectID: String?) -> Bool {
-        if nav.selectedProjects.isEmpty && scope == .all { return true }
-        return islandProjectShown(projectID ?? TodayKinds.unfiled, byID: treeByID, picked: nav.selectedProjects, scope: scope)
-    }
-
     func matchesNeedsYou(_ item: IslandNeedsYouItem) -> Bool {
         if let source = nav.sourceFilter, item.originKind != source {
             return false
@@ -787,17 +782,17 @@ struct IslandGlobalActiveFilterBar: View {
                         nav.openFilters()
                     } label: {
                         IslandControlPill(
-                            title: "Filters",
+                            title: "Focus",
                             count: activeCount,
                             highlighted: true
                         ) {
-                            Image(systemName: "line.3.horizontal.decrease")
+                            Image(systemName: "scope")
                                 .font(sizes.font(.caption, weight: .semibold))
                                 .foregroundStyle(.onAction)
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Filters")
+                    .accessibilityLabel("Focus")
 
                     if nav.selectedProjects.isEmpty, scope != .all {
                         IslandFilterChip(title: scope.label) {
@@ -976,8 +971,8 @@ struct IslandFiltersSheet: View {
         .compactMap { $0 }
 
         sheetShell(
-            title: "All pages",
-            subtitle: summaryParts.joined(separator: " · "),
+            title: "Work focus",
+            subtitle: (summaryParts + ["Schedule always shown"]).joined(separator: " · "),
             activeCount: model.activeCount
         ) {
             IslandGlobalFilterModel.reset(nav: nav, scope: $scope)
@@ -1143,7 +1138,7 @@ struct IslandFiltersSheet: View {
         @ViewBuilder content: @escaping () -> BodyContent
     ) -> some View {
         IslandSheetFrame(
-            eyebrow: "Filters",
+            eyebrow: "Focus",
             title: title,
             subtitle: subtitle,
             canGoBack: canGoBack,
@@ -1154,7 +1149,7 @@ struct IslandFiltersSheet: View {
             back: back,
             close: close,
             lead: {
-                IslandTypeBadge(symbol: "line.3.horizontal.decrease", tone: .neutral, size: 32)
+                IslandTypeBadge(symbol: "scope", tone: .neutral, size: 32)
             },
             headerTrailing: { EmptyView() },
             headerAction: { EmptyView() },
@@ -1390,7 +1385,7 @@ struct IslandTasksTab: View {
                     .font(sizes.text.body)
                     .foregroundStyle(.inkSecond)
                 if activeCount > 0 {
-                    Button("Clear filters") {
+                    Button("Reset focus") {
                         withAnimation(Island.motion) {
                             resetFilters()
                         }
@@ -1802,7 +1797,7 @@ struct IslandUpdatesTab: View {
                     .font(sizes.text.body)
                     .foregroundStyle(.inkSecond)
                 if activeCount > 0 {
-                    Button("Clear filters") {
+                    Button("Reset focus") {
                         withAnimation(Island.motion) {
                             resetFilters()
                         }
