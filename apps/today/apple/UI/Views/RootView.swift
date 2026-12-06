@@ -67,7 +67,7 @@ struct DayRoot: View {
         let shell = shell
         DayScreen(
             app: app, screen: screen, alwaysIsland: true, isSyncing: link.status.busy || app.island.isSyncing,
-            send: { shell.send($0) }, openSettings: { settings = true }
+            focusStore: .standard, send: { shell.send($0) }, openSettings: { settings = true }
         ) {
             // The link's banner already says a server that is not answering: the records' own line would say it twice.
             let lines = link.banner == nil ? app.notices : []

@@ -44,7 +44,7 @@ struct IslandNowTab: View {
         }
         needsYou(items: filteredNeedsYou, model: model)
         inProgress(model: model)
-        schedule(model: model)
+        schedule()
     }
 
     // MARK: - Needs you
@@ -60,10 +60,10 @@ struct IslandNowTab: View {
         } else if !now.needsYou.isEmpty, model.hasNowFilters {
             IslandSection(id: "now:needs-you", title: "Needs you", count: "0") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("No items match your filters.")
+                    Text("No items match your focus.")
                         .font(sizes.text.body)
                         .foregroundStyle(.inkSecond)
-                    Button("Clear filters") {
+                    Button("Reset focus") {
                         withAnimation(Island.motion) {
                             IslandGlobalFilterModel.reset(nav: nav, scope: $scope)
                         }
@@ -267,16 +267,8 @@ struct IslandNowTab: View {
 
     // MARK: - Schedule & Earlier today
 
-    @ViewBuilder private func schedule(model: IslandGlobalFilterModel) -> some View {
-        let projectFiltered = !nav.selectedProjects.isEmpty || scope != .all
-        let earlier = earlierEntries.filter { entry in
-            guard projectFiltered else { return true }
-            switch entry {
-            case let .meeting(meeting): return model.matchesProjectScope(projectID: meeting.project?.id)
-            case let .row(row): return model.matchesProjectScope(projectID: row.project?.id)
-            case .line: return false
-            }
-        }
+    @ViewBuilder private func schedule() -> some View {
+        let earlier = earlierEntries
         if !earlier.isEmpty {
             IslandSection(id: "now:earlier", title: "Earlier today", count: "\(earlier.count)", startsFolded: true) {
                 IslandList(items: earlier) { entry in
@@ -289,21 +281,8 @@ struct IslandNowTab: View {
             }
         }
         let rawTimeline = now.timeline.filter(Self.showsInSchedule)
-        let matchingTimeline: [PaneItem] =
-            if !projectFiltered {
-                rawTimeline
-            } else {
-                rawTimeline.filter { item in
-                    switch item {
-                    case let .meeting(meeting): model.matchesProjectScope(projectID: meeting.project?.id)
-                    case let .row(row): model.matchesProjectScope(projectID: row.project?.id)
-                    case .now, .note: true
-                    default: false
-                    }
-                }
-            }
-        let hasScheduledRow = matchingTimeline.contains(where: Self.isScheduledRow)
-        let timeline = hasScheduledRow ? matchingTimeline : matchingTimeline.filter { if case .now = $0 { false } else { true } }
+        let hasScheduledRow = rawTimeline.contains(where: Self.isScheduledRow)
+        let timeline = hasScheduledRow ? rawTimeline : rawTimeline.filter { if case .now = $0 { false } else { true } }
         let count = timeline.count(where: Self.isScheduledRow)
         IslandSection(id: "now:schedule", title: "Schedule", count: count == 0 ? nil : "\(count)") {
             if timeline.isEmpty {
@@ -317,7 +296,7 @@ struct IslandNowTab: View {
                     .padding(12)
                     .islandCard()
                 } else {
-                    Text(projectFiltered ? "Nothing scheduled in this filter." : "Nothing else today.")
+                    Text("Nothing else today.")
                         .font(sizes.text.body)
                         .foregroundStyle(.inkSecond)
                         .padding(12)

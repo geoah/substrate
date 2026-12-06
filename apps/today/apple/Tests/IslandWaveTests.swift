@@ -513,8 +513,8 @@ private struct TestProjectPickerHarness: View {
         let canonical = IslandPillMetrics.height(PaneSizes())
         let pills: [AnyView] = [
             AnyView(
-                IslandControlPill(title: "Filters", count: 1, highlighted: true) {
-                    Image(systemName: "line.3.horizontal.decrease")
+                IslandControlPill(title: "Focus", count: 1, highlighted: true) {
+                    Image(systemName: "scope")
                 }
             ),
             AnyView(
@@ -1478,6 +1478,105 @@ private struct TestProjectPickerHarness: View {
                 #expect(panelSize.width <= width && panelSize.height > 0)
             }
         }
+    }
+
+    @Test func scheduleNeverFilteredByFocusAndFocusStatePersists() throws {
+        // 1. Schedule & Earlier today stay invariant regardless of project/priority/combine focus.
+        let baseApp = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        var scheduleOnlyApp = baseApp
+        scheduleOnlyApp.island.now.needsYou = []
+        scheduleOnlyApp.island.now.runningSessions = []
+        scheduleOnlyApp.island.now.runningRuns = []
+
+        #expect(
+            scheduleOnlyApp.island.now.timeline.contains { item in
+                if case let .meeting(meeting) = item { meeting.project == nil } else { false }
+            }
+        )
+
+        let paneState = PaneViewState(showsDone: false)
+        func measureNow(_ configure: (IslandNav) -> Void, scope: IslandScope) -> CGSize {
+            let nav = IslandNav()
+            configure(nav)
+            let view = VStack(alignment: .leading, spacing: 14) {
+                IslandNowTab(app: scheduleOnlyApp, scope: .constant(scope))
+            }
+            .padding(.horizontal, 14)
+            .environment(paneState)
+            .environment(nav)
+            return Self.size(view, width: 402)
+        }
+
+        let baselineSize = measureNow({ _ in }, scope: .all)
+        #expect(baselineSize.width <= 402 && baselineSize.height > 100)
+
+        let focusVariants: [(IslandScope, (IslandNav) -> Void)] = [
+            (.important, { _ in }),
+            (
+                .all,
+                { nav in
+                    nav.selectedProjects = ["tally"]
+                    nav.tasksFlagFilters = [.high]
+                    nav.priorityCombineMode = .either
+                }
+            ),
+            (
+                .closed,
+                { nav in
+                    nav.selectedProjects = ["nonexistent-project"]
+                    nav.tasksFlagFilters = [.low]
+                    nav.priorityCombineMode = .both
+                }
+            ),
+        ]
+        for (variantScope, configure) in focusVariants {
+            let measured = measureNow(configure, scope: variantScope)
+            #expect(
+                abs(measured.height - baselineSize.height) <= 0.5,
+                "Expected Schedule/Earlier today height \(baselineSize.height)pt to remain unchanged under focus, got \(measured.height)pt"
+            )
+        }
+
+        // 2. Focus state persists cleanly across IslandNav instances and resets persist too.
+        let suiteName = "today.test.focus.\(UUID().uuidString)"
+        let testDefaults = try #require(UserDefaults(suiteName: suiteName))
+        testDefaults.removePersistentDomain(forName: suiteName)
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let nav1 = IslandNav(storage: testDefaults)
+        nav1.selectedProjects = ["tally", "security"]
+        nav1.sourceFilter = .githubPR
+        nav1.tasksMode = .suggested
+        nav1.tasksGroupBy = .priority
+        nav1.tasksFlagFilters = [.urgent, .high]
+        nav1.priorityCombineMode = .both
+        nav1.includeProjectPriority = false
+        nav1.updatesGroupBy = .time
+        nav1.updatesUnreadOnly = true
+
+        let nav2 = IslandNav(storage: testDefaults)
+        #expect(nav2.selectedProjects == ["tally", "security"])
+        #expect(nav2.sourceFilter == .githubPR)
+        #expect(nav2.tasksMode == .suggested)
+        #expect(nav2.tasksGroupBy == .priority)
+        #expect(nav2.tasksFlagFilters == [.urgent, .high])
+        #expect(nav2.priorityCombineMode == .both)
+        #expect(nav2.includeProjectPriority == false)
+        #expect(nav2.updatesGroupBy == .time)
+        #expect(nav2.updatesUnreadOnly == true)
+
+        var scopeState: IslandScope = .important
+        IslandGlobalFilterModel.reset(nav: nav2, scope: Binding(get: { scopeState }, set: { scopeState = $0 }))
+        let nav3 = IslandNav(storage: testDefaults)
+        #expect(nav3.selectedProjects.isEmpty)
+        #expect(nav3.sourceFilter == nil)
+        #expect(nav3.tasksMode == .open)
+        #expect(nav3.tasksGroupBy == .project)
+        #expect(nav3.tasksFlagFilters.isEmpty)
+        #expect(nav3.priorityCombineMode == .either)
+        #expect(nav3.includeProjectPriority == true)
+        #expect(nav3.updatesGroupBy == .project)
+        #expect(nav3.updatesUnreadOnly == false)
     }
 }
 #endif

@@ -325,6 +325,23 @@ enum IslandPriorityCombineMode: String, CaseIterable, Hashable, Identifiable {
 /// What one window of the island has open: the tab, the unified transient
 /// sheet stack, filter state, and drafts. Each window holds its own (`DayScreen`).
 @MainActor @Observable final class IslandNav {
+    static let focusStorageKey = "island.focus.state"
+
+    private struct IslandFocusSnapshot: Codable, Equatable {
+        var selectedProjects: [String]
+        var sourceFilter: String?
+        var tasksMode: String
+        var tasksGroupBy: String
+        var tasksFlagFilters: [String]
+        var priorityCombineMode: String
+        var includeProjectPriority: Bool
+        var updatesGroupBy: String
+        var updatesUnreadOnly: Bool
+    }
+
+    @ObservationIgnored private let storage: UserDefaults?
+    @ObservationIgnored private var isHydrating = false
+
     #if DEBUG
     /// The one peek SUBSTRATE_TODAY_PEEK asks for has been made.
     static var peeked = false
@@ -363,26 +380,27 @@ enum IslandPriorityCombineMode: String, CaseIterable, Hashable, Identifiable {
     }
     var isFiltersOpen: Bool { sheet == .filters }
 
-    /// Multi-select project filter shared across Now, Tasks, and Updates; empty means follow `scope`.
-    var selectedProjects: Set<String> = []
+    /// Multi-select project focus shared across Needs you, Tasks, and Updates; empty means follow `scope`.
+    var selectedProjects: Set<String> = [] { didSet { persistFocus() } }
     /// Single-project convenience accessor preserved for row shortcuts and tests.
     var selectedProject: String? {
         get { selectedProjects.count == 1 ? selectedProjects.first : nil }
         set { selectedProjects = newValue.map { [IslandProjectOption.key($0)] } ?? [] }
     }
-    /// Global record-origin source filter shared across Now, Tasks, and Updates.
-    var sourceFilter: RecordKind?
-    var tasksMode: IslandTasksMode = .open
-    var tasksGroupBy: IslandTasksGrouping = .project
-    var tasksFlagFilters: Set<IslandTaskFlagFilter> = []
+    /// Global record-origin source filter shared across Needs you, Tasks, and Updates.
+    var sourceFilter: RecordKind? { didSet { persistFocus() } }
+    var tasksMode: IslandTasksMode = .open { didSet { persistFocus() } }
+    var tasksGroupBy: IslandTasksGrouping = .project { didSet { persistFocus() } }
+    var tasksFlagFilters: Set<IslandTaskFlagFilter> = [] { didSet { persistFocus() } }
     /// How project selection combines with priority filters (`either` = union by default, `both` = intersection).
-    var priorityCombineMode: IslandPriorityCombineMode = .either
+    var priorityCombineMode: IslandPriorityCombineMode = .either { didSet { persistFocus() } }
     /// When filtering by priority with Projects = All, also include items whose project carries a matching priority.
-    var includeProjectPriority: Bool = true
-    var updatesGroupBy: IslandUpdatesGrouping = .project
-    var updatesUnreadOnly = false
+    var includeProjectPriority: Bool = true { didSet { persistFocus() } }
+    var updatesGroupBy: IslandUpdatesGrouping = .project { didSet { persistFocus() } }
+    var updatesUnreadOnly = false { didSet { persistFocus() } }
 
-    init() {
+    init(storage: UserDefaults? = nil) {
+        self.storage = storage
         #if DEBUG
         if let name = TodayDebug.value("SUBSTRATE_TODAY_TAB") {
             let initial = name == "timeline" ? .now : IslandTab(rawValue: name) ?? .now
@@ -390,6 +408,40 @@ enum IslandPriorityCombineMode: String, CaseIterable, Hashable, Identifiable {
             leadingTab = initial
         }
         #endif
+        if let storage,
+            let data = storage.data(forKey: Self.focusStorageKey),
+            let saved = try? JSONDecoder().decode(IslandFocusSnapshot.self, from: data)
+        {
+            isHydrating = true
+            selectedProjects = Set(saved.selectedProjects.map(IslandProjectOption.key))
+            sourceFilter = saved.sourceFilter.flatMap(RecordKind.init(rawValue:))
+            tasksMode = IslandTasksMode(rawValue: saved.tasksMode) ?? .open
+            tasksGroupBy = IslandTasksGrouping(rawValue: saved.tasksGroupBy) ?? .project
+            tasksFlagFilters = Set(saved.tasksFlagFilters.compactMap(IslandTaskFlagFilter.init(rawValue:)))
+            priorityCombineMode = IslandPriorityCombineMode(rawValue: saved.priorityCombineMode) ?? .either
+            includeProjectPriority = saved.includeProjectPriority
+            updatesGroupBy = IslandUpdatesGrouping(rawValue: saved.updatesGroupBy) ?? .project
+            updatesUnreadOnly = saved.updatesUnreadOnly
+            isHydrating = false
+        }
+    }
+
+    private func persistFocus() {
+        guard !isHydrating, let storage else { return }
+        let snapshot = IslandFocusSnapshot(
+            selectedProjects: selectedProjects.sorted(),
+            sourceFilter: sourceFilter?.rawValue,
+            tasksMode: tasksMode.rawValue,
+            tasksGroupBy: tasksGroupBy.rawValue,
+            tasksFlagFilters: tasksFlagFilters.map(\.rawValue).sorted(),
+            priorityCombineMode: priorityCombineMode.rawValue,
+            includeProjectPriority: includeProjectPriority,
+            updatesGroupBy: updatesGroupBy.rawValue,
+            updatesUnreadOnly: updatesUnreadOnly
+        )
+        if let data = try? JSONEncoder().encode(snapshot) {
+            storage.set(data, forKey: Self.focusStorageKey)
+        }
     }
 
     func selectProject(_ id: String?) { selectedProject = id }
@@ -676,13 +728,13 @@ struct IslandBar: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
-    /// Global filter drawer toggle (`⌘F`) with active filter count badge.
+    /// Global focus drawer toggle (`⌘F`) with active focus count badge.
     private func filtersButton(_ action: @escaping () -> Void) -> some View {
         let active = filtersOpen || activeFilterCount > 0
         let buttonWidth: CGFloat = compactChrome ? 44 * scale : 48 * scale
         return Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: "line.3.horizontal.decrease")
+                Image(systemName: "scope")
                     .font(.system(size: 15.5 * scale, weight: .semibold))
                 if activeFilterCount > 0 {
                     Text("\(activeFilterCount)")
@@ -699,8 +751,8 @@ struct IslandBar: View {
             active ? .regular.tint(TodayLook.ink.color.opacity(0.25)).interactive() : .regular.interactive(),
             in: Capsule()
         )
-        .help("Filters (⌘F)")
-        .accessibilityLabel("Filters")
+        .help("Focus (⌘F)")
+        .accessibilityLabel("Focus")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
