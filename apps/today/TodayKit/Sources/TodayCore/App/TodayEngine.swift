@@ -261,7 +261,10 @@ public extension TodayApp {
             switch record.kind {
             case TodayKinds.task:
                 let status = record["status"]?.text ?? "open"
-                if status == "open" || status == "proposed", let path = record["origin"]?.referencePath { origins.insert(path) }
+                if status == "open" || status == "proposed" {
+                    if let path = record["origin"]?.referencePath { origins.insert(path) }
+                    for path in (record["artifacts"]?.array ?? []).compactMap(\.referencePath) { origins.insert(path) }
+                }
                 if status == "proposed" { proposed.insert(record.id) }
                 if status == "open" { open.insert(record.id) }
             case TodayKinds.dossier:

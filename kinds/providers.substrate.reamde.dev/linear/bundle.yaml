@@ -110,7 +110,9 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention, and `config` and `account` no longer state the `all` that
   #    absence reads as (decision record 0333).
-  version: 27
+  # 28: add `linearfetchurl` to fetch and hydrate one Linear issue URL on demand
+  #    with exact `linearsync` deterministic IDs.
+  version: 28
 ---
 # ---- the bundle document: the install unit -----------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -148,6 +150,7 @@ data:
     - providers.substrate.reamde.dev/linear/comment
     - providers.substrate.reamde.dev/linear/reaction
     - providers.substrate.reamde.dev/linear/linearsync
+    - providers.substrate.reamde.dev/linear/linearfetchurl
 ---
 # ---- the config type: the `connector` input's kind ---------------------------
 # The pasted Linear API key and the origin it may be spent at. NOT an oauth2
@@ -5618,3 +5621,331 @@ data:
             if rest:
                 return {"more": host.page.more(_fresh(rest, cur.get("sched")))}
             return {"output": {"account": aid, "error": msg}}
+---
+# ---- function: linearfetchurl ----------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/linear/linearfetchurl
+data:
+  authority: providers.substrate.reamde.dev
+  package: linear
+  description: >-
+    Fetch and mirror one Linear issue by URL using the connected Linear API
+    key, returning its mirror reference, title, state, and description.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  offer:
+    agents: true
+    name: linear_fetch_url
+  arguments:
+    - name: url
+      type: string
+      required: true
+      description: >-
+        the Linear issue URL, such as https://linear.app/acme/issue/ENG-123
+    - name: account
+      type: string
+      description: >-
+        the id of the linear/account to attribute the mirrored records to;
+        leave empty when one workspace is connected
+  returns:
+    - name: ref
+      type: string
+      required: true
+    - name: id
+      type: string
+      required: true
+    - name: identifier
+      type: string
+      required: true
+    - name: title
+      type: string
+      required: true
+    - name: state
+      type: string
+    - name: url
+      type: string
+      required: true
+    - name: description
+      type: string
+    - name: priority
+      type: int
+    - name: assignee
+      type: string
+    - name: project
+      type: string
+  permissions:
+    writes:
+      - providers.substrate.reamde.dev/linear/team
+      - providers.substrate.reamde.dev/linear/user
+      - providers.substrate.reamde.dev/linear/workflowstate
+      - providers.substrate.reamde.dev/linear/issuelabel
+      - providers.substrate.reamde.dev/linear/project
+      - providers.substrate.reamde.dev/linear/cycle
+      - providers.substrate.reamde.dev/linear/issue
+    network:
+      - "api.linear.app"
+      - "127.0.0.1"
+      - "localhost"
+  source: |
+    """Hydrate one Linear issue URL using the connector input's API key."""
+    import json
+    import re
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    AUTHORITY = "providers.substrate.reamde.dev/linear"
+    TEAM_TYPE = AUTHORITY + "/team"
+    USER_TYPE = AUTHORITY + "/user"
+    STATE_TYPE = AUTHORITY + "/workflowstate"
+    LABEL_TYPE = AUTHORITY + "/issuelabel"
+    PROJECT_TYPE = AUTHORITY + "/project"
+    CYCLE_TYPE = AUTHORITY + "/cycle"
+    ISSUE_TYPE = AUTHORITY + "/issue"
+
+    DEFAULT_API = "https://api.linear.app"
+    API_HOST = "api.linear.app"
+    LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+    GRAPHQL_PATH = "/graphql"
+    HTTP_TIMEOUT = 20
+    ISSUE_URL_RE = re.compile(r"^/[^/]+/issue/([A-Za-z0-9]+-\d+)(?:/.*)?$")
+
+    ISSUE_QUERY = """query FetchUrlIssue($id: String!) {
+      issue(id: $id) {
+        id number identifier title description url priority priorityLabel branchName
+        trashed
+        createdAt updatedAt archivedAt startedAt completedAt canceledAt dueDate
+        team { id name key displayName createdAt updatedAt archivedAt }
+        state { id name color type position createdAt updatedAt archivedAt }
+        creator { id name displayName email url isMe active admin createdAt updatedAt archivedAt }
+        assignee { id name displayName email url isMe active admin createdAt updatedAt archivedAt }
+        project { id name description url slugId priority priorityLabel icon color createdAt updatedAt archivedAt }
+        cycle { id number name startsAt endsAt createdAt updatedAt archivedAt }
+        labels(first: 25) { nodes { id name color isGroup createdAt updatedAt archivedAt } }
+      }
+    }"""
+
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+
+    def _pinned(base):
+        u = urllib.parse.urlsplit(base)
+        host = (u.hostname or "").lower()
+        if host in LOOPBACK_HOSTS:
+            return True
+        return u.scheme == "https" and host == API_HOST and u.port in (None, 443)
+
+
+    def _parse_url(raw_url):
+        u = urllib.parse.urlsplit(str(raw_url or "").strip())
+        host = (u.hostname or "").lower()
+        if u.scheme not in ("https", "http") or host != "linear.app":
+            raise ValueError("Not a linear.app URL: %r" % raw_url)
+        m = ISSUE_URL_RE.match(u.path or "")
+        if not m:
+            raise ValueError("URL must name /<workspace>/issue/<TEAM-123>: %r" % raw_url)
+        return m.group(1).upper()
+
+
+    def _account(cfg, want):
+        accounts = [a for a in (cfg.get("accounts") or []) if isinstance(a, dict)]
+        if want:
+            for a in accounts:
+                if a.get("id") == want:
+                    return want
+            raise ValueError("No Linear account %r is connected." % want)
+        if len(accounts) == 1:
+            return accounts[0].get("id")
+        if not accounts:
+            raise RuntimeError("No Linear account is configured.")
+        enabled = [a for a in accounts if (a.get("properties") or {}).get("enabledIssues")]
+        if len(enabled) == 1:
+            return enabled[0].get("id")
+        raise ValueError(
+            "%d Linear accounts exist; specify `account`: %s."
+            % (len(accounts), sorted(str(a.get("id")) for a in accounts)))
+
+
+    def _rid(host, aid, kind, uuid):
+        if not uuid:
+            return None
+        return host.ids.external("linear", aid, kind + "/" + str(uuid))
+
+
+    def _clean(props):
+        return {k: v for k, v in props.items() if v is not None}
+
+
+    def _write(host, kind, rid, props):
+        host.effects.put(kind, rid, properties=_clean(props), if_absent=True)
+        host.effects.patch(kind, rid, properties=props)
+        return rid
+
+
+    def _take_opt(props, node, api_key, prop_name, strict=False):
+        if not isinstance(node, dict) or api_key not in node:
+            return
+        v = node.get(api_key)
+        if v is None or (strict and v == ""):
+            props[prop_name] = None
+        else:
+            props[prop_name] = v
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        raw_url = str(args.get("url") or "").strip()
+        ident = _parse_url(raw_url)
+        cfg = input.get("config") or {}
+        conf = (((cfg.get("inputs") or {}).get("connector") or {}).get("properties")) or {}
+        key = (conf.get("apiKey") or "").strip()
+        api = (conf.get("apiBase") or DEFAULT_API).strip().rstrip("/")
+        if not key:
+            raise RuntimeError("Linear connector is missing apiKey.")
+        if key.startswith("substrate:sealsecret:v1:"):
+            raise RuntimeError("Linear apiKey arrived sealed.")
+        if not _pinned(api):
+            raise RuntimeError("Refusing to send Linear apiKey to non-Linear origin %r." % api)
+        aid = _account(cfg, str(args.get("account") or "").strip())
+
+        opener = urllib.request.build_opener(_NoRedirect)
+        body = json.dumps({
+            "query": ISSUE_QUERY,
+            "operationName": "FetchUrlIssue",
+            "variables": {"id": ident},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            api + GRAPHQL_PATH, data=body, method="POST",
+            headers={"Authorization": key, "Content-Type": "application/json"})
+        try:
+            with opener.open(req, timeout=HTTP_TIMEOUT) as resp:
+                doc = json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            raw = e.read()[:400].decode("utf-8", "replace")
+            raise RuntimeError("Linear HTTP %d: %s" % (e.code, " ".join(raw.split()))) from e
+        except urllib.error.URLError as e:
+            raise RuntimeError("Linear unreachable: %s" % e.reason) from e
+        if doc.get("errors"):
+            raise RuntimeError("Linear GraphQL error: %s" % doc["errors"][0].get("message", doc["errors"]))
+        issue = (doc.get("data") or {}).get("issue")
+        if not isinstance(issue, dict) or not issue.get("id"):
+            raise RuntimeError("Linear returned no issue for %s." % ident)
+
+        team_ref = None
+        team = issue.get("team")
+        if isinstance(team, dict) and team.get("id"):
+            team_ref = _write(host, TEAM_TYPE, _rid(host, aid, "team", team["id"]), {
+                "account": aid, "teamId": team["id"], "name": team.get("name"),
+                "key": team.get("key"), "displayName": team.get("displayName"),
+                "at": team.get("createdAt"), "updatedAt": team.get("updatedAt"),
+                "archivedAt": team.get("archivedAt"),
+            })
+
+        state_ref = None
+        st = issue.get("state")
+        if isinstance(st, dict) and st.get("id"):
+            sp = {"account": aid, "workflowStateId": st["id"], "name": st.get("name"),
+                  "color": st.get("color"), "position": st.get("position"),
+                  "type": st.get("type"), "at": st.get("createdAt"),
+                  "updatedAt": st.get("updatedAt"), "archivedAt": st.get("archivedAt")}
+            if team_ref:
+                sp["team"] = team_ref
+            state_ref = _write(host, STATE_TYPE, _rid(host, aid, "workflowstate", st["id"]), sp)
+
+        def write_user(u):
+            if not isinstance(u, dict) or not u.get("id"):
+                return None
+            up = {"account": aid, "userId": u["id"]}
+            for ak, pn, strict in (("name", "name", False), ("displayName", "displayName", False),
+                                   ("email", "email", True), ("url", "url", True),
+                                   ("isMe", "isMe", False), ("active", "active", False),
+                                   ("admin", "admin", False), ("createdAt", "at", True),
+                                   ("updatedAt", "updatedAt", True), ("archivedAt", "archivedAt", True)):
+                _take_opt(up, u, ak, pn, strict=strict)
+            return _write(host, USER_TYPE, _rid(host, aid, "user", u["id"]), up)
+
+        creator_ref = write_user(issue.get("creator"))
+        assignee_ref = write_user(issue.get("assignee"))
+
+        proj_ref = None
+        proj = issue.get("project")
+        if isinstance(proj, dict) and proj.get("id"):
+            pp = {"account": aid, "projectId": proj["id"]}
+            for ak, pn, strict in (("name", "name", False), ("description", "description", False),
+                                   ("url", "url", True), ("slugId", "slugId", False),
+                                   ("priority", "priority", False), ("priorityLabel", "priorityLabel", False),
+                                   ("icon", "icon", False), ("color", "color", False),
+                                   ("createdAt", "at", True), ("updatedAt", "updatedAt", True),
+                                   ("archivedAt", "archivedAt", True)):
+                _take_opt(pp, proj, ak, pn, strict=strict)
+            proj_ref = _write(host, PROJECT_TYPE, _rid(host, aid, "project", proj["id"]), pp)
+
+        cycle_ref = None
+        cyc = issue.get("cycle")
+        if isinstance(cyc, dict) and cyc.get("id"):
+            cp = {"account": aid, "cycleId": cyc["id"]}
+            for ak, pn, strict in (("number", "number", False), ("name", "name", False),
+                                   ("startsAt", "at", True), ("endsAt", "endsAt", True),
+                                   ("createdAt", "createdAt", True), ("updatedAt", "updatedAt", True),
+                                   ("archivedAt", "archivedAt", True)):
+                _take_opt(cp, cyc, ak, pn, strict=strict)
+            if team_ref:
+                cp["team"] = team_ref
+            cycle_ref = _write(host, CYCLE_TYPE, _rid(host, aid, "cycle", cyc["id"]), cp)
+
+        label_refs = []
+        for lab in ((issue.get("labels") or {}).get("nodes") or []):
+            if not isinstance(lab, dict) or not lab.get("id"):
+                continue
+            lp = {"account": aid, "issueLabelId": lab["id"], "name": lab.get("name"),
+                  "color": lab.get("color"), "isGroup": lab.get("isGroup"),
+                  "at": lab.get("createdAt"), "updatedAt": lab.get("updatedAt"),
+                  "archivedAt": lab.get("archivedAt")}
+            if team_ref:
+                lp["team"] = team_ref
+            label_refs.append(_write(host, LABEL_TYPE, _rid(host, aid, "issuelabel", lab["id"]), lp))
+
+        ip = {"account": aid, "issueId": issue["id"]}
+        for ak, pn, strict in (("number", "number", False), ("identifier", "identifier", False),
+                               ("title", "issueTitle", False), ("description", "description", False),
+                               ("url", "url", True), ("priority", "priority", False),
+                               ("priorityLabel", "priorityLabel", False),
+                               ("branchName", "branchName", False), ("trashed", "trashed", False),
+                               ("createdAt", "at", True), ("updatedAt", "updatedAt", True),
+                               ("archivedAt", "archivedAt", True), ("startedAt", "startedAt", True),
+                               ("completedAt", "completedAt", True), ("canceledAt", "canceledAt", True),
+                               ("dueDate", "dueDate", True)):
+            _take_opt(ip, issue, ak, pn, strict=strict)
+        ip["team"] = team_ref
+        ip["state"] = state_ref
+        ip["creator"] = creator_ref
+        ip["assignee"] = assignee_ref
+        ip["project"] = proj_ref
+        ip["cycle"] = cycle_ref
+        if label_refs:
+            ip["labels"] = label_refs
+        rid = _write(host, ISSUE_TYPE, _rid(host, aid, "issue", issue["id"]), ip)
+
+        out = {
+            "ref": ISSUE_TYPE + "/" + rid,
+            "id": rid,
+            "identifier": str(issue.get("identifier") or ident),
+            "title": str(issue.get("title") or ""),
+            "url": str(issue.get("url") or raw_url),
+        }
+        if isinstance(st, dict) and st.get("name"):
+            out["state"] = st["name"]
+        if issue.get("description"):
+            out["description"] = str(issue["description"])[:8000]
+        if isinstance(issue.get("priority"), (int, float)):
+            out["priority"] = int(issue["priority"])
+        if isinstance(issue.get("assignee"), dict) and issue["assignee"].get("name"):
+            out["assignee"] = issue["assignee"]["name"]
+        if isinstance(proj, dict) and proj.get("name"):
+            out["project"] = proj["name"]
+        return {"output": out}

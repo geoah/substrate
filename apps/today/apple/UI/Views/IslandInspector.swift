@@ -1493,6 +1493,20 @@ struct IslandDetailPanel: View {
         }
 
         appendSourceLinks(card.links, kindHint: card.originKind, prefix: "task-link")
+        for rel in card.related {
+            if let url = rel.url, !seenURLs.insert(url).inserted { continue }
+            if let route = rel.opens, !seenRoutes.insert(route).inserted { continue }
+            rows.append(
+                DetailRecordRow(
+                    id: "related:\(rel.id)",
+                    symbol: rel.kind.symbol,
+                    tone: .neutral,
+                    title: rel.title,
+                    typeLabel: rel.kind.label,
+                    subtitle: rel.subtitle,
+                    route: rel.opens,
+                    url: rel.url))
+        }
         if let suggestion {
             appendSourceLinks(suggestion.links, kindHint: nil, prefix: "suggestion-link")
             if let evidence = suggestion.evidence {

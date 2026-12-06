@@ -305,7 +305,7 @@ extension DayEngine {
                     target.run(
                         "draft-reply", "Draft reply", symbol: "arrowshape.turn.up.left", agent: .secretary,
                         prompt: "\(lead)\n\nDraft a concise, ready-to-send reply for me to review."))
-            case .episode, .summary, .notionPage, .calendarEvent, .task, .suggestedTask, .routine, .agentRun, .record:
+            case .episode, .summary, .googleDoc, .notionPage, .calendarEvent, .task, .suggestedTask, .routine, .agentRun, .record:
                 actions.append(
                     target.run(
                         "extract-actions", "Extract action items", symbol: "checklist",
@@ -336,7 +336,26 @@ extension DayEngine {
             reject: ButtonPresentation("Keep open", role: .quiet, command: choice(false)))
     }
 
-    // MARK: - Task enrichment (origin kind + contextual actions)
+    // MARK: - Task enrichment (origin kind + composable artifact actions)
+
+    private static func artifactURLs(in text: String?) -> [String] {
+        guard let text, !text.isEmpty else { return [] }
+        var out: [String] = []
+        for raw in text.split(whereSeparator: { $0.isWhitespace || "()[]<>\"'".contains($0) }) {
+            var candidate = String(raw)
+            while let last = candidate.last, ".,;:!?".contains(last) { candidate.removeLast() }
+            let lower = candidate.lowercased()
+            guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { continue }
+            let isArtifact =
+                (lower.contains("github.com") && (lower.contains("/pull/") || lower.contains("/issues/")))
+                || (lower.contains("linear.app") && lower.contains("/issue/"))
+                || lower.contains("docs.google.com") || lower.contains("drive.google.com")
+                || lower.contains("notion.so")
+            guard isArtifact, !out.contains(candidate) else { continue }
+            out.append(candidate)
+        }
+        return out
+    }
 
     func taskEnrichment(_ task: TaskItem, moss: MossBox? = nil) -> (originKind: RecordKind?, actions: [RecordAction], related: [RelatedRecord]) {
         let links = day.links(for: task.origin)
@@ -352,12 +371,62 @@ extension DayEngine {
             }
 
         var related: [RelatedRecord] = []
+        var seenURLs = Set<String>()
+        var detectedKinds = Set<RecordKind>()
+        var artifactURLList: [String] = []
+        if let originKind { detectedKinds.insert(originKind) }
+
         if let origin = task.origin, let kind = originKind {
             let sourceName = day.source(of: origin) ?? kind.label
+            let originURL = links.first?.url
+            if let originURL { seenURLs.insert(originURL) }
             related.append(
                 RelatedRecord(
-                    id: "origin:" + origin, kind: kind, title: sourceName, subtitle: "Source record", url: links.first?.url))
+                    id: "origin:" + origin, kind: kind, title: sourceName, subtitle: "Source record", url: originURL))
         }
+
+        func addArtifactURL(_ rawURL: String, path: String? = nil, page: SourcePage? = nil) {
+            let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seenURLs.insert(trimmed).inserted else {
+                if let kind = path.map({ RecordKind.classify(path: $0) }) { detectedKinds.insert(kind) }
+                return
+            }
+            let artLinks = [SourceLink(id: "artifact", title: page?.name ?? "", label: "", url: trimmed)]
+            let kind = RecordKind.classify(path: path, source: page?.name, links: artLinks)
+            detectedKinds.insert(kind)
+            artifactURLList.append(trimmed)
+            let fallbackTitle = URL(string: trimmed).map(SourcePages.name(of:)) ?? kind.label
+            let title = page?.name.isEmpty == false ? page!.name : fallbackTitle
+            related.append(
+                RelatedRecord(
+                    id: "artifact:" + (path ?? trimmed),
+                    kind: kind,
+                    title: title,
+                    subtitle: kind.label,
+                    url: trimmed))
+        }
+
+        for path in task.artifacts {
+            if let page = day.sources[path] {
+                addArtifactURL(page.url, path: path, page: page)
+            } else {
+                let kind = RecordKind.classify(path: path)
+                detectedKinds.insert(kind)
+                related.append(
+                    RelatedRecord(
+                        id: "artifact:" + path,
+                        kind: kind,
+                        title: kind.label,
+                        subtitle: "Linked artifact"))
+            }
+        }
+        if let taskURL = task.url {
+            addArtifactURL(taskURL)
+        }
+        for detailURL in Self.artifactURLs(in: task.details) {
+            addArtifactURL(detailURL)
+        }
+
         for step in openSteps(task).prefix(4) {
             related.append(
                 RelatedRecord(
@@ -365,27 +434,26 @@ extension DayEngine {
         }
 
         let subject = MossSubject.task(task.id)
-        let ctx = [task.path, task.origin].compactMap { $0 }
+        var ctx: [String] = []
+        for path in [task.path] + [task.origin].compactMap({ $0 }) + task.artifacts where !ctx.contains(path) {
+            ctx.append(path)
+        }
+        let artifactNote = artifactURLList.isEmpty ? "" : "\nLinked artifacts: " + artifactURLList.joined(separator: ", ")
+
         var actions: [RecordAction] = []
+        var seenActions = Set<String>()
+        func addAction(_ action: RecordAction) {
+            if seenActions.insert(action.id).inserted { actions.append(action) }
+        }
 
         let target = ActionTarget(title: task.name, subject: subject, context: ctx)
         if day.reachable {
-            switch originKind {
-            case .githubPR:
-                actions.append(
-                    target.run(
-                        "review-pr", "Review PR (Architect)", symbol: "arrow.triangle.pull", agent: .architect,
-                        prompt: "Review the GitHub PR for task \"\(task.name)\": inspect the diff, check CI/tests, flag risks, and draft review feedback."))
-                actions.append(
-                    target.run(
-                        "check-ci", "Check CI & diff", symbol: "checkmark.shield", agent: .architect,
-                        prompt: "Summarize the diff size, test/CI status, and existing review comments on the PR for \"\(task.name)\"."))
-            case .slack, .email:
-                actions.append(
+            if originKind == .slack || originKind == .email {
+                addAction(
                     target.run(
                         "draft-reply", "Draft reply", symbol: "arrowshape.turn.up.left", agent: .secretary,
-                        prompt: "Draft a concise reply to resolve \"\(task.name)\" based on the linked thread."))
-                actions.append(
+                        prompt: "Draft a concise reply to resolve \"\(task.name)\" based on the linked thread.\(artifactNote)"))
+                addAction(
                     target.run(
                         "summarize-context", "Summarize thread", symbol: "text.alignleft",
                         prompt: """
@@ -393,19 +461,42 @@ extension DayEngine {
                             PR or issue. If the evidence shows the requested work is resolved, use propose to create a patch on this task for the owner
                             to review. Set only status to abandoned if the request is obsolete, or done if the requested work was completed.
                             Cite the resolving record and why it settles this exact request in the rationale. Reuse any pending equivalent proposal.
-                            Leave the task unchanged until the owner accepts. If evidence is inconclusive, say what remains open.
+                            Leave the task unchanged until the owner accepts. If evidence is inconclusive, say what remains open.\(artifactNote)
                             """))
-            case .githubIssue, .linearIssue:
-                actions.append(
+            }
+            if detectedKinds.contains(.githubPR) {
+                addAction(
+                    target.run(
+                        "review-pr", "Review PR (Architect)", symbol: "arrow.triangle.pull", agent: .architect,
+                        prompt:
+                            "Review the GitHub PR for task \"\(task.name)\": inspect the diff, check CI/tests, flag risks, and draft review feedback.\(artifactNote)"
+                    ))
+                addAction(
+                    target.run(
+                        "check-ci", "Check CI & diff", symbol: "checkmark.shield", agent: .architect,
+                        prompt:
+                            "Summarize the diff size, test/CI status, and existing review comments on the PR for \"\(task.name)\".\(artifactNote)"))
+            }
+            if detectedKinds.contains(.githubIssue) || detectedKinds.contains(.linearIssue) {
+                addAction(
                     target.run(
                         "investigate-issue", "Investigate (Architect)", symbol: "magnifyingglass", agent: .architect,
-                        prompt: "Investigate the linked issue for \"\(task.name)\" and outline a concrete implementation plan."))
-            default:
-                actions.append(
+                        prompt: "Investigate the linked issue for \"\(task.name)\" and outline a concrete implementation plan.\(artifactNote)"))
+            }
+            if detectedKinds.contains(.googleDoc) || detectedKinds.contains(.notionPage) {
+                addAction(
+                    target.run(
+                        "summarize-doc", "Summarize doc", symbol: "doc.richtext",
+                        prompt:
+                            "Summarize the linked document for \"\(task.name)\", highlighting decisions, open questions, and what needs your input.\(artifactNote)"
+                    ))
+            }
+            if actions.isEmpty {
+                addAction(
                     target.run(
                         "break-steps", "Break into steps", symbol: "list.bullet.indent",
                         prompt: "Break \"\(task.name)\" into 3–5 concrete next steps and note any blockers or related context."))
-                actions.append(
+                addAction(
                     target.run(
                         "research-context", "Gather context (Librarian)", symbol: "books.vertical", agent: .librarian,
                         prompt: "Search my notes, Slack, email, and docs for everything relevant to \"\(task.name)\"."))

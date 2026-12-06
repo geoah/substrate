@@ -32,7 +32,7 @@ and the install through the catalog is the one door.
 only additive changes (a new kind, a new optional property, a new enum
 value, a new state): the server refuses a narrowing while live records hold
 the old shape, and a published version never changes. A kind declares no
-`indices` and no `embed` (below).
+`indices`.
 
 ## Not the `tasks` sample
 
@@ -88,7 +88,7 @@ task ──origin (any kind)──► the record it was made from
 | Property | Type | Why |
 | --- | --- | --- |
 | `name` | string, required | What to do, in one line. The sample's is optional only because its older tasks have none; requiring it later would be a narrowing. |
-| `description` | markdown | The details. The sample's name and type. |
+| `description` | markdown, `embed` | The details. Version 7 enables semantic embedding. |
 | `url` | url | A link that goes with the task, as Reminders has. The sample's name and type. |
 | `list` | reference to `list`, `mustExist`, `onDelete: cascade` | The task list it is in; absent for no list. |
 | `position` | decimal | Its place among the tasks of its list, lowest first. |
@@ -109,6 +109,7 @@ task ──origin (any kind)──► the record it was made from
 | `urgentHeldAt` | datetime | When the assistant looked at an urgent mark and thought it can wait. Version 4. |
 | `urgentHeldReason` | string | Why it can wait, in one sentence. Version 4. |
 | `parent` | reference to `task`, `mustExist`, `onDelete: cascade` | The task this one is a step of; absent for a task of its own. Version 6. |
+| `artifacts` | repeated reference to any kind | The records this task acts on (such as a pull request, issue or document), separate from `origin`. Version 7. |
 
 Notes:
 
@@ -220,7 +221,7 @@ title `{name}`, trait `substrate.reamde.dev/core/lifecycle` (version 3).
 | --- | --- | --- |
 | `name` | string, required | The list's name, such as Groceries. |
 | `position` | decimal | Its place among the lists, lowest first, as a task's is. |
-| `description` | markdown | What the list is for and where its work stands. Version 3. |
+| `description` | markdown, `embed` | What the list is for and where its work stands. Version 3; `embed` in version 7. |
 | `status` | state: `active`, `done`, `abandoned` | Born `active`. Version 3. |
 | `priority` | enum: `none`, `low`, `medium`, `high` | How much the list's work matters now; absent means none. Version 4. |
 | `sources` | repeated reference to any kind | Where the list's work happens, such as a tracker's project, a channel or a repository. Version 4. |
@@ -282,10 +283,9 @@ properties are optional, or a new kind.
   the `refs` table, and every single reference gets an index on its path
   without a declaration; a personal list is hundreds of tasks. Declaring one
   later builds it and touches no record.
-- **`embed`.** The sample embeds `description`; this package does not, so
-  installing it spends nothing from the owner's embedding budget. Search
-  still finds tasks by their words. Declaring it later queues the existing
-  records.
+- **`embed` (version 7).** `description` on both `task` and `list` declares
+  `embed: true` so semantic search finds tasks and project descriptions; a
+  repository without an embedding model skips embedding automatically.
 
 ## Checked
 

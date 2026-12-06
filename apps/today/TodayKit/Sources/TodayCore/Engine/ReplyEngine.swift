@@ -171,9 +171,16 @@ public extension DayEngine {
     }
 
     /// Where a task is done, outside the app: the page of what it was made
-    /// from, else the first pull request its description names.
+    /// from, else the first hydrated artifact, else `task.url`, else the
+    /// first pull request its description names.
     func place(of task: TaskItem) -> TaskPlace? {
         if let page = task.origin.flatMap({ day.sources[$0] }) { return TaskPlace(name: page.name, url: page.url) }
+        if let page = task.artifacts.lazy.compactMap({ day.sources[$0] }).first {
+            return TaskPlace(name: page.name, url: page.url)
+        }
+        if let rawURL = task.url?.trimmingCharacters(in: .whitespacesAndNewlines), !rawURL.isEmpty, let url = URL(string: rawURL) {
+            return TaskPlace(name: SourcePages.name(of: url), url: rawURL)
+        }
         guard let address = task.details.map(DayEngine.pullRequests)?.first, let url = URL(string: address) else { return nil }
         return TaskPlace(name: SourcePages.name(of: url), url: address)
     }
@@ -183,6 +190,10 @@ public extension DayEngine {
     internal func placeKeys(_ task: TaskItem) -> Set<String> {
         var out: Set<String> = []
         if let page = task.origin.flatMap({ day.sources[$0] }), let key = DayEngine.placeKey(page.url) { out.insert(key) }
+        for path in task.artifacts {
+            if let page = day.sources[path], let key = DayEngine.placeKey(page.url) { out.insert(key) }
+        }
+        if let rawURL = task.url, let key = DayEngine.placeKey(rawURL) { out.insert(key) }
         for address in task.details.map(DayEngine.pullRequests) ?? [] {
             if let key = DayEngine.placeKey(address) { out.insert(key) }
         }

@@ -55,6 +55,7 @@ data:
       description: what to do, in one line, such as Buy milk
     description:
       type: markdown
+      embed: true
       description: the details, as prose
     url:
       type: url
@@ -188,6 +189,17 @@ data:
       type: datetime
       description: when what this task was made from was said or happened,
         which is how old a suggestion is; absent where its maker did not know
+    # `artifacts` (version 7): the records this task acts on — a pull request,
+    # an issue, a Drive document or a captured link — separate from `origin`,
+    # the conversation or message that raised it. No mustExist: the external
+    # mirror row may not outlive upstream deletion or purge.
+    artifacts:
+      type: reference
+      kind: any
+      repeated: true
+      description: the records this task acts on — a pull request, issue,
+        document, or captured link — separate from the conversation (`origin`)
+        where the ask arrived
     # `people` (version 3): who asked, who is waiting, who it is for. Every
     # task in a repository is its owner's, so there is no assignee.
     people:

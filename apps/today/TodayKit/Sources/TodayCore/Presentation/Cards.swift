@@ -1030,6 +1030,8 @@ public struct TaskCard: Codable, Equatable, Sendable, Identifiable {
     /// from nothing (the owner typed it), and where its reply or its brief,
     /// drawn in full, carries the same links.
     public var links: [SourceLink] = []
+    /// Related records composed from the task's origin, artifacts, URL, and open steps.
+    public var related: [RelatedRecord] = []
     /// Classified origin record kind when the task came from a PR, Slack, Email, Linear, etc.
     public var closure: TaskClosureProposal?
     public var originKind: RecordKind? = nil
