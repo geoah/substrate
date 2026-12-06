@@ -468,7 +468,7 @@ private struct IslandRowContextMenu: ViewModifier {
                     if picker != nil {
                         Divider()
                     }
-                    Menu("Flag") {
+                    Menu("Priority") {
                         ForEach(Flag.allCases, id: \.self) { flag in
                             Button {
                                 onSetFlag(flag)
@@ -1082,7 +1082,7 @@ enum IslandScope: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .important: "Flagged projects"
+        case .important: "Priority projects"
         case .all: "All projects"
         case .noProject: "Unlinked"
         case .closed: "Closed projects"
@@ -1091,7 +1091,7 @@ enum IslandScope: String, CaseIterable {
 
     var shortLabel: String {
         switch self {
-        case .important: "Flagged projects"
+        case .important: "Priority projects"
         case .all: "All"
         case .noProject: "Unlinked"
         case .closed: "Closed"
@@ -1100,7 +1100,7 @@ enum IslandScope: String, CaseIterable {
 
     var symbol: String {
         switch self {
-        case .important: "flag.fill"
+        case .important: "exclamationmark.2"
         case .all: "folder"
         case .noProject: "plus.square.dashed"
         case .closed: "archivebox"

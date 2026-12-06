@@ -59,7 +59,7 @@ struct IslandCommandPalette: View {
         var items: [Entry] = [
             Entry(
                 id: "quick:priorities",
-                symbol: "flag.fill",
+                symbol: "exclamationmark.2",
                 title: "Project priorities",
                 note: "Open"
             ) {
