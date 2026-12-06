@@ -91,6 +91,7 @@ struct IslandIconButton: View {
     var symbol: String
     var label: String
     var on = false
+    var disabled = false
     var action: () -> Void
 
     var body: some View {
@@ -106,8 +107,10 @@ struct IslandIconButton: View {
                     }
                 }
                 .contentShape(Circle())
+                .opacity(disabled ? 0.38 : 1)
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -1859,23 +1862,31 @@ struct IslandHeader<Trailing: View>: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(title).font(sizes.text.pageTitle).foregroundStyle(.ink).accessibilityAddTraits(.isHeader)
+                    Text(title)
+                        .font(sizes.text.pageTitle)
+                        .foregroundStyle(.ink)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
                     if isSyncing, line == nil {
                         ProgressView().controlSize(.mini)
                     }
                 }
-                if let line {
-                    HStack(spacing: 6) {
-                        Text(line).font(sizes.text.body).foregroundStyle(.inkSecond).lineLimit(1)
-                        if isSyncing {
-                            ProgressView().controlSize(.mini)
-                        }
+                HStack(spacing: 6) {
+                    Text(line ?? " ")
+                        .font(sizes.text.body)
+                        .foregroundStyle(.inkSecond)
+                        .lineLimit(1)
+                        .opacity(line == nil ? 0 : 1)
+                        .accessibilityHidden(line == nil)
+                    if isSyncing, line != nil {
+                        ProgressView().controlSize(.mini)
                     }
                 }
             }
             Spacer(minLength: 6)
             trailing()
         }
+        .frame(minHeight: sizes(52), alignment: .center)
         .padding(.horizontal, 12)
     }
 }

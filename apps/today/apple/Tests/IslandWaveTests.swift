@@ -1220,5 +1220,102 @@ private struct TestProjectPickerHarness: View {
         #expect((testDefaults.object(forKey: Island.blurBackdropKey) as? Bool) ?? true == true)
         testDefaults.removePersistentDomain(forName: suiteName)
     }
+
+    @Test func unifiedColumnHeadersAndFilterPrioritiesNavigation() throws {
+        let headers: [(String, AnyView)] = [
+            ("Now", AnyView(IslandHeader(title: "Now", line: "Sunday 6 December"))),
+            ("Now nil subtitle", AnyView(IslandHeader(title: "Now", line: nil))),
+            (
+                "Tasks",
+                AnyView(
+                    IslandHeader(title: "Tasks", line: "67 open · 34 suggested · 7 waiting") {
+                        IslandIconButton(symbol: "plus", label: "Add a task", action: {})
+                    }
+                )
+            ),
+            (
+                "Updates enabled",
+                AnyView(
+                    IslandHeader(title: "Updates", line: "16 new · 3 earlier") {
+                        IslandIconButton(symbol: "checkmark", label: "Mark all read", disabled: false, action: {})
+                    }
+                )
+            ),
+            (
+                "Updates disabled",
+                AnyView(
+                    IslandHeader(title: "Updates", line: "All read") {
+                        IslandIconButton(symbol: "checkmark", label: "Mark all read", disabled: true, action: {})
+                    }
+                )
+            ),
+        ]
+        let heights = headers.map { label, view in (label, Self.size(view, width: 360).height) }
+        let baseline = try #require(heights.first?.1)
+        #expect(baseline > 0)
+        for (label, height) in heights {
+            #expect(
+                abs(height - baseline) <= 0.5,
+                "Expected unified header height ~\(baseline)pt for \(label), got \(height)pt"
+            )
+        }
+
+        let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
+        let tasksPage = try #require(
+            {
+                if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
+            }()
+        )
+        let updatesPage = try #require(
+            {
+                if case let .updates(p) = app.page(.updates) { p } else { nil }
+            }()
+        )
+        let paneState = PaneViewState(showsDone: false)
+        let nav = IslandNav()
+
+        for width: CGFloat in [402, 480] {
+            for grouping in [IslandTasksGrouping.project, .flat, .priority] {
+                nav.tasksGroupBy = grouping
+                let tasksView = VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: tasksPage, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(.horizontal, 14)
+                .environment(paneState)
+                .environment(nav)
+                let tasksSize = Self.size(tasksView, width: width)
+                #expect(tasksSize.width <= width && tasksSize.height > 0)
+            }
+
+            let updatesView = VStack(alignment: .leading, spacing: 14) {
+                IslandUpdatesTab(
+                    page: updatesPage,
+                    feed: app.island.updates,
+                    projects: app.island.updateProjects,
+                    scope: .constant(.all),
+                    projectTree: app.island.updateProjectTree
+                )
+            }
+            .padding(.horizontal, 14)
+            .environment(paneState)
+            .environment(nav)
+            let updatesSize = Self.size(updatesView, width: width)
+            #expect(updatesSize.width <= width && updatesSize.height > 0)
+
+            let filtersSheet = IslandFiltersSheet(app: app, scope: .constant(.all), close: {})
+                .environment(paneState)
+                .environment(nav)
+            let filtersSize = Self.size(filtersSheet, width: width)
+            #expect(filtersSize.width <= width && filtersSize.height > 0)
+        }
+
+        // Project Priorities is pushed onto the Filters sheet stack and unwinds cleanly on Esc.
+        nav.openSheet(.filters, from: .tasks)
+        #expect(nav.sheet == .filters && nav.sheetStack.count == 1)
+        nav.pushSheet(.detail(.route(.priorities)))
+        #expect(nav.sheetStack.count == 2 && nav.detail == .route(.priorities))
+        #expect(nav.handleEscape() == true)
+        #expect(nav.sheet == .filters && nav.sheetStack.count == 1)
+    }
 }
 #endif
