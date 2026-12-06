@@ -477,6 +477,9 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var kind: IslandNeedsYouKind
     public var recordSymbol: String? = nil
+    public var originKind: RecordKind? = nil
+    public var flag: Flag? = nil
+    public var isUrgent: Bool = false
     public var title: String
     public var subtitle: String
     public var recordPath: String?
@@ -488,13 +491,17 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var suggestedChanges: [ApprovalPresentation] = []
 
     public init(
-        id: String, kind: IslandNeedsYouKind, recordSymbol: String? = nil, title: String, subtitle: String, recordPath: String? = nil,
-        projectName: String? = nil, project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
+        id: String, kind: IslandNeedsYouKind, recordSymbol: String? = nil, originKind: RecordKind? = nil, flag: Flag? = nil,
+        isUrgent: Bool = false, title: String, subtitle: String, recordPath: String? = nil, projectName: String? = nil,
+        project: ProjectChip? = nil, target: IslandNeedsYouTarget, primaryAction: ButtonPresentation? = nil,
         secondaryAction: ButtonPresentation? = nil, suggestedChanges: [ApprovalPresentation] = []
     ) {
         self.id = id
         self.kind = kind
         self.recordSymbol = recordSymbol
+        self.originKind = originKind
+        self.flag = flag
+        self.isUrgent = isUrgent
         self.title = title
         self.subtitle = subtitle
         self.recordPath = recordPath
@@ -511,6 +518,9 @@ public struct IslandNeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         id = try values.decode(String.self, forKey: .id)
         kind = try values.decode(IslandNeedsYouKind.self, forKey: .kind)
         recordSymbol = try values.decodeIfPresent(String.self, forKey: .recordSymbol)
+        originKind = try values.decodeIfPresent(RecordKind.self, forKey: .originKind)
+        flag = try values.decodeIfPresent(Flag.self, forKey: .flag)
+        isUrgent = try values.decodeIfPresent(Bool.self, forKey: .isUrgent) ?? false
         title = try values.decode(String.self, forKey: .title)
         subtitle = try values.decode(String.self, forKey: .subtitle)
         recordPath = try values.decodeIfPresent(String.self, forKey: .recordPath)

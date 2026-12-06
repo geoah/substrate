@@ -3,7 +3,9 @@ import SubstrateUI
 import SwiftUI
 import TodayCore
 
-#if canImport(UIKit)
+#if os(macOS)
+import AppKit
+#elseif canImport(UIKit)
 import UIKit
 #endif
 
@@ -42,6 +44,7 @@ struct DayScreen<Notices: View>: View {
     @State private var compactSheetDetent: PresentationDetent = .medium
     #endif
     @AppStorage("island.tasks.scope") private var projectScope: IslandScope = .all
+    @AppStorage(Island.blurBackdropKey) private var blurPanelBackdrop = true
     @Environment(\.colorScheme) private var system
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -197,7 +200,11 @@ struct DayScreen<Notices: View>: View {
                 // the window is one place from edge to edge.
                 GroundView(ground: app.pane.ground)
                 if usesIsland {
+                    let hasPopup = !usesCompactNativeSheet && nav.sheet != nil
                     islandContent(metrics: islandMetrics)
+                        .blur(radius: hasPopup && blurPanelBackdrop ? 7 : 0)
+                        .allowsHitTesting(!hasPopup)
+                        .animation(reduced ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.2), value: hasPopup && blurPanelBackdrop)
                 } else {
                     switch arrangement {
                     case .day:
@@ -250,6 +257,9 @@ struct DayScreen<Notices: View>: View {
             // The ground spans the window's whole height: what is fixed over the day draws it as it lies there.
             .environment(\.windowHeight, height)
             .background { if usesIsland { islandShortcuts } }
+            #if os(macOS)
+            .modifier(IslandEscapeMonitor(active: usesIsland && nav.sheet != nil) { nav.handleEscape() })
+            #endif
             // Under a conversation's or compact Island sheet nothing of the window is seen: a reply's card
             // shows its send to nobody while the sheet hosts `SendLinesOver`.
             .covered(sheetAsking.wrappedValue != nil || compactSheetPresented.wrappedValue)
@@ -548,6 +558,7 @@ struct DayScreen<Notices: View>: View {
                 WindowControlsRoom(showsBackground: false)
                 // Empty while nothing is said: horizontal room only, so it takes no height.
                 notices().padding(.horizontal, sizes.side)
+                IslandGlobalActiveFilterBar(app: app, scope: $projectScope)
             }
             .frame(maxWidth: .infinity)
             .background { IslandTopBackdrop() }
@@ -605,17 +616,8 @@ struct DayScreen<Notices: View>: View {
                 nav.openCommand(mode: .add, projectID: projectID)
             }
             .keyboardShortcut("n", modifiers: .command)
-            Button("Find") {
-                let visibleTabs = Island.visibleTabs(leading: nav.leadingTab, visible: currentVisibleTabColumns)
-                if visibleTabs == [.now] {
-                    nav.openCommand(mode: .search)
-                } else if visibleTabs.contains(.tasks) && !visibleTabs.contains(.updates) {
-                    nav.openFilters(for: .tasks)
-                } else if visibleTabs.contains(.updates) && !visibleTabs.contains(.tasks) {
-                    nav.openFilters(for: .updates)
-                } else {
-                    nav.openFilters(for: nav.tab == .updates ? .updates : .tasks)
-                }
+            Button("Filters") {
+                nav.openFilters()
             }
             .keyboardShortcut("f", modifiers: .command)
             if nav.sheet != nil {
@@ -717,10 +719,9 @@ struct DayScreen<Notices: View>: View {
                     close: { nav.closeSheet() }
                 )
 
-            case let .filters(tab):
+            case .filters:
                 IslandFiltersSheet(
                     app: app,
-                    tab: tab,
                     scope: $projectScope,
                     canGoBack: nav.sheetStack.count > 1,
                     presentation: presentation,
@@ -751,7 +752,8 @@ struct DayScreen<Notices: View>: View {
 
     @ViewBuilder private func islandBottomOverlay(metrics: IslandLayoutMetrics, availableHeight: CGFloat) -> some View {
         let popupRoute = usesCompactNativeSheet ? nil : nav.sheet
-        let needsCatcher = popupRoute?.dismissal == .transient
+        let scheme = app.pane.ground.scheme(in: system)
+        let globalFilter = IslandGlobalFilterModel(app: app, nav: nav, scope: projectScope)
         let sheetTransition: AnyTransition =
             reduced
             ? .opacity
@@ -765,8 +767,8 @@ struct DayScreen<Notices: View>: View {
             )
 
         ZStack(alignment: .bottom) {
-            if needsCatcher {
-                Color.clear
+            if popupRoute != nil {
+                (blurPanelBackdrop ? Color.black.opacity(scheme == .dark ? 0.28 : 0.14) : Color.clear)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -776,6 +778,7 @@ struct DayScreen<Notices: View>: View {
                             nav.closeSheet()
                         }
                     }
+                    .transition(.opacity)
                     .accessibilityHidden(true)
             }
 
@@ -795,14 +798,20 @@ struct DayScreen<Notices: View>: View {
                         tabs: Island.offered(visibleTabColumns: metrics.visibleTabColumns),
                         chatOpen: nav.isChatActive,
                         paletteOpen: nav.isCommandOpen,
+                        filtersOpen: nav.isFiltersOpen,
+                        activeFilterCount: globalFilter.activeCount,
                         compactPalette: metrics.tabAreaWidth < 430,
                         pick: pickTab,
                         openPalette: { nav.openCommand(mode: .search) },
+                        openFilters: { nav.openFilters() },
                         openChat: chatScreen != nil ? { toggleDayChat() } : nil
                     )
                 }
             }
             .frame(maxWidth: .infinity)
+        }
+        .onKeyPress(.escape) {
+            nav.handleEscape() ? .handled : .ignored
         }
         .animation(reduced ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.84), value: popupRoute?.id)
     }
@@ -1601,6 +1610,52 @@ private struct IslandHairline: View {
         Rectangle().fill(TodayLook.line(scheme)).frame(width: 1).frame(maxHeight: .infinity).ignoresSafeArea(.container, edges: .vertical)
     }
 }
+
+#if os(macOS)
+/// Local Escape-key monitor so Esc closes/pops the active Island panel even when AppKit
+/// text controls (`TextField`/`TextEditor`) hold first responder.
+private struct IslandEscapeMonitor: ViewModifier {
+    var active: Bool
+    var onEscape: @MainActor @Sendable () -> Bool
+
+    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var monitor: Any?
+
+    private var shouldMonitor: Bool { active && controlActiveState == .key }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { syncMonitor() }
+            .onChange(of: shouldMonitor) { _, _ in syncMonitor() }
+            .onDisappear { removeMonitor() }
+    }
+
+    private func syncMonitor() {
+        guard shouldMonitor else {
+            removeMonitor()
+            return
+        }
+        guard monitor == nil else { return }
+        let handle = onEscape
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let mods = event.modifierFlags.intersection([.command, .option, .control])
+            guard event.keyCode == 53, mods.isEmpty else { return event }
+            let consumed = MainActor.assumeIsolated {
+                guard NSApp.modalWindow == nil else { return false }
+                return handle()
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+}
+#endif
 
 extension DayScreen where Notices == EmptyView {
     init(

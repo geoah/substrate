@@ -337,8 +337,9 @@ extension DayEngine {
                 allow.title = "Allow"
                 items.append(
                     IslandNeedsYouItem(
-                        id: approval.id, kind: .toolApproval, title: approval.title, subtitle: detail, recordPath: "\(TodayKinds.approval)/\(id)",
-                        target: .approval(approval), primaryAction: allow, secondaryAction: deny))
+                        id: approval.id, kind: .toolApproval, originKind: .agentRun, title: approval.title, subtitle: detail,
+                        recordPath: "\(TodayKinds.approval)/\(id)", target: .approval(approval), primaryAction: allow,
+                        secondaryAction: deny))
             case let .patch(_, _, targetPath, _, _, _, _, _, _):
                 let reference = RecordReference(path: targetPath)
                 switch reference?.kind {
@@ -364,6 +365,7 @@ extension DayEngine {
                 IslandNeedsYouItem(
                     id: "session:" + session.id,
                     kind: kind,
+                    originKind: .agentRun,
                     title: session.name,
                     subtitle: detail,
                     recordPath: session.path,
@@ -384,15 +386,17 @@ extension DayEngine {
         var seenTaskIDs = Set<String>()
         for row in urgentTasks {
             seenTaskIDs.insert(row.id)
-            let projectChip = day.task(row.id)?.list.flatMap { chip($0) }
-            let project = projectChip?.name ?? day.task(row.id)?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
+            let task = day.task(row.id)
+            let projectChip = task?.list.flatMap { chip($0) }
+            let project = projectChip?.name ?? task?.list.flatMap(day.list).map(pathName).map(IslandProjectOption.short)
             let contextLine = row.context.flatMap { ctx in projectChip?.name == ctx ? nil : ctx }
             let detail = [projectChip == nil ? project : nil, contextLine, row.line].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
             let patches = taskPatches[row.id] ?? []
             items.append(
                 IslandNeedsYouItem(
-                    id: "urgent:" + row.id, kind: .urgentTask, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(row.id)",
+                    id: "urgent:" + row.id, kind: .urgentTask, originKind: task.flatMap { taskEnrichment($0).originKind },
+                    flag: task?.flag, isUrgent: true, title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(row.id)",
                     projectName: project, project: projectChip, target: .route(row.opens), primaryAction: row.tick,
                     suggestedChanges: patches))
         }
@@ -415,6 +419,9 @@ extension DayEngine {
                     id: "task-suggestion:" + taskID,
                     kind: .proposedChange,
                     recordSymbol: taskRecordSymbol(for: task),
+                    originKind: task.flatMap { taskEnrichment($0).originKind },
+                    flag: task?.flag,
+                    isUrgent: task?.urgent ?? false,
                     title: task?.name ?? fallbackTitle,
                     subtitle: subtitle,
                     recordPath: "\(TodayKinds.task)/\(taskID)",
@@ -428,6 +435,7 @@ extension DayEngine {
         for listID in listOrder {
             let patches = listPatches[listID] ?? []
             let list = day.list(listID)
+            let projectName = list.map(pathName)
             let parentName = list?.parent.flatMap(day.list).map(pathName)
             let subtitle = parentName.map { "Project · \($0)" } ?? "Project"
             let fallbackTitle = if case let .patch(_, _, _, targetTitle, _, _, _, _, _) = patches.first { targetTitle } else { "Project" }
@@ -438,9 +446,12 @@ extension DayEngine {
                     id: "project-suggestion:" + listID,
                     kind: .proposedChange,
                     recordSymbol: "folder.fill",
-                    title: list.map(pathName) ?? fallbackTitle,
+                    flag: list?.flag,
+                    title: projectName ?? fallbackTitle,
                     subtitle: subtitle,
                     recordPath: "\(TodayKinds.list)/\(listID)",
+                    projectName: projectName,
+                    project: list.flatMap { _ in chip(listID) },
                     target: target,
                     suggestedChanges: patches
                 )
@@ -478,9 +489,10 @@ extension DayEngine {
             let tick: ButtonPresentation? = if case let .tick(button) = row.trailing { button } else { nil }
             items.append(
                 IslandNeedsYouItem(
-                    id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task), title: row.title, subtitle: detail,
-                    recordPath: "\(TodayKinds.task)/\(taskID)", projectName: project, project: projectChip, target: .route(.task(taskID)),
-                    primaryAction: tick))
+                    id: "next:" + taskID, kind: .actionTask, recordSymbol: taskRecordSymbol(for: task),
+                    originKind: task.flatMap { taskEnrichment($0).originKind }, flag: task?.flag, isUrgent: task?.urgent ?? false,
+                    title: row.title, subtitle: detail, recordPath: "\(TodayKinds.task)/\(taskID)", projectName: project,
+                    project: projectChip, target: .route(.task(taskID)), primaryAction: tick))
             addedNext += 1
         }
         return items

@@ -178,6 +178,7 @@ struct TodaySettingsForm<Speech: View>: View {
             #if os(macOS)
             TextSizeSection(words: words, store: device)
             #endif
+            IslandPanelSettingsSection(store: device)
             if columns { ArrangementSection(store: device) }
         }
     }
@@ -344,6 +345,25 @@ struct ArrangementSection: View {
             Text(words.title)
         } footer: {
             Text(words.footer)
+        }
+    }
+}
+
+/// Controls whether opening an Island panel blurs and dims the rest of the window.
+struct IslandPanelSettingsSection: View {
+    @AppStorage private var blurBackdrop: Bool
+
+    init(store: UserDefaults = .standard) {
+        _blurBackdrop = AppStorage(wrappedValue: true, Island.blurBackdropKey, store: store)
+    }
+
+    var body: some View {
+        Section {
+            Toggle("Blur background behind open panels", isOn: $blurBackdrop)
+        } header: {
+            Text("Panels")
+        } footer: {
+            Text("Softly blurs and dims the rest of the window while a panel is open. Click outside or press Esc to close.")
         }
     }
 }
