@@ -108,7 +108,7 @@ class Writes:
         st, row, _ = self.api.call("GET", path)
         if st >= 400 or not isinstance(row, dict):
             raise RuntimeError("approval %s read failed: %s %s" % (approval_id, st, row))
-        ver = (row.get("status") or {}).get("version")
+        ver = row.get("version") or (row.get("status") or {}).get("version")
         st, body, _ = self.api.call(
             "PATCH", path, {"properties": {"state": "approved"}, "ifVersion": ver})
         if st >= 400:
@@ -118,7 +118,7 @@ class Writes:
         while time.monotonic() < deadline:
             st, row, _ = self.api.call("GET", path)
             if st == 200 and isinstance(row, dict):
-                props = (row.get("data") or {}).get("properties") or {}
+                props = row.get("properties") or (row.get("data") or {}).get("properties") or {}
                 if props.get("reportedAt"):
                     break
             time.sleep(0.1)

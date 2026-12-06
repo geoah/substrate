@@ -287,8 +287,10 @@ data:
     # How many suggested tasks one check names, so one run of the checker
     # stays inside its own budget of turns and tool calls.
     MAX_CHECK = 6
-    # Advice is checked again when it is this old.
+    # Advice is checked again when it is this old. Routine unchanged re-checks
+    # below MAX_CHECK coalesce up to RECHECK_MAX_WAIT so they run in full batches.
     RECHECK = datetime.timedelta(hours=20)
+    RECHECK_MAX_WAIT = datetime.timedelta(hours=24)
     # A task a check named this lately is not named again yet, so one whose
     # check failed, or whose verdict was refused, is not asked at every fire.
     # (One whose check nobody answered waits longer: BOUND, below.)
@@ -733,6 +735,22 @@ data:
         return memo["lately"]
 
 
+    def _urgent_suggestion(host, task, advice, now):
+        """Suggestions that must check on the current tick instead of coalescing."""
+        record = advice.get(task["id"])
+        if record is None:
+            return True
+        props = record.get("properties") or {}
+        checked = _at(host, props.get("checkedAt"))
+        changed = _at(host, task.get("updatedAt"))
+        quiet = props.get("quietSince")
+        if checked is None or not quiet:
+            return True
+        if changed is not None and changed > checked:
+            return True
+        return (now - checked) >= RECHECK_MAX_WAIT
+
+
     def _checks(host, day, now, asked, memo):
         """One batch of suggested tasks to check. Answers whether any
         suggestion still waits unchecked after it: one with no advice, or
@@ -743,6 +761,8 @@ data:
         memo["advice"], memo["suggested"] = _advice(host, tasks), {task["id"] for task in tasks}
         lately = _lately(host, now, memo)
         waiting = to_check(host, tasks, memo["advice"], lately | still_asked(host, memo["asked"], memo["advice"], now), now)
+        if len(waiting) < MAX_CHECK and not any(_urgent_suggestion(host, t, memo["advice"], now) for t in waiting):
+            return False
         batch = waiting[:MAX_CHECK]
         if not batch:
             return False
