@@ -45,6 +45,7 @@ data:
         written as a string, such as "2" or "1.5"
     description:
       type: markdown
+      embed: true
       description: what the list is for and where its work stands, as prose
     # A create may name any state, so an importer writes a finished list as
     # finished; every later move is a patch along these transitions.

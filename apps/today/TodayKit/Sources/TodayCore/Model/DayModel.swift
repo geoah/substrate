@@ -62,6 +62,10 @@ public struct TaskItem: Equatable, Sendable {
     public var completedAt: Date?
     /// The path of the record it was made from.
     public var origin: String?
+    /// External URL for the task's primary artifact or page, when any.
+    public var url: String?
+    /// Mirrored artifact record paths attached to the task (tasks v7+).
+    public var artifacts: [String]
     /// When what it was made from was said or happened (`originAt`, tasks
     /// 5). Absent on a record written before that was kept: then only when
     /// the record itself was written is known.
@@ -101,6 +105,8 @@ public struct TaskItem: Equatable, Sendable {
         status = record["status"]?.text.flatMap(Status.init(rawValue:)) ?? .open
         completedAt = record["completedAt"]?.text.flatMap(Timestamp.parse)
         origin = record["origin"]?.referencePath
+        url = record["url"]?.text
+        artifacts = (record["artifacts"]?.array ?? []).compactMap(\.referencePath)
         originAt = record["originAt"]?.text.flatMap(Timestamp.parse)
         people = (record["people"]?.array ?? []).compactMap(\.referencePath)
         notBefore = record["notBefore"]?.text.flatMap(Timestamp.parse)

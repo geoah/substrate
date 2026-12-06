@@ -260,6 +260,7 @@ extension DayEngine {
         card.steps = stepList(task)
         let enriched = taskEnrichment(task, moss: card.moss)
         card.originKind = enriched.originKind
+        card.related = enriched.related
         card.actions = enriched.actions
         card.closure = closureProposal(for: task)
         // Where it starts (proposal 111). A suggestion's are its own item's: its card is not what its row draws.

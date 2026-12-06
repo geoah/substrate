@@ -18,6 +18,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
     case githubIssue
     case linearIssue
     case notionPage
+    case googleDoc
     case routine
     case agentRun
     case record
@@ -35,6 +36,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
         case .githubIssue: "GitHub Issue"
         case .linearIssue: "Linear"
         case .notionPage: "Notion"
+        case .googleDoc: "Google Doc"
         case .routine: "Routine"
         case .agentRun: "Agent"
         case .record: "Record"
@@ -54,6 +56,7 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
         case .githubIssue: "exclamationmark.circle"
         case .linearIssue: "diamond"
         case .notionPage: "doc.text"
+        case .googleDoc: "doc.richtext"
         case .routine: "repeat"
         case .agentRun: "cpu"
         case .record: "doc"
@@ -99,6 +102,11 @@ public enum RecordKind: String, Codable, Hashable, Sendable, CaseIterable {
         }
         if p.contains("/notion/") || s.contains("notion") || titles.contains("notion") || urls.contains(where: { $0.contains("notion.so") }) {
             return .notionPage
+        }
+        if p.contains("/google/drivefile") || s.contains("google doc") || s.contains("google drive")
+            || urls.contains(where: { $0.contains("docs.google.com") || $0.contains("drive.google.com") })
+        {
+            return .googleDoc
         }
         if p.contains("/google/calendarevent") || p.contains("/apple/event") || urls.contains(where: { $0.contains("calendar.google.com") }) {
             return .calendarEvent

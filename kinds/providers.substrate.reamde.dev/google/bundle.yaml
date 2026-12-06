@@ -357,7 +357,9 @@ data:
   #    bounded read strips or deletes only a series with no end; and an hourly
   #    or daily stream is due five minutes early, so a run that finished a few
   #    seconds after its tick does not skip the next one.
-  version: 57
+  # 58: add `googlefetchurl` to resolve one Google Docs/Sheets/Slides/Drive URL,
+  #    upsert its `google/drivefile` with exact `syncdrive` IDs, and return text.
+  version: 58
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -510,6 +512,7 @@ data:
     - providers.substrate.reamde.dev/google/freebusy
     - providers.substrate.reamde.dev/google/searchdrive
     - providers.substrate.reamde.dev/google/readfile
+    - providers.substrate.reamde.dev/google/googlefetchurl
   modules:
     google_api.py: |
       """The one place the Google tools send an account's token from.
@@ -21551,4 +21554,239 @@ data:
             content, cut = content[:cap], True
         out["content"] = content
         out["truncated"] = cut
+        return {"output": out}
+---
+# ---- function: googlefetchurl ----------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/google/googlefetchurl
+data:
+  authority: providers.substrate.reamde.dev
+  package: google
+  description: >-
+    Fetch and mirror one Google Docs, Sheets, Slides or Drive file by URL,
+    upserting its `google/drivefile` record with exact `syncdrive` IDs and
+    returning its mirror reference, metadata, and exported text.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  offer:
+    agents: true
+    name: google_fetch_url
+  arguments:
+    - name: url
+      type: string
+      required: true
+      description: the Google Docs, Sheets, Slides or Drive URL
+    - name: maxChars
+      type: int
+      description: how much text to return (default 20000, at most 100000)
+    - name: account
+      type: string
+      description: the connected Google account's address; leave it out when
+        only one account has Drive on
+  returns:
+    - name: ref
+      type: string
+      required: true
+    - name: id
+      type: string
+      required: true
+    - name: account
+      type: string
+      required: true
+    - name: fileId
+      type: string
+      required: true
+    - name: name
+      type: string
+      required: true
+    - name: mimeType
+      type: string
+      required: true
+    - name: modified
+      type: string
+      required: true
+    - name: link
+      type: string
+      required: true
+    - name: content
+      type: string
+    - name: truncated
+      type: bool
+    - name: note
+      type: string
+  permissions:
+    writes:
+      - providers.substrate.reamde.dev/google/drivefile
+      - providers.substrate.reamde.dev/google/emailaddress
+    network:
+      - "www.googleapis.com"
+      - "127.0.0.1"
+      - "localhost"
+  source: |
+    """Fetch one Google Docs/Sheets/Slides/Drive URL, upsert `drivefile`, and
+    export its readable text."""
+    import datetime
+    import re
+    import urllib.parse
+
+    from google_api import (DRIVE_READ, GOOGLE_API, account, args, request, seg,
+                            text_arg)
+
+    AUTHORITY = "providers.substrate.reamde.dev/google"
+    FILE_TYPE = AUTHORITY + "/drivefile"
+    ADDRESS_TYPE = AUTHORITY + "/emailaddress"
+
+    EXPORTS = {
+        "application/vnd.google-apps.document": "text/markdown",
+        "application/vnd.google-apps.spreadsheet": "text/csv",
+        "application/vnd.google-apps.presentation": "text/plain",
+    }
+    TEXTUAL = ("application/json", "application/xml", "application/x-yaml",
+               "application/yaml", "application/javascript", "image/svg+xml")
+    DEFAULT_CHARS = 20000
+    MOST_CHARS = 100000
+    EXPORT_STORE_MAX = 200 * 1024
+
+    PATH_ID_RE = re.compile(r"/(?:file|document|spreadsheets|presentation|forms)(?:/u/\d+)?/d/([A-Za-z0-9_-]+)")
+    GENERIC_D_RE = re.compile(r"/d/([A-Za-z0-9_-]+)")
+    _ATEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    _RE_ADDR = re.compile(r"^" + _ATEXT + r"(?:\." + _ATEXT + r")*@" + _LABEL + r"(?:\." + _LABEL + r")+$")
+
+
+    def _extract_file_id(raw_url):
+        u = urllib.parse.urlsplit(str(raw_url or "").strip())
+        host = (u.hostname or "").lower()
+        if u.scheme not in ("https", "http") or host not in ("docs.google.com", "drive.google.com"):
+            raise ValueError("Not a Google Docs/Drive URL: %r" % raw_url)
+        m = PATH_ID_RE.search(u.path or "") or GENERIC_D_RE.search(u.path or "")
+        if m:
+            return m.group(1)
+        qs = urllib.parse.parse_qs(u.query or "")
+        for val in qs.get("id") or []:
+            if val.strip():
+                return val.strip()
+        raise ValueError("Could not extract Google file id from %r" % raw_url)
+
+
+    def _mailbox(raw):
+        text = str(raw or "").strip()
+        if "@" not in text:
+            return ""
+        local, _, domain = text.rpartition("@")
+        normal = local + "@" + domain.lower()
+        return normal if _RE_ADDR.match(normal) else ""
+
+
+    def _addr_id(host, aid, addr):
+        return host.ids.external("google-address", aid, addr)
+
+
+    def _file_id(host, aid, fid):
+        return host.ids.external("gdrive-file", aid, fid)
+
+
+    def _stage_user(host, aid, raw, seen_addrs):
+        if not isinstance(raw, dict):
+            return None
+        out = {}
+        src = str(raw.get("emailAddress") or "").strip()
+        addr = _mailbox(src)
+        if addr:
+            seen_addrs.add(addr)
+            out["emailAddress"] = src
+            out["address"] = {"ref": _addr_id(host, aid, addr)}
+        for k in ("displayName", "permissionId", "photoLink"):
+            if raw.get(k):
+                out[k] = str(raw[k])
+        if isinstance(raw.get("me"), bool):
+            out["me"] = raw["me"]
+        return out or None
+
+
+    def main(input, host):
+        a = args(input)
+        raw_url = text_arg(a, "url", required=True)
+        fid = _extract_file_id(raw_url)
+        try:
+            cap = int(a.get("maxChars") or DEFAULT_CHARS)
+        except (TypeError, ValueError):
+            raise ValueError("google: maxChars is a whole number") from None
+        cap = max(1000, min(cap, MOST_CHARS))
+        acct, token = account(input, text_arg(a, "account"), DRIVE_READ)
+        aid = str(acct.get("id") or "")
+        me = str((acct.get("properties") or {}).get("email") or "")
+        path = "/drive/v3/files/" + seg(fid)
+        fields = ("id,name,mimeType,description,createdTime,modifiedTime,webViewLink,"
+                  "owners(emailAddress,displayName,permissionId,photoLink,me),"
+                  "lastModifyingUser(emailAddress,displayName,permissionId,photoLink,me)")
+        meta = request(input, token, "GET", GOOGLE_API, path,
+                       params={"fields": fields, "supportsAllDrives": "true"})
+        mime = str(meta.get("mimeType") or "")
+        name = str(meta.get("name") or "")
+        link = str(meta.get("webViewLink") or raw_url)
+        modified = str(meta.get("modifiedTime") or "")
+
+        content, cut, export_mime, note = None, False, None, None
+        if mime in EXPORTS:
+            export_mime = EXPORTS[mime]
+            content, cut = request(input, token, "GET", GOOGLE_API, path + "/export",
+                                   params={"mimeType": export_mime}, text=True)
+        elif mime.startswith("text/") or mime in TEXTUAL:
+            export_mime = mime
+            content, cut = request(input, token, "GET", GOOGLE_API, path,
+                                   params={"alt": "media", "supportsAllDrives": "true"},
+                                   text=True)
+        else:
+            note = ("Drive holds this file as %s, which this tool cannot read "
+                    "as text; the owner opens it at its link" % (mime or "an unknown type"))
+
+        seen_addrs = set()
+        props = {"account": aid, "fileId": str(meta.get("id") or fid)}
+        if name:
+            props["name"] = name
+        if mime:
+            props["mimeType"] = mime
+        if meta.get("description") is not None:
+            props["description"] = str(meta["description"])
+        if meta.get("createdTime"):
+            props["at"] = str(meta["createdTime"])
+        if modified:
+            props["modifiedTime"] = modified
+        if link:
+            props["webViewLink"] = link
+        if isinstance(meta.get("owners"), list):
+            owners = [_stage_user(host, aid, o, seen_addrs) for o in meta["owners"]]
+            props["owners"] = [o for o in owners if o]
+        if isinstance(meta.get("lastModifyingUser"), dict):
+            lmu = _stage_user(host, aid, meta["lastModifyingUser"], seen_addrs)
+            if lmu:
+                props["lastModifyingUser"] = lmu
+        if content is not None:
+            now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            stored_text = content[:EXPORT_STORE_MAX]
+            props["text"] = stored_text
+            props["exportMimeType"] = export_mime
+            props["exportTruncated"] = bool(cut or len(content) > EXPORT_STORE_MAX)
+            props["exportedAt"] = now
+
+        for addr in sorted(seen_addrs):
+            host.effects.put(ADDRESS_TYPE, _addr_id(host, aid, addr),
+                             properties={"account": aid, "address": addr}, if_absent=True)
+        rid = _file_id(host, aid, props["fileId"])
+        host.effects.put(FILE_TYPE, rid, properties=props, if_absent=True)
+        host.effects.patch(FILE_TYPE, rid, properties=props)
+
+        out = {"ref": FILE_TYPE + "/" + rid, "id": rid, "account": me,
+               "fileId": props["fileId"], "name": name, "mimeType": mime,
+               "modified": modified, "link": link}
+        if note:
+            out["note"] = note
+        if content is not None:
+            if len(content) > cap:
+                content, cut = content[:cap], True
+            out["content"] = content
+            out["truncated"] = cut
         return {"output": out}

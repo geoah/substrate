@@ -545,10 +545,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 			}
 		}
 	}
-	// Version 9 kept version 8's shapes; version 10 adds optional `session.list`
-	// (a detach-on-delete reference to `substrate.reamde.dev/core/lifecycle`).
-	if version != 10 {
-		t.Errorf("the today package is at version %v, want 10", version)
+	// Version 9 kept version 8's shapes; version 10 added optional `session.list`;
+	// version 11 enables `embed: true` on `dossier.purpose` and `advice.reason`.
+	if version != 11 {
+		t.Errorf("the today package is at version %v, want 11", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()

@@ -52,7 +52,10 @@ data:
   # list holds lists. A task's parent owns it (cascade); a list's does not.
   # collection gains `parent`, the reading of another kind's own subtasks.
   # Optional, with no default.
-  version: 6
+  # 7: task gains optional `artifacts` (repeated any-kind references to what
+  # the task acts on, beside `origin` where the ask came from); `description`
+  # on task and list enables semantic indexing (`embed: true`).
+  version: 7
 ---
 # ---- the bundle document -----------------------------------------------------
 #
