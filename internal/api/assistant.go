@@ -217,6 +217,14 @@ func (a *assistantDataset) Search(ctx context.Context, in substrate.SearchInput)
 	return res, err
 }
 
+func (a *assistantDataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodInput) (substrate.NeighborhoodResult, error) {
+	res, err := a.inner.Neighborhood(ctx, in)
+	for i := range res.Nodes {
+		res.Nodes[i].Record = withoutKey(res.Nodes[i].Record)
+	}
+	return res, err
+}
+
 func (a *assistantDataset) Window(ctx context.Context, q substrate.WindowQuery) (*substrate.WindowPage, error) {
 	if err := refuseTriggerSource(q.Filter, nil); err != nil {
 		return nil, err

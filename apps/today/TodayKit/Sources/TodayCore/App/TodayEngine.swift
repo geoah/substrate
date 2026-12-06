@@ -197,6 +197,30 @@ public extension TodayApp {
             }
         case let .start(event):
             applyStart(event, to: &next, from: previous)
+        case let .prepCounting(run):
+            next.prepRuns[run.taskID] = run
+        case let .prepStarting(run):
+            next.prepRuns[run.taskID] = run
+        case let .prepDue(task, runID):
+            if var run = next.prepRuns[task], run.runID == runID, case .counting = run.phase {
+                run.phase = .executing
+                next.prepRuns[task] = run
+            }
+        case let .prepCancelled(task):
+            next.prepRuns.removeValue(forKey: task)
+        case .prepLeftFront:
+            for (task, run) in next.prepRuns {
+                if case .counting = run.phase { next.prepRuns.removeValue(forKey: task) }
+            }
+        case let .prepExecuted(task, runID, error, _):
+            if let error {
+                if var run = next.prepRuns[task], run.runID == runID {
+                    run.phase = .failed(error)
+                    next.prepRuns[task] = run
+                }
+            } else if next.prepRuns[task]?.runID == runID {
+                next.prepRuns.removeValue(forKey: task)
+            }
         }
         followStart(event, to: &next, from: previous)
         remember(event, in: &next, from: previous)

@@ -64,6 +64,16 @@ public enum TodayKinds {
 
     /// A grounded semantic relationship in the owner's personal knowledge graph (`mneme.rxtx.dev/memory/relation`).
     public static let memoryRelation = "mneme.rxtx.dev/memory/relation"
+    /// Chief of Staff preparation brief candidates (`~/prep/prep` or published `prep/prep`).
+    public static let prepBriefCandidates = [
+        "~/prep/prep",
+        "mnemosyne.reamde.dev/prep/prep",
+        "mneme.rxtx.dev/prep/prep",
+    ]
+    /// Provider function that submits a GitHub pull request review.
+    public static let githubSubmitReview = "providers.\(authority)/github/submitreview"
+    /// Provider function that posts a Slack message.
+    public static let slackPostMessage = "providers.\(authority)/slack/postmessage"
 
     /// The assistants and specialized subagents.
     public static let assistant = "\(authority)/assistant/moss"

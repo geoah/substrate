@@ -258,6 +258,10 @@ public struct Day: Sendable {
     public var memories: [MemoryItem] = []
     /// Active knowledge-graph relations (`mneme.rxtx.dev/memory/relation`), confidence descending.
     public var relations: [MemoryRelation] = []
+    /// Chief of Staff preparation briefs (`~/prep/prep`), keyed by task path.
+    public var preps: [String: PrepBrief] = [:]
+    /// Active UI execution/countdown state for prep actions, keyed by task id.
+    public var prepRuns: [String: PrepRunDraft] = [:]
     /// What the connected sources delivered in the last three days, newest first.
     public var recentSources: [Record] = []
     public var occurrences: [Occurrence] = []
@@ -385,6 +389,18 @@ public struct Day: Sendable {
             case TodayKinds.rule: if let item = RuleItem(record) { rules.append(item) }
             case TodayKinds.memory: if let item = MemoryItem(record) { memories.append(item) }
             case TodayKinds.memoryRelation: if let item = MemoryRelation(record), item.isActive { relations.append(item) }
+            case let kind where TodayKinds.prepBriefCandidates.contains(kind):
+                if let item = PrepBrief(record) {
+                    if let existing = preps[item.task] {
+                        let existingDate = existing.decidedAt ?? existing.preparedAt ?? .distantPast
+                        let nextDate = item.decidedAt ?? item.preparedAt ?? .distantPast
+                        if nextDate >= existingDate && item.version >= existing.version {
+                            preps[item.task] = item
+                        }
+                    } else {
+                        preps[item.task] = item
+                    }
+                }
             case TodayKinds.digest: if let item = Digest(record) { digests.append(item) }
             case TodayKinds.reviewmark:
                 if let through = record["through"]?.text.flatMap(Timestamp.parse) { marks[record["project"]?.referenceID ?? record.id] = through }

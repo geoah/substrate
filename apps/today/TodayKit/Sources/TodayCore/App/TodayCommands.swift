@@ -600,6 +600,12 @@ public extension TodayApp {
         case .leftFront:
             // Said only where a send can still be taken back: leaving with nothing on its way changes nothing.
             if state.starts.replies.values.contains(where: { $0.phase.withdrawable != nil }) { out.append(.start(.leftFront)) }
+            if state.prepRuns.values.contains(where: {
+                if case .counting = $0.phase { return true }
+                return false
+            }) {
+                out.append(.prepLeftFront)
+            }
         case let .opened(route):
             // The suggested tasks' page is on the screen: a narrowing lasts the visit it was made for.
             if route == .suggested { drafts.filters.arrive() }
@@ -618,6 +624,27 @@ public extension TodayApp {
         // MARK: Where each thing starts
         case let .start(command):
             out += events(for: command, state: state, day: day, engine: engine, writes: writes, now: now)
+
+        // MARK: Chief of Staff Prep
+        case let .requestPrep(taskID):
+            guard let prepKind = day.discovery.prepBriefKind, !prepKind.isEmpty, let task = day.task(taskID) else { break }
+            wrote(writes.requestPrep(kind: prepKind, task: task))
+        case let .executePrepAction(taskID, prepID, actionID, editedText, reviewEvent):
+            var edits: [String: String] = [:]
+            if let editedText { edits[actionID] = editedText }
+            startPrepExecution(
+                taskID: taskID, prepID: prepID, onlyActionID: actionID, edits: edits, reviewEvent: reviewEvent,
+                day: day, state: state, writes: writes, now: now, out: &out)
+        case let .executeAllPrepActions(taskID, prepID, edits, reviewEvent):
+            startPrepExecution(
+                taskID: taskID, prepID: prepID, onlyActionID: nil, edits: edits, reviewEvent: reviewEvent,
+                day: day, state: state, writes: writes, now: now, out: &out)
+        case let .cancelPrepAction(taskID):
+            if state.prepRuns[taskID] != nil { out.append(.prepCancelled(task: taskID)) }
+        case let .dismissPrep(taskID, prepID):
+            guard let task = day.task(taskID), let brief = day.preps[task.path], brief.id == prepID else { break }
+            out.append(.prepCancelled(task: taskID))
+            wrote(writes.dismissPrep(brief, at: now))
         }
 
         if drafts != state.drafts { out.append(.drafted(drafts)) }
@@ -625,5 +652,96 @@ public extension TodayApp {
             out.append(.noted(notes))
         }
         return out
+    }
+
+    private func startPrepExecution(
+        taskID: String, prepID: String, onlyActionID: String?, edits: [String: String], reviewEvent: String?,
+        day: Day, state: State, writes: TodayWrites, now: Date, out: inout [Event]
+    ) {
+        let signedIn = state.linked.link?.signedIn == true
+        let online = state.linked.link?.online != false
+        guard let task = day.task(taskID), let brief = day.preps[task.path], brief.id == prepID else { return }
+        if let active = state.prepRuns[taskID] {
+            if case .counting = active.phase { return }
+            if case .executing = active.phase { return }
+        }
+        let selected = onlyActionID.map { id in brief.actions.filter { $0.id == id } } ?? brief.actions
+        guard !selected.isEmpty else { return }
+
+        let runID = writes.writes.newID()
+        func fail(_ message: String) {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .failed(message), steps: [], edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepStarting(run))
+        }
+
+        guard signedIn else {
+            fail("You are signed out. Nothing was sent.")
+            return
+        }
+        guard online else {
+            fail("You are offline. Nothing was sent.")
+            return
+        }
+
+        var steps: [PrepExecutionStep] = []
+        var needsCountdown = false
+        for action in selected {
+            var payload = action.payload
+            switch action.callable {
+            case TodayKinds.githubSubmitReview:
+                guard day.discovery.githubSubmitReview == true else {
+                    fail("GitHub review tool is not installed in this repository.")
+                    return
+                }
+                let chosenEvent = reviewEvent ?? action.payload["event"]?.text ?? "approve"
+                payload["event"] = .string(chosenEvent)
+                if let body = edits[action.id] ?? action.payload["body"]?.text, !body.isEmpty {
+                    payload["body"] = .string(body)
+                }
+            case TodayKinds.slackPostMessage:
+                guard day.discovery.functions?.contains(TodayKinds.slackPostMessage) == true else {
+                    fail("Slack messaging tool is not installed in this repository.")
+                    return
+                }
+                let text = (edits[action.id] ?? action.payload["text"]?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else {
+                    fail("Reply text cannot be empty.")
+                    return
+                }
+                payload["text"] = .string(text)
+                needsCountdown = true
+            default:
+                guard day.discovery.functions?.contains(action.callable) == true else {
+                    fail("Required provider action is not installed in this repository.")
+                    return
+                }
+                if let edited = edits[action.id] {
+                    if payload["text"] != nil {
+                        payload["text"] = .string(edited)
+                    } else if payload["body"] != nil {
+                        payload["body"] = .string(edited)
+                    }
+                }
+            }
+            steps.append(
+                PrepExecutionStep(
+                    actionID: action.id, label: action.label, callable: action.callable, payload: payload, idempotencyKey: writes.writes.newID()))
+        }
+
+        if needsCountdown {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .counting(until: now.addingTimeInterval(ReplyDraft.countdown)),
+                steps: steps, edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepCounting(run))
+        } else {
+            let run = PrepRunDraft(
+                runID: runID, prepID: brief.id, prepKind: brief.kind, prepVersion: brief.version,
+                taskID: taskID, actionID: onlyActionID, phase: .executing,
+                steps: steps, edits: edits, reviewEvent: reviewEvent)
+            out.append(.prepStarting(run))
+        }
     }
 }

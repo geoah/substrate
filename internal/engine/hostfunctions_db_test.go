@@ -24,7 +24,7 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// hostFunctionIDs are the seven, in the order the assertions name them.
+// hostFunctionIDs are the eight, in the order the assertions name them.
 var hostFunctionIDs = []string{
 	vocabulary.HostFunctionQuery,
 	vocabulary.HostFunctionWrite,
@@ -33,6 +33,7 @@ var hostFunctionIDs = []string{
 	vocabulary.HostFunctionWait,
 	vocabulary.HostFunctionVocabulary,
 	vocabulary.HostFunctionEdit,
+	vocabulary.HostFunctionNeighborhood,
 }
 
 // A FRESH REPOSITORY HOLDS THEM. The seed writes the binary's tree into the
@@ -277,6 +278,20 @@ func TestCallFunctionOnHostFunctions(t *testing.T) {
 	if _, _, err := ds.CallFunction(ctx, substrate.ActorPerson, vocabulary.HostFunctionQuery,
 		map[string]any{"nonsense": true}); !errors.Is(err, substrate.ErrValidation) {
 		t.Fatalf("an undeclared argument was admitted: %v", err)
+	}
+
+	out, effects, err = ds.CallFunction(ctx, substrate.ActorPerson, vocabulary.HostFunctionNeighborhood, map[string]any{
+		"seeds": []any{vocabulary.RecordPath("samples.substrate.reamde.dev/tasks/task", fid("t-1"))},
+		"hops":  1,
+	})
+	if err != nil {
+		t.Fatalf("neighborhood under a token: %v", err)
+	}
+	if effects != 0 {
+		t.Fatalf("neighborhood produced %d effects, want 0", effects)
+	}
+	if !strings.Contains(toJSONString(t, out), fid("t-1")) {
+		t.Fatalf("neighborhood answer does not hold seed record: %v", out)
 	}
 }
 

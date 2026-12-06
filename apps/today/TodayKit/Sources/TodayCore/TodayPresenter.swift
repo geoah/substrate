@@ -14,6 +14,7 @@ public enum TodayPresenter {
         day.take(state.requests)
         day.take(state.approvals.filter { !state.decidedApprovals.contains($0.id) })
         day.take(state.contacts.values)
+        day.prepRuns = state.prepRuns
         day.recentSources = state.recentRecords
         day.occurrences = state.windows.occurrences.compactMap(Occurrence.init)
         // Only what is on the owner's own calendars is a meeting of theirs.

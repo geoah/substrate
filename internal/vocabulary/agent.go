@@ -43,6 +43,8 @@ const (
 	AgentToolVocabulary = "vocabulary"
 	// AgentToolEdit views and replaces text inside one property.
 	AgentToolEdit = "edit"
+	// AgentToolNeighborhood reads a 1- or 2-hop temporal subgraph from seeds or search.
+	AgentToolNeighborhood = "neighborhood"
 	// AgentToolAppletPreview renders one screen of an applet, reading only.
 	AgentToolAppletPreview = "preview"
 )
@@ -62,6 +64,7 @@ var agentBuiltinByIdentity = map[string]string{
 
 	HostFunctionVocabulary:    AgentToolVocabulary,
 	HostFunctionEdit:          AgentToolEdit,
+	HostFunctionNeighborhood:  AgentToolNeighborhood,
 	HostFunctionAppletPreview: AgentToolAppletPreview,
 }
 
@@ -441,7 +444,7 @@ var deletedAgentToolKeys = map[string]string{
 // errors name them.
 var agentBuiltinIdentities = []string{
 	HostFunctionQuery, HostFunctionPropose, HostFunctionWrite, HostFunctionAsk, HostFunctionWait,
-	HostFunctionVocabulary, HostFunctionEdit, HostFunctionAppletPreview,
+	HostFunctionVocabulary, HostFunctionEdit, HostFunctionNeighborhood, HostFunctionAppletPreview,
 }
 
 // buildPackageAgents parses one authority's agent documents — load.go's one-line
@@ -595,6 +598,11 @@ func (l *loader) parseAgent(d Document) *Agent {
 		case AgentToolQuery:
 			if a.Reads == nil {
 				l.errf("%s: data.tools: query needs data.permissions.reads, since the built-in is capability-scoped like a function's reads", where)
+				return nil
+			}
+		case AgentToolNeighborhood:
+			if a.Reads == nil {
+				l.errf("%s: data.tools: neighborhood needs data.permissions.reads, since traversal is held to the agent's reads grant", where)
 				return nil
 			}
 		case AgentToolPropose:

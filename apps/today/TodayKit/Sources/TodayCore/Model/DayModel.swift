@@ -1086,3 +1086,134 @@ public struct MemoryRelation: Equatable, Sendable, Identifiable {
         source = record["source"]?.text ?? "reflection"
     }
 }
+
+/// One structured, human-approved action drafted on a preparation brief (`proposedActions` item).
+public struct PrepAction: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var kind: String
+    public var label: String
+    public var callable: String
+    public var summary: String
+    public var payload: JSONObject
+
+    public init(id: String, kind: String, label: String, callable: String, summary: String = "", payload: JSONObject = [:]) {
+        self.id = id
+        self.kind = kind
+        self.label = label
+        self.callable = callable
+        self.summary = summary
+        self.payload = payload
+    }
+
+    init?(_ value: JSONValue, index: Int) {
+        guard let callable = value["callable"]?.text, !callable.isEmpty else { return nil }
+        let kind = value["kind"]?.text ?? ""
+        self.id = value["id"]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? (kind.isEmpty ? "action-\(index)" : kind)
+        self.kind = kind
+        self.label = value["label"]?.text.flatMap { $0.isEmpty ? nil : $0 } ?? (callable.split(separator: "/").last.map(String.init) ?? "Run")
+        self.callable = callable
+        self.summary = value["summary"]?.text ?? ""
+        self.payload = value["payload"]?.objectValue ?? JSONObject()
+    }
+}
+
+/// Chief of Staff preparation brief and draft actions for a task (`~/prep/prep`).
+public struct PrepBrief: Codable, Equatable, Sendable, Identifiable {
+    public enum Status: String, Codable, Hashable, Sendable {
+        case requested
+        case ready
+        case approved
+        case dismissed
+        case failed
+    }
+
+    public var id: String
+    public var kind: String
+    public var task: String
+    public var status: Status
+    public var mode: String
+    public var summary: String
+    public var riskLevel: String
+    public var confidence: Int?
+    public var missingChecks: [String]
+    public var sources: [String]
+    public var actions: [PrepAction]
+    public var preparedAt: Date?
+    public var decidedAt: Date?
+    public var error: String?
+    public var version: Int
+
+    public init?(_ record: Record) {
+        guard TodayKinds.prepBriefCandidates.contains(record.kind),
+            let task = record["task"]?.referencePath
+        else { return nil }
+        id = record.id
+        kind = record.kind
+        self.task = task
+        status = record["status"]?.text.flatMap(Status.init(rawValue:)) ?? .requested
+        mode = record["mode"]?.text ?? "ondemand"
+        summary = record["summary"]?.text ?? ""
+        riskLevel = record["riskLevel"]?.text ?? "low"
+        confidence = record["confidence"]?.int
+        missingChecks = (record["missingChecks"]?.array ?? []).compactMap(\.text)
+        sources = (record["sources"]?.array ?? []).compactMap(\.referencePath)
+        actions = (record["proposedActions"]?.array ?? []).enumerated().compactMap { PrepAction($0.element, index: $0.offset) }
+        preparedAt = record["preparedAt"]?.text.flatMap(Timestamp.parse)
+        decidedAt = record["decidedAt"]?.text.flatMap(Timestamp.parse)
+        error = record["error"]?.text
+        version = record.version
+    }
+}
+
+/// One resolved function call step in a Chief of Staff preparation action execution.
+public struct PrepExecutionStep: Codable, Equatable, Hashable, Sendable {
+    public var actionID: String
+    public var label: String
+    public var callable: String
+    public var payload: JSONObject
+    public var idempotencyKey: String
+
+    public init(actionID: String, label: String, callable: String, payload: JSONObject, idempotencyKey: String) {
+        self.actionID = actionID
+        self.label = label
+        self.callable = callable
+        self.payload = payload
+        self.idempotencyKey = idempotencyKey
+    }
+}
+
+/// Device-local countdown / execution state for one task's Chief of Staff prep actions.
+public struct PrepRunDraft: Codable, Equatable, Sendable {
+    public enum Phase: Codable, Equatable, Sendable {
+        case counting(until: Date)
+        case executing
+        case failed(String)
+    }
+
+    public var runID: String
+    public var prepID: String
+    public var prepKind: String
+    public var prepVersion: Int
+    public var taskID: String
+    public var actionID: String?
+    public var phase: Phase
+    public var steps: [PrepExecutionStep]
+    public var edits: [String: String]
+    public var reviewEvent: String?
+
+    public init(
+        runID: String, prepID: String, prepKind: String, prepVersion: Int, taskID: String, actionID: String? = nil,
+        phase: Phase, steps: [PrepExecutionStep], edits: [String: String] = [:], reviewEvent: String? = nil
+    ) {
+        self.runID = runID
+        self.prepID = prepID
+        self.prepKind = prepKind
+        self.prepVersion = prepVersion
+        self.taskID = taskID
+        self.actionID = actionID
+        self.phase = phase
+        self.steps = steps
+        self.edits = edits
+        self.reviewEvent = reviewEvent
+    }
+}
