@@ -418,7 +418,7 @@ private struct TestProjectPickerHarness: View {
     }
 
     @Test func tasksTabGroupedModesAndNarrowLayout() {
-        #expect(IslandScope.important.label == "Flagged projects")
+        #expect(IslandScope.important.label == "Priority projects")
         #expect(IslandScope.noProject.label == "Unlinked")
         let app = TodayFixtures.present(TodayFixtures.state(at: "11:30"), at: "11:30")
         guard case let .openTasks(page) = app.page(.openTasks) else {
@@ -518,8 +518,8 @@ private struct TestProjectPickerHarness: View {
                 }
             ),
             AnyView(
-                IslandFilterChip(title: "Flagged projects") {
-                    Image(systemName: "flag.fill")
+                IslandFilterChip(title: "Priority projects") {
+                    Image(systemName: "exclamationmark.2")
                 } remove: {
                 }
             ),
@@ -1316,6 +1316,168 @@ private struct TestProjectPickerHarness: View {
         #expect(nav.sheetStack.count == 2 && nav.detail == .route(.priorities))
         #expect(nav.handleEscape() == true)
         #expect(nav.sheet == .filters && nav.sheetStack.count == 1)
+    }
+
+    @Test func unifiedPriorityAndAdditiveProjectFiltering() throws {
+        var state = TodayFixtures.state(at: "11:30")
+        let urgentTask = Record(
+            id: "t-urgent-nf",
+            kind: TodayKinds.task,
+            properties: [
+                "name": "Emergency Northfield restart",
+                "list": .string("\(TodayKinds.list)/northfield"),
+                "status": "open",
+                "priority": "urgent",
+            ],
+            version: 1
+        )
+        state.linked.records["\(urgentTask.kind)/\(urgentTask.id)"] = urgentTask
+        let app = TodayFixtures.present(state, at: "11:30")
+        let tasksPage = try #require(
+            {
+                if case let .openTasks(p) = app.page(.openTasks) { p } else { nil }
+            }()
+        )
+        let updatesPage = try #require(
+            {
+                if case let .updates(p) = app.page(.updates) { p } else { nil }
+            }()
+        )
+
+        func taskIDs(_ nav: IslandNav, scope: IslandScope) -> Set<String> {
+            let counts = IslandTasksFilterModel(
+                app: app,
+                page: tasksPage,
+                projects: app.island.taskProjects,
+                nav: nav,
+                scope: scope
+            ).computeCounts()
+            return Set(counts.groups.flatMap(\.rows).map(\.id))
+        }
+
+        // 1. Priority-only with includeProjectPriority = true covers both item-priority and project-priority items/updates.
+        let nav = IslandNav()
+        nav.tasksFlagFilters = [.high]
+        nav.includeProjectPriority = true
+        let highAndProjects = taskIDs(nav, scope: .all)
+        #expect(highAndProjects.contains("t-vigil"))
+        #expect(highAndProjects.contains("t-budget"))
+        #expect(!highAndProjects.contains("t-tally"))
+
+        let highUpdates = IslandUpdatesFilterModel(
+            page: updatesPage,
+            feed: app.island.updates,
+            projects: app.island.updateProjects,
+            projectTree: app.island.updateProjectTree,
+            nav: nav,
+            scope: .all
+        ).computeCounts()
+        let updateTreeByID = Dictionary(app.island.updateProjectTree.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let highUpdateProjects = Set((highUpdates.newItems + highUpdates.earlierItems).map { IslandProjectOption.key($0.projectID) })
+        #expect(!highUpdateProjects.isEmpty)
+        #expect(highUpdateProjects.allSatisfy { islandProjectMatchesPriority($0, byID: updateTreeByID, priorities: [.high]) })
+
+        // Child project inherits Low priority from ancestor (`appliances` -> `kitchen`).
+        nav.tasksFlagFilters = [.low]
+        let lowAndProjects = taskIDs(nav, scope: .all)
+        #expect(lowAndProjects.contains("t-dishwasher"))
+
+        // 2. Priority-only with includeProjectPriority = false narrows strictly to item-level priority.
+        nav.tasksFlagFilters = [.high]
+        nav.includeProjectPriority = false
+        let highItemsOnly = taskIDs(nav, scope: .all)
+        #expect(highItemsOnly.contains("t-vigil"))
+        #expect(!highItemsOnly.contains("t-budget"))
+
+        // 3. Specific unprioritized project + Urgent/High priority in .either mode unions them.
+        nav.selectedProjects = ["tally"]
+        nav.tasksFlagFilters = [.urgent, .high]
+        nav.priorityCombineMode = .either
+        let tallyPlusUrgentHigh = taskIDs(nav, scope: .all)
+        #expect(tallyPlusUrgentHigh.contains("t-tally"))
+        #expect(tallyPlusUrgentHigh.contains("t-contrib"))
+        #expect(tallyPlusUrgentHigh.contains("t-urgent-nf"))
+        #expect(tallyPlusUrgentHigh.contains("t-vigil"))
+        #expect(!tallyPlusUrgentHigh.contains("t-proxy"))
+        #expect(!tallyPlusUrgentHigh.contains("t-budget"))
+
+        let globalEither = IslandGlobalFilterModel(app: app, nav: nav, scope: .all)
+        let needsYouIDs = Set(app.island.now.needsYou.filter { globalEither.matchesNeedsYou($0) }.map(\.id))
+        #expect(needsYouIDs.contains("urgent:t-urgent-nf"))
+
+        // 4. Priority projects scope + Urgent/High priority in .either mode includes priority projects + urgent/high elsewhere.
+        nav.selectedProjects.removeAll()
+        let scopedEither = taskIDs(nav, scope: .important)
+        #expect(scopedEither.contains("t-budget"))
+        #expect(scopedEither.contains("t-lin"))
+        #expect(scopedEither.contains("t-worktop"))
+        #expect(scopedEither.contains("t-urgent-nf"))
+        #expect(scopedEither.contains("t-vigil"))
+
+        // 5. .both mode narrows strictly to intersection inside selected projects.
+        nav.selectedProjects = ["security"]
+        nav.tasksFlagFilters = [.high]
+        nav.priorityCombineMode = .both
+        let securityHighOnly = taskIDs(nav, scope: .all)
+        #expect(securityHighOnly.contains("t-vigil"))
+        #expect(!securityHighOnly.contains("t-proxy"))
+        #expect(!securityHighOnly.contains("p-vendor"))
+
+        // 6. Source filter stays ANDed even in .either mode.
+        nav.priorityCombineMode = .either
+        let sourceKind = try #require(tasksPage.everything.flatMap(\.rows).first { $0.id == "t-tally" }?.originKind ?? .task)
+        nav.sourceFilter = sourceKind
+        let filteredWithSource = IslandTasksFilterModel(
+            app: app,
+            page: tasksPage,
+            projects: app.island.taskProjects,
+            nav: nav,
+            scope: .all
+        ).computeCounts().groups.flatMap(\.rows)
+        #expect(filteredWithSource.allSatisfy { $0.originKind == sourceKind })
+
+        // 7. Reset restores priorityCombineMode and includeProjectPriority defaults.
+        var scopeState: IslandScope = .important
+        nav.includeProjectPriority = false
+        nav.priorityCombineMode = .both
+        IslandGlobalFilterModel.reset(nav: nav, scope: Binding(get: { scopeState }, set: { scopeState = $0 }))
+        #expect(nav.priorityCombineMode == .either)
+        #expect(nav.includeProjectPriority == true)
+        #expect(scopeState == .all)
+
+        // 8. UI components render within expected dimensions across combine and priority-only states.
+        let paneState = PaneViewState(showsDone: false)
+        nav.selectedProjects = ["tally"]
+        nav.tasksFlagFilters = [.urgent, .high]
+        nav.priorityCombineMode = .either
+        let combinedSheet = IslandFiltersSheet(app: app, scope: .constant(.all), close: {})
+            .environment(paneState)
+            .environment(nav)
+        let combinedSheetSize = Self.size(combinedSheet, width: 540)
+        #expect(combinedSheetSize.width <= 540 && combinedSheetSize.height > 0 && combinedSheetSize.height <= 600)
+
+        let activeBar = IslandGlobalActiveFilterBar(app: app, scope: .constant(.all))
+            .environment(paneState)
+            .environment(nav)
+        let activeBarSize = Self.size(activeBar, width: 480)
+        #expect(activeBarSize.width <= 480 && activeBarSize.height > 0)
+
+        nav.selectedProjects.removeAll()
+        let priorityOnlySheet = IslandFiltersSheet(app: app, scope: .constant(.all), close: {})
+            .environment(paneState)
+            .environment(nav)
+        let priorityOnlySize = Self.size(priorityOnlySheet, width: 402)
+        #expect(priorityOnlySize.width <= 402 && priorityOnlySize.height > 0)
+
+        for width: CGFloat in [402, 480] {
+            for route in [TodayRoute.project("tally"), .priorities] {
+                let panel = IslandDetailPanel(app: app, detail: .route(route), close: {})
+                    .environment(paneState)
+                    .environment(nav)
+                let panelSize = Self.size(panel, width: width)
+                #expect(panelSize.width <= width && panelSize.height > 0)
+            }
+        }
     }
 }
 #endif

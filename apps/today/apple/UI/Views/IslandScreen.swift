@@ -264,7 +264,7 @@ enum IslandSheetRoute: Identifiable, Equatable {
     }
 }
 
-/// Priority/flag filter on the Island Tasks tab.
+/// Unified priority filter across Now, Tasks, and Updates.
 enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     case urgent, high, medium, low
 
@@ -285,6 +285,39 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
         case .medium: .medium
         case .low: .low
         case .urgent: nil
+        }
+    }
+
+    func matches(flag projectOrItemFlag: Flag?, isUrgent: Bool = false) -> Bool {
+        switch self {
+        case .urgent: isUrgent
+        case .high: !isUrgent && projectOrItemFlag == .high
+        case .medium: !isUrgent && projectOrItemFlag == .medium
+        case .low: !isUrgent && projectOrItemFlag == .low
+        }
+    }
+}
+
+/// How an active project filter combines with an active priority filter.
+enum IslandPriorityCombineMode: String, CaseIterable, Hashable, Identifiable {
+    /// Show everything in the selected projects/scope PLUS matching priority items from other projects.
+    case either
+    /// Narrow to only matching priority items inside the selected projects/scope.
+    case both
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .either: "Projects + Priority"
+        case .both: "Only matching"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .either: "+ or"
+        case .both: "and"
         }
     }
 }
@@ -342,6 +375,10 @@ enum IslandTaskFlagFilter: String, CaseIterable, Hashable, Identifiable {
     var tasksMode: IslandTasksMode = .open
     var tasksGroupBy: IslandTasksGrouping = .project
     var tasksFlagFilters: Set<IslandTaskFlagFilter> = []
+    /// How project selection combines with priority filters (`either` = union by default, `both` = intersection).
+    var priorityCombineMode: IslandPriorityCombineMode = .either
+    /// When filtering by priority with Projects = All, also include items whose project carries a matching priority.
+    var includeProjectPriority: Bool = true
     var updatesGroupBy: IslandUpdatesGrouping = .project
     var updatesUnreadOnly = false
 

@@ -127,8 +127,8 @@ struct IslandDetailPanel: View {
                 return HeaderInfo(
                     eyebrow: "Projects",
                     title: "Project priorities",
-                    subtitle: priorities.entries.isEmpty ? "No flagged projects yet" : "\(priorities.entries.count) flagged",
-                    lead: AnyView(IslandTypeBadge(symbol: "flag.fill", tone: .caution, size: 32)),
+                    subtitle: priorities.entries.isEmpty ? "No priority projects yet" : "\(priorities.entries.count) prioritized",
+                    lead: AnyView(IslandTypeBadge(symbol: "exclamationmark.2", tone: .caution, size: 32)),
                     trailing: AnyView(EmptyView()))
 
             case let (.person, .person(person)):
@@ -283,7 +283,7 @@ struct IslandDetailPanel: View {
         case .person: ("person.crop.circle", .neutral, "Person")
         case .plan: ("sun.horizon", .neutral, "Today's plan")
         case .suggested: ("wand.and.stars", .moss, "Suggested tasks")
-        case .priorities: ("flag", .caution, "Priorities")
+        case .priorities: ("exclamationmark.2", .caution, "Priorities")
         case .notWithYou: ("clock.arrow.circlepath", .neutral, "Not with you")
         case .openTasks: ("checklist", .neutral, "Open tasks")
         case .updates: ("tray.full", .neutral, "Updates")
@@ -363,7 +363,7 @@ struct IslandDetailPanel: View {
             : app.island.activeProjectTree
 
         VStack(alignment: .leading, spacing: 16) {
-            Text(priorities.note)
+            Text("Set priorities on the projects that matter most. Moss suggests changes when it sees a reason, and nothing changes until you choose.")
                 .font(sizes.text.footnote)
                 .foregroundStyle(.inkSecond)
                 .fixedSize(horizontal: false, vertical: true)
@@ -389,10 +389,10 @@ struct IslandDetailPanel: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                sectionHeading("Flagged projects")
+                sectionHeading("Priority projects")
                 VStack(alignment: .leading, spacing: 0) {
                     if priorities.entries.isEmpty {
-                        Text("No flagged projects yet.")
+                        Text("No priority projects yet.")
                             .font(sizes.text.footnote)
                             .foregroundStyle(.inkSecond)
                             .padding(12)
@@ -750,11 +750,24 @@ struct IslandDetailPanel: View {
         )
     }
 
+    private func displayDoor(_ door: Door) -> Door {
+        guard door.id == "flag" else { return door }
+        var updated = door
+        updated.label = "Priority"
+        if updated.value == "No flag yet" {
+            updated.value = "None"
+        }
+        updated.notes = updated.notes.map {
+            $0.replacingOccurrences(of: "Choosing a flag here", with: "Choosing a priority here")
+        }
+        return updated
+    }
+
     private func taskInlineControls(_ card: TaskCard, scope: String, inlineDoors: [Door]) -> AnyView {
         AnyView(
             VStack(spacing: 0) {
                 ForEach(inlineDoors) { door in
-                    DoorView(door: door, open: state.open("door:\(scope):\(door.id)"))
+                    DoorView(door: displayDoor(door), open: state.open("door:\(scope):\(door.id)"))
                 }
                 if let door = card.holding?.door {
                     FilterDoor(door: door, id: "door:\(scope):\(door.id)")
@@ -1851,7 +1864,43 @@ struct IslandDetailPanel: View {
 
     @ViewBuilder private func projectDetail(_ project: ProjectPage, id: String) -> some View {
         let sessions = app.island.sessions.filter { app.island.sessionProjects[$0.id]?.id == id }
+        let shape = RoundedRectangle(cornerRadius: TodayLook.Radius.card, style: .continuous)
+        let hasAnyPriority = Flag.allCases.contains { flag in
+            project.flag.options.rows.first(where: { $0.id == flag.rawValue })?.selected ?? false
+        }
         VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionHeading("Priority")
+                WrapLayout(spacing: 6) {
+                    ForEach(Flag.allCases, id: \.self) { flag in
+                        let option = project.flag.options.rows.first { $0.id == flag.rawValue }
+                        let active = option?.selected ?? false
+                        let suggested = (option?.suggested ?? false) && !active
+                        IslandFilterPill(title: suggested ? "✨ \(flag.word)" : flag.word, active: active) {
+                            IslandFlagSwatch(flag: flag, active: active)
+                        } action: {
+                            withAnimation(.snappy) {
+                                pane.send(option?.command ?? .setPriority(project: id, flag))
+                            }
+                        }
+                    }
+                    IslandFilterPill(title: "None", active: !hasAnyPriority) {
+                        withAnimation(.snappy) {
+                            if hasAnyPriority {
+                                pane.send(.removePriority(project: id))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                TodayLook.fillQuiet.color.opacity(scheme == .dark ? 0.72 : 0.75),
+                in: shape
+            )
+            .overlay(shape.strokeBorder(TodayLook.line(scheme), lineWidth: 0.5))
+
             ProjectPageView(page: project, head: false, showMoss: false)
             if !sessions.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {

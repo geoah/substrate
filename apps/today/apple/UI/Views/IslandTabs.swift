@@ -117,6 +117,115 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         scope: scope)
 }
 
+/// First priority flag found on a project or one of its ancestor projects.
+func islandProjectPriority(_ id: String, byID: [String: IslandProjectOption]) -> Flag? {
+    var cursor: String? = IslandProjectOption.key(id)
+    var visited = Set<String>()
+    while let current = cursor, visited.insert(current).inserted {
+        if let flag = byID[current]?.flag { return flag }
+        cursor = byID[current]?.parentID
+    }
+    return nil
+}
+
+/// Whether a project (or an ancestor) carries one of the selected priority levels.
+func islandProjectMatchesPriority(
+    _ id: String,
+    byID: [String: IslandProjectOption],
+    priorities: Set<IslandTaskFlagFilter>
+) -> Bool {
+    guard let flag = islandProjectPriority(id, byID: byID) else { return false }
+    return priorities.contains { $0.matches(flag: flag) }
+}
+
+/// Unified project + priority matching shared across Now, Tasks, and Updates.
+func islandMatchesProjectAndPriority(
+    projectID: String,
+    byID: [String: IslandProjectOption],
+    picked: Set<String>,
+    scope: IslandScope,
+    priorities: Set<IslandTaskFlagFilter>,
+    combineMode: IslandPriorityCombineMode,
+    includeProjectPriority: Bool,
+    itemMatchesPriority: Bool?
+) -> Bool {
+    let hasProjectFilter = !picked.isEmpty || scope != .all
+    let hasPriorityFilter = !priorities.isEmpty
+    if !hasProjectFilter && !hasPriorityFilter { return true }
+    let projectShown = islandProjectShown(projectID, byID: byID, picked: picked, scope: scope)
+    if hasProjectFilter && !hasPriorityFilter { return projectShown }
+    let projectPriorityMatch = islandProjectMatchesPriority(projectID, byID: byID, priorities: priorities)
+    if !hasProjectFilter && hasPriorityFilter {
+        if let itemMatch = itemMatchesPriority {
+            return itemMatch || (includeProjectPriority && projectPriorityMatch)
+        }
+        return projectPriorityMatch
+    }
+    switch combineMode {
+    case .either:
+        if let itemMatch = itemMatchesPriority {
+            return projectShown || itemMatch
+        }
+        return projectShown || projectPriorityMatch
+    case .both:
+        if let itemMatch = itemMatchesPriority {
+            return projectShown && itemMatch
+        }
+        return projectShown && projectPriorityMatch
+    }
+}
+
+/// Coding-session project/priority matching shared across Now and Tasks.
+func islandSessionMatchesFilter(
+    projectID: String,
+    byID: [String: IslandProjectOption],
+    picked: Set<String>,
+    scope: IslandScope,
+    priorities: Set<IslandTaskFlagFilter>,
+    combineMode: IslandPriorityCombineMode,
+    includeProjectPriority: Bool
+) -> Bool {
+    let hasProjectFilter = !picked.isEmpty || scope != .all
+    let hasPriorityFilter = !priorities.isEmpty
+    if !hasProjectFilter && !hasPriorityFilter { return true }
+    if hasProjectFilter && !hasPriorityFilter {
+        return islandProjectShown(projectID, byID: byID, picked: picked, scope: scope)
+    }
+    if !hasProjectFilter && hasPriorityFilter {
+        return includeProjectPriority && islandProjectMatchesPriority(projectID, byID: byID, priorities: priorities)
+    }
+    switch combineMode {
+    case .either:
+        return islandProjectShown(projectID, byID: byID, picked: picked, scope: scope)
+    case .both:
+        return false
+    }
+}
+
+private func islandPrioritySummary(_ priorities: Set<IslandTaskFlagFilter>) -> String? {
+    guard !priorities.isEmpty else { return nil }
+    if priorities == Set(IslandTaskFlagFilter.allCases) { return "any priority" }
+    return IslandTaskFlagFilter.allCases
+        .filter { priorities.contains($0) }
+        .map { $0.title.lowercased() }
+        .joined(separator: ", ")
+}
+
+private func islandScopeAndPriorityParts(
+    scopeLabel: String,
+    hasProjectFilter: Bool,
+    priorities: Set<IslandTaskFlagFilter>,
+    combineMode: IslandPriorityCombineMode
+) -> [String] {
+    guard let priorityLabel = islandPrioritySummary(priorities) else {
+        return [scopeLabel]
+    }
+    if hasProjectFilter && combineMode == .either {
+        return ["\(scopeLabel) + \(priorityLabel)"]
+    }
+    return [scopeLabel, priorityLabel]
+}
+
 // MARK: - Filter Models & Shared Filters Sheet
 
 /// Shared filtering computation consumed by both `IslandTasksTab` and `IslandFiltersSheet`.
@@ -211,19 +320,26 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
 
     func computeCounts() -> Counts {
         let byID = treeByID
-        let inProject = page.everything.filter {
-            islandProjectShown($0.id, byID: byID, picked: nav.selectedProjects, scope: scope)
-        }
         let waiting = waitingIDs
-        let matchingNonMode = inProject.flatMap(\.rows).filter { matchesNonModeFilters($0) }
+        let matchingNonMode = page.everything.flatMap { group in
+            group.rows.filter { matchesNonModeFilters($0, projectID: group.id, byID: byID) }
+        }
         let openCount = matchingNonMode.filter { !$0.suggested }.count
         let suggestedCount = matchingNonMode.filter(\.suggested).count
         let activeSessions: [AgentSession] =
-            if nav.tasksFlagFilters.isEmpty && (nav.sourceFilter == nil || nav.sourceFilter == .agentRun) {
+            if nav.sourceFilter == nil || nav.sourceFilter == .agentRun {
                 app.island.sessions.filter { session in
                     guard !session.putAway && session.state != .finished else { return false }
                     let projectID = app.island.sessionProjects[session.id]?.id ?? TodayKinds.unfiled
-                    return islandProjectShown(projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
+                    return islandSessionMatchesFilter(
+                        projectID: projectID,
+                        byID: byID,
+                        picked: nav.selectedProjects,
+                        scope: scope,
+                        priorities: nav.tasksFlagFilters,
+                        combineMode: nav.priorityCombineMode,
+                        includeProjectPriority: nav.includeProjectPriority
+                    )
                 }
             } else {
                 []
@@ -231,9 +347,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         let waitingSessions = nav.tasksMode == .waiting ? activeSessions : []
         let waitingCount = matchingNonMode.filter { !$0.suggested && waiting.contains($0.id) }.count + activeSessions.count
 
-        let groups = inProject.compactMap { group -> OpenTasksPage.Group? in
+        let groups = page.everything.compactMap { group -> OpenTasksPage.Group? in
             var kept = group
-            kept.rows = group.rows.filter { keeps($0, waiting: waiting) }
+            kept.rows = group.rows.filter { keeps($0, projectID: group.id, byID: byID, waiting: waiting) }
             return kept.rows.isEmpty ? nil : kept
         }
         let total = groups.reduce(0) { $0 + $1.rows.count } + waitingSessions.count
@@ -263,47 +379,50 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         } else {
             scopeLabel = scope.label.lowercased()
         }
-        var parts = ["\(counts.total) \(modeWord)", scopeLabel]
-        if nav.tasksFlagFilters == Set(IslandTaskFlagFilter.allCases) {
-            parts.append("any flag")
-        } else if !nav.tasksFlagFilters.isEmpty {
-            let names = IslandTaskFlagFilter.allCases
-                .filter { nav.tasksFlagFilters.contains($0) }
-                .map { $0.title.lowercased() }
-            parts.append(names.joined(separator: ", "))
-        }
+        var parts = ["\(counts.total) \(modeWord)"]
+        parts.append(
+            contentsOf: islandScopeAndPriorityParts(
+                scopeLabel: scopeLabel,
+                hasProjectFilter: !nav.selectedProjects.isEmpty || scope != .all,
+                priorities: nav.tasksFlagFilters,
+                combineMode: nav.priorityCombineMode
+            )
+        )
         if let source = nav.sourceFilter {
             parts.append(source.label.lowercased())
         }
         return parts.joined(separator: " · ")
     }
 
-    func matchesNonModeFilters(_ row: OpenTasksPage.Row) -> Bool {
-        if !nav.tasksFlagFilters.isEmpty,
-            !nav.tasksFlagFilters.contains(where: { matchesFlagFilter(row, filter: $0) })
-        {
-            return false
-        }
-        if let kind = nav.sourceFilter, row.originKind != kind { return false }
-        return true
+    func matchesItemPriority(_ row: OpenTasksPage.Row) -> Bool {
+        nav.tasksFlagFilters.contains { matchesFlagFilter(row, filter: $0) }
     }
 
-    func keeps(_ row: OpenTasksPage.Row, waiting: Set<String>) -> Bool {
+    func matchesNonModeFilters(_ row: OpenTasksPage.Row, projectID: String, byID: [String: IslandProjectOption]) -> Bool {
+        if let kind = nav.sourceFilter, row.originKind != kind { return false }
+        return islandMatchesProjectAndPriority(
+            projectID: projectID,
+            byID: byID,
+            picked: nav.selectedProjects,
+            scope: scope,
+            priorities: nav.tasksFlagFilters,
+            combineMode: nav.priorityCombineMode,
+            includeProjectPriority: nav.includeProjectPriority,
+            itemMatchesPriority: matchesItemPriority(row)
+        )
+    }
+
+    func keeps(_ row: OpenTasksPage.Row, projectID: String, byID: [String: IslandProjectOption], waiting: Set<String>) -> Bool {
         switch nav.tasksMode {
         case .open: if row.suggested { return false }
         case .suggested: if !row.suggested { return false }
         case .waiting: if row.suggested || !waiting.contains(row.id) { return false }
         }
-        return matchesNonModeFilters(row)
+        return matchesNonModeFilters(row, projectID: projectID, byID: byID)
     }
 
     func matchesFlagFilter(_ row: OpenTasksPage.Row, filter: IslandTaskFlagFilter) -> Bool {
-        switch filter {
-        case .urgent: row.pill != nil
-        case .high: row.pill == nil && row.stripe.flag == .high
-        case .medium: row.pill == nil && row.stripe.flag == .medium
-        case .low: row.pill == nil && row.stripe.flag == .low
-        }
+        filter.matches(flag: row.stripe.flag, isUrgent: row.pill != nil)
     }
 
     static func reset(nav: IslandNav, scope: Binding<IslandScope>) {
@@ -311,6 +430,8 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         nav.selectedProjects.removeAll()
         scope.wrappedValue = .all
         nav.tasksFlagFilters.removeAll()
+        nav.priorityCombineMode = .either
+        nav.includeProjectPriority = true
         nav.tasksGroupBy = .project
         nav.sourceFilter = nil
     }
@@ -350,6 +471,7 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         nav.updatesUnreadOnly
             || !nav.selectedProjects.isEmpty
             || scope != .all
+            || !nav.tasksFlagFilters.isEmpty
             || nav.sourceFilter != nil
     }
 
@@ -360,6 +482,11 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
             count += compactProjects.count
         } else if scope != .all {
             count += 1
+        }
+        if nav.tasksFlagFilters == Set(IslandTaskFlagFilter.allCases) {
+            count += 1
+        } else {
+            count += nav.tasksFlagFilters.count
         }
         if nav.updatesGroupBy != .project { count += 1 }
         if nav.sourceFilter != nil { count += 1 }
@@ -378,8 +505,17 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     func matchesProjectAndSource(_ entry: IslandUpdateEntry, byID: [String: IslandProjectOption]) -> Bool {
-        islandProjectShown(entry.projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
-            && (nav.sourceFilter == nil || entry.originKind == nav.sourceFilter)
+        guard nav.sourceFilter == nil || entry.originKind == nav.sourceFilter else { return false }
+        return islandMatchesProjectAndPriority(
+            projectID: entry.projectID,
+            byID: byID,
+            picked: nav.selectedProjects,
+            scope: scope,
+            priorities: nav.tasksFlagFilters,
+            combineMode: nav.priorityCombineMode,
+            includeProjectPriority: nav.includeProjectPriority,
+            itemMatchesPriority: nil
+        )
     }
 
     func matchesProjectAndSource(_ entry: IslandUpdateEntry) -> Bool {
@@ -435,9 +571,16 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
             scopeLabel = scope.label.lowercased()
         }
         var parts = [
-            nav.updatesUnreadOnly ? "\(total) unread" : "\(total) updates",
-            scopeLabel,
+            nav.updatesUnreadOnly ? "\(total) unread" : "\(total) updates"
         ]
+        parts.append(
+            contentsOf: islandScopeAndPriorityParts(
+                scopeLabel: scopeLabel,
+                hasProjectFilter: !nav.selectedProjects.isEmpty || scope != .all,
+                priorities: nav.tasksFlagFilters,
+                combineMode: nav.priorityCombineMode
+            )
+        )
         if let source = nav.sourceFilter {
             parts.append(source.label.lowercased())
         }
@@ -448,6 +591,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         nav.updatesUnreadOnly = false
         nav.selectedProjects.removeAll()
         scope.wrappedValue = .all
+        nav.tasksFlagFilters.removeAll()
+        nav.priorityCombineMode = .either
+        nav.includeProjectPriority = true
         nav.updatesGroupBy = .project
         nav.sourceFilter = nil
     }
@@ -564,6 +710,9 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
     }
 
     func matchesNeedsYou(_ item: IslandNeedsYouItem) -> Bool {
+        if let source = nav.sourceFilter, item.originKind != source {
+            return false
+        }
         let projectID: String =
             if let explicit = item.project?.id {
                 explicit
@@ -572,35 +721,35 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
             } else {
                 TodayKinds.unfiled
             }
-        guard islandProjectShown(projectID, byID: treeByID, picked: nav.selectedProjects, scope: scope) else {
-            return false
-        }
-        if let source = nav.sourceFilter, item.originKind != source {
-            return false
-        }
-        if !nav.tasksFlagFilters.isEmpty,
-            !nav.tasksFlagFilters.contains(where: { matchesFlag(item, filter: $0) })
-        {
-            return false
-        }
-        return true
+        let itemMatch = nav.tasksFlagFilters.contains { matchesFlag(item, filter: $0) }
+        return islandMatchesProjectAndPriority(
+            projectID: projectID,
+            byID: treeByID,
+            picked: nav.selectedProjects,
+            scope: scope,
+            priorities: nav.tasksFlagFilters,
+            combineMode: nav.priorityCombineMode,
+            includeProjectPriority: nav.includeProjectPriority,
+            itemMatchesPriority: itemMatch
+        )
     }
 
     func matchesFlag(_ item: IslandNeedsYouItem, filter: IslandTaskFlagFilter) -> Bool {
-        let urgent = item.isUrgent || item.kind == .urgentTask
-        switch filter {
-        case .urgent: return urgent
-        case .high: return !urgent && item.flag == .high
-        case .medium: return !urgent && item.flag == .medium
-        case .low: return !urgent && item.flag == .low
-        }
+        filter.matches(flag: item.flag, isUrgent: item.isUrgent || item.kind == .urgentTask)
     }
 
     func matchesRunningSession(_ session: AgentSession) -> Bool {
-        guard nav.tasksFlagFilters.isEmpty else { return false }
         if let source = nav.sourceFilter, source != .agentRun { return false }
         let projectID = app.island.sessionProjects[session.id]?.id ?? TodayKinds.unfiled
-        return islandProjectShown(projectID, byID: treeByID, picked: nav.selectedProjects, scope: scope)
+        return islandSessionMatchesFilter(
+            projectID: projectID,
+            byID: treeByID,
+            picked: nav.selectedProjects,
+            scope: scope,
+            priorities: nav.tasksFlagFilters,
+            combineMode: nav.priorityCombineMode,
+            includeProjectPriority: nav.includeProjectPriority
+        )
     }
 
     static func reset(nav: IslandNav, scope: Binding<IslandScope>) {
@@ -609,6 +758,8 @@ func islandProjectShown(_ id: String, options: [IslandProjectOption], picked: Se
         nav.sourceFilter = nil
         nav.tasksMode = .open
         nav.tasksFlagFilters.removeAll()
+        nav.priorityCombineMode = .either
+        nav.includeProjectPriority = true
         nav.tasksGroupBy = .project
         nav.updatesUnreadOnly = false
         nav.updatesGroupBy = .project
@@ -670,21 +821,28 @@ struct IslandGlobalActiveFilterBar: View {
                         }
                     }
 
-                    if let kind = nav.sourceFilter {
-                        IslandFilterChip(title: "Source: \(kind.label)") {
-                            withAnimation(Island.motion) { nav.sourceFilter = nil }
-                        }
-                    }
+                    let hasProjectFilter = !nav.selectedProjects.isEmpty || scope != .all
+                    let hasPriorityFilter = !nav.tasksFlagFilters.isEmpty
 
-                    if nav.tasksMode != .open {
-                        IslandFilterChip(title: "Tasks: \(nav.tasksMode.title)") {
-                            withAnimation(Island.motion) { nav.tasksMode = .open }
+                    if hasProjectFilter && hasPriorityFilter {
+                        Button {
+                            withAnimation(Island.motion) {
+                                nav.priorityCombineMode = nav.priorityCombineMode == .either ? .both : .either
+                            }
+                        } label: {
+                            IslandControlPill(title: nav.priorityCombineMode.shortLabel, quiet: true)
                         }
+                        .buttonStyle(.plain)
+                        .help(
+                            nav.priorityCombineMode == .either
+                                ? "Showing selected projects plus matching priority from other projects. Click to require both."
+                                : "Showing only matching priority inside selected projects. Click to also include other projects."
+                        )
                     }
 
                     if nav.tasksFlagFilters == Set(IslandTaskFlagFilter.allCases) {
-                        IslandFilterChip(title: "Any flag") {
-                            Image(systemName: "flag.fill")
+                        IslandFilterChip(title: "Any priority") {
+                            Image(systemName: "exclamationmark.2")
                                 .font(sizes.font(.caption, weight: .semibold))
                                 .foregroundStyle(.cautionWords)
                         } remove: {
@@ -697,6 +855,24 @@ struct IslandGlobalActiveFilterBar: View {
                             } remove: {
                                 withAnimation(Island.motion) { _ = nav.tasksFlagFilters.remove(flagFilter) }
                             }
+                        }
+                    }
+
+                    if !hasProjectFilter && hasPriorityFilter && !nav.includeProjectPriority {
+                        IslandFilterChip(title: "Items only") {
+                            withAnimation(Island.motion) { nav.includeProjectPriority = true }
+                        }
+                    }
+
+                    if let kind = nav.sourceFilter {
+                        IslandFilterChip(title: "Source: \(kind.label)") {
+                            withAnimation(Island.motion) { nav.sourceFilter = nil }
+                        }
+                    }
+
+                    if nav.tasksMode != .open {
+                        IslandFilterChip(title: "Tasks: \(nav.tasksMode.title)") {
+                            withAnimation(Island.motion) { nav.tasksMode = .open }
                         }
                     }
 
@@ -837,10 +1013,11 @@ struct IslandFiltersSheet: View {
 
             VStack(alignment: .leading, spacing: 7) {
                 let allSelected = nav.tasksFlagFilters == Set(IslandTaskFlagFilter.allCases)
+                let hasProjectFilter = !nav.selectedProjects.isEmpty || scope != .all
                 HStack {
-                    sectionTitle("Priority (Needs you & Tasks)")
+                    sectionTitle("Priority")
                     Spacer()
-                    Button(allSelected ? "Clear" : "All flagged") {
+                    Button(allSelected ? "Clear" : "Any priority") {
                         withAnimation(Island.motion) {
                             if allSelected {
                                 nav.tasksFlagFilters.removeAll()
@@ -866,6 +1043,44 @@ struct IslandFiltersSheet: View {
                                     _ = nav.tasksFlagFilters.insert(filter)
                                 }
                             }
+                        }
+                    }
+                }
+                if !nav.tasksFlagFilters.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if hasProjectFilter {
+                            WrapLayout(spacing: 6) {
+                                ForEach(IslandPriorityCombineMode.allCases) { mode in
+                                    IslandFilterPill(title: mode.title, active: nav.priorityCombineMode == mode) {
+                                        withAnimation(Island.motion) { nav.priorityCombineMode = mode }
+                                    }
+                                }
+                            }
+                            Text(
+                                nav.priorityCombineMode == .either
+                                    ? "Show selected projects, plus matching priority items from other projects."
+                                    : "Show only matching priority items inside selected projects."
+                            )
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkSecond)
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            WrapLayout(spacing: 6) {
+                                IslandFilterPill(title: "Items & projects", active: nav.includeProjectPriority) {
+                                    withAnimation(Island.motion) { nav.includeProjectPriority = true }
+                                }
+                                IslandFilterPill(title: "Items only", active: !nav.includeProjectPriority) {
+                                    withAnimation(Island.motion) { nav.includeProjectPriority = false }
+                                }
+                            }
+                            Text(
+                                nav.includeProjectPriority
+                                    ? "Includes matching items and all work in projects of this priority."
+                                    : "Only items explicitly set to this priority."
+                            )
+                            .font(sizes.font(.caption))
+                            .foregroundStyle(.inkSecond)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -999,9 +1214,9 @@ struct IslandFiltersSheet: View {
                     nav.pushSheet(.detail(.route(.priorities)))
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: hasPrioritySuggestions ? "flag.badge.ellipsis" : "flag")
+                        Image(systemName: hasPrioritySuggestions ? "sparkles" : "exclamationmark.2")
                             .font(.system(size: 10, weight: .semibold))
-                        Text("Priorities")
+                        Text("Set priorities")
                     }
                 }
                 .buttonStyle(.plain)
@@ -1152,7 +1367,7 @@ struct IslandTasksTab: View {
             if nav.tasksFlagFilters.count == 1, let flag = nav.tasksFlagFilters.first {
                 return "No \(flag.title.lowercased()) task matches here."
             }
-            return "No flagged task matches here."
+            return "No prioritized task matches here."
         }
         switch nav.tasksMode {
         case .open: return page.empty ?? "No open task here."
@@ -1564,7 +1779,7 @@ struct IslandUpdatesTab: View {
         if let stale = page.stale { StaleNoteView(note: stale).padding(.horizontal, 12) }
         hiddenActivity(byID: model.treeByID)
 
-        if nav.selectedProjects.isEmpty, scope == .all, nav.sourceFilter == nil, let quiet = page.quiet {
+        if nav.selectedProjects.isEmpty, scope == .all, nav.sourceFilter == nil, nav.tasksFlagFilters.isEmpty, let quiet = page.quiet {
             Text(quiet).font(sizes.text.footnote).foregroundStyle(.inkSecond).padding(.horizontal, 12)
         }
     }
@@ -1604,12 +1819,23 @@ struct IslandUpdatesTab: View {
     /// Agent activity in a project the filter hides.
     @ViewBuilder private func hiddenActivity(byID: [String: IslandProjectOption]) -> some View {
         let hidden = feed.entries.contains {
-            !$0.runs.isEmpty && !islandProjectShown($0.projectID, byID: byID, picked: nav.selectedProjects, scope: scope)
+            !$0.runs.isEmpty
+                && !islandMatchesProjectAndPriority(
+                    projectID: $0.projectID,
+                    byID: byID,
+                    picked: nav.selectedProjects,
+                    scope: scope,
+                    priorities: nav.tasksFlagFilters,
+                    combineMode: nav.priorityCombineMode,
+                    includeProjectPriority: nav.includeProjectPriority,
+                    itemMatchesPriority: nil
+                )
         }
         if hidden {
             Button("Show activity in all projects") {
                 scope = .all
                 nav.selectedProjects.removeAll()
+                nav.tasksFlagFilters.removeAll()
             }
             .buttonStyle(.today(.small))
             .padding(.horizontal, 12)
